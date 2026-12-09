@@ -1,0 +1,145 @@
+---
+import WikiLayout from '../layouts/WikiLayout.astro';
+import { pageHref } from '../lib/wiki';
+---
+
+<WikiLayout
+  lang="en"
+  slug="features"
+  description="Sulam's defaults: Eravon escrow per order, 3-day refund window, monthly and installment plans, public operator accounts, ownerless split contract, Galeed judges, self-custody USDC payment, and honest no-logs labels."
+  toc={[
+    { id: 'escrow', label: 'Escrow and refunds' },
+    { id: 'accounts', label: 'Accounts and revenue split' },
+    { id: 'payment', label: 'Payment and judges' },
+    { id: 'nologs', label: 'No-logs honesty' },
+  ]}
+>
+  <h1>Unique features</h1>
+  <p class="lede">
+    The defaults shipped by every Sulam service—enforced by on-chain escrow,
+    ownerless split contracts, and independent judges rather than promises.
+  </p>
+
+  <h2 id="escrow">Escrow and refunds</h2>
+  <dl>
+    <div>
+      <dt>Escrowed payment per order</dt>
+      <dd>
+        Each order deploys its own <b class="zk">Eravon</b> escrow contract
+        holding the buyer’s USDC. Money never passes through any Sulam server;
+        the control server watches the chain, screens paid orders before opening
+        them, and provisions credentials on the nodes.
+      </dd>
+    </div>
+
+    <div>
+      <dt>3-day refund window</dt>
+      <dd>
+        Within <strong>3 days</strong> of delivery (starting when the
+        subscription link is delivered, not when payment is sent), the buyer can
+        get a full refund, no questions asked. During those 3 days, the
+        subscription runs at full speed but is capped at{' '}
+        <strong>10% of the plan’s traffic</strong> by <code>sulam-node</code>.
+        Pressing <strong>Keep and unlock</strong> signs{' '}
+        <b class="zk">Eravon</b>’s confirmation (no gas), releases payment
+        early, and lifts the cap—giving up the refund.
+      </dd>
+    </div>
+
+    <div>
+      <dt>Monthly plans and yearly installments</dt>
+      <dd>
+        <strong>Monthly</strong> is the default: each month is its own{' '}
+        <b class="zk">Eravon</b> order with its own 3-day window.{' '}
+        <strong>Yearly</strong> plans are sold as{' '}
+        <strong>12 monthly installments</strong>: buyers can fund all of them up
+        front, while each later month stays in escrow until that month starts.
+        If an operator disappears in month 4, months 5–12 are not lost; each
+        month has its own 3-day window and 10% cap.
+      </dd>
+    </div>
+  </dl>
+
+  <h2 id="accounts">Accounts and revenue split</h2>
+  <dl>
+    <div>
+      <dt>Public operator accounts</dt>
+      <dd>
+        Every transaction and balance on the operator’s side—orders, refunds,
+        payouts, and donations—is public on chain and readable in{' '}
+        <code>sulam-check</code>. Sulam’s own tools never show buyer addresses.
+        (Because order contracts live on a public blockchain, addresses remain
+        visible on block explorers; buyers should pay from a fresh wallet.)
+      </dd>
+    </div>
+
+    <div>
+      <dt>Ownerless split and upstream donation</dt>
+      <dd>
+        <p>
+          Each service’s <b class="zk">Eravon</b> payout address is{' '}
+          <code>sulam-split</code>, an immutable split contract with no owner.
+          Released payments allocate a fixed percentage (<strong>X%, TBD</strong>)
+          to the upstream maintainers of VLESS (Xray-core / XTLS) and Hysteria
+          (apernet), and the remainder to the service’s contributors by fixed
+          shares. Each recipient withdraws their own balance, and Sulam’s
+          authors are never a recipient.
+        </p>
+        <div class="cmd">
+          <code>Buyer pays -&gt; Eravon escrow -&gt; (3 days pass) -&gt; sulam-split
+                                                   |- X% (TBD) -&gt; VLESS / Hysteria maintainers
+                                                   \- rest     -&gt; contributors (fixed shares)</code>
+        </div>
+      </dd>
+    </div>
+  </dl>
+
+  <h2 id="payment">Payment and judges</h2>
+  <dl>
+    <div>
+      <dt>Self-custody wallet and USDC only</dt>
+      <dd>
+        Buyers pay only from a crypto wallet they control—no bank cards, no
+        paying from exchange accounts, and no third-party hosted wallets (no
+        email or social logins). Only{' '}
+        <strong>USDC on OP Mainnet (default) or Ethereum mainnet</strong> is
+        accepted, with no Sulam token. In the MVP, payment runs through the{' '}
+        <b class="zk">Eravon</b> app (desktop or Android); a browser-extension
+        and WalletConnect checkout popup is planned for a later phase.
+      </dd>
+    </div>
+
+    <div>
+      <dt>Independent Galeed judges</dt>
+      <dd>
+        Operators choose which <b class="zk">Galeed</b> judges and guilds to
+        offer per plan, and the buyer picks one at checkout. If an operator does
+        not honor a 3-day refund request, the <b class="zk">Eravon</b> terms
+        direct the judge to rule 100%. Beyond the 3-day refund, for quality
+        disputes the judge can send a <b class="zk">Galeed</b> verifier to test
+        node reachability, handshakes, and speed and sign a report before
+        ruling.
+      </dd>
+    </div>
+  </dl>
+
+  <h2 id="nologs">No-logs honesty</h2>
+  <p>
+    <code>sulam-node</code> keeps no source IPs, connection history,
+    destinations, DNS queries, or traffic content—only the state needed to run
+    (order ID, public payment transaction hash, service credential and expiry,
+    remaining traffic, suspension status, and overall server load).
+  </p>
+  <div class="call">
+    <p>
+      <strong>Never a flat promise.</strong> Because Sulam cannot stop an
+      operator from running other logging software on their servers, every
+      service’s no-logs status is shown as <strong>claimed</strong> (levels 1–2)
+      or <strong>attested</strong> (level 3)—never as a bare “no logs”. Even
+      level 3 proves only the software inside the VM; traffic content stays
+      encrypted, but someone outside the VM (such as the cloud provider) can
+      still see which destinations the server connects to. See{' '}
+      <a href={pageHref('en', 'conformance')}>Conformance levels</a>.
+    </p>
+  </div>
+</WikiLayout>

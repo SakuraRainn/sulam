@@ -1,39 +1,20 @@
 ---
 import WikiLayout from '../../layouts/WikiLayout.astro';
-import { withBase } from '../../lib/paths';
+import { WIKI_PAGES, pageHref } from '../../lib/wiki';
 
-const enHref = withBase('');
+const otherPages = WIKI_PAGES.filter((p) => p.slug !== 'index');
 ---
 
 <WikiLayout
-  lang="zh-Hans"
-  title="Sulam · Wiki"
+  lang="zh"
+  slug="index"
   description="Sulam 是一套开源软件，用来经营公开透明的机场：经 Eravon 托管付款，经 Galeed 判官处理争议，收入在链上公开分账。"
-  tabLabel="Wiki"
-  tocTitle="本页目录"
-  mobileContentsLabel="目录"
-  mobileCurrentLabel="概述"
-  altLangHref={enHref}
-  altLangLabel="English"
-  altLangCode="en"
-  navItems={[
-    { href: '#what', label: 'Sulam 是什么' },
-    { href: '#vision', label: '愿景' },
-    { href: '#features', label: '核心特点' },
-    { href: '#conformance', label: '规范符合等级' },
-    { href: '#limits', label: '边界与现状' },
-  ]}
-  themeLabels={{
-    toDark: '深色',
-    toLight: '浅色',
-    ariaLabel: '切换浅色与深色模式',
-  }}
-  footerLines={[
-    'Sulam 仍处于早期草稿阶段。作者只发布代码、模板与审核清单，不经营任何机场、不出售订阅、不为任何运营者背书，也不从任何收入中抽成。',
-    'Sulam 及任何使用 Sulam 搭建的服务均不是 Xray 或 Hysteria 的官方项目或官方服务。',
+  toc={[
+    { id: 'what', label: 'Sulam 是什么' },
+    { id: 'read', label: '从哪里开始' },
+    { id: 'authoritative', label: '以何为准' },
   ]}
 >
-  <div class="kick">Wiki · 草稿</div>
   <h1><span class="zk">Sulam</span></h1>
   <p class="lede">
     一套用来经营<strong>公开透明的机场</strong>（代理订阅服务）的开源软件：经{' '}
@@ -53,7 +34,7 @@ const enHref = withBase('');
     <b class="zk">Sulam</b> 负责配置 VLESS（Xray）与 Hysteria 2 节点，通过{' '}
     <b class="zk">Eravon</b> 托管合约出售订阅，由独立的{' '}
     <b class="zk">Galeed</b>{' '}
-    判官裁决争议，并通过链上分账合约把已放款的收入自动、公开地分给参与运营的人。
+    判官裁决争议，并通过没有所有者的链上分账合约把已放款的收入自动、公开地分给参与运营的人。
   </p>
   <p>
     <strong>Sulam 是工具，不是服务。</strong>
@@ -66,220 +47,22 @@ const enHref = withBase('');
     的官方软件或官方服务。
   </p>
 
-  <h2 id="vision">愿景</h2>
-  <p>如今在机场购买服务，只能盲目信任机场主：</p>
-  <ul>
-    <li>买家预先付款，付款渠道往往无法追溯，也没有退款途径。</li>
-    <li>节点失效或速度远低于宣传时，买家除了抱怨别无办法。</li>
-    <li>买家无从分辨诚实的机场和卷款跑路的机场。</li>
-    <li>
-      机场靠志愿者维护的开源协议（Xray/VLESS、Hysteria）盈利，通常分文不回馈。
-    </li>
-    <li>几个人合伙经营一个机场时，分账全靠彼此私下信任。</li>
-  </ul>
-  <p>
-    Sulam 的目标是让这些保护变得<strong>可核验，而不是靠口头承诺</strong>。每个
-    Sulam 版本的可复现构建哈希、分账合约字节码哈希、默认配置及允许修改的设置清单，都会签入锚定在以太坊上的只增账本{' '}
-    <b class="zk">Zikaron</b>。任何人都可以在链上核验一个机场是否保留了默认设置，独立的{' '}
-    <b class="zk">Galeed</b> 行会与判官则负责检测服务器并裁定偏离。
-  </p>
-  <p>
-    <strong>适用用途。</strong> Sulam
-    的可接受使用政策模板明确允许翻墙、私密通信与合法的安全研究，并列明禁止的具体犯罪行为（未经授权的入侵、DDoS
-    攻击、传播恶意软件、垃圾邮件、钓鱼与诈骗、身份盗窃、勒索软件及儿童性虐待材料）。Sulam
-    不是躲避执法的工具：运营者依其适用的法律处理经过核实的有效司法请求，只交出实际持有的数据。
-  </p>
-
-  <h2 id="features">核心特点</h2>
-  <dl>
-    <div>
-      <dt>逐单托管付款</dt>
-      <dd>
-        每笔订单部署独立的 <b class="zk">Eravon</b> 托管合约，托管买家的
-        USDC。资金从不经过任何 Sulam
-        服务器；控制服务器只监视链上状态，在订单通过筛查并开案后，为节点开通订阅凭证。
-      </dd>
-    </div>
-
-    <div>
-      <dt>3 天无条件退款期限</dt>
-      <dd>
-        交付订阅链接后 <strong>3 天</strong>内（从交付时起算，而非付款时），买家可无条件全额退款。这
-        3 天里订阅全速运行，但由 <code>sulam-node</code> 执行
-        <strong>套餐流量 10% 的上限</strong>。买家按下
-        <strong>保留并解锁</strong>，会签署 <b class="zk">Eravon</b>{' '}
-        确认（不消耗 gas），立即放款并解除上限，同时放弃退款。
-      </dd>
-    </div>
-
-    <div>
-      <dt>月付为主，年付按月分期</dt>
-      <dd>
-        默认采用<strong>月付</strong>，每个月是一笔独立的{' '}
-        <b class="zk">Eravon</b> 订单，各有自己的 3 天退款期限。
-        <strong>年付</strong>套餐按 <strong>12 期分期</strong>出售：买家可一次付清，但后续每个月的钱留在托管中，直到该月开始。即使运营者在第
-        4 个月跑路，第 5 至 12 个月的资金也不会损失；每个月同样各有 3
-        天期限与 10% 流量上限。
-      </dd>
-    </div>
-
-    <div>
-      <dt>运营方账目公开</dt>
-      <dd>
-        运营者一方的所有订单、退款、出款与捐赠都在链上公开，可通过{' '}
-        <code>sulam-check</code> 查验。Sulam
-        自己的工具从不显示买家地址。（由于订单合约在公链上，区块浏览器中仍可看到地址；买家应使用全新的钱包付款。）
-      </dd>
-    </div>
-
-    <div>
-      <dt>无所有者分账与上游捐赠</dt>
-      <dd>
-        <p>
-          每个机场在 <b class="zk">Eravon</b> 的收款地址是不可更改、没有所有者的分账合约{' '}
-          <code>sulam-split</code>。已放款的收入中，固定比例（
-          <strong>X%，待定</strong>）捐给 VLESS（Xray-core / XTLS）与
-          Hysteria（apernet）的上游维护者，其余按固定份额分给各位贡献者。各收款方自行提取余额，Sulam
-          作者从不是收款方。
-        </p>
-        <div class="cmd">
-          <code>买家付款 -&gt; Eravon 托管 -&gt; （3 天过后）-&gt; sulam-split 分账合约
-                                                |- X%（待定）-&gt; VLESS / Hysteria 维护者
-                                                \- 其余      -&gt; 各贡献者（固定份额）</code>
-        </div>
-      </dd>
-    </div>
-
-    <div>
-      <dt>独立的 Galeed 判官</dt>
-      <dd>
-        运营者为每件商品提供候选的 <b class="zk">Galeed</b>{' '}
-        判官或行会，买家付款时自行选择。若运营者未按要求办理 3 天内退款，
-        <b class="zk">Eravon</b> 条款要求判官裁定 100% 退款。在 3
-        天退款之外的服务质量争议中，判官可派 <b class="zk">Galeed</b>{' '}
-        验证人实测节点连通性、握手和速度并签署报告，再据此裁决退款档位。
-      </dd>
-    </div>
-
-    <div>
-      <dt>仅限自管钱包与 USDC</dt>
-      <dd>
-        买家只能从自己掌控的加密钱包付款——不接受银行卡，不接受从交易所账户付款，也不接受第三方托管钱包（无邮箱或社交账号登录）。只接受{' '}
-        <strong>OP Mainnet（默认）或以太坊主网上的 USDC</strong>，不发行任何
-        Sulam 代币。MVP 阶段通过 <b class="zk">Eravon</b> 应用（桌面版或
-        Android 版）付款；支持浏览器扩展钱包与 WalletConnect
-        的结账窗口将在后续阶段推出。
-      </dd>
-    </div>
-
-    <div>
-      <dt>不记日志：「自称」或「经证明」</dt>
-      <dd>
-        <p>
-          <code>sulam-node</code> 不记录来源 IP、连接历史、访问目标、DNS
-          查询或通信内容，只保留服务运转所需的数据（凭证、到期日、剩余流量、停用状态与服务器整体负载）。
-        </p>
-        <p>
-          由于软件无法阻止运营者在自己的服务器上用其他程序记录日志，Sulam
-          绝不把不记日志当作笼统承诺，凡展示机场处均标明为
-          <strong>自称</strong>（等级 1–2）或<strong>经证明</strong>（等级
-          3）。即使达到等级 3，也只证明虚拟机内的软件不记日志；通信内容虽保持加密，虚拟机外（如云服务商）仍能看到服务器连接的目标。
-        </p>
-      </dd>
-    </div>
-  </dl>
-
-  <h2 id="conformance">三个规范符合等级</h2>
-  <p>
-    开源代码人人可改，因此 Sulam 对照每个版本签入 <b class="zk">Zikaron</b>{' '}
-    的记录，定义了三个可核验的规范符合等级。发现偏离时，由独立的{' '}
-    <b class="zk">Galeed</b>{' '}
-    判官裁定是否违背 Sulam 原则（例如区分紧急安全补丁或允许修改的设置与拆掉防护）。
-  </p>
-
-  <div class="tw">
-    <table>
-      <thead>
-        <tr>
-          <th>等级</th>
-          <th>检查什么</th>
-          <th>由谁检查</th>
-          <th>不记日志状态与局限</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td>等级 1 · 链上</td>
-          <td data-label="检查什么">
-            分账合约字节码与 <b class="zk">Zikaron</b> 记录一致；捐赠份额不低于
-            X%（待定）；<b class="zk">Eravon</b> 条款设有 3 天确认期限和 100%
-            退款档位。
-          </td>
-          <td data-label="由谁检查">
-            <code>sulam-check</code> 自动检查，无人裁量。
-          </td>
-          <td data-label="不记日志状态与局限">
-            <span class="status-tag">自称</span> 看不到服务器上运行的一切。
-          </td>
-        </tr>
-        <tr>
-          <td>等级 2 · 审核</td>
-          <td data-label="检查什么">
-            验证人购买订阅并从外部实测节点（封锁对外 25
-            端口、无入站端口、并发连接上限），并检查是否按季度发布透明度报告。
-          </td>
-          <td data-label="由谁检查">
-            独立的 <b class="zk">Galeed</b> 行会，依据已公布的审核清单。
-          </td>
-          <td data-label="不记日志状态与局限">
-            <span class="status-tag">自称</span>
-            看不到服务器端是否记日志、制裁筛查或偶发不当行为。
-          </td>
-        </tr>
-        <tr>
-          <td>等级 3 · 硬件证明</td>
-          <td data-label="检查什么">
-            节点运行在机密虚拟机（AMD SEV-SNP 或 Intel TDX）中，由 CPU
-            签署启动镜像与配置报告，与 <b class="zk">Zikaron</b> 记录比对。
-            <em>（可选，MVP 之后开发。）</em>
-          </td>
-          <td data-label="由谁检查">
-            验证人将硬件报告与 <b class="zk">Zikaron</b> 比对。
-          </td>
-          <td data-label="不记日志状态与局限">
-            <span class="status-tag attested">经证明</span> 依赖对 AMD 或 Intel
-            的信任；无法阻止虚拟机外的网络被监视。
-          </td>
-        </tr>
-      </tbody>
-    </table>
+  <h2 id="read">从哪里开始</h2>
+  <div class="cards">
+    {
+      otherPages.map((page) => (
+        <a href={pageHref('zh', page.slug)}>
+          <b>{page.title.zh}</b>
+          <span>{page.summary.zh}</span>
+        </a>
+      ))
+    }
   </div>
 
-  <h2 id="limits">边界与现状</h2>
-  <dl>
-    <div>
-      <dt>草稿阶段</dt>
-      <dd>
-        MVP 目标在 Sepolia 测试网上使用测试 USDC 验证。各组件（
-        <code>sulam-node</code>、运营控制台、<code>sulam-split</code>、
-        <code>sulam-check</code>、模板与审核清单）仍在开发中，上游捐赠比例{' '}
-        <strong>X%</strong> 与维护者收款地址等事项仍待确定。
-      </dd>
-    </div>
-
-    <div>
-      <dt>对服务终止的申诉（目标）</dt>
-      <dd>
-        3 天期限过后货款已放款，判官目前无托管资金可执行裁决；这一能力等待{' '}
-        <b class="zk">Eravon</b> 推出长期托管合约。在此之前，运营者需在条款中写明剩余时长处理方式，并在季度透明度报告中统计每次终止。
-      </dd>
-    </div>
-
-    <div>
-      <dt>不符合规范的分叉</dt>
-      <dd>
-        软件无法阻止铁了心的运营者分叉代码并拆掉防护。这样的机场无法通过符合性检查，会失去行会收录，也没有独立判官愿意为其服务；作者与它毫无关系。
-      </dd>
-    </div>
-  </dl>
+  <h2 id="authoritative">以何为准</h2>
+  <p>
+    本 Wiki 是简要介绍。权威依据在源码仓库（<code>PROPOSAL.zh.md</code>、
+    <code>DESIGN.zh.md</code> 与代码）、签入 <b class="zk">Zikaron</b>{' '}
+    的可复现版本记录，以及链上部署的合约。
+  </p>
 </WikiLayout>

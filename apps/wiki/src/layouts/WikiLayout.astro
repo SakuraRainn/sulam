@@ -1,62 +1,76 @@
 ---
 import '../styles/global.css';
 import { withBase } from '../lib/paths';
+import {
+  GROUP_LABELS,
+  getPageMeta,
+  getPrevNext,
+  getSidebarGroups,
+  pageHref,
+  type Lang,
+  type PageSlug,
+} from '../lib/wiki';
 
-interface NavItem {
-  href: string;
+interface TocItem {
+  id: string;
   label: string;
 }
 
 interface Props {
-  lang: 'en' | 'zh-Hans';
-  title: string;
+  lang: Lang;
+  slug: PageSlug;
   description: string;
-  tabLabel: string;
-  tocTitle: string;
-  mobileContentsLabel: string;
-  mobileCurrentLabel: string;
-  altLangHref: string;
-  altLangLabel: string;
-  altLangCode: string;
-  navItems: NavItem[];
-  themeLabels: {
-    toDark: string;
-    toLight: string;
-    ariaLabel: string;
-  };
-  footerLines: string[];
+  toc: TocItem[];
 }
 
-const {
-  lang,
-  title,
-  description,
-  tabLabel,
-  tocTitle,
-  mobileContentsLabel,
-  mobileCurrentLabel,
-  altLangHref,
-  altLangLabel,
-  altLangCode,
-  navItems,
-  themeLabels,
-  footerLines,
-} = Astro.props;
+const { lang, slug, description, toc } = Astro.props;
 
-const homeHref = lang === 'en' ? withBase('') : withBase('zh/');
+const isEn = lang === 'en';
+const htmlLang = isEn ? 'en' : 'zh-Hans';
+const altLang: Lang = isEn ? 'zh' : 'en';
+const altLangCode = isEn ? 'zh-Hans' : 'en';
+const altLangLabel = isEn ? '中文' : 'English';
+
+const meta = getPageMeta(slug);
+const pageTitle = meta.title[lang];
+const fullTitle =
+  slug === 'index'
+    ? isEn
+      ? 'Sulam · Wiki'
+      : 'Sulam · Wiki'
+    : `${pageTitle} · Sulam Wiki`;
+
+const groupLabel = GROUP_LABELS[meta.group][lang];
+const kicker = `Wiki · ${groupLabel}`;
+
+const homeHref = pageHref(lang, 'index');
+const altHref = pageHref(altLang, slug);
 const faviconHref = withBase('favicon.svg');
+
+const sidebarGroups = getSidebarGroups(lang);
+const { prev, next } = getPrevNext(slug);
+
+const footerLines = isEn
+  ? [
+      'Sulam is open-source software in an early, draft stage. The authors publish code, templates, and audit checklists; they operate no service, sell no subscriptions, vouch for no operator, and take no share of revenue.',
+      'Neither Sulam nor any service built with it is an official Xray or Hysteria project or service.',
+    ]
+  : [
+      'Sulam 仍处于早期草稿阶段。作者只发布代码、模板与审核清单，不经营任何机场、不出售订阅、不为任何运营者背书，也不从任何收入中抽成。',
+      'Sulam 及任何使用 Sulam 搭建的服务均不是 Xray 或 Hysteria 的官方项目或官方服务。',
+    ];
 ---
 
 <!doctype html>
-<html lang={lang}>
+<html lang={htmlLang}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <title>{title}</title>
+    <title>{fullTitle}</title>
     <meta name="description" content={description} />
     <link rel="icon" type="image/svg+xml" href={faviconHref} />
-    <link rel="alternate" hreflang={altLangCode} href={altLangHref} />
+    <link rel="alternate" hreflang={altLangCode} href={altHref} />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -82,26 +96,23 @@ const faviconHref = withBase('favicon.svg');
         <div class="dleft">
           <a class="handle" href={homeHref}>sulam</a>
           <div class="dtabs">
-            <a class="on" href={homeHref} aria-current="page">{tabLabel}</a>
+            <a class="on" href={homeHref} aria-current={slug === 'index' ? 'page' : undefined}>
+              Wiki
+            </a>
           </div>
         </div>
-        <nav class="nav" aria-label={lang === 'en' ? 'Utilities' : '页面切换'}>
+        <nav class="nav" aria-label={isEn ? 'Utilities' : '页面切换'}>
           <button
             type="button"
             class="pill"
             id="theme-toggle"
-            aria-label={themeLabels.ariaLabel}
-            data-to-dark={themeLabels.toDark}
-            data-to-light={themeLabels.toLight}
+            aria-label={isEn ? 'Toggle light and dark theme' : '切换浅色与深色模式'}
+            data-to-dark={isEn ? 'Dark' : '深色'}
+            data-to-light={isEn ? 'Light' : '浅色'}
           >
-            {themeLabels.toDark}
+            {isEn ? 'Dark' : '深色'}
           </button>
-          <a
-            class="pill"
-            href={altLangHref}
-            lang={altLangCode}
-            hreflang={altLangCode}
-          >
+          <a class="pill" href={altHref} lang={altLangCode} hreflang={altLangCode}>
             {altLangLabel}
           </a>
         </nav>
@@ -109,16 +120,16 @@ const faviconHref = withBase('favicon.svg');
     </header>
 
     <div class="dwrap">
-      <aside class="mnav" id="mobile-nav">
+      <aside class="side" id="wiki-side" aria-label={isEn ? 'Wiki navigation' : 'Wiki 导航'}>
         <button
-          class="mnav-t"
+          class="side-t"
           type="button"
           aria-expanded="false"
-          aria-controls="mobile-nav-panel"
-          id="mobile-nav-btn"
+          aria-controls="wiki-side-panel"
+          id="side-toggle"
         >
-          <span>{mobileContentsLabel}</span>
-          <b id="mobile-nav-current">{mobileCurrentLabel}</b>
+          <span>{isEn ? 'Contents' : '目录'}</span>
+          <b>{pageTitle}</b>
           <svg
             class="cv"
             width="14"
@@ -134,29 +145,70 @@ const faviconHref = withBase('favicon.svg');
             <path d="M6 3.5 10.5 8 6 12.5"></path>
           </svg>
         </button>
-        <div class="mnav-in" id="mobile-nav-panel">
-          <div class="mnav-ii">
-            {navItems.map((item) => <a href={item.href}>{item.label}</a>)}
+        <div class="side-in" id="wiki-side-panel">
+          <div class="side-ii">
+            {
+              sidebarGroups.map((group) => (
+                <div class="sg">
+                  <div class="g">{group.label}</div>
+                  {group.items.map((item) => {
+                    const active = item.slug === slug;
+                    return (
+                      <a
+                        href={pageHref(lang, item.slug)}
+                        class={active ? 'on' : undefined}
+                        aria-current={active ? 'page' : undefined}
+                      >
+                        {item.navLabel[lang]}
+                      </a>
+                    );
+                  })}
+                </div>
+              ))
+            }
           </div>
         </div>
       </aside>
 
       <main class="art">
+        <div class="kick">{kicker}</div>
         <slot />
+
+        <nav class="pn" aria-label={isEn ? 'Pagination' : '翻页'}>
+          {
+            prev ? (
+              <a href={pageHref(lang, prev.slug)}>
+                <span>{isEn ? 'Previous' : '上一页'}</span>
+                {prev.title[lang]}
+              </a>
+            ) : (
+              <span />
+            )
+          }
+          {
+            next && (
+              <a class="nx" href={pageHref(lang, next.slug)}>
+                <span>{isEn ? 'Next' : '下一页'}</span>
+                {next.title[lang]}
+              </a>
+            )
+          }
+        </nav>
+
         <footer class="colophon">
           {footerLines.map((line) => <p>{line}</p>)}
         </footer>
       </main>
 
-      <nav class="toc" aria-label={tocTitle} id="page-toc">
-        <div class="g">{tocTitle}</div>
-        {navItems.map((item) => <a href={item.href}>{item.label}</a>)}
+      <nav class="toc" aria-label={isEn ? 'On this page' : '本页目录'} id="page-toc">
+        <div class="g">{isEn ? 'On this page' : '本页目录'}</div>
+        {toc.map((item) => <a href={`#${item.id}`}>{item.label}</a>)}
       </nav>
     </div>
 
     <script is:inline>
       (() => {
-        // Subtle header rule on scroll (matches Kaptonia .top.scrolled)
+        // Subtle header border on scroll
         const top = document.querySelector('.top');
         const onScrollTop = () => {
           if (top) top.classList.toggle('scrolled', window.scrollY > 8);
@@ -164,7 +216,7 @@ const faviconHref = withBase('favicon.svg');
         onScrollTop();
         window.addEventListener('scroll', onScrollTop, { passive: true });
 
-        // Theme toggle (falls back to prefers-color-scheme when unset)
+        // Theme toggle
         const button = document.getElementById('theme-toggle');
         if (button) {
           const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -194,29 +246,19 @@ const faviconHref = withBase('favicon.svg');
           media.addEventListener('change', syncLabel);
         }
 
-        // Mobile contents drawer
-        const mnav = document.getElementById('mobile-nav');
-        const mbtn = document.getElementById('mobile-nav-btn');
-        const mcur = document.getElementById('mobile-nav-current');
-        if (mnav && mbtn) {
-          mbtn.addEventListener('click', () => {
-            const open = mnav.classList.toggle('open');
-            mbtn.setAttribute('aria-expanded', String(open));
-          });
-          mnav.querySelectorAll('.mnav-ii a').forEach((link) => {
-            link.addEventListener('click', () => {
-              mnav.classList.remove('open');
-              mbtn.setAttribute('aria-expanded', 'false');
-            });
+        // Mobile sidebar drawer
+        const side = document.getElementById('wiki-side');
+        const sideBtn = document.getElementById('side-toggle');
+        if (side && sideBtn) {
+          sideBtn.addEventListener('click', () => {
+            const open = side.classList.toggle('open');
+            sideBtn.setAttribute('aria-expanded', String(open));
           });
         }
 
-        // Active section tracking for right TOC and mobile drawer
+        // Right-hand TOC active section tracking
         const headings = Array.from(document.querySelectorAll('.art h2[id]'));
         const tocLinks = Array.from(document.querySelectorAll('#page-toc a[href^="#"]'));
-        const mobLinks = Array.from(document.querySelectorAll('#mobile-nav-panel a[href^="#"]'));
-        const defaultLabel = mcur ? mcur.textContent : '';
-
         let raf = 0;
         const syncToc = () => {
           raf = 0;
@@ -229,15 +271,7 @@ const faviconHref = withBase('favicon.svg');
           tocLinks.forEach((a) => {
             a.classList.toggle('on', activeId !== null && a.getAttribute('href') === '#' + activeId);
           });
-          let activeText = defaultLabel;
-          mobLinks.forEach((a) => {
-            const on = activeId !== null && a.getAttribute('href') === '#' + activeId;
-            a.classList.toggle('on', on);
-            if (on && a.textContent) activeText = a.textContent;
-          });
-          if (mcur && activeText) mcur.textContent = activeText;
         };
-
         const scheduleSync = () => {
           if (!raf) raf = requestAnimationFrame(syncToc);
         };

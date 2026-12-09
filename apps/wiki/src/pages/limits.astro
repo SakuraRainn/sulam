@@ -1,0 +1,108 @@
+---
+import WikiLayout from '../layouts/WikiLayout.astro';
+---
+
+<WikiLayout
+  lang="en"
+  slug="limits"
+  description="Current draft status, MVP scope, termination appeals (G9 goal), and what software alone cannot prevent."
+  toc={[
+    { id: 'status', label: 'Early draft and MVP scope' },
+    { id: 'appeals', label: 'Termination appeals (goal)' },
+    { id: 'limits', label: 'What software cannot prevent' },
+  ]}
+>
+  <h1>Limits and status</h1>
+  <p class="lede">
+    What is still in draft, what waits on upstream escrow contracts, and what
+    open-source software alone cannot stop.
+  </p>
+
+  <h2 id="status">Early draft and MVP scope</h2>
+  <p>
+    Sulam is at an early, draft stage. Its authors publish software and validate
+    the MVP on the Sepolia testnet with test USDC; running any live mainnet
+    service is a decision for independent operators.
+  </p>
+  <dl>
+    <div>
+      <dt>In MVP scope</dt>
+      <dd>
+        <code>sulam-node</code> (VLESS and Hysteria 2, network defaults, no
+        activity logs), operator console (screening, provisioning, suspensions,
+        transparency reports), <code>sulam-split</code> (fixed shares,
+        pull-based withdrawals), reproducible builds signed into{' '}
+        <b class="zk">Zikaron</b>, <code>sulam-check</code> (level-1 checks),
+        level-2 guild audit checklist, payment via the <b class="zk">Eravon</b>{' '}
+        app, USDC on OP Mainnet and Ethereum mainnet, monthly and 12-installment
+        yearly plans, 3-day refund window with 10% cap, and legal/policy
+        templates.
+      </dd>
+    </div>
+    <div>
+      <dt>Planned after MVP</dt>
+      <dd>
+        Level-3 hardware attestation, the browser-extension and WalletConnect
+        checkout popup (for buyers without the <b class="zk">Eravon</b> app,
+        such as on iPhone), adopting existing proxy panels, and multi-hop
+        routing across independent operators.
+      </dd>
+    </div>
+    <div>
+      <dt>Open parameters</dt>
+      <dd>
+        The upstream donation percentage (<strong>X%</strong>), confirmed
+        maintainer receiving addresses, changeable-setting rules, and open-source
+        licence remain TBD in the draft proposal.
+      </dd>
+    </div>
+  </dl>
+
+  <h2 id="appeals">Termination appeals (goal)</h2>
+  <p>
+    Appealing a service termination after the 3-day window (G9 in the proposal)
+    is currently a <strong>goal, not yet a guarantee</strong>. Today,{' '}
+    <b class="zk">Eravon</b> releases an order’s funds after the confirmation
+    window, leaving nothing in escrow for a later ruling to enforce.
+  </p>
+  <p>
+    Enforceable mid-term appeals wait on a long-term escrow contract type in{' '}
+    <b class="zk">Eravon</b> that releases payment gradually over the
+    subscription. Until then, operators state plainly in their terms what
+    happens to remaining time and count every termination in quarterly
+    transparency reports.
+  </p>
+
+  <h2 id="limits">What software cannot prevent</h2>
+  <dl>
+    <div>
+      <dt>Non-conforming forks</dt>
+      <dd>
+        A determined operator can fork open-source code, strip every safeguard,
+        and still call their service “Sulam”. Software cannot stop that. Such a
+        service fails conformance checks, loses guild listings, and has no
+        independent judges willing to serve it; the authors have no part in it
+        and take nothing from it.
+      </dd>
+    </div>
+    <div>
+      <dt>Server-side logging below level 3</dt>
+      <dd>
+        Below level-3 hardware attestation, an operator can log traffic with
+        other software on their server without outside tests detecting it. Sulam
+        handles this by labeling no-logs honestly as <strong>claimed</strong>{' '}
+        (levels 1–2) or <strong>attested</strong> (level 3) rather than making
+        unverifiable claims.
+      </dd>
+    </div>
+    <div>
+      <dt>Public blockchain visibility</dt>
+      <dd>
+        Sulam’s own tools never display buyer addresses, but every{' '}
+        <b class="zk">Eravon</b> order contract is readable on a public block
+        explorer. A buyer paying from a wallet linked to their real identity can
+        still be observed on chain; buyers should pay from a fresh wallet.
+      </dd>
+    </div>
+  </dl>
+</WikiLayout>

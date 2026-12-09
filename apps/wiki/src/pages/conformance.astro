@@ -1,0 +1,134 @@
+---
+import WikiLayout from '../layouts/WikiLayout.astro';
+---
+
+<WikiLayout
+  lang="en"
+  slug="conformance"
+  description="How Sulam services are checked against Zikaron release records across three conformance levels: on chain, audited, and attested."
+  toc={[
+    { id: 'levels', label: 'Three conformance levels' },
+    { id: 'nologs', label: 'Claimed vs. attested no-logs' },
+    { id: 'deviations', label: 'When a deviation is found' },
+  ]}
+>
+  <h1>Conformance levels</h1>
+  <p class="lede">
+    Anyone can modify open-source code, so conformance is checked against each
+    release’s <b class="zk">Zikaron</b> record rather than taken on trust.
+  </p>
+
+  <h2 id="levels">Three conformance levels</h2>
+  <p>
+    For each Sulam release, the authors sign reproducible build hashes, the
+    split contract bytecode hash, the default configuration, and the list of
+    settings operators may change into <b class="zk">Zikaron</b>. Services are
+    checked against that record at three levels:
+  </p>
+
+  <div class="tw">
+    <table>
+      <thead>
+        <tr>
+          <th>Level</th>
+          <th>What is checked</th>
+          <th>Who checks</th>
+          <th>No-logs status &amp; limits</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>1. On chain</td>
+          <td data-label="What is checked">
+            Split contract bytecode matches <b class="zk">Zikaron</b>; donation
+            share is at least X% (TBD); <b class="zk">Eravon</b> terms include
+            the 3-day window and 100% refund level.
+          </td>
+          <td data-label="Who checks">
+            <code>sulam-check</code>, automatically. No one decides anything.
+          </td>
+          <td data-label="No-logs status & limits">
+            <span class="status-tag">Claimed</span> Cannot see anything running
+            on the operator’s servers.
+          </td>
+        </tr>
+        <tr>
+          <td>2. Audited</td>
+          <td data-label="What is checked">
+            Verifiers buy a subscription and test nodes externally (outbound
+            port 25 blocked, no inbound ports, connection caps) and check that
+            quarterly transparency reports are published.
+          </td>
+          <td data-label="Who checks">
+            An independent <b class="zk">Galeed</b> guild using the published
+            audit checklist.
+          </td>
+          <td data-label="No-logs status & limits">
+            <span class="status-tag">Claimed</span> Cannot detect server-side
+            logging, sanctions screening, or intermittent misbehaviour.
+          </td>
+        </tr>
+        <tr>
+          <td>3. Attested</td>
+          <td data-label="What is checked">
+            Nodes run in a confidential VM (AMD SEV-SNP or Intel TDX). The CPU
+            signs a report of the booted image and configuration matching the{' '}
+            <b class="zk">Zikaron</b> release record. <em>(Optional, post-MVP.)</em>
+          </td>
+          <td data-label="Who checks">
+            A verifier comparing the hardware report against{' '}
+            <b class="zk">Zikaron</b>.
+          </td>
+          <td data-label="No-logs status & limits">
+            <span class="status-tag attested">Attested</span> Relies on trusting
+            AMD or Intel; only some cloud providers offer it and it costs more.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="nologs">Claimed vs. attested no-logs</h2>
+  <p>
+    Only level 3 can show that a server runs the published program and keeps no
+    activity logs inside the VM. At levels 1 and 2, logging is invisible from
+    outside and an operator could run other software on the same server, so
+    no-logs is always labeled <strong>claimed</strong>.
+  </p>
+  <p>
+    Even level 3 has a boundary: it proves the software inside the VM keeps no
+    logs, while someone outside the VM—such as the cloud provider, or the
+    operator through their cloud account—can still observe which destinations
+    the server connects to. Traffic content remains encrypted.
+  </p>
+
+  <h2 id="deviations">When a deviation is found</h2>
+  <dl>
+    <div>
+      <dt>1. Evidence</dt>
+      <dd>
+        A failed level-1 check in <code>sulam-check</code>, a failed level-2
+        guild test, or a level-3 hardware report that does not match{' '}
+        <b class="zk">Zikaron</b>.
+      </dd>
+    </div>
+    <div>
+      <dt>2. Judgment</dt>
+      <dd>
+        An independent <b class="zk">Galeed</b> judge decides whether the
+        deviation breaks Sulam’s principles. Not every deviation does: an urgent
+        security patch the authors have not released yet, or a setting on the
+        published list of changeable settings, does not.
+      </dd>
+    </div>
+    <div>
+      <dt>3. Consequence</dt>
+      <dd>
+        The operator loses that conformance level and the guild’s listing. The
+        authors write the software and the audit checklist, but do not decide
+        who is conformant: independent guilds do, based on evidence anyone can
+        check.
+      </dd>
+    </div>
+  </dl>
+</WikiLayout>
