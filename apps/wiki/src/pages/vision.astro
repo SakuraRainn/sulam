@@ -1,0 +1,85 @@
+---
+import WikiLayout from '../layouts/WikiLayout.astro';
+import { pageHref } from '../lib/wiki';
+---
+
+<WikiLayout
+  lang="en"
+  slug="vision"
+  description="Why Sulam exists: replacing blind trust in proxy services with checkable on-chain escrow, public splits, and independent judges."
+  toc={[
+    { id: 'problem', label: 'The problem today' },
+    { id: 'checkable', label: 'Checkable, not promised' },
+    { id: 'uses', label: 'Stated uses and legal process' },
+  ]}
+>
+  <h1>Vision</h1>
+  <p class="lede">
+    Buying from a proxy service today means trusting the provider blindly. Sulam
+    is built to make those protections checkable instead of promised.
+  </p>
+
+  <h2 id="problem">The problem today</h2>
+  <p>
+    Existing panel software makes running a proxy service easy, but builds in
+    none of the protections buyers or co-operators need:
+  </p>
+  <ul>
+    <li>
+      Buyers pay up front through channels that are hard to trace and leave no
+      way to get money back.
+    </li>
+    <li>
+      When nodes go down or speeds fall below what was advertised, buyers have
+      no recourse beyond complaining.
+    </li>
+    <li>
+      Buyers cannot reliably tell honest operators from providers that vanish
+      with the money.
+    </li>
+    <li>
+      Services profit from volunteer-maintained open-source protocols
+      (Xray/VLESS, Hysteria) and usually give nothing back.
+    </li>
+    <li>
+      When several people run a service together (one sells, others host
+      nodes), revenue sharing rests on private trust between them.
+    </li>
+  </ul>
+
+  <h2 id="checkable">Checkable, not promised</h2>
+  <p>
+    Every service built with <b class="zk">Sulam</b> ships with the same
+    defaults: escrowed payment per order, a 3-day unconditional refund window,
+    no activity logs in <code>sulam-node</code>, public operator-side accounts,
+    and a fixed donation to upstream protocol maintainers.
+  </p>
+  <p>
+    Each Sulam release—its reproducible build hashes, split contract bytecode
+    hash, default configuration, and list of changeable settings—is signed into{' '}
+    <b class="zk">Zikaron</b>, an append-only ledger anchored on Ethereum. That
+    record establishes what “the original program” is. Anyone can inspect a
+    service’s contracts on chain, independent <b class="zk">Galeed</b> guilds
+    can test its servers, and independent judges decide whether any deviation
+    breaks Sulam’s principles. See{' '}
+    <a href={pageHref('en', 'conformance')}>Conformance levels</a>.
+  </p>
+
+  <h2 id="uses">Stated uses and legal process</h2>
+  <p>
+    Sulam’s acceptable-use policy template explicitly allows{' '}
+    <strong>censorship circumvention</strong>,{' '}
+    <strong>private communication</strong>, and{' '}
+    <strong>lawful security research</strong>. It bans specific crimes
+    (unauthorized intrusion, DDoS attacks, spreading malware, spam, phishing and
+    fraud, identity theft, ransomware, and CSAM) without turning reading
+    censored news into a breach of contract.
+  </p>
+  <p>
+    Sulam is not presented as protection from law enforcement and is never
+    advertised for misuse. Each operator runs their service under the law that
+    applies to them, answers valid, verified legal requests with only the data
+    they actually hold (never data that was never collected), and publishes
+    quarterly aggregate transparency reports with hashes anchored on chain.
+  </p>
+</WikiLayout>

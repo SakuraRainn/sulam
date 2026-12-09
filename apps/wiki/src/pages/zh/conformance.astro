@@ -1,0 +1,117 @@
+---
+import WikiLayout from '../../layouts/WikiLayout.astro';
+---
+
+<WikiLayout
+  lang="zh"
+  slug="conformance"
+  description="对照 Zikaron 版本记录核验 Sulam 机场的三个规范符合等级：链上、审核与硬件证明。"
+  toc={[
+    { id: 'levels', label: '三个规范符合等级' },
+    { id: 'nologs', label: '「自称」与「经证明」' },
+    { id: 'deviations', label: '发现偏离时' },
+  ]}
+>
+  <h1>规范符合等级</h1>
+  <p class="lede">
+    开源代码人人可改，因此是否符合 Sulam 规范对照每个版本的{' '}
+    <b class="zk">Zikaron</b> 记录来核验，而不是靠声称。
+  </p>
+
+  <h2 id="levels">三个规范符合等级</h2>
+  <p>
+    每发布一个 Sulam 版本，作者把可复现构建哈希、分账合约字节码哈希、默认配置与允许修改的设置清单签入{' '}
+    <b class="zk">Zikaron</b>。机场对照该记录接受三个等级的核验：
+  </p>
+
+  <div class="tw">
+    <table>
+      <thead>
+        <tr>
+          <th>等级</th>
+          <th>检查什么</th>
+          <th>由谁检查</th>
+          <th>不记日志状态与局限</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>等级 1 · 链上</td>
+          <td data-label="检查什么">
+            分账合约字节码与 <b class="zk">Zikaron</b> 记录一致；捐赠份额不低于
+            X%（待定）；<b class="zk">Eravon</b> 条款设有 3 天确认期限和 100%
+            退款档位。
+          </td>
+          <td data-label="由谁检查">
+            <code>sulam-check</code> 自动检查，无人裁量。
+          </td>
+          <td data-label="不记日志状态与局限">
+            <span class="status-tag">自称</span> 看不到服务器上运行的一切。
+          </td>
+        </tr>
+        <tr>
+          <td>等级 2 · 审核</td>
+          <td data-label="检查什么">
+            验证人购买订阅并从外部实测节点（封锁对外 25
+            端口、无入站端口、并发连接上限），并检查是否按季度发布透明度报告。
+          </td>
+          <td data-label="由谁检查">
+            独立的 <b class="zk">Galeed</b> 行会，依据已公布的审核清单。
+          </td>
+          <td data-label="不记日志状态与局限">
+            <span class="status-tag">自称</span>
+            看不到服务器端是否记日志、制裁筛查或偶发不当行为。
+          </td>
+        </tr>
+        <tr>
+          <td>等级 3 · 硬件证明</td>
+          <td data-label="检查什么">
+            节点运行在机密虚拟机（AMD SEV-SNP 或 Intel TDX）中，由 CPU
+            签署启动镜像与配置报告，与 <b class="zk">Zikaron</b> 记录比对。
+            <em>（可选，MVP 之后开发。）</em>
+          </td>
+          <td data-label="由谁检查">
+            验证人将硬件报告与 <b class="zk">Zikaron</b> 比对。
+          </td>
+          <td data-label="不记日志状态与局限">
+            <span class="status-tag attested">经证明</span> 依赖对 AMD 或 Intel
+            的信任；只有部分云服务商提供，费用也更高。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="nologs">「自称」与「经证明」</h2>
+  <p>
+    只有等级 3 能证明运行中的程序就是所发布的那一个，从而证明虚拟机内的软件不保留活动日志。在等级 1 与等级 2，记录日志从外部看不出来，运营者也可以在同一台服务器上运行其他软件，因此不记日志始终标示为
+    <strong>自称</strong>。
+  </p>
+  <p>
+    即使是等级 3 也有局限：它证明虚拟机内的软件不保留日志，但虚拟机外的人——例如云服务商，或运营者通过自己的云账户——仍然可以看到服务器连接了哪些目标。通信内容保持加密。
+  </p>
+
+  <h2 id="deviations">发现偏离时</h2>
+  <dl>
+    <div>
+      <dt>1. 证据</dt>
+      <dd>
+        <code>sulam-check</code> 等级 1 检查不通过、行会等级 2 测试不通过，或等级 3
+        硬件报告与 <b class="zk">Zikaron</b> 不符。
+      </dd>
+    </div>
+    <div>
+      <dt>2. 裁定</dt>
+      <dd>
+        由独立的 <b class="zk">Galeed</b>{' '}
+        判官裁定这处偏离是否违背 Sulam 原则。并非所有偏离都违背原则：作者尚未发布的紧急安全补丁，或已公布的可修改设置清单里的设置，都不算。
+      </dd>
+    </div>
+    <div>
+      <dt>3. 后果</dt>
+      <dd>
+        运营者失去相应的符合等级和行会的收录。作者编写软件与审核清单，但不决定谁符合规范：由独立行会依据任何人都能核验的证据来决定。
+      </dd>
+    </div>
+  </dl>
+</WikiLayout>

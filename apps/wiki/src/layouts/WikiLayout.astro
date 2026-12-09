@@ -1,0 +1,284 @@
+---
+import '../styles/global.css';
+import { withBase } from '../lib/paths';
+import {
+  GROUP_LABELS,
+  getPageMeta,
+  getPrevNext,
+  getSidebarGroups,
+  pageHref,
+  type Lang,
+  type PageSlug,
+} from '../lib/wiki';
+
+interface TocItem {
+  id: string;
+  label: string;
+}
+
+interface Props {
+  lang: Lang;
+  slug: PageSlug;
+  description: string;
+  toc: TocItem[];
+}
+
+const { lang, slug, description, toc } = Astro.props;
+
+const isEn = lang === 'en';
+const htmlLang = isEn ? 'en' : 'zh-Hans';
+const altLang: Lang = isEn ? 'zh' : 'en';
+const altLangCode = isEn ? 'zh-Hans' : 'en';
+const altLangLabel = isEn ? '中文' : 'English';
+
+const meta = getPageMeta(slug);
+const pageTitle = meta.title[lang];
+const fullTitle =
+  slug === 'index'
+    ? isEn
+      ? 'Sulam · Wiki'
+      : 'Sulam · Wiki'
+    : `${pageTitle} · Sulam Wiki`;
+
+const groupLabel = GROUP_LABELS[meta.group][lang];
+const kicker = `Wiki · ${groupLabel}`;
+
+const homeHref = pageHref(lang, 'index');
+const altHref = pageHref(altLang, slug);
+const faviconHref = withBase('favicon.svg');
+
+const sidebarGroups = getSidebarGroups(lang);
+const { prev, next } = getPrevNext(slug);
+
+const footerLines = isEn
+  ? [
+      'Sulam is open-source software in an early, draft stage. The authors publish code, templates, and audit checklists; they operate no service, sell no subscriptions, vouch for no operator, and take no share of revenue.',
+      'Neither Sulam nor any service built with it is an official Xray or Hysteria project or service.',
+    ]
+  : [
+      'Sulam 仍处于早期草稿阶段。作者只发布代码、模板与审核清单，不经营任何机场、不出售订阅、不为任何运营者背书，也不从任何收入中抽成。',
+      'Sulam 及任何使用 Sulam 搭建的服务均不是 Xray 或 Hysteria 的官方项目或官方服务。',
+    ];
+---
+
+<!doctype html>
+<html lang={htmlLang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="icon" type="image/svg+xml" href={faviconHref} />
+    <link rel="alternate" hreflang={altLangCode} href={altHref} />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:ital,wght@0,400..700;1,400..700&family=JetBrains+Mono:wght@300;400;500;700&display=swap"
+    />
+    <script is:inline>
+      (() => {
+        try {
+          const saved = localStorage.getItem('sulam-wiki-theme');
+          if (saved === 'light' || saved === 'dark') {
+            document.documentElement.dataset.theme = saved;
+          }
+        } catch {
+          // Ignore storage errors.
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <header class="top">
+      <div class="frame-w">
+        <div class="dleft">
+          <a class="handle" href={homeHref}>sulam</a>
+          <div class="dtabs">
+            <a class="on" href={homeHref} aria-current={slug === 'index' ? 'page' : undefined}>
+              Wiki
+            </a>
+          </div>
+        </div>
+        <nav class="nav" aria-label={isEn ? 'Utilities' : '页面切换'}>
+          <button
+            type="button"
+            class="pill"
+            id="theme-toggle"
+            aria-label={isEn ? 'Toggle light and dark theme' : '切换浅色与深色模式'}
+            data-to-dark={isEn ? 'Dark' : '深色'}
+            data-to-light={isEn ? 'Light' : '浅色'}
+          >
+            {isEn ? 'Dark' : '深色'}
+          </button>
+          <a class="pill" href={altHref} lang={altLangCode} hreflang={altLangCode}>
+            {altLangLabel}
+          </a>
+        </nav>
+      </div>
+    </header>
+
+    <div class="dwrap">
+      <aside class="side" id="wiki-side" aria-label={isEn ? 'Wiki navigation' : 'Wiki 导航'}>
+        <button
+          class="side-t"
+          type="button"
+          aria-expanded="false"
+          aria-controls="wiki-side-panel"
+          id="side-toggle"
+        >
+          <span>{isEn ? 'Contents' : '目录'}</span>
+          <b>{pageTitle}</b>
+          <svg
+            class="cv"
+            width="14"
+            height="14"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M6 3.5 10.5 8 6 12.5"></path>
+          </svg>
+        </button>
+        <div class="side-in" id="wiki-side-panel">
+          <div class="side-ii">
+            {
+              sidebarGroups.map((group) => (
+                <div class="sg">
+                  <div class="g">{group.label}</div>
+                  {group.items.map((item) => {
+                    const active = item.slug === slug;
+                    return (
+                      <a
+                        href={pageHref(lang, item.slug)}
+                        class={active ? 'on' : undefined}
+                        aria-current={active ? 'page' : undefined}
+                      >
+                        {item.navLabel[lang]}
+                      </a>
+                    );
+                  })}
+                </div>
+              ))
+            }
+          </div>
+        </div>
+      </aside>
+
+      <main class="art">
+        <div class="kick">{kicker}</div>
+        <slot />
+
+        <nav class="pn" aria-label={isEn ? 'Pagination' : '翻页'}>
+          {
+            prev ? (
+              <a href={pageHref(lang, prev.slug)}>
+                <span>{isEn ? 'Previous' : '上一页'}</span>
+                {prev.title[lang]}
+              </a>
+            ) : (
+              <span />
+            )
+          }
+          {
+            next && (
+              <a class="nx" href={pageHref(lang, next.slug)}>
+                <span>{isEn ? 'Next' : '下一页'}</span>
+                {next.title[lang]}
+              </a>
+            )
+          }
+        </nav>
+
+        <footer class="colophon">
+          {footerLines.map((line) => <p>{line}</p>)}
+        </footer>
+      </main>
+
+      <nav class="toc" aria-label={isEn ? 'On this page' : '本页目录'} id="page-toc">
+        <div class="g">{isEn ? 'On this page' : '本页目录'}</div>
+        {toc.map((item) => <a href={`#${item.id}`}>{item.label}</a>)}
+      </nav>
+    </div>
+
+    <script is:inline>
+      (() => {
+        // Subtle header border on scroll
+        const top = document.querySelector('.top');
+        const onScrollTop = () => {
+          if (top) top.classList.toggle('scrolled', window.scrollY > 8);
+        };
+        onScrollTop();
+        window.addEventListener('scroll', onScrollTop, { passive: true });
+
+        // Theme toggle
+        const button = document.getElementById('theme-toggle');
+        if (button) {
+          const media = window.matchMedia('(prefers-color-scheme: dark)');
+          const effectiveTheme = () => {
+            const explicit = document.documentElement.dataset.theme;
+            if (explicit === 'light' || explicit === 'dark') return explicit;
+            return media.matches ? 'dark' : 'light';
+          };
+          const syncLabel = () => {
+            const current = effectiveTheme();
+            button.textContent =
+              current === 'dark'
+                ? button.dataset.toLight || 'Light'
+                : button.dataset.toDark || 'Dark';
+          };
+          syncLabel();
+          button.addEventListener('click', () => {
+            const next = effectiveTheme() === 'dark' ? 'light' : 'dark';
+            document.documentElement.dataset.theme = next;
+            try {
+              localStorage.setItem('sulam-wiki-theme', next);
+            } catch {
+              // Ignore storage errors.
+            }
+            syncLabel();
+          });
+          media.addEventListener('change', syncLabel);
+        }
+
+        // Mobile sidebar drawer
+        const side = document.getElementById('wiki-side');
+        const sideBtn = document.getElementById('side-toggle');
+        if (side && sideBtn) {
+          sideBtn.addEventListener('click', () => {
+            const open = side.classList.toggle('open');
+            sideBtn.setAttribute('aria-expanded', String(open));
+          });
+        }
+
+        // Right-hand TOC active section tracking
+        const headings = Array.from(document.querySelectorAll('.art h2[id]'));
+        const tocLinks = Array.from(document.querySelectorAll('#page-toc a[href^="#"]'));
+        let raf = 0;
+        const syncToc = () => {
+          raf = 0;
+          let activeId = null;
+          for (const h of headings) {
+            if (h.getBoundingClientRect().top <= window.innerHeight * 0.3) {
+              activeId = h.id;
+            }
+          }
+          tocLinks.forEach((a) => {
+            a.classList.toggle('on', activeId !== null && a.getAttribute('href') === '#' + activeId);
+          });
+        };
+        const scheduleSync = () => {
+          if (!raf) raf = requestAnimationFrame(syncToc);
+        };
+        window.addEventListener('scroll', scheduleSync, { passive: true });
+        window.addEventListener('resize', scheduleSync);
+        syncToc();
+      })();
+    </script>
+  </body>
+</html>

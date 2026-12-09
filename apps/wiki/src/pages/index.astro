@@ -1,0 +1,74 @@
+---
+import WikiLayout from '../layouts/WikiLayout.astro';
+import { WIKI_PAGES, pageHref } from '../lib/wiki';
+
+const otherPages = WIKI_PAGES.filter((p) => p.slug !== 'index');
+---
+
+<WikiLayout
+  lang="en"
+  slug="index"
+  description="Open-source software for running a transparent proxy subscription service with Eravon escrow, Galeed judges, and public on-chain revenue splits."
+  toc={[
+    { id: 'what', label: 'What Sulam is' },
+    { id: 'read', label: 'Where to start' },
+    { id: 'authoritative', label: 'What is authoritative' },
+  ]}
+>
+  <h1><span class="zk">Sulam</span></h1>
+  <p class="lede">
+    Open-source software for running a transparent proxy subscription service
+    (in Chinese, <em>机场</em>): escrowed payment through{' '}
+    <b class="zk">Eravon</b>, disputes through <b class="zk">Galeed</b> judges,
+    and public on-chain revenue splits.
+  </p>
+
+  <div class="call">
+    <p>
+      <strong>Early draft.</strong> Sulam is in design and early development.
+      Components described here are being built, and some parameters (such as
+      the upstream donation percentage) are still TBD.
+    </p>
+  </div>
+
+  <h2 id="what">What Sulam is</h2>
+  <p>
+    <b class="zk">Sulam</b> configures VLESS (Xray) and Hysteria 2 proxy nodes,
+    sells subscriptions through <b class="zk">Eravon</b> escrow contracts,
+    handles disputes through independent <b class="zk">Galeed</b> judges, and
+    splits released revenue automatically and publicly through an ownerless
+    on-chain split contract.
+  </p>
+  <p>
+    <strong>Sulam is a tool, not a service.</strong> Its authors publish the
+    code, policy templates, and audit checklist. They do not operate a service,
+    sell subscriptions, vouch for any operator, or take a share of any revenue.
+    Anyone who wants to run a service deploys Sulam themselves, operates under
+    their own law, and keeps their own share.
+  </p>
+  <p>
+    <strong>Independent of upstream protocols.</strong> Sulam runs Xray and
+    Hysteria 2, but neither Sulam nor any service built with it is official Xray
+    or Hysteria software or an official service of those projects.
+  </p>
+
+  <h2 id="read">Where to start</h2>
+  <div class="cards">
+    {
+      otherPages.map((page) => (
+        <a href={pageHref('en', page.slug)}>
+          <b>{page.title.en}</b>
+          <span>{page.summary.en}</span>
+        </a>
+      ))
+    }
+  </div>
+
+  <h2 id="authoritative">What is authoritative</h2>
+  <p>
+    This wiki is a brief introduction. Authority rests in the source repository
+    (<code>PROPOSAL.md</code>, <code>DESIGN.md</code>, and the code), each
+    release’s reproducible build record in <b class="zk">Zikaron</b>, and the
+    contracts deployed on chain.
+  </p>
+</WikiLayout>

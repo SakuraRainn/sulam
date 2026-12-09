@@ -1,0 +1,125 @@
+---
+import WikiLayout from '../../layouts/WikiLayout.astro';
+import { pageHref } from '../../lib/wiki';
+---
+
+<WikiLayout
+  lang="zh"
+  slug="features"
+  description="Sulam 的默认机制：逐单 Eravon 托管、3 天退款期限、月付与年付分期、运营方账目公开、无所有者分账合约、Galeed 判官、仅限自管钱包与 USDC，以及如实标示不记日志。"
+  toc={[
+    { id: 'escrow', label: '托管与退款' },
+    { id: 'accounts', label: '账目公开与分账' },
+    { id: 'payment', label: '付款方式与判官' },
+    { id: 'nologs', label: '不记日志的如实标示' },
+  ]}
+>
+  <h1>核心特点</h1>
+  <p class="lede">
+    每个 Sulam 机场自带的默认设置——依靠链上托管、无所有者分账合约与独立判官落实，而非口头承诺。
+  </p>
+
+  <h2 id="escrow">托管与退款</h2>
+  <dl>
+    <div>
+      <dt>逐单托管付款</dt>
+      <dd>
+        每笔订单部署独立的 <b class="zk">Eravon</b> 托管合约，托管买家的
+        USDC。资金从不经过任何 Sulam
+        服务器；控制服务器只监视链上状态，在订单通过筛查并开案后，为节点开通订阅凭证。
+      </dd>
+    </div>
+
+    <div>
+      <dt>3 天无条件退款期限</dt>
+      <dd>
+        交付订阅链接后 <strong>3 天</strong>内（从交付时起算，而非付款时），买家可无条件全额退款。这
+        3 天里订阅全速运行，但由 <code>sulam-node</code> 执行
+        <strong>套餐流量 10% 的上限</strong>。买家按下
+        <strong>保留并解锁</strong>，会签署 <b class="zk">Eravon</b>{' '}
+        确认（不消耗 gas），立即放款并解除上限，同时放弃退款。
+      </dd>
+    </div>
+
+    <div>
+      <dt>月付为主，年付按月分期</dt>
+      <dd>
+        默认采用<strong>月付</strong>，每个月是一笔独立的{' '}
+        <b class="zk">Eravon</b> 订单，各有自己的 3 天退款期限。
+        <strong>年付</strong>套餐按 <strong>12 期分期</strong>出售：买家可一次付清，但后续每个月的钱留在托管中，直到该月开始。即使运营者在第
+        4 个月跑路，第 5 至 12 个月的资金也不会损失；每个月同样各有 3
+        天期限与 10% 流量上限。
+      </dd>
+    </div>
+  </dl>
+
+  <h2 id="accounts">账目公开与分账</h2>
+  <dl>
+    <div>
+      <dt>运营方账目公开</dt>
+      <dd>
+        运营者一方的所有交易与余额（订单、退款、出款、捐赠）都在链上公开，可通过{' '}
+        <code>sulam-check</code> 查验。Sulam
+        自己的工具从不显示买家地址。（由于订单合约在公链上，区块浏览器中仍可看到地址；买家应使用全新的钱包付款。）
+      </dd>
+    </div>
+
+    <div>
+      <dt>无所有者分账与上游捐赠</dt>
+      <dd>
+        <p>
+          每个机场在 <b class="zk">Eravon</b> 的收款地址是不可更改、没有所有者的分账合约{' '}
+          <code>sulam-split</code>。已放款的收入中，固定比例（
+          <strong>X%，待定</strong>）捐给 VLESS（Xray-core / XTLS）与
+          Hysteria（apernet）的上游维护者，其余按固定份额分给各位贡献者。各收款方自行提取余额，Sulam
+          作者从不是收款方。
+        </p>
+        <div class="cmd">
+          <code>买家付款 -&gt; Eravon 托管 -&gt; （3 天过后）-&gt; sulam-split 分账合约
+                                                |- X%（待定）-&gt; VLESS / Hysteria 维护者
+                                                \- 其余      -&gt; 各贡献者（固定份额）</code>
+        </div>
+      </dd>
+    </div>
+  </dl>
+
+  <h2 id="payment">付款方式与判官</h2>
+  <dl>
+    <div>
+      <dt>仅限自管钱包与 USDC</dt>
+      <dd>
+        买家只能从自己掌控的加密钱包付款——不接受银行卡，不接受从交易所账户付款，也不接受第三方托管钱包（无邮箱或社交账号登录）。只接受{' '}
+        <strong>OP Mainnet（默认）或以太坊主网上的 USDC</strong>，不发行任何
+        Sulam 代币。MVP 阶段通过 <b class="zk">Eravon</b> 应用（桌面版或
+        Android 版）付款；支持浏览器扩展钱包与 WalletConnect
+        的结账窗口将在后续阶段推出。
+      </dd>
+    </div>
+
+    <div>
+      <dt>独立的 Galeed 判官</dt>
+      <dd>
+        运营者为每件商品提供候选的 <b class="zk">Galeed</b>{' '}
+        判官或行会，买家付款时自行选择。若运营者未按要求办理 3 天内退款，
+        <b class="zk">Eravon</b> 条款要求判官裁定 100% 退款。在 3
+        天退款之外的服务质量争议中，判官可派 <b class="zk">Galeed</b>{' '}
+        验证人实测节点连通性、握手和速度并签署报告，再据此裁决退款档位。
+      </dd>
+    </div>
+  </dl>
+
+  <h2 id="nologs">不记日志的如实标示</h2>
+  <p>
+    <code>sulam-node</code> 不记录来源 IP、连接历史、访问目标、DNS
+    查询或通信内容，只保留服务运转所必需的数据（订单编号、链上公开的付款交易哈希、服务凭证及到期日、剩余流量、停用状态与服务器整体负载）。
+  </p>
+  <div class="call">
+    <p>
+      <strong>绝不作笼统承诺。</strong>
+      由于软件无法阻止运营者在自己的服务器上用其他程序记录日志，凡展示机场之处，其不记日志状态都标明为
+      <strong>自称</strong>（等级 1–2）或<strong>经证明</strong>（等级
+      3），绝不只写“不记日志”。即使达到等级 3，也只证明虚拟机内的软件不记日志；通信内容虽保持加密，虚拟机外（如云服务商）仍能看到服务器连接的目标。详见{' '}
+      <a href={pageHref('zh', 'conformance')}>规范符合等级</a>。
+    </p>
+  </div>
+</WikiLayout>

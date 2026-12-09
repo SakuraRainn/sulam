@@ -1,0 +1,68 @@
+---
+import WikiLayout from '../../layouts/WikiLayout.astro';
+import { WIKI_PAGES, pageHref } from '../../lib/wiki';
+
+const otherPages = WIKI_PAGES.filter((p) => p.slug !== 'index');
+---
+
+<WikiLayout
+  lang="zh"
+  slug="index"
+  description="Sulam 是一套开源软件，用来经营公开透明的机场：经 Eravon 托管付款，经 Galeed 判官处理争议，收入在链上公开分账。"
+  toc={[
+    { id: 'what', label: 'Sulam 是什么' },
+    { id: 'read', label: '从哪里开始' },
+    { id: 'authoritative', label: '以何为准' },
+  ]}
+>
+  <h1><span class="zk">Sulam</span></h1>
+  <p class="lede">
+    一套用来经营<strong>公开透明的机场</strong>（代理订阅服务）的开源软件：经{' '}
+    <b class="zk">Eravon</b> 托管付款，经 <b class="zk">Galeed</b>{' '}
+    判官处理争议，收入在链上自动、公开分账。
+  </p>
+
+  <div class="call">
+    <p>
+      <strong>早期草稿。</strong> Sulam
+      目前处于设计与早期开发阶段，文中介绍的各组件正在构建中，部分参数（例如上游捐赠比例）尚未最终确定。
+    </p>
+  </div>
+
+  <h2 id="what">Sulam 是什么</h2>
+  <p>
+    <b class="zk">Sulam</b> 负责配置 VLESS（Xray）与 Hysteria 2 节点，通过{' '}
+    <b class="zk">Eravon</b> 托管合约出售订阅，由独立的{' '}
+    <b class="zk">Galeed</b>{' '}
+    判官裁决争议，并通过没有所有者的链上分账合约把已放款的收入自动、公开地分给参与运营的人。
+  </p>
+  <p>
+    <strong>Sulam 是工具，不是服务。</strong>
+    作者只发布代码、政策模板和审核清单，不经营机场、不出售订阅、不为任何运营者背书，也不从任何收入中抽成。想经营机场的人自行部署
+    Sulam，按自己所在地的法律负责，拿自己那一份。
+  </p>
+  <p>
+    <strong>独立于上游协议。</strong> Sulam 运行 Xray 与 Hysteria 2，但 Sulam
+    本身以及任何使用 Sulam 搭建的机场，都不是 Xray 或 Hysteria
+    的官方软件或官方服务。
+  </p>
+
+  <h2 id="read">从哪里开始</h2>
+  <div class="cards">
+    {
+      otherPages.map((page) => (
+        <a href={pageHref('zh', page.slug)}>
+          <b>{page.title.zh}</b>
+          <span>{page.summary.zh}</span>
+        </a>
+      ))
+    }
+  </div>
+
+  <h2 id="authoritative">以何为准</h2>
+  <p>
+    本 Wiki 是简要介绍。权威依据在源码仓库（<code>PROPOSAL.zh.md</code>、
+    <code>DESIGN.zh.md</code> 与代码）、签入 <b class="zk">Zikaron</b>{' '}
+    的可复现版本记录，以及链上部署的合约。
+  </p>
+</WikiLayout>
