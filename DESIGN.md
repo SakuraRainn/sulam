@@ -86,7 +86,7 @@ Served by the control server. One app, two views, same wallet sign-in.
 **Buyer dashboard**
 
 - Subscriptions: subscription link, traffic used and left, expiry, node list.
-- Refund window: a countdown, traffic used against the 10% cap, a **Refund** button (unconditional during the window), and **Keep and unlock**, which signs Eravon's confirmation, gives up the refund and lifts the cap.
+- Refund window: a countdown, traffic used against the 10% cap, a **Refund** button (unconditional during the window), and **Keep and unlock**, which opens the order in the Eravon app for the buyer to confirm; confirming gives up the refund, and the cap lifts once the confirmation is on chain.
 - Orders: status, refund window countdown, refund / dispute actions (through Eravon).
 - "Buy / Renew" opens the Eravon app (call and return).
 
@@ -163,23 +163,35 @@ Sulam includes its own panel rather than plugging into existing ones (3x-ui, Mar
 ### 4.1 Setup flow
 
 ```
-sulam install --role control      # or --role all on a single server
+sulam install --role all --network sepolia      # one server
+sulam install --role control                    # or the control server alone
 ```
 
-1. **Network:** Sepolia (test), OP Mainnet or Ethereum mainnet. Sepolia is the default until the operator switches; OP Mainnet is the recommended live network.
-2. **Keys:** the installer sets up an Eravon seller seat on the server; its seller key publishes plans and opens orders (§4.4). The operator's own wallet, connected through WalletConnect by scanning a QR code in the terminal, deploys the split and signs into the console.
-3. **Split:** list the co-owners and their shares. The installer shows the donation share (X%) and deploys sulam-split. The split becomes the Eravon payout address.
-4. **Plans:** e.g. "100 GB / 30 days / 5 USDC". Each monthly plan is published as an Eravon product with the Sulam defaults (3-day confirmation window, refund rule in the terms). A yearly plan, if the operator offers one, is published as a series of 12 Eravon installments.
-5. **Judges:** pick from the suggested judges and guilds.
-6. **Nodes:** prints a one-line command with a join token:
+Every step records its progress in `/var/lib/sulam/install-state.json`; after a failure, `sulam install --resume` continues from that step. Every question can also be answered in a config file (`--config sulam.toml`).
 
-   ```
-   sulam install --role node --join <token>
-   ```
+0. **Preflight:** Ubuntu 22.04 or 24.04, root, a public IP, ports 443/tcp, 443/udp, 80/tcp and 8443/tcp free.
+1. **Download and verify:** Sulam, the Eravon command line, Xray and Hysteria, at the versions the release pins; each file's hash is checked against the release record (in Zikaron, once releases are recorded there).
+2. **System:** a `sulam` system user, systemd services, and the firewall: 443/tcp and 443/udp open, outbound port 25 blocked, no inbound forwarding (PROPOSAL §7.2).
+3. **Domain and TLS:** the operator's domain, or a free `<ip>.sslip.io` name for testing. A Let's Encrypt certificate for the dashboard. A domain is required: Eravon only returns buyers to `https://` addresses with a domain name.
+4. **Seller key:** creates the Eravon seller identity on the server (`eravon seller-vault-init`). Its 12 recovery words are shown **once**, for the operator to write down; they are not stored. The vault passcode is kept in a file only root can read.
+5. **Funding:** shows the seller address and waits until it holds ETH for gas and USDC for judge fees and deposits (`seller-fund-check`). On Sepolia it links to faucets.
+6. **Split:** asks for the co-owners' addresses and shares, shows the donation share, deploys sulam-split from the seller key, and sets it as the Eravon payout address (`seller-payout-set`). The split has no owner, so it doesn't matter which key deploys it.
+7. **Vault and opening:** sets the vault allowance (`seller-fund-setup`) and turns off "open on payment", so every order is screened first (`seller-payways-set`).
+8. **Judges:** adds the suggested judges and guilds as candidates (`seller-candidate-add`).
+9. **First plan:** e.g. "100 GB / 30 days / 5 USDC", published as an Eravon product with a 1-hour delivery window, a 3-day confirmation window and the refund terms (`seller-product-new`, `seller-product-publish --send true`). A yearly plan, if offered, is published as a series of 12 installments.
+10. **Start and check:** starts the services; checks that VLESS and Hysteria answer, the subscription URL works and the order watcher reads the chain.
+11. **Done:** prints the dashboard URL, the payment link, the service's sulam-check page (conformance level 1), the seller address, and where the config is kept. The operator's own wallet is only needed to sign into the console and as a split recipient; the installer never asks it to sign anything.
 
-7. **Done:** prints the dashboard URL, the payment links and the service's sulam-check page (conformance level 1).
+`--role node --join <token>` installs only steps 0–2 and sulam-node, then registers with the control server. `--role all` puts the control server and one node on the same server, for testing or a very small service.
 
-`--role all` puts the control server and one node on the same server, for testing or a very small service.
+**Ports**
+
+| Port | Use |
+|---|---|
+| 443/tcp | VLESS with Reality |
+| 443/udp | Hysteria 2 |
+| 8443/tcp | Dashboard, console and the Eravon return page (HTTPS) |
+| 80/tcp | Let's Encrypt only |
 
 ### 4.2 What runs automatically
 
@@ -189,7 +201,7 @@ sulam install --role control      # or --role all on a single server
 | Screening flags an order | Order waits in the console for the operator to decide |
 | Traffic used up / plan expired | Credential disabled; dashboard shows "Renew" |
 | Buyer asks for a refund (within 3 days) | Refunded through Eravon with the seller key; credential revoked |
-| Buyer presses "Keep and unlock", or 3 days pass | Confirmation submitted (or window ends), payment released to the split, cap lifted to the full plan |
+| Buyer confirms in Eravon ("Keep and unlock"), or 3 days pass | The buyer's confirmation lands on chain, sent by the buyer or relayed by the server from Eravon's signed confirmation (`seller-confirm-bysig`), or the window ends; payment released to the split, cap lifted to the full plan |
 | Node unreachable | Removed from subscriptions until it recovers; buyers' apps switch to another node |
 | Order released | Funds go to sulam-split; each recipient withdraws their share |
 | End of quarter | Transparency report drafted for the operator to review and publish |
@@ -228,11 +240,11 @@ Imported customers did not pay through Eravon, so:
 
 | Action | How often | Signed by |
 |---|---|---|
-| Deploy split | Once | Operator's own wallet, in the installer |
+| Deploy split | Once | Seller key on the server, in the installer (the split has no owner, so any key can deploy it) |
 | Publish or change plans | Rarely | Seller key on the control server, started from the console |
 | Open a paid order (after screening) | Every order | Seller key on the control server (Eravon requires the seller to open) |
 | Issue a refund | When a buyer asks within the window (§4.2) | Seller key on the control server |
-| Submit a buyer's confirmation | When a buyer unlocks | Seller key on the control server (the buyer signs; the server only submits it) |
+| Relay a buyer's signed confirmation | When a buyer unlocks with Eravon's signed confirmation | Seller key on the control server (the buyer signs in Eravon; the server only submits it) |
 | Withdraw revenue | Whenever the operator chooses | Each recipient's own wallet |
 
 The server never holds a key that can move revenue: released payments go to the fixed payout address (the split). Its seller key can, however, spend the seller's vault, which pays judge fees and deposits when cases open. Keep the vault topped up only as far as the next orders need.
@@ -271,3 +283,5 @@ sulam-check / guilds ──► read chain + Zikaron ──► conformance level
 2. Checkout popup (later): where it's served from, and Eravon's checks in WebAssembly (PROPOSAL §11 Q2).
 3. Which panels should `--adopt` support first? (later phase)
 4. When will Eravon have an iPhone app?
+5. A test judge on Sepolia: the project registers one for the first VPS test, coordinated with the Eravon side.
+6. The donation share X (PROPOSAL §11 Q1): a placeholder value is needed for testing.

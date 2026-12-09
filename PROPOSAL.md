@@ -154,7 +154,7 @@ A PayPal-style popup for buyers who can't or won't install Eravon (for example o
 - During those 3 days, the subscription runs at **full speed** but is capped at **10% of the plan's traffic**. The node enforces the cap, so nobody can use a whole plan and then ask for their money back.
 - The cap lifts to the full plan when either:
   - the 3 days pass with no refund (the payment is released to the split), or
-  - the buyer presses **Keep and unlock**. This signs Eravon's confirmation (no gas), which releases the payment to the operator at once and ends the refund window. The dashboard says plainly that unlocking gives up the refund.
+  - the buyer presses **Keep and unlock**. The dashboard opens the order in the Eravon app, where the buyer confirms it. Eravon can also hand out a signed confirmation, which the operator's server submits so the buyer pays no gas. Either way, the payment is released to the operator at once and the refund window ends; the control server sees this on chain and lifts the cap. The dashboard says plainly that unlocking gives up the refund.
 - For yearly plans sold as installments, each month has its own window and its own cap of 10% of that month's traffic.
 - After the window, the buyer can still raise a dispute about quality (§6.5).
 
