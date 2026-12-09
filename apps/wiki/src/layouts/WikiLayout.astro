@@ -11,7 +11,10 @@ interface Props {
   lang: 'en' | 'zh-Hans';
   title: string;
   description: string;
-  draftLabel: string;
+  tabLabel: string;
+  tocTitle: string;
+  mobileContentsLabel: string;
+  mobileCurrentLabel: string;
   altLangHref: string;
   altLangLabel: string;
   altLangCode: string;
@@ -28,7 +31,10 @@ const {
   lang,
   title,
   description,
-  draftLabel,
+  tabLabel,
+  tocTitle,
+  mobileContentsLabel,
+  mobileCurrentLabel,
   altLangHref,
   altLangLabel,
   altLangCode,
@@ -45,12 +51,18 @@ const faviconHref = withBase('favicon.svg');
 <html lang={lang}>
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content={description} />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <title>{title}</title>
+    <meta name="description" content={description} />
     <link rel="icon" type="image/svg+xml" href={faviconHref} />
     <link rel="alternate" hreflang={altLangCode} href={altLangHref} />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:ital,wght@0,400..700;1,400..700&family=JetBrains+Mono:wght@300;400;500;700&display=swap"
+    />
     <script is:inline>
       (() => {
         try {
@@ -59,86 +71,179 @@ const faviconHref = withBase('favicon.svg');
             document.documentElement.dataset.theme = saved;
           }
         } catch {
-          // Ignore storage errors (private mode / restricted environments).
+          // Ignore storage errors.
         }
       })();
     </script>
   </head>
   <body>
-    <header class="site-header">
-      <div class="container">
-        <div class="header-inner">
-          <div class="brand-group">
-            <a class="brand" href={homeHref}>Sulam</a>
-            <span class="draft-badge">{draftLabel}</span>
-          </div>
-          <div class="header-controls">
-            <a class="control-link" href={altLangHref} hreflang={altLangCode}>
-              {altLangLabel}
-            </a>
-            <button
-              type="button"
-              class="theme-toggle"
-              id="theme-toggle"
-              aria-label={themeLabels.ariaLabel}
-              data-to-dark={themeLabels.toDark}
-              data-to-light={themeLabels.toLight}
-            >
-              {themeLabels.toDark}
-            </button>
+    <header class="top">
+      <div class="frame-w">
+        <div class="dleft">
+          <a class="handle" href={homeHref}>sulam</a>
+          <div class="dtabs">
+            <a class="on" href={homeHref} aria-current="page">{tabLabel}</a>
           </div>
         </div>
-        <nav class="section-nav" aria-label={lang === 'en' ? 'Page sections' : '页面导航'}>
-          {navItems.map((item) => <a href={item.href}>{item.label}</a>)}
+        <nav class="nav" aria-label={lang === 'en' ? 'Utilities' : '页面切换'}>
+          <button
+            type="button"
+            class="pill"
+            id="theme-toggle"
+            aria-label={themeLabels.ariaLabel}
+            data-to-dark={themeLabels.toDark}
+            data-to-light={themeLabels.toLight}
+          >
+            {themeLabels.toDark}
+          </button>
+          <a
+            class="pill"
+            href={altLangHref}
+            lang={altLangCode}
+            hreflang={altLangCode}
+          >
+            {altLangLabel}
+          </a>
         </nav>
       </div>
     </header>
 
-    <main class="container">
-      <slot />
-    </main>
+    <div class="dwrap">
+      <aside class="mnav" id="mobile-nav">
+        <button
+          class="mnav-t"
+          type="button"
+          aria-expanded="false"
+          aria-controls="mobile-nav-panel"
+          id="mobile-nav-btn"
+        >
+          <span>{mobileContentsLabel}</span>
+          <b id="mobile-nav-current">{mobileCurrentLabel}</b>
+          <svg
+            class="cv"
+            width="14"
+            height="14"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M6 3.5 10.5 8 6 12.5"></path>
+          </svg>
+        </button>
+        <div class="mnav-in" id="mobile-nav-panel">
+          <div class="mnav-ii">
+            {navItems.map((item) => <a href={item.href}>{item.label}</a>)}
+          </div>
+        </div>
+      </aside>
 
-    <footer class="site-footer">
-      <div class="container footer-inner">
-        {footerLines.map((line) => <p>{line}</p>)}
-      </div>
-    </footer>
+      <main class="art">
+        <slot />
+        <footer class="colophon">
+          {footerLines.map((line) => <p>{line}</p>)}
+        </footer>
+      </main>
+
+      <nav class="toc" aria-label={tocTitle} id="page-toc">
+        <div class="g">{tocTitle}</div>
+        {navItems.map((item) => <a href={item.href}>{item.label}</a>)}
+      </nav>
+    </div>
 
     <script is:inline>
       (() => {
+        // Subtle header rule on scroll (matches Kaptonia .top.scrolled)
+        const top = document.querySelector('.top');
+        const onScrollTop = () => {
+          if (top) top.classList.toggle('scrolled', window.scrollY > 8);
+        };
+        onScrollTop();
+        window.addEventListener('scroll', onScrollTop, { passive: true });
+
+        // Theme toggle (falls back to prefers-color-scheme when unset)
         const button = document.getElementById('theme-toggle');
-        if (!button) return;
-
-        const media = window.matchMedia('(prefers-color-scheme: dark)');
-
-        const effectiveTheme = () => {
-          const explicit = document.documentElement.dataset.theme;
-          if (explicit === 'light' || explicit === 'dark') return explicit;
-          return media.matches ? 'dark' : 'light';
-        };
-
-        const syncLabel = () => {
-          const current = effectiveTheme();
-          button.textContent =
-            current === 'dark'
-              ? button.dataset.toLight || 'Light'
-              : button.dataset.toDark || 'Dark';
-        };
-
-        syncLabel();
-
-        button.addEventListener('click', () => {
-          const next = effectiveTheme() === 'dark' ? 'light' : 'dark';
-          document.documentElement.dataset.theme = next;
-          try {
-            localStorage.setItem('sulam-wiki-theme', next);
-          } catch {
-            // Ignore storage errors.
-          }
+        if (button) {
+          const media = window.matchMedia('(prefers-color-scheme: dark)');
+          const effectiveTheme = () => {
+            const explicit = document.documentElement.dataset.theme;
+            if (explicit === 'light' || explicit === 'dark') return explicit;
+            return media.matches ? 'dark' : 'light';
+          };
+          const syncLabel = () => {
+            const current = effectiveTheme();
+            button.textContent =
+              current === 'dark'
+                ? button.dataset.toLight || 'Light'
+                : button.dataset.toDark || 'Dark';
+          };
           syncLabel();
-        });
+          button.addEventListener('click', () => {
+            const next = effectiveTheme() === 'dark' ? 'light' : 'dark';
+            document.documentElement.dataset.theme = next;
+            try {
+              localStorage.setItem('sulam-wiki-theme', next);
+            } catch {
+              // Ignore storage errors.
+            }
+            syncLabel();
+          });
+          media.addEventListener('change', syncLabel);
+        }
 
-        media.addEventListener('change', syncLabel);
+        // Mobile contents drawer
+        const mnav = document.getElementById('mobile-nav');
+        const mbtn = document.getElementById('mobile-nav-btn');
+        const mcur = document.getElementById('mobile-nav-current');
+        if (mnav && mbtn) {
+          mbtn.addEventListener('click', () => {
+            const open = mnav.classList.toggle('open');
+            mbtn.setAttribute('aria-expanded', String(open));
+          });
+          mnav.querySelectorAll('.mnav-ii a').forEach((link) => {
+            link.addEventListener('click', () => {
+              mnav.classList.remove('open');
+              mbtn.setAttribute('aria-expanded', 'false');
+            });
+          });
+        }
+
+        // Active section tracking for right TOC and mobile drawer
+        const headings = Array.from(document.querySelectorAll('.art h2[id]'));
+        const tocLinks = Array.from(document.querySelectorAll('#page-toc a[href^="#"]'));
+        const mobLinks = Array.from(document.querySelectorAll('#mobile-nav-panel a[href^="#"]'));
+        const defaultLabel = mcur ? mcur.textContent : '';
+
+        let raf = 0;
+        const syncToc = () => {
+          raf = 0;
+          let activeId = null;
+          for (const h of headings) {
+            if (h.getBoundingClientRect().top <= window.innerHeight * 0.3) {
+              activeId = h.id;
+            }
+          }
+          tocLinks.forEach((a) => {
+            a.classList.toggle('on', activeId !== null && a.getAttribute('href') === '#' + activeId);
+          });
+          let activeText = defaultLabel;
+          mobLinks.forEach((a) => {
+            const on = activeId !== null && a.getAttribute('href') === '#' + activeId;
+            a.classList.toggle('on', on);
+            if (on && a.textContent) activeText = a.textContent;
+          });
+          if (mcur && activeText) mcur.textContent = activeText;
+        };
+
+        const scheduleSync = () => {
+          if (!raf) raf = requestAnimationFrame(syncToc);
+        };
+        window.addEventListener('scroll', scheduleSync, { passive: true });
+        window.addEventListener('resize', scheduleSync);
+        syncToc();
       })();
     </script>
   </body>

@@ -7,9 +7,12 @@ const zhHref = withBase('zh/');
 
 <WikiLayout
   lang="en"
-  title="Sulam — Open-source software for transparent proxy services"
+  title="Sulam · Wiki"
   description="Open-source software for running a transparent proxy subscription service with Eravon escrow, Galeed judges, and public on-chain revenue splits."
-  draftLabel="Draft"
+  tabLabel="Wiki"
+  tocTitle="On this page"
+  mobileContentsLabel="Contents"
+  mobileCurrentLabel="Overview"
   altLangHref={zhHref}
   altLangLabel="中文"
   altLangCode="zh-Hans"
@@ -17,8 +20,8 @@ const zhHref = withBase('zh/');
     { href: '#what', label: 'What Sulam is' },
     { href: '#vision', label: 'Vision' },
     { href: '#features', label: 'Unique features' },
-    { href: '#conformance', label: 'Conformance' },
-    { href: '#limits', label: 'Limits & status' },
+    { href: '#conformance', label: 'Conformance levels' },
+    { href: '#limits', label: 'Limits and status' },
   ]}
   themeLabels={{
     toDark: 'Dark',
@@ -30,297 +33,309 @@ const zhHref = withBase('zh/');
     'Neither Sulam nor any service built with it is an official Xray or Hysteria project or service.',
   ]}
 >
-  <div class="hero">
-    <h1>Sulam</h1>
-    <p class="hero-lead">
-      Open-source software for running a transparent proxy subscription service
-      (in Chinese, <em>机场</em>): escrowed payment through Eravon, disputes
-      through Galeed judges, and public on-chain revenue splits.
+  <div class="kick">Wiki · Draft</div>
+  <h1><span class="zk">Sulam</span></h1>
+  <p class="lede">
+    Open-source software for running a transparent proxy subscription service
+    (in Chinese, <em>机场</em>): escrowed payment through <b class="zk">Eravon</b>,
+    disputes through <b class="zk">Galeed</b> judges, and public on-chain
+    revenue splits.
+  </p>
+
+  <div class="call">
+    <p>
+      <strong>Early draft.</strong> Sulam is in design and early development.
+      Components described here are being built, and some parameters (such as
+      the upstream donation percentage) are still TBD.
     </p>
-    <div class="notice">
-      <p>
-        <strong>Early draft.</strong> Sulam is in design and early development.
-        Components described here are being built, and some parameters (such as
-        the upstream donation percentage) are still TBD.
-      </p>
-    </div>
   </div>
 
-  <section id="what">
-    <h2>What Sulam is</h2>
-    <p>
-      Sulam configures <strong>VLESS</strong> (Xray) and{' '}
-      <strong>Hysteria 2</strong> proxy nodes, sells subscriptions through{' '}
-      <strong>Eravon</strong> escrow contracts, routes disputes to independent{' '}
-      <strong>Galeed</strong> judges, and distributes released revenue
-      automatically and publicly through an on-chain split contract.
-    </p>
-    <p>
-      <strong>Sulam is a tool, not a service.</strong> Its authors publish the
-      software, policy templates, and audit checklist. They do not run a proxy
-      service, sell subscriptions, vouch for any operator, or take a share of
-      any revenue. Anyone who wants to operate a service deploys Sulam
-      themselves, runs it under their own law, and keeps their share.
-    </p>
-    <p>
-      <strong>Independent of upstream protocols.</strong> Sulam runs Xray and
-      Hysteria 2, but neither Sulam nor any service built with it is official
-      Xray or Hysteria software or an official service of those projects.
-    </p>
-  </section>
+  <h2 id="what">What Sulam is</h2>
+  <p>
+    <b class="zk">Sulam</b> configures VLESS (Xray) and Hysteria 2 proxy nodes,
+    sells subscriptions through <b class="zk">Eravon</b> escrow contracts,
+    routes disputes to independent <b class="zk">Galeed</b> judges, and splits
+    released revenue automatically and publicly through an on-chain split
+    contract.
+  </p>
+  <p>
+    <strong>Sulam is a tool, not a service.</strong> Its authors publish the
+    code, policy templates, and audit checklist. They do not operate a service,
+    sell subscriptions, vouch for any operator, or take a share of any revenue.
+    Anyone who wants to run a service deploys Sulam themselves, operates under
+    their own law, and keeps their own share.
+  </p>
+  <p>
+    <strong>Independent of upstream protocols.</strong> Sulam runs Xray and
+    Hysteria 2, but neither Sulam nor any service built with it is official
+    Xray or Hysteria software or an official service of those projects.
+  </p>
 
-  <section id="vision">
-    <h2>Vision</h2>
-    <p>Buying from a proxy service today means trusting the provider blindly:</p>
-    <ul>
-      <li>
-        Buyers pay up front through channels that are hard to trace and leave no
-        way to get money back.
-      </li>
-      <li>
-        When nodes go down or speeds fall below what was advertised, buyers have
-        no recourse beyond complaining.
-      </li>
-      <li>
-        Buyers have no reliable way to tell honest operators from providers that
-        vanish with the money.
-      </li>
-      <li>
-        Services profit from volunteer-maintained open-source protocols
-        (Xray/VLESS, Hysteria) and usually give nothing back.
-      </li>
-      <li>
-        When several people run a service together, revenue sharing rests on
-        private trust between them.
-      </li>
-    </ul>
-    <p>
-      Sulam is designed to make those protections{' '}
-      <strong>checkable instead of promised</strong>. Every Sulam release—its
-      reproducible build hashes, split contract bytecode hash, default
-      configuration, and list of changeable settings—is signed into{' '}
-      <strong>Zikaron</strong>, an append-only ledger anchored on Ethereum. From
-      that record, anyone can check on chain whether a service kept the
-      defaults, and independent Galeed guilds and judges can test and rule on
-      deviations.
-    </p>
-    <p>
-      <strong>Stated uses.</strong> Sulam's acceptable-use template explicitly
-      allows <strong>censorship circumvention</strong>,{' '}
-      <strong>private communication</strong>, and{' '}
-      <strong>lawful security research</strong>, while banning specific crimes
-      (unauthorized intrusion, DDoS, malware, spam, phishing and fraud, identity
-      theft, ransomware, and CSAM). Sulam is not presented as protection from
-      law enforcement: each operator runs under the law that applies to them and
-      answers valid, verified legal requests with only the data they actually
-      hold.
-    </p>
-  </section>
+  <h2 id="vision">Vision</h2>
+  <p>Buying from a proxy service today means trusting the provider blindly:</p>
+  <ul>
+    <li>
+      Buyers pay up front through channels that are hard to trace and leave no
+      way to get money back.
+    </li>
+    <li>
+      When nodes go down or speeds fall below what was advertised, buyers have
+      no recourse beyond complaining.
+    </li>
+    <li>
+      Buyers cannot reliably tell honest operators from providers that vanish
+      with the money.
+    </li>
+    <li>
+      Services profit from volunteer-maintained open-source protocols
+      (Xray/VLESS, Hysteria) and usually give nothing back.
+    </li>
+    <li>
+      When several people run a service together, revenue sharing rests on
+      private trust between them.
+    </li>
+  </ul>
+  <p>
+    Sulam is built to make those protections <strong>checkable instead of promised</strong>.
+    Each release—its reproducible build hashes, split contract bytecode hash,
+    default configuration, and list of changeable settings—is signed into{' '}
+    <b class="zk">Zikaron</b>, an append-only ledger anchored on Ethereum.
+    Anyone can check on chain whether a service kept the defaults, and
+    independent <b class="zk">Galeed</b> guilds and judges can test servers and
+    rule on deviations.
+  </p>
+  <p>
+    <strong>Stated uses.</strong> Sulam’s acceptable-use template explicitly
+    allows censorship circumvention, private communication, and lawful security
+    research, while barring specific crimes (unauthorized intrusion, DDoS,
+    malware, spam, phishing and fraud, identity theft, ransomware, and CSAM).
+    Sulam is not presented as protection from law enforcement: each operator
+    runs under the law that applies to them and answers valid, verified legal
+    requests with only the data they actually hold.
+  </p>
 
-  <section id="features">
-    <h2>Unique features</h2>
-    <div class="feature-grid">
-      <article class="feature-card">
-        <h3>Escrowed payment per order</h3>
+  <h2 id="features">Unique features</h2>
+  <dl>
+    <div>
+      <dt>Escrowed payment per order</dt>
+      <dd>
+        Each order deploys its own <b class="zk">Eravon</b> escrow contract
+        holding the buyer’s USDC. Money never passes through any Sulam server;
+        the control server watches the chain, screens paid orders before
+        opening them, and provisions credentials on the nodes.
+      </dd>
+    </div>
+
+    <div>
+      <dt>3-day refund window</dt>
+      <dd>
+        Within <strong>3 days</strong> of delivery (starting when the
+        subscription link is delivered, not at payment), the buyer can get a
+        full refund, no questions asked. During those 3 days, the subscription
+        runs at full speed but is capped at <strong>10% of the plan’s traffic</strong>{' '}
+        by <code>sulam-node</code>. Pressing <strong>Keep and unlock</strong>{' '}
+        signs <b class="zk">Eravon</b>’s confirmation (no gas), releases
+        payment early, and lifts the cap—giving up the refund.
+      </dd>
+    </div>
+
+    <div>
+      <dt>Monthly plans and yearly installments</dt>
+      <dd>
+        <strong>Monthly</strong> is the default: each month is its own{' '}
+        <b class="zk">Eravon</b> order with its own 3-day window.{' '}
+        <strong>Yearly</strong> plans are sold as <strong>12 monthly installments</strong>:
+        buyers can fund all of them up front, while each later month stays in
+        escrow until that month begins. If an operator disappears in month 4,
+        months 5–12 are not lost; each month has its own 3-day window and 10%
+        cap.
+      </dd>
+    </div>
+
+    <div>
+      <dt>Public operator accounts</dt>
+      <dd>
+        Every order, refund, payout, and donation on the operator’s side is
+        public on chain and readable in <code>sulam-check</code>. Sulam’s own
+        tools never show buyer addresses. (Because order contracts live on a
+        public chain, addresses remain visible on block explorers; buyers
+        should pay from a fresh wallet.)
+      </dd>
+    </div>
+
+    <div>
+      <dt>Ownerless split and upstream donation</dt>
+      <dd>
         <p>
-          Each order deploys its own <strong>Eravon</strong> escrow contract
-          holding the buyer's USDC. Money never passes through any Sulam server;
-          the control server watches the chain, screens paid orders before
-          opening them, and provisions credentials on the nodes.
+          Each service’s <b class="zk">Eravon</b> payout address is{' '}
+          <code>sulam-split</code>, an immutable contract with no owner.
+          Released payments send a fixed percentage (<strong>X%, TBD</strong>)
+          to the upstream maintainers of VLESS (Xray-core / XTLS) and Hysteria
+          (apernet), and the remainder to the service’s contributors by fixed
+          shares. Each recipient withdraws their own balance; Sulam’s authors
+          are never a recipient.
         </p>
-      </article>
+        <div class="cmd">
+          <code>Buyer pays -&gt; Eravon escrow -&gt; (3 days pass) -&gt; sulam-split
+                                                   |- X% (TBD) -&gt; VLESS / Hysteria maintainers
+                                                   \- rest     -&gt; contributors (fixed shares)</code>
+        </div>
+      </dd>
+    </div>
 
-      <article class="feature-card">
-        <h3>3-day refund window</h3>
-        <p>
-          Within <strong>3 days</strong> of delivery (starting when the
-          subscription link is delivered, not at payment), the buyer can get a
-          full refund, no questions asked. During those 3 days, the subscription
-          runs at full speed but is capped at <strong>10% of the plan's traffic</strong>{' '}
-          by <code>sulam-node</code>. Pressing <strong>Keep and unlock</strong>{' '}
-          signs Eravon's confirmation (no gas), releases payment early, and
-          lifts the cap—giving up the refund.
-        </p>
-      </article>
+    <div>
+      <dt>Independent Galeed judges</dt>
+      <dd>
+        Operators choose which <b class="zk">Galeed</b> judges and guilds to
+        offer per plan, and the buyer picks one at checkout. If an operator
+        does not honor a 3-day refund request, the <b class="zk">Eravon</b>{' '}
+        terms direct the judge to rule 100%. Beyond the 3-day refund, for
+        quality disputes the judge can send a <b class="zk">Galeed</b>{' '}
+        verifier to test node reachability, handshakes, and speed and sign a
+        report before ruling.
+      </dd>
+    </div>
 
-      <article class="feature-card">
-        <h3>Monthly plans &amp; yearly installments</h3>
-        <p>
-          <strong>Monthly</strong> is the default: each month is its own Eravon
-          order with its own 3-day window. <strong>Yearly</strong> plans are
-          sold as <strong>12 monthly Eravon installments</strong>: buyers can
-          fund them up front, while each later month stays in escrow until that
-          month begins. If an operator disappears in month 4, months 5–12 are
-          not lost; each month has its own 3-day window and 10% cap.
-        </p>
-      </article>
+    <div>
+      <dt>Self-custody wallet and USDC only</dt>
+      <dd>
+        Buyers pay only from a wallet they control—no bank cards, no paying
+        from exchange accounts, and no third-party hosted wallets (no email or
+        social logins). Only <strong>USDC on OP Mainnet (default) or Ethereum mainnet</strong>{' '}
+        is accepted, with no Sulam token. In the MVP, checkout runs through the{' '}
+        <b class="zk">Eravon</b> app (desktop or Android); a browser-extension
+        and WalletConnect popup is planned for a later phase.
+      </dd>
+    </div>
 
-      <article class="feature-card">
-        <h3>Public operator accounts</h3>
-        <p>
-          Every order, refund, payout, and donation on the operator's side is
-          public on chain and readable in <code>sulam-check</code>. Sulam's own
-          tools never show buyer addresses. (Because order contracts live on a
-          public blockchain, addresses remain visible on block explorers; buyers
-          should pay from a fresh wallet.)
-        </p>
-      </article>
-
-      <article class="feature-card feature-card--wide">
-        <h3>Ownerless split contract &amp; upstream donation</h3>
-        <p>
-          Each service's Eravon payout address is <code>sulam-split</code>, an
-          immutable split contract with no owner. Released payments allocate a
-          fixed percentage (<strong>X%, TBD</strong>) to the upstream
-          maintainers of VLESS (Xray-core / XTLS) and Hysteria (apernet), and
-          the remainder to the service's contributors by fixed shares. Each
-          recipient withdraws their own balance. Sulam's authors are never a
-          recipient.
-        </p>
-        <div class="flow-box" role="img" aria-label="Payment flow from buyer through Eravon escrow to sulam-split">Buyer pays -&gt; Eravon escrow -&gt; (3 days pass) -&gt; sulam-split
-                                                   |- X% (TBD) -&gt; VLESS &amp; Hysteria maintainers
-                                                   \- rest     -&gt; contributors (fixed shares)</div>
-      </article>
-
-      <article class="feature-card">
-        <h3>Independent Galeed judges</h3>
-        <p>
-          Operators choose which <strong>Galeed</strong> judges and guilds to
-          offer per plan, and the buyer picks one at checkout. If an operator
-          does not honor a 3-day refund request, the Eravon terms direct the
-          judge to rule 100%. Beyond the 3-day refund, for quality disputes the
-          judge can send a Galeed verifier to test node reachability,
-          handshakes, and speed and sign a report before ruling.
-        </p>
-      </article>
-
-      <article class="feature-card">
-        <h3>Self-custody wallet &amp; USDC only</h3>
-        <p>
-          Buyers pay only from a wallet they control—no bank cards, no paying
-          from exchange accounts, and no third-party hosted wallets (no email or
-          social logins). Only <strong>USDC on OP Mainnet (default) or Ethereum mainnet</strong>{' '}
-          is accepted, with no Sulam token. In the MVP, checkout runs through
-          the <strong>Eravon app</strong> (desktop or Android); a browser
-          extension and WalletConnect popup is planned for a later phase.
-        </p>
-      </article>
-
-      <article class="feature-card feature-card--wide">
-        <h3>No-logs shown honestly: “claimed” or “attested”</h3>
+    <div>
+      <dt>No-logs: “claimed” or “attested”</dt>
+      <dd>
         <p>
           <code>sulam-node</code> keeps no source IPs, connection history,
-          destinations, DNS queries, or traffic content—only the state required
-          to run (credentials, expiry, remaining traffic, suspension status, and
-          overall server load). Because Sulam cannot stop an operator from
-          running other logging software on their servers, no-logs is never
-          shown as a flat promise. Every service displays its no-logs status as{' '}
-          <strong>claimed</strong> (levels 1–2) or <strong>attested</strong>{' '}
-          (level 3). Even level 3 proves only the software inside the VM;
-          traffic content stays encrypted, but someone outside the VM (such as
-          the cloud provider) can still see which destinations the server
-          connects to.
+          destinations, DNS queries, or traffic content—only the state needed
+          to run (credentials, expiry, remaining traffic, suspension status,
+          and overall server load).
         </p>
-      </article>
+        <p>
+          Because Sulam cannot stop an operator from running other logging
+          software on their servers, no-logs is never shown as a flat promise.
+          Every service displays its no-logs status as <strong>claimed</strong>{' '}
+          (levels 1–2) or <strong>attested</strong> (level 3). Even level 3
+          proves only the software inside the VM; traffic content stays
+          encrypted, but someone outside the VM (such as the cloud provider)
+          can still see which destinations the server connects to.
+        </p>
+      </dd>
     </div>
-  </section>
+  </dl>
 
-  <section id="conformance">
-    <h2>Conformance levels</h2>
-    <p>
-      Anyone can modify open-source code, so Sulam defines three verifiable
-      conformance levels checked against each release's <strong>Zikaron</strong>{' '}
-      record. When a deviation is found, an independent Galeed judge decides
-      whether it breaks Sulam's principles (distinguishing, for example, an
-      urgent security patch or an allowed setting from removed safeguards).
-    </p>
+  <h2 id="conformance">Conformance levels</h2>
+  <p>
+    Anyone can modify open-source code, so Sulam defines three verifiable
+    conformance levels checked against each release’s <b class="zk">Zikaron</b>{' '}
+    record. When a deviation is found, an independent <b class="zk">Galeed</b>{' '}
+    judge decides whether it breaks Sulam’s principles (distinguishing, for
+    example, an urgent security patch or an allowed setting from removed
+    safeguards).
+  </p>
 
-    <div class="table-wrap">
-      <table class="conformance-table">
-        <thead>
-          <tr>
-            <th>Level</th>
-            <th>What is checked</th>
-            <th>Who checks</th>
-            <th>No-logs status &amp; limits</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>1. On chain</td>
-            <td data-label="What is checked">
-              Split contract bytecode matches Zikaron; donation share is at
-              least X% (TBD); Eravon terms include the 3-day confirmation window
-              and 100% refund level.
-            </td>
-            <td data-label="Who checks">
-              <code>sulam-check</code>, automatically.
-            </td>
-            <td data-label="No-logs status & limits">
-              <span class="status-tag">Claimed</span> Cannot see anything
-              running on the operator's servers.
-            </td>
-          </tr>
-          <tr>
-            <td>2. Audited</td>
-            <td data-label="What is checked">
-              Verifiers buy a subscription and test nodes externally (outbound
-              port 25 blocked, no inbound ports, connection caps) and verify
-              that quarterly transparency reports are published.
-            </td>
-            <td data-label="Who checks">
-              An independent Galeed guild using the published audit checklist.
-            </td>
-            <td data-label="No-logs status & limits">
-              <span class="status-tag">Claimed</span> Cannot detect server-side
-              logging, sanctions screening, or intermittent misbehaviour.
-            </td>
-          </tr>
-          <tr>
-            <td>3. Attested</td>
-            <td data-label="What is checked">
-              Nodes run in a confidential VM (AMD SEV-SNP or Intel TDX). The CPU
-              signs a report of the booted image and configuration matching the
-              Zikaron release record. <em>(Optional, planned after MVP.)</em>
-            </td>
-            <td data-label="Who checks">
-              A verifier comparing the hardware report against Zikaron.
-            </td>
-            <td data-label="No-logs status & limits">
-              <span class="status-tag">Attested</span> Relies on trusting AMD or
-              Intel; cannot stop network observation outside the VM.
-            </td>
-          </tr>
-        </tbody>
-      </table>
+  <div class="tw">
+    <table>
+      <thead>
+        <tr>
+          <th>Level</th>
+          <th>What is checked</th>
+          <th>Who checks</th>
+          <th>No-logs status &amp; limits</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>1. On chain</td>
+          <td data-label="What is checked">
+            Split contract bytecode matches <b class="zk">Zikaron</b>; donation
+            share is at least X% (TBD); <b class="zk">Eravon</b> terms include
+            the 3-day window and 100% refund level.
+          </td>
+          <td data-label="Who checks">
+            <code>sulam-check</code>, automatically.
+          </td>
+          <td data-label="No-logs status & limits">
+            <span class="status-tag">Claimed</span> Cannot see anything running
+            on the operator’s servers.
+          </td>
+        </tr>
+        <tr>
+          <td>2. Audited</td>
+          <td data-label="What is checked">
+            Verifiers buy a subscription and test nodes externally (outbound
+            port 25 blocked, no inbound ports, connection caps) and check that
+            quarterly transparency reports are published.
+          </td>
+          <td data-label="Who checks">
+            An independent <b class="zk">Galeed</b> guild using the published
+            audit checklist.
+          </td>
+          <td data-label="No-logs status & limits">
+            <span class="status-tag">Claimed</span> Cannot detect server-side
+            logging, sanctions screening, or intermittent misbehaviour.
+          </td>
+        </tr>
+        <tr>
+          <td>3. Attested</td>
+          <td data-label="What is checked">
+            Nodes run in a confidential VM (AMD SEV-SNP or Intel TDX). The CPU
+            signs a report of the booted image and configuration matching the{' '}
+            <b class="zk">Zikaron</b> release record. <em>(Optional, post-MVP.)</em>
+          </td>
+          <td data-label="Who checks">
+            A verifier comparing the hardware report against{' '}
+            <b class="zk">Zikaron</b>.
+          </td>
+          <td data-label="No-logs status & limits">
+            <span class="status-tag attested">Attested</span> Relies on trusting
+            AMD or Intel; cannot stop network observation outside the VM.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="limits">Limits and status</h2>
+  <dl>
+    <div>
+      <dt>Draft stage</dt>
+      <dd>
+        The MVP is targeted for the Sepolia testnet with test USDC. Components
+        (<code>sulam-node</code>, operator console, <code>sulam-split</code>,{' '}
+        <code>sulam-check</code>, templates, and audit checklist) are under
+        development, and open questions—such as the upstream donation
+        percentage <strong>X%</strong> and confirmed maintainer
+        addresses—remain to be settled.
+      </dd>
     </div>
-  </section>
 
-  <section id="limits">
-    <h2>Limits &amp; current status</h2>
-    <ul>
-      <li>
-        <strong>Draft stage:</strong> The MVP is targeted for the Sepolia
-        testnet with test USDC. Components (<code>sulam-node</code>, operator
-        console, <code>sulam-split</code>, <code>sulam-check</code>, templates,
-        and audit checklist) are under development, and open questions—such as
-        the upstream donation percentage <strong>X%</strong> and confirmed
-        maintainer addresses—remain to be settled.
-      </li>
-      <li>
-        <strong>Termination appeals (goal, not yet a guarantee):</strong>{' '}
-        Appealing a service cutoff after the 3-day window cannot yet be enforced
-        on chain because Eravon currently releases funds after the confirmation
-        window; enforceable mid-term appeals wait on a long-term escrow contract
-        in Eravon. Until then, operators publish terms covering remaining time
-        and count every termination in quarterly transparency reports.
-      </li>
-      <li>
-        <strong>Non-conforming forks:</strong> No software can stop a determined
-        operator from forking the code and removing safeguards. Such a service
-        fails conformance checks, loses guild listings, and cannot count on
-        independent judges. The authors have no part in it.
-      </li>
-    </ul>
-  </section>
+    <div>
+      <dt>Termination appeals (goal)</dt>
+      <dd>
+        Appealing a service cutoff after the 3-day window is a goal, not yet a
+        guarantee: <b class="zk">Eravon</b> currently releases funds after the
+        confirmation window, so mid-term rulings wait on a long-term escrow
+        contract type. Until then, operators state in their terms how remaining
+        time is handled and count every termination in quarterly transparency
+        reports.
+      </dd>
+    </div>
+
+    <div>
+      <dt>Non-conforming forks</dt>
+      <dd>
+        No software can stop a determined operator from forking the code and
+        removing safeguards. Such a service fails conformance checks, loses
+        guild listings, and cannot count on independent judges. The authors
+        have no part in it.
+      </dd>
+    </div>
+  </dl>
 </WikiLayout>
