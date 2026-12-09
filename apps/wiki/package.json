@@ -1,5 +1,14 @@
 {
   "name": "@sulam/wiki",
   "private": true,
-  "description": "Docs, templates and audit checklist, English and Chinese (github.io, DESIGN §3.1)"
+  "type": "module",
+  "description": "Docs, templates and audit checklist, English and Chinese (github.io, DESIGN §3.1)",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "astro": "7.4.14"
+  }
 }

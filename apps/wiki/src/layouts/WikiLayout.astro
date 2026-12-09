@@ -1,0 +1,145 @@
+---
+import '../styles/global.css';
+import { withBase } from '../lib/paths';
+
+interface NavItem {
+  href: string;
+  label: string;
+}
+
+interface Props {
+  lang: 'en' | 'zh-Hans';
+  title: string;
+  description: string;
+  draftLabel: string;
+  altLangHref: string;
+  altLangLabel: string;
+  altLangCode: string;
+  navItems: NavItem[];
+  themeLabels: {
+    toDark: string;
+    toLight: string;
+    ariaLabel: string;
+  };
+  footerLines: string[];
+}
+
+const {
+  lang,
+  title,
+  description,
+  draftLabel,
+  altLangHref,
+  altLangLabel,
+  altLangCode,
+  navItems,
+  themeLabels,
+  footerLines,
+} = Astro.props;
+
+const homeHref = lang === 'en' ? withBase('') : withBase('zh/');
+const faviconHref = withBase('favicon.svg');
+---
+
+<!doctype html>
+<html lang={lang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <meta name="color-scheme" content="light dark" />
+    <title>{title}</title>
+    <link rel="icon" type="image/svg+xml" href={faviconHref} />
+    <link rel="alternate" hreflang={altLangCode} href={altLangHref} />
+    <script is:inline>
+      (() => {
+        try {
+          const saved = localStorage.getItem('sulam-wiki-theme');
+          if (saved === 'light' || saved === 'dark') {
+            document.documentElement.dataset.theme = saved;
+          }
+        } catch {
+          // Ignore storage errors (private mode / restricted environments).
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container">
+        <div class="header-inner">
+          <div class="brand-group">
+            <a class="brand" href={homeHref}>Sulam</a>
+            <span class="draft-badge">{draftLabel}</span>
+          </div>
+          <div class="header-controls">
+            <a class="control-link" href={altLangHref} hreflang={altLangCode}>
+              {altLangLabel}
+            </a>
+            <button
+              type="button"
+              class="theme-toggle"
+              id="theme-toggle"
+              aria-label={themeLabels.ariaLabel}
+              data-to-dark={themeLabels.toDark}
+              data-to-light={themeLabels.toLight}
+            >
+              {themeLabels.toDark}
+            </button>
+          </div>
+        </div>
+        <nav class="section-nav" aria-label={lang === 'en' ? 'Page sections' : '页面导航'}>
+          {navItems.map((item) => <a href={item.href}>{item.label}</a>)}
+        </nav>
+      </div>
+    </header>
+
+    <main class="container">
+      <slot />
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        {footerLines.map((line) => <p>{line}</p>)}
+      </div>
+    </footer>
+
+    <script is:inline>
+      (() => {
+        const button = document.getElementById('theme-toggle');
+        if (!button) return;
+
+        const media = window.matchMedia('(prefers-color-scheme: dark)');
+
+        const effectiveTheme = () => {
+          const explicit = document.documentElement.dataset.theme;
+          if (explicit === 'light' || explicit === 'dark') return explicit;
+          return media.matches ? 'dark' : 'light';
+        };
+
+        const syncLabel = () => {
+          const current = effectiveTheme();
+          button.textContent =
+            current === 'dark'
+              ? button.dataset.toLight || 'Light'
+              : button.dataset.toDark || 'Dark';
+        };
+
+        syncLabel();
+
+        button.addEventListener('click', () => {
+          const next = effectiveTheme() === 'dark' ? 'light' : 'dark';
+          document.documentElement.dataset.theme = next;
+          try {
+            localStorage.setItem('sulam-wiki-theme', next);
+          } catch {
+            // Ignore storage errors.
+          }
+          syncLabel();
+        });
+
+        media.addEventListener('change', syncLabel);
+      })();
+    </script>
+  </body>
+</html>
