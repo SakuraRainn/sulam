@@ -1,0 +1,13 @@
+[package]
+name = "sulam-control"
+description = "Control server: order watcher, Eravon seller seat, screening, provisioning, API (DESIGN §3.5)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sulam-control"
+path = "src/main.rs"
+
+[dependencies]
+sulam-core.workspace = true

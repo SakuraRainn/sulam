@@ -1,0 +1,13 @@
+[package]
+name = "sulam-installer"
+description = "Ubuntu installer: sulam install --role all|control|node (DESIGN §3.7)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sulam"
+path = "src/main.rs"
+
+[dependencies]
+sulam-core.workspace = true

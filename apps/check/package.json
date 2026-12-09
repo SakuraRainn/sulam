@@ -1,0 +1,5 @@
+{
+  "name": "@sulam/check",
+  "private": true,
+  "description": "sulam-check: static page that reads the chain (github.io, DESIGN §3.2)"
+}

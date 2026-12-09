@@ -1,0 +1,5 @@
+{
+  "name": "@sulam/web",
+  "private": true,
+  "description": "Buyer dashboard and operator console, served by the control server (DESIGN §3.4)"
+}

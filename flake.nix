@@ -1,0 +1,41 @@
+{
+  description = "Sulam";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # The Rust version of `rust-toolchain.toml`, for the dev shell.
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs = { self, nixpkgs, rust-overlay }:
+    let
+      lib = nixpkgs.lib;
+      systems = [ "x86_64-linux" "aarch64-linux" ];
+      pkgsFor = system: import nixpkgs {
+        inherit system;
+        overlays = [ rust-overlay.overlays.default ];
+      };
+      forAll = f: lib.genAttrs systems (system: f system (pkgsFor system));
+      rustVersion = (lib.importTOML ./rust-toolchain.toml).toolchain.channel;
+      # The Rust toolchain of the dev shell: the pinned version, with Clippy and rustfmt.
+      rustDevFor = pkgs: pkgs.rust-bin.stable.${rustVersion}.minimal.override {
+        extensions = [ "clippy" "rustfmt" ];
+      };
+    in {
+      # `nix develop`: Rust (pinned), Node.js and pnpm for the web parts, Foundry for the split contract.
+      # The Rust of the dev shell comes before a rustup of the system in `PATH`.
+      devShells = forAll (system: pkgs: {
+        default = pkgs.mkShell {
+          nativeBuildInputs = [
+            (rustDevFor pkgs)
+            pkgs.nodejs_24
+            pkgs.pnpm
+            pkgs.foundry
+          ];
+        };
+      });
+    };
+}

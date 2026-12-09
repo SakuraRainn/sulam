@@ -1,0 +1,33 @@
+//! Sulam core: chain client and shared types (DESIGN §3.9).
+
+/// Networks a Sulam service can run on (PROPOSAL G4, DESIGN §4.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Network {
+    /// Test network; the default until the operator switches.
+    Sepolia,
+    /// Recommended live network.
+    OpMainnet,
+    EthereumMainnet,
+}
+
+impl Network {
+    pub fn chain_id(self) -> u64 {
+        match self {
+            Network::Sepolia => 11_155_111,
+            Network::OpMainnet => 10,
+            Network::EthereumMainnet => 1,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chain_ids() {
+        assert_eq!(Network::Sepolia.chain_id(), 11_155_111);
+        assert_eq!(Network::OpMainnet.chain_id(), 10);
+        assert_eq!(Network::EthereumMainnet.chain_id(), 1);
+    }
+}

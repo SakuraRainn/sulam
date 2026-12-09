@@ -1,0 +1,31 @@
+# Sulam
+
+[English](README.md) | 中文
+
+用于运营透明代理订阅服务（机场）的开源软件：通过 Eravon 托管付款，由 Galeed 判官处理争议，收入公开分账。
+
+- [PROPOSAL.zh.md](PROPOSAL.zh.md)：Sulam 承诺什么，为什么。
+- [DESIGN.zh.md](DESIGN.zh.md)：软件分成哪些部分。
+
+## 目录结构
+
+| 路径 | 内容 | 语言 |
+|---|---|---|
+| `apps/wiki` | 文档和模板（github.io） | TypeScript |
+| `apps/check` | sulam-check（github.io） | TypeScript |
+| `apps/web` | 买家控制面板与运营者管理后台 | TypeScript |
+| `apps/checkout` | 收银台弹窗（后期阶段） | TypeScript |
+| `server/control` | 控制服务器 | Rust |
+| `server/node` | sulam-node | Rust |
+| `server/installer` | `sulam install` | Rust |
+| `packages/core` | 链客户端、共享类型 | Rust |
+| `contracts/split` | sulam-split | Solidity（Foundry） |
+| `release` | 可复现构建、Zikaron 签名 | |
+
+## 构建
+
+```
+cargo build        # Rust 工作区（工具链固定在 rust-toolchain.toml）
+cargo test
+pnpm install       # TypeScript 工作区
+```

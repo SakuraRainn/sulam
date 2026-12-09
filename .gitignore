@@ -1,0 +1,15 @@
+# Rust
+target/
+
+# Node
+node_modules/
+dist/
+
+# Foundry
+contracts/**/out/
+contracts/**/cache/
+contracts/**/lib/
+
+# OS noise
+.DS_Store
+Thumbs.db
