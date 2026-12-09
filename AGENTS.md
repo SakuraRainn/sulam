@@ -31,6 +31,7 @@ Rules for every agent (and person) that works in this repository.
 7. Ask for confirmation before any on-chain transaction outside a test.
 8. Report results as they are: what was run and passed, what failed, what was not tested.
 9. Small commits, one topic each, on a branch. Merge into `main` after the user agrees.
+10. Name branches `<git user>/<type>/<task>`, with the git user from `git config user.name` and a type of `feat`, `fix`, `docs`, `refactor`, `test` or `chore`. Example: `SakuraRainn/feat/installer-preflight`.
 
 ## 5. Do not
 
