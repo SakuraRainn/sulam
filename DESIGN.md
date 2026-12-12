@@ -15,7 +15,7 @@ Sulam is one monorepo. Its parts fall into five groups by where they run:
 | Public static pages | github.io (or any static host) | Wiki, sulam-check |
 | Operator web app | The operator's control server | Dashboard (buyers), Console (operators) |
 | Checkout | The buyer's device | Eravon app (MVP); Sulam checkout popup later |
-| Servers | The operator's Ubuntu servers | Control server, sulam-node, installer |
+| Servers | The operator's Linux servers | Control server, sulam-node, installer |
 | On chain | OP Mainnet (default) or Ethereum mainnet (Sepolia for testing) | sulam-split |
 
 The authors host only the public static pages. Everything else is deployed by each operator.
@@ -36,7 +36,7 @@ sulam/
 ├── server/                # Rust
 │   ├── control/           # order watcher, Eravon seller seat, screening, provisioning, API
 │   ├── node/              # sulam-node: Xray (VLESS) + Hysteria 2
-│   └── installer/         # Ubuntu installer: --role all | control | node
+│   └── installer/         # Linux installer: --role all | control | node
 ├── contracts/
 │   └── split/             # sulam-split
 ├── packages/
@@ -124,7 +124,7 @@ One per proxy server.
 
 ### 3.7 Installer (`server/installer`)
 
-- One command on a fresh Ubuntu server.
+- One command on a fresh Linux server (x86_64 or aarch64, systemd).
 - `--role control`: installs the control server and web app.
 - `--role node --join <token>`: installs sulam-node and registers it with a control server.
 - `--role all`: control server and one node on the same server, for testing or a very small service.
@@ -154,7 +154,7 @@ Eravon alone moves money. Sulam's value to a supplier is everything around it: s
 
 ### 4.0 Priorities
 
-1. **Newcomer setup first.** A fresh Ubuntu server to a sellable service with `sulam install --role all` (§4.1), tested end to end on Sepolia (§4.5).
+1. **Newcomer setup first.** A fresh Linux server to a sellable service with `sulam install --role all` (§4.1), tested end to end on Sepolia (§4.5).
 2. **Multiple nodes next:** `--role control` + `--role node --join`.
 3. **Existing providers later:** `--adopt` and legacy subscriptions (§4.3), once the newcomer flow is smooth.
 
@@ -169,9 +169,9 @@ sulam install --role control                    # or the control server alone
 
 Every step records its progress in `/var/lib/sulam/install-state.json`; after a failure, `sulam install --resume` continues from that step. Every question can also be answered in a config file (`--config sulam.toml`).
 
-0. **Preflight:** Ubuntu 22.04 or 24.04, root, a public IP, ports 443/tcp, 443/udp, 80/tcp and 8443/tcp free.
+0. **Preflight:** Linux on x86_64 or aarch64 with systemd and kernel 5.10 or newer, root, a public IP, ports 443/tcp, 443/udp, 80/tcp and 8443/tcp free. Preflight names the distro and warns if it has not been tested yet. The binaries are static (musl), so no distro packages are needed.
 1. **Download and verify:** Sulam, the Eravon command line, Xray and Hysteria, at the versions the release pins; each file's hash is checked against the release record (in Zikaron, once releases are recorded there).
-2. **System:** a `sulam` system user, systemd services, and the firewall: 443/tcp and 443/udp open, outbound port 25 blocked, no inbound forwarding (PROPOSAL §7.2).
+2. **System:** a `sulam` system user, systemd services, and nftables firewall rules (preflight warns if ufw or firewalld is active): 443/tcp and 443/udp open, outbound port 25 blocked, no inbound forwarding (PROPOSAL §7.2).
 3. **Domain and TLS:** the operator's domain, or a free `<ip>.sslip.io` name for testing. A Let's Encrypt certificate for the dashboard. A domain is required: Eravon only returns buyers to `https://` addresses with a domain name.
 4. **Seller key:** creates the Eravon seller identity on the server (`eravon seller-vault-init`). Its 12 recovery words are shown **once**, for the operator to write down; they are not stored. The vault passcode is kept in a file only root can read.
 5. **Funding:** shows the seller address and waits until it holds ETH for gas and USDC for judge fees and deposits (`seller-fund-check`). On Sepolia it links to faucets.
@@ -253,7 +253,7 @@ If the control server is compromised, the attacker could also refund any open or
 
 ### 4.5 Testing on one server
 
-The first test target is one VPS running `--role all` on Sepolia with test USDC:
+The first test target is one VPS running `--role all` on Sepolia with test USDC. Ubuntu and Debian are tested first; other systemd distros count as untested until someone runs this list on them:
 
 1. Install, publish one plan.
 2. Pay with a test wallet through the Eravon app (call and return).
