@@ -20,9 +20,12 @@
       };
       forAll = f: lib.genAttrs systems (system: f system (pkgsFor system));
       rustVersion = (lib.importTOML ./rust-toolchain.toml).toolchain.channel;
-      # The Rust toolchain of the dev shell: the pinned version, with Clippy and rustfmt.
+      # Static targets of the server binaries (docs/design/installer.md#setup-flow: "The binaries are static (musl)").
+      muslTargets = [ "x86_64-unknown-linux-musl" "aarch64-unknown-linux-musl" ];
+      # The Rust toolchain of the dev shell: the pinned version, with Clippy, rustfmt and the musl targets.
       rustDevFor = pkgs: pkgs.rust-bin.stable.${rustVersion}.minimal.override {
         extensions = [ "clippy" "rustfmt" ];
+        targets = muslTargets;
       };
     in {
       # `nix develop`: Rust (pinned), Node.js and pnpm for the web parts, Foundry for the split contract.
@@ -35,6 +38,10 @@
             pkgs.pnpm
             pkgs.foundry
           ];
+          # Link the musl targets with rust-lld and Rust's own self-contained musl, not the
+          # glibc C compiler of the shell: `cargo build --release --target <arch>-unknown-linux-musl`.
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER = "rust-lld";
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER = "rust-lld";
         };
       });
     };
