@@ -43,6 +43,7 @@ sulam install --role control                    # 或只装控制服务器
 | 443/udp | Hysteria 2 |
 | 8443/tcp | 控制面板、管理后台和 Eravon 返回页（HTTPS） |
 | 80/tcp | 仅用于 Let's Encrypt |
+| 9443/tcp | 节点管理（双向 TLS）；控制角色，仅当节点运行在其他服务器上时（[控制服务器 ↔ 节点协议](protocol.zh.md#传输)） |
 
 ## 在单台服务器上测试
 
