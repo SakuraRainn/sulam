@@ -1,0 +1,33 @@
+# Running a service
+
+English | [中文](operations.zh.md)
+
+Part of [DESIGN.md](../../DESIGN.md).
+
+## What runs automatically
+
+| Event | What Sulam does |
+|---|---|
+| Buyer pays | Buyer returns from Eravon, or the order watcher sees the payment; receipt and chain are checked, screening runs, the case is opened, the credential is created on every node; the dashboard shows the subscription link |
+| Screening flags an order | Order waits in the console for the operator to decide |
+| Traffic used up / plan expired | Credential disabled; dashboard shows "Renew" |
+| Buyer asks for a refund (within 3 days) | Refunded through Eravon with the seller key; credential revoked |
+| Buyer confirms in Eravon ("Keep and unlock"), or 3 days pass | The buyer's confirmation lands on chain, sent by the buyer or relayed by the server from Eravon's signed confirmation (`seller-confirm-bysig`), or the window ends; payment released to the split, cap lifted to the full plan |
+| Node unreachable | Removed from subscriptions until it recovers; buyers' apps switch to another node |
+| Order released | Funds go to sulam-split; each recipient withdraws their share |
+| End of quarter | Transparency report drafted for the operator to review and publish |
+
+## Keys and signing
+
+| Action | How often | Signed by |
+|---|---|---|
+| Deploy split | Once | Seller key on the server, in the installer (the split has no owner, so any key can deploy it) |
+| Publish or change plans | Rarely | Seller key on the control server, started from the console |
+| Open a paid order (after screening) | Every order | Seller key on the control server (Eravon requires the seller to open) |
+| Issue a refund | When a buyer asks within the window ([What runs automatically](#what-runs-automatically)) | Seller key on the control server |
+| Relay a buyer's signed confirmation | When a buyer unlocks with Eravon's signed confirmation | Seller key on the control server (the buyer signs in Eravon; the server only submits it) |
+| Withdraw revenue | Whenever the operator chooses | Each recipient's own wallet |
+
+The server never holds a key that can move revenue: released payments go to the fixed payout address (the split). Its seller key can, however, spend the seller's vault, which pays judge fees and deposits when cases open. Keep the vault topped up only as far as the next orders need.
+
+If the control server is compromised, the attacker could also refund any open order still inside its 3-day window. That money goes back to the buyers, not to the attacker, but the operator loses that revenue and the judge fees already paid. The same limits apply: a small vault and short windows keep the damage bounded.
