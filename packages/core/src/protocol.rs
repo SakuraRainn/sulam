@@ -269,6 +269,9 @@ pub struct VlessEndpoint {
     pub sni: String,
     pub reality_public_key: String,
     pub short_id: String,
+    /// Xray's VLESS `flow` for this inbound (e.g. `xtls-rprx-vision`); subscription configs must use the same.
+    #[serde(default)]
+    pub flow: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -276,6 +279,10 @@ pub struct Hy2Endpoint {
     pub host: String,
     pub port: u16,
     pub sni: String,
+    /// SHA-256 of the node's Hysteria certificate (DER), lowercase hex, for clients to pin
+    /// (`pinSHA256`). Empty when the certificate is publicly trusted.
+    #[serde(default)]
+    pub pin_sha256: String,
 }
 
 /// `POST /v1/join`, without a client certificate.

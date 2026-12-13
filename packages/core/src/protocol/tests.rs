@@ -24,11 +24,13 @@ fn endpoints() -> Endpoints {
             sni: "www.example.com".to_owned(),
             reality_public_key: "hQ3e9fWbXkqY0Tn2Vb6sZ1aR4cD8eF7gH5iJ3kL2mN0".to_owned(),
             short_id: "0123abcd".to_owned(),
+            flow: "xtls-rprx-vision".to_owned(),
         },
         hy2: Hy2Endpoint {
             host: "2001:db8::7".to_owned(),
             port: 443,
             sni: "www.example.com".to_owned(),
+            pin_sha256: "ab".repeat(32),
         },
     }
 }
@@ -862,4 +864,13 @@ fn accounting_falling_total_refused() {
     assert_eq!((refused[0].reported_up, refused[0].reported_down), (11, 19));
     // The refused credential's stored total is not replaced.
     assert!(stored.iter().all(|(id, _)| id != "a"));
+}
+
+#[test]
+fn endpoints_without_flow_or_pin_still_parse() {
+    let json = r#"{"vless":{"host":"h","port":443,"sni":"s","reality_public_key":"k","short_id":"0"},
+                   "hy2":{"host":"h","port":443,"sni":"s"}}"#;
+    let e: Endpoints = serde_json::from_str(json).unwrap();
+    assert_eq!(e.vless.flow, "");
+    assert_eq!(e.hy2.pin_sha256, "");
 }
