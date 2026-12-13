@@ -1,0 +1,605 @@
+//! Order flow end to end against the fake `eravon`: return page, screening,
+//! opening, provisioning, delivery, keep-and-unlock, refund, expiry,
+//! restart, forged returns, and the passcode never on a command line.
+
+mod common;
+
+use common::*;
+use serde_json::{Value, json};
+use sulam_control::app::App;
+use sulam_control::http::Req;
+use sulam_control::store::OrderStatus;
+use sulam_control::{mgmt, orders, web};
+
+async fn call(
+    app: &std::sync::Arc<App>,
+    method: &str,
+    target: &str,
+    body: &Value,
+) -> (u16, Value, String) {
+    let b = if body.is_null() {
+        Vec::new()
+    } else {
+        body.to_string().into_bytes()
+    };
+    let r = web::handle(app.clone(), Req::new(method, target, &b)).await;
+    let text = r.body_str();
+    let v = serde_json::from_str(&text).unwrap_or(Value::Null);
+    (r.status, v, text)
+}
+
+async fn checkout(app: &std::sync::Arc<App>) -> String {
+    let (s, v, _) = call(app, "POST", "/api/checkout", &json!({"plan": "p100"})).await;
+    assert_eq!(s, 200);
+    let launch = v["launch"].as_str().unwrap();
+    assert!(launch.starts_with("eravon://launch?e=AAAA&back="));
+    v["checkout"].as_str().unwrap().to_string()
+}
+
+fn paid_url(c: &str, receipt: &str, order: &str, chain: &str) -> String {
+    format!(
+        "/paid?c={c}&eravon_status=paid&eravon_receipt={}&eravon_chain={chain}&eravon_order={order}",
+        sulam_control::util::percent_encode(receipt)
+    )
+}
+
+async fn status(app: &App) -> OrderStatus {
+    app.read(|d| d.orders[ORDER_ID].status).await
+}
+
+async fn cap(app: &App) -> Option<u64> {
+    app.read(|d| {
+        let c = d.orders[ORDER_ID].credential_id.clone()?;
+        d.credentials.get(&c).map(|c| c.cap_bytes)
+    })
+    .await
+}
+
+/// Joins one node through the management handler (no TLS here), so
+/// subscriptions have an endpoint.
+async fn join_node(app: &std::sync::Arc<App>) -> String {
+    let token = mgmt::issue_token(app, "tokyo").await.unwrap();
+    let t = sulam_core::protocol::JoinToken::decode(&token).unwrap();
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let mut p = rcgen::CertificateParams::default();
+    p.distinguished_name = rcgen::DistinguishedName::new();
+    let csr = p.serialize_request(&key).unwrap().pem().unwrap();
+    let body = json!({"secret": t.secret.expose(), "csr": csr, "name": "tokyo", "version": "0.0.0",
+        "endpoints": {"vless": {"host": "node.example", "port": 443, "sni": "www.example.com", "reality_public_key": "PK", "short_id": "ab"},
+                      "hy2": {"host": "node.example", "port": 443, "sni": "node.example"}}});
+    let r = mgmt::handle(
+        app.clone(),
+        None,
+        Req::new("POST", "/v1/join", body.to_string().as_bytes()),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body_str());
+    let v: Value = serde_json::from_slice(&r.body).unwrap();
+    v["node_id"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn paid_order_to_unlock_and_expiry() {
+    let env = Env::new("flow", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    join_node(&app).await;
+    let c = checkout(&app).await;
+
+    // Return from Eravon: receipt checked, chain read, screened, opened, provisioned.
+    let (s, _, _) = call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 303);
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+    assert_eq!(cap(&app).await, Some(PLAN_BYTES / 10), "trial cap is 10%");
+    let rev_opened = app.read(|d| d.rev).await;
+    assert!(env.calls().contains("seller-watch --data"));
+    assert!(
+        env.calls()
+            .lines()
+            .any(|l| l.starts_with("seller-watch") && l.contains("--send true"))
+    );
+
+    // Judge has not accepted: nothing changes.
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+
+    // Judge accepted: deliver with seller-claim; only a file path is passed.
+    env.show("awaitDelivery", T0 + 3600);
+    env.answer(
+        &format!("seller-claim@{INSTANCE}"),
+        &{
+            let mut v = sent_answer("claimDelivery", "0xc1a1");
+            v["manifest"] = json!("0xmanifest");
+            v
+        },
+        0,
+    );
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    let claim = env
+        .calls()
+        .lines()
+        .find(|l| l.starts_with("seller-claim"))
+        .unwrap()
+        .to_string();
+    assert!(
+        claim.contains("--manifest-dir")
+            && claim.contains("--case")
+            && claim.contains("--send true")
+    );
+    let sub_token = app
+        .read(|d| {
+            let c = d.orders[ORDER_ID].credential_id.clone().unwrap();
+            d.credentials[&c].sub_token.expose().to_string()
+        })
+        .await;
+    assert!(
+        !claim.contains(&sub_token),
+        "the link is not on the command line"
+    );
+    let file = app.delivery_dir(ORDER_ID).join("subscription.txt");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        format!("https://shop.example:8443/sub/{sub_token}\n")
+    );
+
+    // Buyer view: link, refund window, no address of anyone (G1).
+    let (s, v, text) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
+    assert_eq!(s, 200);
+    assert_eq!(v["status"], "delivered");
+    assert_eq!(v["can_refund"], true);
+    assert_eq!(v["refund_until"], json!(T0 + 3 * 86400));
+    assert!(!text.to_lowercase().contains(&BUYER[2..]));
+
+    // Subscription endpoint, three formats.
+    let (s, _, b64) = call(&app, "GET", &format!("/sub/{sub_token}"), &Value::Null).await;
+    assert_eq!(s, 200);
+    use base64::Engine as _;
+    let list = String::from_utf8(
+        base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        list.contains("vless://") && list.contains("hysteria2://") && list.contains("node.example")
+    );
+    let (_, sb, _) = call(
+        &app,
+        "GET",
+        &format!("/sub/{sub_token}?format=sing-box"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(sb["outbounds"][2]["type"], "vless");
+    let (_, _, y) = call(
+        &app,
+        "GET",
+        &format!("/sub/{sub_token}?format=clash"),
+        &Value::Null,
+    )
+    .await;
+    assert!(y.contains("type: hysteria2"));
+    let (s, _, _) = call(
+        &app,
+        "GET",
+        "/sub/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 404);
+
+    // Keep and unlock without a signature: the buyer confirms in Eravon.
+    let (s, v, _) = call(&app, "POST", &format!("/api/orders/{c}/keep"), &Value::Null).await;
+    assert_eq!(s, 202);
+    assert_eq!(v["status"], "confirm_in_eravon");
+    // With Eravon's signed confirmation: relayed by seller-confirm-bysig.
+    env.answer(
+        &format!("seller-confirm-bysig@{INSTANCE}"),
+        &sent_answer("confirmBySig", "0xc0f"),
+        0,
+    );
+    let sig = format!("0x{}", "1b".repeat(65));
+    let (s, v, _) = call(
+        &app,
+        "POST",
+        &format!("/api/orders/{c}/keep"),
+        &json!({"sig": sig}),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(status(&app).await, OrderStatus::Unlocked);
+    assert_eq!(
+        cap(&app).await,
+        Some(PLAN_BYTES),
+        "cap lifted to the full plan"
+    );
+    assert!(
+        app.read(|d| d.rev).await > rev_opened,
+        "each credential change bumps rev"
+    );
+    // Refund after unlocking is refused.
+    let (s, v, _) = call(
+        &app,
+        "POST",
+        &format!("/api/orders/{c}/refund"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (409, Some("refund_window_closed"))
+    );
+
+    // Expiry: credential revoked, wallet link deleted, link file gone.
+    let state_path = app.store_path().to_path_buf();
+    assert!(
+        std::fs::read_to_string(&state_path)
+            .unwrap()
+            .contains(&BUYER[2..])
+    );
+    env.clock.set(T0 + 31 * 86400);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Expired);
+    let stored = std::fs::read_to_string(&state_path).unwrap();
+    assert!(
+        !stored.to_lowercase().contains(&BUYER[2..]),
+        "wallet ↔ subscription link deleted at expiry"
+    );
+    assert!(
+        app.read(|d| d.checkouts.is_empty() && d.credentials.is_empty())
+            .await
+    );
+    assert!(!file.exists());
+    let (s, _, _) = call(&app, "GET", &format!("/sub/{sub_token}"), &Value::Null).await;
+    assert_eq!(s, 404);
+    let (s, _, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
+    assert_eq!(s, 404);
+
+    // The passcode is only ever passed as a file.
+    let calls = env.calls();
+    assert!(!calls.contains("not-a-real-passcode"));
+    assert!(!calls.contains("--passcode "));
+    assert!(calls.lines().all(|l| l.contains("--passcode-file")));
+}
+
+#[tokio::test]
+async fn refund_within_window_revokes_then_refunds() {
+    let env = Env::new("refund", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = checkout(&app).await;
+    call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    env.show("awaitDelivery", 0);
+    env.answer(
+        &format!("seller-claim@{INSTANCE}"),
+        &sent_answer("claimDelivery", "0xc1"),
+        0,
+    );
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    let rev = app.read(|d| d.rev).await;
+
+    env.show("awaitConfirm", T0 + 3 * 86400);
+    env.answer(
+        &format!("seller-refund@{INSTANCE}"),
+        &sent_answer("refund", "0xref"),
+        0,
+    );
+    env.clock.set(T0 + 2 * 86400);
+    let (s, v, _) = call(
+        &app,
+        "POST",
+        &format!("/api/orders/{c}/refund"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+    assert!(
+        app.read(|d| d.credentials.is_empty() && d.tombstones.len() == 1)
+            .await
+    );
+    assert!(app.read(|d| d.rev).await > rev);
+    assert!(
+        env.calls()
+            .lines()
+            .any(|l| l.starts_with("seller-refund") && l.contains("--send true"))
+    );
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].refund_tx.clone())
+            .await
+            .as_deref(),
+        Some("0xref")
+    );
+    assert!(app.read(|d| d.orders[ORDER_ID].buyer_key.is_none()).await);
+    // The buyer still sees the outcome.
+    let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
+    assert_eq!(v["status"], "refunded");
+}
+
+#[tokio::test]
+async fn refund_window_ends_and_cap_lifts_on_deadline() {
+    let env = Env::new("deadline", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = checkout(&app).await;
+    call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    env.show("awaitDelivery", 0);
+    env.answer(
+        &format!("seller-claim@{INSTANCE}"),
+        &sent_answer("claimDelivery", "0xc1"),
+        0,
+    );
+    orders::tick_all(&app).await;
+    env.show("awaitConfirm", T0 + 3 * 86400);
+    env.clock.set(T0 + 3 * 86400 + 1);
+    let (s, _, _) = call(
+        &app,
+        "POST",
+        &format!("/api/orders/{c}/refund"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 409);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Unlocked);
+    assert_eq!(cap(&app).await, Some(PLAN_BYTES));
+}
+
+#[tokio::test]
+async fn flagged_order_waits_for_the_operator() {
+    let env = Env::new("flag", true);
+    env.order_ready(BAD_BUYER);
+    let app = env.open();
+    let c = checkout(&app).await;
+    call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BAD_BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(status(&app).await, OrderStatus::Flagged);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Flagged);
+    assert!(
+        !env.calls().contains("--send true"),
+        "a flagged order is never opened"
+    );
+    assert!(app.read(|d| d.credentials.is_empty()).await);
+
+    // The queue lists it without the address.
+    let q = sulam_control::admin::run(&app, sulam_control::admin::Cmd::Queue).await;
+    assert_eq!(q["orders"][0]["flag"], "sanctions_list_match");
+    assert!(!q.to_string().contains(&BAD_BUYER[2..]));
+
+    // Rejected: never opened, address deleted.
+    orders::decide(&app, ORDER_ID, false, None).await.unwrap();
+    assert_eq!(status(&app).await, OrderStatus::Rejected);
+    assert!(app.read(|d| d.orders[ORDER_ID].buyer_key.is_none()).await);
+    assert!(!env.calls().contains("--send true"));
+}
+
+#[tokio::test]
+async fn operator_approves_a_flagged_order() {
+    let env = Env::new("approve", true);
+    env.order_ready(BAD_BUYER);
+    let app = env.open();
+    let c = checkout(&app).await;
+    call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BAD_BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(status(&app).await, OrderStatus::Flagged);
+    orders::decide(&app, ORDER_ID, true, None).await.unwrap();
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+    assert_eq!(cap(&app).await, Some(PLAN_BYTES / 10));
+}
+
+#[tokio::test]
+async fn sending_off_sends_nothing() {
+    let env = Env::new("nosend", false);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = checkout(&app).await;
+    call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(status(&app).await, OrderStatus::Cleared);
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].note.clone()).await,
+        "sending_off"
+    );
+    orders::tick_all(&app).await;
+    assert!(!env.calls().contains("--send true"));
+}
+
+#[tokio::test]
+async fn forged_or_wrong_returns_are_refused() {
+    let env = Env::new("forged", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = checkout(&app).await;
+    // Wrong chain.
+    let (s, _, _) = call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "1"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 400);
+    // Receipt deriving another order than the one returned.
+    let other = "0x00000000000000000000000000000000000000c2";
+    let (s, _, t) = call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), other, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 400);
+    assert!(t.contains("order_mismatch"));
+    // A path instead of a receipt never reaches eravon.
+    let (s, _, _) = call(
+        &app,
+        "GET",
+        &paid_url(&c, "/etc/passwd", INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 400);
+    // Eravon refuses the receipt (exit 1).
+    env.answer(
+        "seller-receipt-paste",
+        &json!({"ok": false, "reason": "E_V_DOWN", "downToken": "E_WATCH_BIND", "detail": "x"}),
+        1,
+    );
+    let (s, _, t) = call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 400);
+    assert!(t.contains("receipt_refused"));
+    // Unknown checkout.
+    let (s, _, _) = call(
+        &app,
+        "GET",
+        &paid_url(
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            &receipt(TERMS, BUYER),
+            INSTANCE,
+            "11155111",
+        ),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 404);
+    assert!(app.read(|d| d.orders.is_empty()).await);
+    // Paid but not funded on chain: stays awaiting payment.
+    env.order_ready(BUYER);
+    env.watch("short", "");
+    let (s, _, _) = call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 303);
+    assert_eq!(status(&app).await, OrderStatus::AwaitingPayment);
+    assert!(app.read(|d| d.credentials.is_empty()).await);
+}
+
+#[tokio::test]
+async fn pasted_receipt_and_restart_survive() {
+    let env = Env::new("restart", true);
+    env.order_ready(BUYER);
+    let c;
+    let rev;
+    {
+        let app = env.open();
+        c = checkout(&app).await;
+        let (s, v, _) = call(
+            &app,
+            "POST",
+            "/api/receipt",
+            &json!({"checkout": c, "receipt": receipt(TERMS, BUYER)}),
+        )
+        .await;
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(v["status"], "opened");
+        rev = app.read(|d| d.rev).await;
+    }
+    let app = env.open();
+    assert_eq!(app.read(|d| d.rev).await, rev);
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+    // Running the flow again changes nothing (idempotent).
+    orders::tick_all(&app).await;
+    orders::tick_all(&app).await;
+    assert_eq!(app.read(|d| d.rev).await, rev);
+    assert_eq!(app.read(|d| d.credentials.len()).await, 1);
+    let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
+    assert_eq!(v["status"], "opened");
+    // Pasting the same receipt again keeps one order.
+    call(
+        &app,
+        "POST",
+        "/api/receipt",
+        &json!({"checkout": c, "receipt": receipt(TERMS, BUYER)}),
+    )
+    .await;
+    assert_eq!(
+        app.read(|d| (d.orders.len(), d.credentials.len())).await,
+        (1, 1)
+    );
+}
+
+#[tokio::test]
+async fn order_found_without_receipt_waits_for_a_plan() {
+    let env = Env::new("found", true);
+    env.order_ready(BUYER);
+    env.answer(
+        "seller-order-list",
+        &json!({"ok": true, "agreement": "single", "count": 1, "foreign": 0, "rows": [
+            {"record": ORDER_ID, "instance": INSTANCE, "caseId": CASE, "state": "awaitDeploy", "deadline": 0, "buyer": BUYER, "chainId": 11155111}]}),
+        0,
+    );
+    let app = env.open();
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Flagged);
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].flag.clone())
+            .await
+            .as_deref(),
+        Some("plan_unknown")
+    );
+    assert!(orders::decide(&app, ORDER_ID, true, None).await.is_err());
+    orders::decide(&app, ORDER_ID, true, Some("p100"))
+        .await
+        .unwrap();
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+}
+
+#[tokio::test]
+async fn signin_is_a_stub() {
+    let env = Env::new("signin", true);
+    let app = env.open();
+    let (s, v, _) = call(&app, "POST", "/api/signin", &json!({})).await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (501, Some("wallet_signin_not_implemented"))
+    );
+    let (s, v, _) = call(&app, "GET", "/api/plans", &Value::Null).await;
+    assert_eq!(s, 200);
+    assert_eq!(v["plans"][0]["trial_cap_bytes"], json!(PLAN_BYTES / 10));
+}
