@@ -4,9 +4,31 @@
 //! node: the same `vless_uuid` and `hy2_password` everywhere
 //! (docs/design/protocol.md#messages).
 //!
-//! The VLESS URI assumes sulam-node runs VLESS over TCP with Reality and
-//! the `xtls-rprx-vision` flow; `Endpoints` does not carry the flow yet
-//! (see the report). None of these formats was tried in a real client yet.
+//! VLESS runs over TCP with Reality; the flow comes from the node's
+//! `endpoints.vless.flow`. Hysteria 2 uses the node's self-signed
+//! certificate, pinned by `endpoints.hy2.pin_sha256` (SHA-256 of the
+//! certificate DER, lowercase hex) in every format:
+//!
+//! - `hysteria2://` URI: `pinSHA256=<hex>&insecure=1`
+//!   (https://v2.hysteria.network/docs/developers/URI-Scheme/). The page
+//!   says "SHA-256 fingerprint of the server's certificate" and shows hex
+//!   without colons; it does not say DER or public key. Not checked
+//!   against Hysteria's source.
+//! - sing-box: `tls.certificate_sha256`, base64 of the SHA-256 of the
+//!   whole DER certificate, since sing-box 1.15.0
+//!   (https://sing-box.sagernet.org/en/docs/configuration/shared/tls/).
+//!   `certificate_public_key_sha256` (1.13.0) hashes the public key, not
+//!   the certificate, so it cannot use this pin. Older sing-box refuses
+//!   the unknown field; a pinned sing-box config needs 1.15.0 or later.
+//!   `insecure` is not set, so nothing accepts an unpinned certificate.
+//! - Clash (mihomo): `fingerprint` (SHA-256 of the complete certificate,
+//!   not of the public key) and `skip-cert-verify: false`
+//!   (https://wiki.metacubex.one/en/config/proxies/tls/). The wiki does not
+//!   say whether `fingerprint` still holds with `skip-cert-verify: true`,
+//!   so it is set false: a wrong reading fails closed. Not checked: the
+//!   hex form mihomo accepts (we send lowercase, no colons).
+//!
+//! None of these formats was tried in a real client yet.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -15,6 +37,7 @@ use serde_json::{Value, json};
 use crate::store::{CredentialRec, NodeRec};
 use crate::util::percent_encode;
 
+/// Used only when a node reports no `flow`: nodes older than the field.
 pub const VLESS_FLOW: &str = "xtls-rprx-vision";
 pub const FINGERPRINT: &str = "chrome";
 
@@ -44,6 +67,37 @@ impl Format {
             Format::V2rayN
         }
     }
+}
+
+/// The node's VLESS flow; [`VLESS_FLOW`] for older nodes that do not
+/// report one.
+fn flow(n: &NodeRec) -> &str {
+    let f = n.endpoints.vless.flow.trim();
+    if f.is_empty() { VLESS_FLOW } else { f }
+}
+
+/// The Hysteria certificate pin as lowercase hex, when the node gave a
+/// well-formed one (64 hex digits, colons allowed). A malformed pin is
+/// dropped, and with it `insecure`: the client then verifies as usual.
+fn pin_hex(n: &NodeRec) -> Option<String> {
+    let p: String = n
+        .endpoints
+        .hy2
+        .pin_sha256
+        .chars()
+        .filter(|c| *c != ':')
+        .collect::<String>()
+        .to_ascii_lowercase();
+    (p.len() == 64 && p.bytes().all(|c| c.is_ascii_hexdigit())).then_some(p)
+}
+
+/// The pin as sing-box wants it: base64 of the 32 bytes.
+fn pin_b64(hex: &str) -> String {
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .filter_map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+        .collect();
+    STANDARD.encode(bytes)
 }
 
 fn host_in_uri(h: &str) -> String {
@@ -80,10 +134,11 @@ fn names(nodes: &[&NodeRec]) -> Vec<Entry> {
 pub fn vless_uri(c: &CredentialRec, n: &NodeRec, name: &str) -> String {
     let v = &n.endpoints.vless;
     format!(
-        "vless://{}@{}:{}?encryption=none&flow={VLESS_FLOW}&security=reality&sni={}&fp={FINGERPRINT}&pbk={}&sid={}&type=tcp#{}",
+        "vless://{}@{}:{}?encryption=none&flow={}&security=reality&sni={}&fp={FINGERPRINT}&pbk={}&sid={}&type=tcp#{}",
         c.vless_uuid.expose(),
         host_in_uri(&v.host),
         v.port,
+        percent_encode(flow(n)),
         percent_encode(&v.sni),
         percent_encode(&v.reality_public_key),
         percent_encode(&v.short_id),
@@ -93,8 +148,11 @@ pub fn vless_uri(c: &CredentialRec, n: &NodeRec, name: &str) -> String {
 
 pub fn hy2_uri(c: &CredentialRec, n: &NodeRec, name: &str) -> String {
     let h = &n.endpoints.hy2;
+    let pin = pin_hex(n)
+        .map(|p| format!("&pinSHA256={p}&insecure=1"))
+        .unwrap_or_default();
     format!(
-        "hysteria2://{}@{}:{}/?sni={}#{}",
+        "hysteria2://{}@{}:{}/?sni={}{pin}#{}",
         percent_encode(c.hy2_password.expose()),
         host_in_uri(&h.host),
         h.port,
@@ -123,7 +181,7 @@ pub fn sing_box(c: &CredentialRec, nodes: &[&NodeRec]) -> Value {
         outs.push(json!({
             "type": "vless", "tag": e.vless_name,
             "server": v.host, "server_port": v.port,
-            "uuid": c.vless_uuid.expose(), "flow": VLESS_FLOW,
+            "uuid": c.vless_uuid.expose(), "flow": flow(n),
             "tls": {
                 "enabled": true, "server_name": v.sni,
                 "utls": {"enabled": true, "fingerprint": FINGERPRINT},
@@ -131,11 +189,15 @@ pub fn sing_box(c: &CredentialRec, nodes: &[&NodeRec]) -> Value {
             }
         }));
         let h = &n.endpoints.hy2;
+        let mut tls = json!({"enabled": true, "server_name": h.sni});
+        if let Some(p) = pin_hex(n) {
+            tls["certificate_sha256"] = json!([pin_b64(&p)]);
+        }
         outs.push(json!({
             "type": "hysteria2", "tag": e.hy2_name,
             "server": h.host, "server_port": h.port,
             "password": c.hy2_password.expose(),
-            "tls": {"enabled": true, "server_name": h.sni}
+            "tls": tls
         }));
         tags.push(e.vless_name);
         tags.push(e.hy2_name);
@@ -167,12 +229,15 @@ pub fn clash(c: &CredentialRec, nodes: &[&NodeRec]) -> String {
     for (n, e) in nodes.iter().zip(names(nodes)) {
         let v = &n.endpoints.vless;
         y.push_str(&format!(
-            "  - {{name: {}, type: vless, server: {}, port: {}, uuid: {}, network: tcp, udp: true, tls: true, flow: {VLESS_FLOW}, servername: {}, client-fingerprint: {FINGERPRINT}, reality-opts: {{public-key: {}, short-id: {}}}}}\n",
-            q(&e.vless_name), q(&v.host), v.port, q(c.vless_uuid.expose()), q(&v.sni), q(&v.reality_public_key), q(&v.short_id)
+            "  - {{name: {}, type: vless, server: {}, port: {}, uuid: {}, network: tcp, udp: true, tls: true, flow: {}, servername: {}, client-fingerprint: {FINGERPRINT}, reality-opts: {{public-key: {}, short-id: {}}}}}\n",
+            q(&e.vless_name), q(&v.host), v.port, q(c.vless_uuid.expose()), q(flow(n)), q(&v.sni), q(&v.reality_public_key), q(&v.short_id)
         ));
         let h = &n.endpoints.hy2;
+        let pin = pin_hex(n)
+            .map(|p| format!(", fingerprint: {}, skip-cert-verify: false", q(&p)))
+            .unwrap_or_default();
         y.push_str(&format!(
-            "  - {{name: {}, type: hysteria2, server: {}, port: {}, password: {}, sni: {}}}\n",
+            "  - {{name: {}, type: hysteria2, server: {}, port: {}, password: {}, sni: {}{pin}}}\n",
             q(&e.hy2_name),
             q(&h.host),
             h.port,
@@ -223,11 +288,13 @@ mod tests {
                     sni: "www.example.com".into(),
                     reality_public_key: "PUBKEY".into(),
                     short_id: "0a1b".into(),
+                    flow: String::new(),
                 },
                 hy2: sulam_core::protocol::Hy2Endpoint {
                     host: host.into(),
                     port: 443,
                     sni: "n.example".into(),
+                    pin_sha256: String::new(),
                 },
             },
             health: None,
@@ -282,6 +349,95 @@ mod tests {
             userinfo(&c),
             format!("upload=0; download=0; total=100; expire=99")
         );
+    }
+
+    const PIN: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+    fn pinned(flow: &str, pin: &str) -> NodeRec {
+        let mut n = node("Pinned", "198.51.100.7");
+        n.endpoints.vless.flow = flow.into();
+        n.endpoints.hy2.pin_sha256 = pin.into();
+        n
+    }
+
+    #[test]
+    fn flow_from_node_and_fallback_for_older_nodes() {
+        let mut d = Data::default();
+        let id = d.create_credential(1000, 99);
+        let c = d.credentials[&id].clone();
+        let old = node("Old", "203.0.113.5");
+        let new = pinned("xtls-rprx-custom", "");
+        assert!(vless_uri(&c, &old, "a").contains("&flow=xtls-rprx-vision&"));
+        assert!(vless_uri(&c, &new, "a").contains("&flow=xtls-rprx-custom&"));
+        let sb = sing_box(&c, &[&old, &new]);
+        assert_eq!(sb["outbounds"][2]["flow"], "xtls-rprx-vision");
+        assert_eq!(sb["outbounds"][4]["flow"], "xtls-rprx-custom");
+        let y = clash(&c, &[&old, &new]);
+        assert!(y.contains("flow: \"xtls-rprx-vision\""));
+        assert!(y.contains("flow: \"xtls-rprx-custom\""));
+    }
+
+    #[test]
+    fn hy2_pin_in_every_format() {
+        let mut d = Data::default();
+        let id = d.create_credential(1000, 99);
+        let c = d.credentials[&id].clone();
+        let n = pinned("", PIN);
+
+        let u = hy2_uri(&c, &n, "p");
+        assert!(
+            u.contains(&format!("/?sni=n.example&pinSHA256={PIN}&insecure=1#p")),
+            "{u}"
+        );
+
+        let sb = sing_box(&c, &[&n]);
+        let tls = &sb["outbounds"][3]["tls"];
+        // base64 of the 32 bytes 00 11 22 .. ff, twice.
+        assert_eq!(
+            tls["certificate_sha256"],
+            json!(["ABEiM0RVZneImaq7zN3u/wARIjNEVWZ3iJmqu8zd7v8="])
+        );
+        assert!(tls.get("insecure").is_none());
+        assert!(tls.get("certificate_public_key_sha256").is_none());
+
+        let y = clash(&c, &[&n]);
+        let line = y.lines().find(|l| l.contains("type: hysteria2")).unwrap();
+        assert!(
+            line.contains(&format!("fingerprint: \"{PIN}\", skip-cert-verify: false")),
+            "{line}"
+        );
+
+        // Upper case and colons are read as the same pin.
+        let colons: Vec<String> = PIN
+            .to_ascii_uppercase()
+            .as_bytes()
+            .chunks(2)
+            .map(|b| String::from_utf8(b.to_vec()).unwrap())
+            .collect();
+        let n2 = pinned("", &colons.join(":"));
+        assert!(hy2_uri(&c, &n2, "p").contains(&format!("pinSHA256={PIN}&")));
+    }
+
+    #[test]
+    fn hy2_without_pin_or_with_a_bad_one_pins_nothing() {
+        let mut d = Data::default();
+        let id = d.create_credential(1000, 99);
+        let c = d.credentials[&id].clone();
+        for pin in ["", "abcd", &"zz".repeat(32)] {
+            let n = pinned("", pin);
+            let u = hy2_uri(&c, &n, "p");
+            assert!(!u.contains("pinSHA256") && !u.contains("insecure"), "{u}");
+            let sb = sing_box(&c, &[&n]);
+            let tls = &sb["outbounds"][3]["tls"];
+            assert!(tls.get("certificate_sha256").is_none());
+            assert!(tls.get("insecure").is_none());
+            let y = clash(&c, &[&n]);
+            let line = y.lines().find(|l| l.contains("type: hysteria2")).unwrap();
+            assert!(
+                !line.contains("fingerprint:") && !line.contains("skip-cert-verify"),
+                "{line}"
+            );
+        }
     }
 
     #[test]

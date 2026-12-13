@@ -659,11 +659,13 @@ mod tests {
                 sni: "www.example.com".into(),
                 reality_public_key: "pk".into(),
                 short_id: "ab".into(),
+                flow: String::new(),
             },
             hy2: Hy2Endpoint {
                 host: host.into(),
                 port: 443,
                 sni: host.into(),
+                pin_sha256: String::new(),
             },
         }
     }
