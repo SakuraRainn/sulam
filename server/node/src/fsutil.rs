@@ -65,8 +65,12 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::other("path has no file name"))?;
-    let tmp = dir.join(format!(".{}.tmp", name.to_string_lossy()));
-    let _ = fs::remove_file(&tmp);
+    // A unique name: two writers of one file never share a temporary file.
+    let tmp = dir.join(format!(
+        ".{}.{}.tmp",
+        name.to_string_lossy(),
+        crate::util::hex(&crate::util::random_bytes::<6>())
+    ));
     {
         let mut f = OpenOptions::new()
             .write(true)
@@ -131,7 +135,8 @@ mod tests {
 
     #[test]
     fn finds_the_service_user() {
-        let passwd = "root:x:0:0:root:/root:/bin/sh\nsulam:x:998:997::/var/lib/sulam:/usr/sbin/nologin\n";
+        let passwd =
+            "root:x:0:0:root:/root:/bin/sh\nsulam:x:998:997::/var/lib/sulam:/usr/sbin/nologin\n";
         assert_eq!(lookup_user(passwd, "sulam"), Some((998, 997)));
         assert_eq!(lookup_user(passwd, "nobody"), None);
     }

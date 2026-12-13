@@ -95,11 +95,15 @@ struct Node {
     reconcile_now: Notify,
     report_now: Notify,
     removed: Notify,
+    save_lock: Mutex<()>,
     cert_not_after: AtomicI64,
     opts: Options,
 }
 
-pub async fn run(opts: Options, shutdown: impl std::future::Future<Output = ()>) -> Result<Outcome, String> {
+pub async fn run(
+    opts: Options,
+    shutdown: impl std::future::Future<Output = ()>,
+) -> Result<Outcome, String> {
     let root = opts.root.clone();
     let control_settings = settings::load_control(&root)?
         .ok_or("this node has not joined a control server; run `sulam-node join` first")?;
@@ -112,7 +116,11 @@ pub async fn run(opts: Options, shutdown: impl std::future::Future<Output = ()>)
             .map_err(|e| format!("cannot read {abs}: {e}"))?
             .ok_or(format!("{abs} is missing"))
     };
-    let (ca, cert, key) = (read(paths::CA_CRT)?, read(paths::NODE_CRT)?, read(paths::NODE_KEY)?);
+    let (ca, cert, key) = (
+        read(paths::CA_CRT)?,
+        read(paths::NODE_CRT)?,
+        read(paths::NODE_KEY)?,
+    );
     let pinned = parse_fingerprint(&control_settings.ca_fingerprint)
         .map_err(|_| "control.toml: bad ca_fingerprint")?;
     if keys::pem_fingerprints(&ca).first() != Some(&pinned) {
@@ -159,6 +167,7 @@ pub async fn run(opts: Options, shutdown: impl std::future::Future<Output = ()>)
         reconcile_now: Notify::new(),
         report_now: Notify::new(),
         removed: Notify::new(),
+        save_lock: Mutex::new(()),
         cert_not_after: AtomicI64::new(not_after),
         opts,
     });
@@ -175,7 +184,10 @@ pub async fn run(opts: Options, shutdown: impl std::future::Future<Output = ()>)
 
     let (stop_tx, stop_rx) = watch::channel(false);
     let mut tasks = Vec::new();
-    tasks.push(tokio::spawn(hysteria::serve_auth(listener, node.auth.clone())));
+    tasks.push(tokio::spawn(hysteria::serve_auth(
+        listener,
+        node.auth.clone(),
+    )));
     let children = vec![
         tokio::spawn(supervise::supervise(
             node.xray_program(),
@@ -242,6 +254,25 @@ pub fn finish_pending_renewal(root: &Root) -> Result<(), String> {
 impl Node {
     fn now(&self) -> i64 {
         util::now_unix()
+    }
+
+    /// Writes `counters.json` (and `state.json` if `state`). One writer at a
+    /// time, each with a snapshot taken under the lock, so an older snapshot
+    /// never overwrites a newer one.
+    fn persist(&self, state: bool) {
+        let _one = self.save_lock.lock().unwrap();
+        let (s, c) = {
+            let core = self.core.lock().unwrap();
+            (state.then(|| core.state_file()), core.counters.clone())
+        };
+        let r = match s {
+            Some(s) => store::save_state(&self.root, &s),
+            None => Ok(()),
+        }
+        .and_then(|_| store::save_counters(&self.root, &c));
+        if let Err(e) = r {
+            warn!("{e}");
+        }
     }
 
     fn xray_program(&self) -> Program {
@@ -341,15 +372,12 @@ impl Node {
             Vec::new()
         };
         if !xd.is_empty() || !hd.is_empty() {
-            let counters = {
+            {
                 let mut c = self.core.lock().unwrap();
                 c.add(&xd);
                 c.add(&hd);
-                c.counters.clone()
-            };
-            if let Err(e) = store::save_counters(&self.root, &counters) {
-                warn!("{e}");
             }
+            self.persist(false);
         }
         (xd, hd)
     }
@@ -389,10 +417,7 @@ impl Node {
         let now = self.now();
         let (enabled, mut kicks, limited) = self.reconcile_tables(now);
         if limited {
-            let counters = self.core.lock().unwrap().counters.clone();
-            if let Err(e) = store::save_counters(&self.root, &counters) {
-                warn!("{e}");
-            }
+            self.persist(false);
             self.report_now.notify_one();
         }
         // Hysteria: kick who just lost access, and anyone without access
@@ -435,7 +460,9 @@ impl Node {
             let mut last = self.last_xray_restart.lock().unwrap();
             if last.is_none_or(|t| t.elapsed() >= XRAY_RESTART_GAP) {
                 *last = Some(Instant::now());
-                info!("a removed Xray user still has open connections; restarting Xray to close them");
+                info!(
+                    "a removed Xray user still has open connections; restarting Xray to close them"
+                );
                 self.xray_restart.notify_one();
             }
         }
@@ -463,21 +490,19 @@ impl Node {
                     }
                     failures = 0;
                     let now = self.now();
-                    let (res, state, counters, skewed) = {
+                    let (res, skewed) = {
                         let mut c = self.core.lock().unwrap();
                         let res = c.apply(&resp, now);
-                        (res, c.state_file(), c.counters.clone(), c.clock_skewed())
+                        (res, c.clock_skewed())
                     };
                     if skewed {
-                        warn!("this server's clock is more than 5 minutes off the control server's");
+                        warn!(
+                            "this server's clock is more than 5 minutes off the control server's"
+                        );
                     }
                     match res {
                         Ok(out) => {
-                            if let Err(e) = store::save_state(&self.root, &state)
-                                .and_then(|_| store::save_counters(&self.root, &counters))
-                            {
-                                warn!("{e}");
-                            }
+                            self.persist(true);
                             if !out.upserted.is_empty() || !out.removed.is_empty() {
                                 self.reconcile_now.notify_one();
                             }
@@ -535,30 +560,18 @@ impl Node {
                 _ = self.report_now.notified() => {}
             }
             let health = self.health();
-            let (report, gone, counters) = {
-                let mut c = self.core.lock().unwrap();
-                let (r, g) = c.build_report(VERSION, health);
-                (r, g, c.counters.clone())
-            };
+            let (report, gone) = self.core.lock().unwrap().build_report(VERSION, health);
             // The new seq is kept before the report leaves.
-            if let Err(e) = store::save_counters(&self.root, &counters) {
-                warn!("{e}");
-            }
+            self.persist(false);
             match self.control.report(&report).await {
                 Ok(()) => {
                     failing = false;
-                    let (state, counters) = {
-                        let mut c = self.core.lock().unwrap();
-                        c.report_accepted(&gone, self.now());
-                        (c.state_file(), c.counters.clone())
-                    };
-                    if let Err(e) = store::save_state(&self.root, &state)
-                        .and_then(|_| store::save_counters(&self.root, &counters))
-                    {
-                        warn!("{e}");
-                    }
+                    self.core.lock().unwrap().report_accepted(&gone, self.now());
+                    self.persist(true);
                     if let Err(e) = self.maybe_renew().await {
-                        warn!("certificate renewal failed: {e}; trying again after the next report");
+                        warn!(
+                            "certificate renewal failed: {e}; trying again after the next report"
+                        );
                     }
                 }
                 Err(CallError::NodeRemoved) => {
@@ -588,7 +601,8 @@ impl Node {
         let key_pem = kp.serialize_pem();
         let csr = keys::csr_pem(&kp).map_err(local)?;
         let resp = self.control.renew(&csr).await?;
-        join::check_node_cert(&resp.cert, &self.control_settings.node_id, &key_pem).map_err(local)?;
+        join::check_node_cert(&resp.cert, &self.control_settings.node_id, &key_pem)
+            .map_err(local)?;
         let ca = fsutil::read_opt(&self.root.path(paths::CA_CRT))
             .ok()
             .flatten()
