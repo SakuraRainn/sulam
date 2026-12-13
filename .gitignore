@@ -13,3 +13,6 @@ contracts/**/lib/
 # OS noise
 .DS_Store
 Thumbs.db
+
+# Agent worktrees and local settings
+.claude/
