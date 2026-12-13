@@ -1,6 +1,7 @@
 {
   "name": "@sulam/wiki",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Docs, templates and audit checklist, English and Chinese (github.io, DESIGN §3.1)",
   "scripts": {
