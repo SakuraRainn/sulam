@@ -5,3 +5,9 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
+
+[dependencies]
+# base64 and serde_json match ../galeed/Cargo.lock; serde 1.0.229 there is yanked, so 1.0.230.
+base64 = "=0.22.1"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.151"
