@@ -31,8 +31,7 @@ use sulam_core::protocol::{
 };
 
 use crate::config::{
-    MISSED_REPORTS, REPORT_INTERVAL_SECS, TOKEN_TTL_SECS, TOMBSTONE_TTL_SECS,
-    TRIAL_CAP_PERCENT,
+    MISSED_REPORTS, REPORT_INTERVAL_SECS, TOKEN_TTL_SECS, TOMBSTONE_TTL_SECS, TRIAL_CAP_PERCENT,
 };
 use crate::util;
 
@@ -570,7 +569,7 @@ impl Data {
         let node = self.nodes.get_mut(node_id).expect("checked above");
         node.cursor_epoch = Some(cursor.epoch);
         node.cursor_seq = cursor.seq;
-        node.applied_rev = report.applied_rev;
+        node.applied_rev = node.applied_rev.max(report.applied_rev);
         node.version = report.version.clone();
         node.endpoints = report.health.endpoints.clone();
         node.health = Some(report.health.clone());
@@ -620,8 +619,9 @@ impl Data {
 
     /// Drops used, revoked and expired tokens older than a day.
     pub fn prune_tokens(&mut self, now: i64) {
-        self.tokens
-            .retain(|t| t.expires_at + 86_400 > now || (!t.used && !t.revoked && t.expires_at > now));
+        self.tokens.retain(|t| {
+            t.expires_at + 86_400 > now || (!t.used && !t.revoked && t.expires_at > now)
+        });
     }
 
     // -----------------------------------------------------------------------

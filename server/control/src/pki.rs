@@ -12,8 +12,7 @@ use std::sync::Arc;
 
 use rcgen::{
     BasicConstraints, CertificateParams, CertificateSigningRequestParams, DistinguishedName,
-    DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, KeyUsagePurpose, SanType,
-    SerialNumber,
+    DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, KeyUsagePurpose, SanType, SerialNumber,
 };
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -57,7 +56,9 @@ fn first_der(pem: &str) -> Result<Vec<u8>, String> {
 /// The host part of `<host>:<port>` (brackets removed from IPv6).
 fn host_of(addr: &str) -> String {
     let host = addr.rsplit_once(':').map(|(h, _)| h).unwrap_or(addr);
-    host.trim_start_matches('[').trim_end_matches(']').to_string()
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string()
 }
 
 impl Pki {
@@ -315,7 +316,12 @@ pub(crate) mod tests {
         let b = Pki::ensure(&dir, "127.0.0.1:9443", 1_800_000_000).unwrap();
         assert_eq!(a.ca_cert_pem, b.ca_cert_pem);
         assert_eq!(a.server_cert_pem, b.server_cert_pem);
-        for f in ["mgmt-ca.key", "mgmt-ca.crt", "mgmt-server.key", "mgmt-server.crt"] {
+        for f in [
+            "mgmt-ca.key",
+            "mgmt-ca.crt",
+            "mgmt-server.key",
+            "mgmt-server.crt",
+        ] {
             let m = std::fs::metadata(dir.join(f)).unwrap().permissions().mode();
             assert_eq!(m & 0o777, 0o600, "{f}");
         }
@@ -336,7 +342,10 @@ pub(crate) mod tests {
         let s = pki.sign_node_csr(&pem, "abc-123", 1_800_000_000).unwrap();
         let der = first_der(&s.cert_pem).unwrap();
         assert_eq!(node_id_of_cert(&der).as_deref(), Some("abc-123"));
-        assert!(!cert_has_host(&der, "evil.example"), "CSR names are dropped");
+        assert!(
+            !cert_has_host(&der, "evil.example"),
+            "CSR names are dropped"
+        );
         assert_eq!(s.expires_at, 1_800_000_000 + 90 * 86_400);
         let (_k, pem384) = csr(&rcgen::PKCS_ECDSA_P384_SHA384);
         assert!(pki.sign_node_csr(&pem384, "x", 1_800_000_000).is_err());

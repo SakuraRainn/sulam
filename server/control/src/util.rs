@@ -169,9 +169,7 @@ pub fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()>
     let dir = path.parent().unwrap_or(std::path::Path::new("."));
     let tmp = dir.join(format!(
         ".{}.tmp",
-        path.file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("sulam")
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("sulam")
     ));
     {
         let mut f = std::fs::OpenOptions::new()

@@ -137,7 +137,10 @@ impl Config {
                 return Err(format!("plan id {} is used twice", p.id));
             }
             if !p.link.starts_with("eravon://open?e=") {
-                return Err(format!("plan {}: link must start with eravon://open?e=", p.id));
+                return Err(format!(
+                    "plan {}: link must start with eravon://open?e=",
+                    p.id
+                ));
             }
             if p.bytes == 0 || p.days == 0 {
                 return Err(format!("plan {}: bytes and days must be above 0", p.id));

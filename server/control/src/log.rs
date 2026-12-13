@@ -63,7 +63,11 @@ fn token_is_ip(t: &str) -> bool {
     }
     // `[v6]:port` or `v4:port`, and v6 inside brackets followed by anything.
     if let Some((host, _)) = t.rsplit_once(':')
-        && host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>().is_ok()
+        && host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<IpAddr>()
+            .is_ok()
     {
         return true;
     }
