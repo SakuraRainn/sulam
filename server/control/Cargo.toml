@@ -6,9 +6,27 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[lib]
+name = "sulam_control"
+path = "src/lib.rs"
+
 [[bin]]
 name = "sulam-control"
 path = "src/main.rs"
 
 [dependencies]
 sulam-core.workspace = true
+# Versions as in packages/core and the installer branch (SakuraRainn/feat/installer-steps-1-3).
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.151"
+base64 = "=0.22.1"
+tokio = { version = "=1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "process", "signal", "fs"] }
+sha2 = "=0.11.3"
+rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs"] }
+rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
+x509-parser = { version = "=0.18.1", default-features = false }
+time = { version = "=0.3.55", default-features = false, features = ["std"] }
+hyper = { version = "=1.13.1", features = ["server", "http1"] }
+hyper-util = { version = "=0.1.22", default-features = false, features = ["tokio"] }
+http-body-util = "=0.1.5"
