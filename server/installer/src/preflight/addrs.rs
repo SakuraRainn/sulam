@@ -6,7 +6,7 @@
 //! interfaces, so a missing one is a warning, not a failure; steps 3 and 10
 //! of the setup flow find out whether the server can be reached.
 
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use super::{Check, Status};
 
@@ -41,6 +41,19 @@ pub fn check_public_ip(fib_trie: &str, if_inet6: &str) -> Check {
              (security list, security group)",
         ),
     }
+}
+
+/// The public addresses on this server's interfaces, IPv4 first.
+pub fn public_addrs(fib_trie: &str, if_inet6: &str) -> Vec<IpAddr> {
+    let v4 = local_ipv4(fib_trie)
+        .into_iter()
+        .filter(|a| is_public_v4(*a))
+        .map(IpAddr::V4);
+    let v6 = global_ipv6(if_inet6)
+        .into_iter()
+        .filter(|a| is_public_v6(*a))
+        .map(IpAddr::V6);
+    v4.chain(v6).collect()
 }
 
 /// The addresses of this host in `/proc/net/fib_trie`: each `|-- <addr>` line
@@ -203,6 +216,15 @@ fe800000000000005400004ffe1a2b3c 02 40 20 80     eth0
         for a in ["fd7a:115c:a1e0::1", "fe80::1", "::1", "2001:db8::1"] {
             assert!(!is_public_v6(a.parse().unwrap()), "{a}");
         }
+    }
+
+    #[test]
+    fn public_addrs_ipv4_first() {
+        assert_eq!(
+            public_addrs(TRIE_VPS, INET6_PUBLIC),
+            ["45.77.10.5", "2a01:0:3e10::1"].map(|s| s.parse::<IpAddr>().unwrap())
+        );
+        assert!(public_addrs(TRIE_PRIVATE, INET6_LOCAL).is_empty());
     }
 
     #[test]

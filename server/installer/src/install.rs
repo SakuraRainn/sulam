@@ -16,6 +16,7 @@ use crate::preflight::Role;
 use crate::runner::Runner;
 use crate::state::{State, Step};
 use crate::system;
+use crate::tls;
 
 /// How the install was started.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,10 +30,6 @@ pub enum Start {
 }
 
 /// What every step gets.
-#[allow(
-    dead_code,
-    reason = "config is read by step 3, added in a later commit"
-)]
 pub struct Ctx<'a> {
     pub root: &'a Root,
     pub runner: &'a mut dyn Runner,
@@ -140,7 +137,7 @@ pub fn step(step: Step, ctx: &mut Ctx) -> Result<(), String> {
     match step {
         Step::Download => download::run(ctx),
         Step::System => system::run(ctx),
-        Step::Tls => Err("not implemented yet".into()),
+        Step::Tls => tls::run(ctx),
     }
 }
 

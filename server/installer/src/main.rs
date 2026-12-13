@@ -9,6 +9,7 @@ mod preflight;
 mod runner;
 mod state;
 mod system;
+mod tls;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

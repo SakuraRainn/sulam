@@ -152,6 +152,12 @@ pub fn run(role: Role) -> Report {
     Report { role, checks }
 }
 
+/// The public addresses on this server's interfaces, IPv4 first (the same
+/// ones the address check reports). Asks no outside service.
+pub fn public_addrs() -> Vec<std::net::IpAddr> {
+    addrs::public_addrs(&read("/proc/net/fib_trie"), &read("/proc/net/if_inet6"))
+}
+
 /// Reads a file, or gives "" if it cannot be read (the check then says so).
 fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_default()
