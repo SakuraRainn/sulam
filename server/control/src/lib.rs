@@ -3,6 +3,7 @@
 //! screening, provisioning, buyer API and subscription endpoint.
 
 pub mod config;
+pub mod eravon;
 pub mod log;
 pub mod pki;
 pub mod store;

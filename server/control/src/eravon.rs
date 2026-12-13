@@ -1,0 +1,517 @@
+//! The Eravon seller seat, through the `eravon` command line
+//! (../eravon/CLI-SCHEMA.md). Sulam never reimplements Eravon's checks or
+//! contract calls (AGENTS.md): it runs `eravon` as a subprocess and reads
+//! its JSON answer.
+//!
+//! Facts relied on (all from ../eravon):
+//! - stdout is one JSON value; exit 0 affirmed, 1 denied, 2 misuse (stdout
+//!   empty, first stderr line `<REASON> <subject>`), 3 partial, 4 unanswered
+//!   (CLI-SCHEMA.md §1, §2, §3).
+//! - Every seller verb must be given `--data` and `--now` (CLI-SCHEMA.md §6).
+//! - The passcode has a file form, `--passcode-file`, readable by its owner
+//!   only, at most 4096 bytes (CLI-SCHEMA.md §1 rule 8). Sulam uses only the
+//!   file form, so the passcode is never on a command line. (The other way
+//!   the CLI offers is a program key in `ERAVON_CLI_PASS`, §12.)
+//! - Without `--send true` a sending verb only builds the transaction
+//!   (CLI-SCHEMA.md §8, `--send`).
+//! - Running the same sending command again first asks the nodes about the
+//!   earlier send before signing anything new (CLI-SCHEMA.md §12, last line).
+//! - `seller-watch --id` without `--send` only reads; with `--send true` it
+//!   opens the order once funded (crates/eravon-cli/src/seller/watch.rs
+//!   `watch_order`; crates/eravon-watch/src/send.rs `tick`, `Opens::Read`
+//!   never sends, `State::Ready` with `Opens::Yes` opens).
+//! - `seller-watch --scan true` without `--send` enrols cases opened on chain
+//!   by this seller key and sends nothing (watch.rs `watch_scan`,
+//!   crates/eravon-watch/src/scan.rs `startup`).
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::config::EravonConfig;
+use crate::util::{self, Clock};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EravonError {
+    /// `eravon` did not start.
+    Spawn(String),
+    /// It ran past the time allowed and was stopped.
+    Timeout,
+    /// Exit 2: Sulam called it wrongly. The first stderr line.
+    Misuse(String),
+    /// Exit 1, 3 or 4 with a refusal object.
+    Refused {
+        exit: i32,
+        reason: String,
+        down_token: Option<String>,
+        tx_hash: Option<String>,
+    },
+    /// The answer did not read as CLI-SCHEMA.md says.
+    BadAnswer(String),
+}
+
+impl EravonError {
+    /// A short code for the console and order notes. Holds no secret.
+    pub fn code(&self) -> String {
+        match self {
+            EravonError::Spawn(_) => "eravon_not_started".into(),
+            EravonError::Timeout => "eravon_timeout".into(),
+            EravonError::Misuse(s) => format!("eravon_misuse {}", first_word(s)),
+            EravonError::Refused {
+                reason, down_token, ..
+            } => match down_token {
+                Some(d) => format!("{reason}/{d}"),
+                None => reason.clone(),
+            },
+            EravonError::BadAnswer(_) => "eravon_bad_answer".into(),
+        }
+    }
+
+    /// Exit 3: it went part way; whether it took is not known yet.
+    pub fn partial(&self) -> bool {
+        matches!(self, EravonError::Refused { exit: 3, .. })
+    }
+
+    /// Exit 4: Eravon could not answer (network, lock); try again later.
+    pub fn unanswered(&self) -> bool {
+        matches!(
+            self,
+            EravonError::Refused { exit: 4, .. } | EravonError::Timeout | EravonError::Spawn(_)
+        )
+    }
+}
+
+fn first_word(s: &str) -> &str {
+    s.split_whitespace().next().unwrap_or("")
+}
+
+impl std::fmt::Display for EravonError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.code())
+    }
+}
+
+/// The seller seat.
+pub struct Eravon {
+    cfg: EravonConfig,
+    /// An empty directory as the working directory, so no argument can
+    /// name a file there.
+    workdir: PathBuf,
+    /// One `eravon` at a time: the data root has one writer
+    /// (CLI-SCHEMA.md §4, `E_STORE_LOCKED`).
+    lock: tokio::sync::Mutex<()>,
+    clock: Arc<Clock>,
+}
+
+/// What `seller-receipt-paste` answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pasted {
+    pub id: String,
+    pub instance: String,
+    pub case_id: String,
+    pub buyer_key: String,
+    pub open_by: u64,
+}
+
+/// What `seller-watch --id` answers (pre-opening state of one order).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Watched {
+    pub id: String,
+    /// `awaiting`, `short`, `ready`, `deployed`, `expired`, …
+    /// (crates/eravon-watch/src/order.rs `State::word`).
+    pub state: String,
+    pub instance: String,
+    pub case_id: String,
+    pub balance: String,
+    pub need: String,
+    pub deploy_tx: String,
+    /// What was sent in this run, empty if nothing.
+    pub sent: String,
+}
+
+/// One row of `seller-order-list`, or the `order` member of `seller-order-show`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderRow {
+    /// The local order id (`record`).
+    pub record: String,
+    pub instance: String,
+    pub case_id: String,
+    /// `awaitPay`, `awaitDeploy`, `awaitAccept`, `awaitDelivery`,
+    /// `awaitConfirm`, `confirmHanded`, `disputed`, `awaitRedraw`,
+    /// `completed`, `ruled`, `settled`, `refunded`, `lapsed`, `expired`,
+    /// `cancelled`, `revoked` (crates/eravon-orders/src/status.rs `Word::word`).
+    pub state: String,
+    /// The order's current deadline, Unix seconds.
+    pub deadline: i64,
+    /// The buyer's address. Used for screening only, never shown.
+    pub buyer: String,
+    pub chain_id: u64,
+}
+
+/// What a sending verb answers (send members, CLI-SCHEMA.md §7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sent {
+    pub sent: bool,
+    pub tx_hash: Option<String>,
+    /// `seller-claim`: the manifest hash put on chain.
+    pub manifest: Option<String>,
+}
+
+impl Eravon {
+    pub fn new(cfg: EravonConfig, state_dir: &Path, clock: Arc<Clock>) -> std::io::Result<Eravon> {
+        let workdir = state_dir.join("eravon-cwd");
+        util::private_dir(&workdir)?;
+        Ok(Eravon {
+            cfg,
+            workdir,
+            lock: tokio::sync::Mutex::new(()),
+            clock,
+        })
+    }
+
+    pub fn sends(&self) -> bool {
+        self.cfg.send
+    }
+
+    fn send_flag(&self) -> (String, String) {
+        (
+            "--send".into(),
+            if self.cfg.send { "true" } else { "false" }.into(),
+        )
+    }
+
+    /// Runs `eravon <verb> --data … --now … [--passcode-file …] <args>`.
+    pub async fn run(&self, verb: &str, args: &[(String, String)]) -> Result<Value, EravonError> {
+        let mut all: Vec<String> = vec![
+            "--data".into(),
+            self.cfg.data.display().to_string(),
+            "--now".into(),
+            self.clock.now().to_string(),
+        ];
+        if let Some(p) = &self.cfg.passcode_file {
+            all.push("--passcode-file".into());
+            all.push(p.display().to_string());
+        }
+        for (k, v) in args {
+            all.push(k.clone());
+            all.push(v.clone());
+        }
+        self.exec(verb, &all).await
+    }
+
+    async fn exec(&self, verb: &str, args: &[String]) -> Result<Value, EravonError> {
+        let _one = self.lock.lock().await;
+        let mut cmd = tokio::process::Command::new(&self.cfg.bin);
+        cmd.arg(verb)
+            .args(args)
+            .current_dir(&self.workdir)
+            .env_clear()
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        for k in ["PATH", "HOME"] {
+            if let Some(v) = std::env::var_os(k) {
+                cmd.env(k, v);
+            }
+        }
+        let child = cmd
+            .spawn()
+            .map_err(|e| EravonError::Spawn(e.kind().to_string()))?;
+        let out = match tokio::time::timeout(
+            Duration::from_secs(self.cfg.timeout_secs),
+            child.wait_with_output(),
+        )
+        .await
+        {
+            Ok(Ok(o)) => o,
+            Ok(Err(e)) => return Err(EravonError::Spawn(e.kind().to_string())),
+            Err(_) => return Err(EravonError::Timeout),
+        };
+        let code = out.status.code().unwrap_or(-1);
+        if code == 2 {
+            let first = String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_string();
+            return Err(EravonError::Misuse(first));
+        }
+        let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| {
+            EravonError::BadAnswer(format!("{verb}: stdout is not JSON (exit {code})"))
+        })?;
+        match (code, v.get("ok").and_then(Value::as_bool)) {
+            (0, Some(true)) => Ok(v),
+            (1 | 3 | 4, Some(false)) => Err(EravonError::Refused {
+                exit: code,
+                reason: str_of(&v, "reason"),
+                down_token: v.get("downToken").and_then(Value::as_str).map(String::from),
+                tx_hash: v.get("txHash").and_then(Value::as_str).map(String::from),
+            }),
+            _ => Err(EravonError::BadAnswer(format!(
+                "{verb}: exit {code} with ok not matching"
+            ))),
+        }
+    }
+
+    /// `eravon contract` (read-only): verbs, flags, exit codes, reasons.
+    pub async fn contract(&self) -> Result<Value, EravonError> {
+        self.exec("contract", &[]).await
+    }
+
+    /// `seller-receipt-paste --receipt <text>`: binds the receipt to its
+    /// listing and terms and records the order (CLI-SCHEMA.md §5; manual §5.13 step ①②).
+    /// The text must already have passed [`ReceiptPeek::parse`].
+    pub async fn receipt_paste(&self, receipt: &ReceiptPeek) -> Result<Pasted, EravonError> {
+        let v = self
+            .run("seller-receipt-paste", &[arg("--receipt", &receipt.text)])
+            .await?;
+        Ok(Pasted {
+            id: need_str(&v, "id")?,
+            instance: need_str(&v, "instance")?,
+            case_id: str_of(&v, "caseId"),
+            buyer_key: str_of(&v, "buyerKey"),
+            open_by: v.get("openBy").and_then(Value::as_u64).unwrap_or(0),
+        })
+    }
+
+    /// `seller-watch --id <id>`: reads one order's budget address on chain.
+    /// With `open` and sending on, opens it once funded (`--send true`).
+    pub async fn watch_order(&self, id: &str, open: bool) -> Result<Watched, EravonError> {
+        let mut args = vec![arg("--id", id)];
+        if open {
+            args.push(self.send_flag());
+        }
+        let v = self.run("seller-watch", &args).await?;
+        Ok(Watched {
+            id: need_str(&v, "id")?,
+            state: need_str(&v, "state")?,
+            instance: str_of(&v, "instance"),
+            case_id: str_of(&v, "caseId"),
+            balance: str_of(&v, "balance"),
+            need: str_of(&v, "need"),
+            deploy_tx: str_of(&v, "deployTx"),
+            sent: str_of(&v, "sent"),
+        })
+    }
+
+    /// `seller-watch --scan true`, read only: enrols cases opened on chain.
+    /// Returns the ids enrolled.
+    pub async fn watch_scan(&self) -> Result<Vec<String>, EravonError> {
+        let v = self.run("seller-watch", &[arg("--scan", "true")]).await?;
+        Ok(v.get("enrolled")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// `seller-order-list`: local archive joined with a chain scan.
+    pub async fn order_list(&self) -> Result<Vec<OrderRow>, EravonError> {
+        let v = self.run("seller-order-list", &[]).await?;
+        let rows = v
+            .get("rows")
+            .and_then(Value::as_array)
+            .ok_or_else(|| EravonError::BadAnswer("seller-order-list: no rows".into()))?;
+        Ok(rows.iter().map(order_row).collect())
+    }
+
+    /// `seller-order-show --instance <addr>`: one order's live status.
+    pub async fn order_show(&self, instance: &str) -> Result<OrderRow, EravonError> {
+        let v = self
+            .run("seller-order-show", &[arg("--instance", instance)])
+            .await?;
+        let o = v
+            .get("order")
+            .ok_or_else(|| EravonError::BadAnswer("seller-order-show: no order".into()))?;
+        Ok(order_row(o))
+    }
+
+    /// `seller-claim`: builds the delivery manifest from the files in
+    /// `manifest_dir` and sends `claimDelivery` with it. Only the manifest's
+    /// hash goes on chain (manual §5.6; crates/eravon-deliver/src/deliver.rs
+    /// `sheet_of`, `claim`); Eravon keeps the manifest and the folder's path
+    /// on this machine.
+    pub async fn claim(
+        &self,
+        instance: &str,
+        case_id: &str,
+        id: &str,
+        manifest_dir: &Path,
+    ) -> Result<Sent, EravonError> {
+        let v = self
+            .run(
+                "seller-claim",
+                &[
+                    arg("--instance", instance),
+                    arg("--case", case_id),
+                    arg("--id", id),
+                    arg("--manifest-dir", &manifest_dir.display().to_string()),
+                    self.send_flag(),
+                ],
+            )
+            .await?;
+        let mut s = sent_of(&v);
+        s.manifest = v.get("manifest").and_then(Value::as_str).map(String::from);
+        Ok(s)
+    }
+
+    /// `seller-refund --instance <addr>`: the seller's unilateral full refund.
+    pub async fn refund(&self, instance: &str) -> Result<Sent, EravonError> {
+        let v = self
+            .run(
+                "seller-refund",
+                &[arg("--instance", instance), self.send_flag()],
+            )
+            .await?;
+        Ok(sent_of(&v))
+    }
+
+    /// `seller-confirm-bysig --instance <addr> --sig <hex65>`: checks the
+    /// buyer's signed confirmation and relays it as `confirmBySig`.
+    pub async fn confirm_bysig(&self, instance: &str, sig: &str) -> Result<Sent, EravonError> {
+        let v = self
+            .run(
+                "seller-confirm-bysig",
+                &[
+                    arg("--instance", instance),
+                    arg("--sig", sig),
+                    self.send_flag(),
+                ],
+            )
+            .await?;
+        Ok(sent_of(&v))
+    }
+}
+
+fn arg(k: &str, v: &str) -> (String, String) {
+    (k.to_string(), v.to_string())
+}
+
+fn str_of(v: &Value, k: &str) -> String {
+    v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn need_str(v: &Value, k: &str) -> Result<String, EravonError> {
+    v.get(k)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .ok_or_else(|| EravonError::BadAnswer(format!("answer has no {k}")))
+}
+
+fn order_row(o: &Value) -> OrderRow {
+    OrderRow {
+        record: str_of(o, "record"),
+        instance: str_of(o, "instance"),
+        case_id: str_of(o, "caseId"),
+        state: str_of(o, "state"),
+        deadline: o.get("deadline").and_then(Value::as_i64).unwrap_or(0),
+        buyer: str_of(o, "buyer"),
+        chain_id: o.get("chainId").and_then(Value::as_u64).unwrap_or(0),
+    }
+}
+
+fn sent_of(v: &Value) -> Sent {
+    Sent {
+        sent: v.get("sent").and_then(Value::as_bool).unwrap_or(false),
+        tx_hash: v.get("txHash").and_then(Value::as_str).map(String::from),
+        manifest: None,
+    }
+}
+
+/// The fields of a receipt Sulam reads for itself: which plan (by terms
+/// hash) and the two addresses screening checks. This is a lookup, not a
+/// check: `seller-receipt-paste` does every check.
+///
+/// Receipt text: `eravon-receipt:` + base64url of a JSON document with
+/// `termsHash`, `buyerKey`, `buyerPayout`, … (../eravon
+/// crates/eravon-link/src/transport.rs `decode_receipt`,
+/// crates/eravon-literals/src/literals.rs `PREFIX_RECEIPT`,
+/// crates/eravon-link/src/receipt.rs `KEYS`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiptPeek {
+    pub text: String,
+    pub terms_hash: String,
+    pub buyer_key: String,
+    pub buyer_payout: String,
+}
+
+pub const RECEIPT_PREFIX: &str = "eravon-receipt:";
+/// Largest receipt text taken.
+pub const RECEIPT_MAX: usize = 16 * 1024;
+
+impl ReceiptPeek {
+    /// Accepts only `eravon-receipt:` followed by base64url characters, so
+    /// the text can never be read by `eravon` as a path (`--receipt` takes
+    /// a text or a file, CLI-SCHEMA.md §8).
+    pub fn parse(text: &str) -> Result<ReceiptPeek, &'static str> {
+        let text = text.trim();
+        if text.len() > RECEIPT_MAX {
+            return Err("receipt_too_long");
+        }
+        let body = text.strip_prefix(RECEIPT_PREFIX).ok_or("receipt_prefix")?;
+        if body.is_empty()
+            || !body
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+        {
+            return Err("receipt_form");
+        }
+        let raw = util::b64url_decode(body).ok_or("receipt_form")?;
+        let v: Value = serde_json::from_slice(&raw).map_err(|_| "receipt_form")?;
+        let field = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let r = ReceiptPeek {
+            text: text.to_string(),
+            terms_hash: field("termsHash").to_ascii_lowercase(),
+            buyer_key: field("buyerKey").to_ascii_lowercase(),
+            buyer_payout: field("buyerPayout").to_ascii_lowercase(),
+        };
+        if r.terms_hash.is_empty() || r.buyer_key.is_empty() {
+            return Err("receipt_form");
+        }
+        Ok(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub fn receipt(terms: &str, buyer: &str) -> String {
+        let doc = serde_json::json!({
+            "v": 1, "termsHash": terms, "candidate": 0, "buyerKey": buyer,
+            "buyerPayout": buyer, "openBy": 1, "prev": "0x0000000000000000000000000000000000000000",
+            "sig": "0x00", "seq": 0
+        });
+        format!(
+            "{RECEIPT_PREFIX}{}",
+            util::b64url(doc.to_string().as_bytes())
+        )
+    }
+
+    #[test]
+    fn receipt_peek() {
+        let t = receipt("0xAB", "0x00000000000000000000000000000000000000B1");
+        let r = ReceiptPeek::parse(&format!("  {t}\n")).unwrap();
+        assert_eq!(r.terms_hash, "0xab");
+        assert_eq!(r.buyer_key, "0x00000000000000000000000000000000000000b1");
+        assert_eq!(ReceiptPeek::parse("/etc/passwd"), Err("receipt_prefix"));
+        assert_eq!(
+            ReceiptPeek::parse("eravon-receipt:../../etc/passwd"),
+            Err("receipt_form")
+        );
+        assert_eq!(ReceiptPeek::parse("eravon-receipt:"), Err("receipt_form"));
+        assert_eq!(
+            ReceiptPeek::parse(&format!("eravon-receipt:{}", util::b64url(b"{}"))),
+            Err("receipt_form")
+        );
+    }
+}
