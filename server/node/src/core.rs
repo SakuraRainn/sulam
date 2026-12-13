@@ -346,14 +346,28 @@ mod tests {
     #[test]
     fn caps_without_the_control_server() {
         let mut c = core();
-        c.apply(&full(1, vec![cred("a", 1000, NOW + DAY), cred("b", 1000, NOW + DAY)]), NOW)
-            .unwrap();
+        c.apply(
+            &full(
+                1,
+                vec![cred("a", 1000, NOW + DAY), cred("b", 1000, NOW + DAY)],
+            ),
+            NOW,
+        )
+        .unwrap();
         assert_eq!(ids(&c.evaluate(NOW).enabled), ["a", "b"]);
-        c.add(&[Delta { id: "a".into(), up: 600, down: 399 }]);
+        c.add(&[Delta {
+            id: "a".into(),
+            up: 600,
+            down: 399,
+        }]);
         let ev = c.evaluate(NOW + 5);
         assert_eq!(ids(&ev.enabled), ["a", "b"]);
         assert!(ev.newly_limited.is_empty());
-        c.add(&[Delta { id: "a".into(), up: 0, down: 1 }]);
+        c.add(&[Delta {
+            id: "a".into(),
+            up: 0,
+            down: 1,
+        }]);
         let ev = c.evaluate(NOW + 10);
         assert_eq!(ids(&ev.enabled), ["b"]);
         assert_eq!(ev.newly_limited, ["a"]);
@@ -380,8 +394,13 @@ mod tests {
     #[test]
     fn a_higher_cap_turns_a_credential_back_on() {
         let mut c = core();
-        c.apply(&full(1, vec![cred("a", 10, NOW + DAY)]), NOW).unwrap();
-        c.add(&[Delta { id: "a".into(), up: 10, down: 0 }]);
+        c.apply(&full(1, vec![cred("a", 10, NOW + DAY)]), NOW)
+            .unwrap();
+        c.add(&[Delta {
+            id: "a".into(),
+            up: 10,
+            down: 0,
+        }]);
         assert!(c.evaluate(NOW).enabled.is_empty());
         let resp = StateResponse {
             rev: 2,
@@ -417,13 +436,17 @@ mod tests {
     #[test]
     fn seven_days_offline_stops_serving() {
         let mut c = core();
-        c.apply(&full(1, vec![cred("a", 1000, NOW + 30 * DAY)]), NOW).unwrap();
+        c.apply(&full(1, vec![cred("a", 1000, NOW + 30 * DAY)]), NOW)
+            .unwrap();
         assert_eq!(ids(&c.evaluate(NOW + 7 * DAY).enabled), ["a"]);
         assert!(c.evaluate(NOW + 7 * DAY + 1).enabled.is_empty());
         // Not reported as capped or expired: it is the node that is cut off.
         assert_eq!(c.counters.totals["a"].state, CredentialState::Active);
-        c.apply(&full(1, vec![cred("a", 1000, NOW + 30 * DAY)]), NOW + 8 * DAY)
-            .unwrap();
+        c.apply(
+            &full(1, vec![cred("a", 1000, NOW + 30 * DAY)]),
+            NOW + 8 * DAY,
+        )
+        .unwrap();
         assert_eq!(ids(&c.evaluate(NOW + 8 * DAY).enabled), ["a"]);
         // A report accepted counts as contact too.
         c.report_accepted(&[], NOW + 15 * DAY);
@@ -433,25 +456,47 @@ mod tests {
     #[test]
     fn full_sync_drops_unlisted_and_keeps_their_totals() {
         let mut c = core();
-        c.apply(&full(1, vec![cred("a", 1000, NOW + DAY), cred("b", 1000, NOW + DAY)]), NOW)
-            .unwrap();
-        c.add(&[Delta { id: "b".into(), up: 3, down: 4 }]);
+        c.apply(
+            &full(
+                1,
+                vec![cred("a", 1000, NOW + DAY), cred("b", 1000, NOW + DAY)],
+            ),
+            NOW,
+        )
+        .unwrap();
+        c.add(&[Delta {
+            id: "b".into(),
+            up: 3,
+            down: 4,
+        }]);
         c.evaluate(NOW);
-        let out = c.apply(&full(5, vec![cred("a", 1000, NOW + DAY)]), NOW).unwrap();
+        let out = c
+            .apply(&full(5, vec![cred("a", 1000, NOW + DAY)]), NOW)
+            .unwrap();
         assert_eq!(out.removed, ["b"]);
         assert_eq!(ids(&c.evaluate(NOW).enabled), ["a"]);
         assert!(c.counters.totals["b"].gone);
         // b's final totals are reported once, then no more.
         let (r, gone) = c.build_report("0", health());
         assert_eq!(r.seq, 1);
-        assert!(r.totals.iter().any(|t| t.id == "b" && t.up == 3 && t.down == 4));
+        assert!(
+            r.totals
+                .iter()
+                .any(|t| t.id == "b" && t.up == 3 && t.down == 4)
+        );
         c.report_accepted(&gone, NOW);
         let (r, _) = c.build_report("0", health());
         assert_eq!(r.seq, 2);
         assert!(r.totals.iter().all(|t| t.id != "b"));
         // Back again: its totals carry on and never go down under this epoch.
-        c.apply(&full(6, vec![cred("a", 1000, NOW + DAY), cred("b", 1000, NOW + DAY)]), NOW)
-            .unwrap();
+        c.apply(
+            &full(
+                6,
+                vec![cred("a", 1000, NOW + DAY), cred("b", 1000, NOW + DAY)],
+            ),
+            NOW,
+        )
+        .unwrap();
         let (r, _) = c.build_report("0", health());
         assert!(r.totals.iter().any(|t| t.id == "b" && t.up == 3));
     }
@@ -459,12 +504,21 @@ mod tests {
     #[test]
     fn bytes_after_the_final_report_are_reported_again() {
         let mut c = core();
-        c.apply(&full(1, vec![cred("a", 1000, NOW + DAY)]), NOW).unwrap();
+        c.apply(&full(1, vec![cred("a", 1000, NOW + DAY)]), NOW)
+            .unwrap();
         c.apply(&full(2, vec![]), NOW).unwrap();
-        c.add(&[Delta { id: "a".into(), up: 1, down: 0 }]);
+        c.add(&[Delta {
+            id: "a".into(),
+            up: 1,
+            down: 0,
+        }]);
         let (_, gone) = c.build_report("0", health());
         // More bytes arrive before the answer: not marked final.
-        c.add(&[Delta { id: "a".into(), up: 1, down: 0 }]);
+        c.add(&[Delta {
+            id: "a".into(),
+            up: 1,
+            down: 0,
+        }]);
         c.report_accepted(&gone, NOW);
         let (r, _) = c.build_report("0", health());
         assert!(r.totals.iter().any(|t| t.id == "a" && t.up == 2));
@@ -494,14 +548,29 @@ mod tests {
         let before: BTreeSet<String> = ["a", "b"].iter().map(|s| s.to_string()).collect();
         let enabled = vec![cred("a", 1, NOW)];
         let d = vec![
-            Delta { id: "c".into(), up: 1, down: 0 },
-            Delta { id: "a".into(), up: 1, down: 0 },
+            Delta {
+                id: "c".into(),
+                up: 1,
+                down: 0,
+            },
+            Delta {
+                id: "a".into(),
+                up: 1,
+                down: 0,
+            },
         ];
         assert_eq!(hysteria_kicks(&before, &enabled, &d), ["b", "c"]);
         let mut users = BTreeMap::new();
         users.insert("a".to_string(), "u".to_string());
         assert!(!xray_lingering(&users, &d[1..]));
         assert!(xray_lingering(&users, &d));
-        assert!(!xray_lingering(&users, &[Delta { id: "z".into(), up: 0, down: 0 }]));
+        assert!(!xray_lingering(
+            &users,
+            &[Delta {
+                id: "z".into(),
+                up: 0,
+                down: 0
+            }]
+        ));
     }
 }

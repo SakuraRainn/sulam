@@ -109,7 +109,8 @@ fn holds_host_port(line: &str) -> bool {
 
 /// Maximal runs of characters for which `keep` holds.
 fn runs(line: &str, keep: impl Fn(char) -> bool) -> impl Iterator<Item = &str> {
-    line.split(move |c: char| !keep(c)).filter(|r| !r.is_empty())
+    line.split(move |c: char| !keep(c))
+        .filter(|r| !r.is_empty())
 }
 
 /// Longest line passed on; longer lines are dropped whole.

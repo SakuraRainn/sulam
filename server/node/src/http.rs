@@ -209,7 +209,10 @@ mod tests {
 
     #[test]
     fn decodes_grpc_messages() {
-        assert_eq!(percent_decode("User%20x%20not%20found."), "User x not found.");
+        assert_eq!(
+            percent_decode("User%20x%20not%20found."),
+            "User x not found."
+        );
         assert_eq!(percent_decode("100%"), "100%");
     }
 }

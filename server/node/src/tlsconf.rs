@@ -48,7 +48,11 @@ pub fn join_config(fingerprint: [u8; 32]) -> Result<Arc<ClientConfig>, String> {
 
 /// Mutual TLS after join: only the pinned management CA is trusted, and the
 /// node shows its own certificate.
-pub fn mtls_config(ca_pem: &str, cert_pem: &str, key_pem: &str) -> Result<Arc<ClientConfig>, String> {
+pub fn mtls_config(
+    ca_pem: &str,
+    cert_pem: &str,
+    key_pem: &str,
+) -> Result<Arc<ClientConfig>, String> {
     let mut roots = RootCertStore::empty();
     for c in CertificateDer::pem_slice_iter(ca_pem.as_bytes()) {
         let c = c.map_err(|_| "ca.crt is not PEM".to_string())?;

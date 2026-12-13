@@ -37,7 +37,9 @@ async fn join_refuses_a_server_whose_ca_does_not_match() {
     assert!(!root.path(paths::NODE_CRT).exists());
     assert!(!root.path(paths::CONTROL_TOML).exists());
     // The same node then joins with the right token.
-    let j = join::join(&root, &ctl.token(), &loopback_args()).await.unwrap();
+    let j = join::join(&root, &ctl.token(), &loopback_args())
+        .await
+        .unwrap();
     assert!(matches!(j, Joined::New { .. }));
 }
 
@@ -68,14 +70,18 @@ async fn join_stores_private_files_and_runs_once() {
     let c = settings::load_control(&root).unwrap().unwrap();
     assert_eq!(c.node_id, node_id);
     assert_eq!(c.addr, ctl.addr);
-    // The endpoints sent at join hold the node's own host only.
-    let s = ctl.state.lock().unwrap();
-    let (csr, _) = s.joined.as_ref().unwrap();
-    assert!(csr.contains("CERTIFICATE REQUEST"));
-    drop(s);
+    // A certificate request was sent, never the key.
+    {
+        let s = ctl.state.lock().unwrap();
+        let (csr, _) = s.joined.as_ref().unwrap();
+        assert!(csr.contains("CERTIFICATE REQUEST"));
+        assert!(!csr.contains("PRIVATE KEY"));
+    }
     // Again: nothing to do.
     assert_eq!(
-        join::join(&root, &ctl.token(), &loopback_args()).await.unwrap(),
+        join::join(&root, &ctl.token(), &loopback_args())
+            .await
+            .unwrap(),
         Joined::Already { node_id }
     );
 }
@@ -87,7 +93,11 @@ async fn join_repeats_after_a_lost_answer_and_the_token_works_once() {
     let ctl = TestControl::start().await;
     ctl.state.lock().unwrap().lose_next_join_answer = true;
     let root = temp_root("join-repeat");
-    assert!(join::join(&root, &ctl.token(), &loopback_args()).await.is_err());
+    assert!(
+        join::join(&root, &ctl.token(), &loopback_args())
+            .await
+            .is_err()
+    );
     assert!(root.path(paths::JOIN_CSR).exists());
     let Joined::New { node_id } = join::join(&root, &ctl.token(), &loopback_args())
         .await
@@ -100,7 +110,9 @@ async fn join_repeats_after_a_lost_answer_and_the_token_works_once() {
         node_id
     );
     let other = temp_root("join-other");
-    let e = join::join(&other, &ctl.token(), &loopback_args()).await.unwrap_err();
+    let e = join::join(&other, &ctl.token(), &loopback_args())
+        .await
+        .unwrap_err();
     assert!(e.contains("token_used"), "{e}");
 }
 
@@ -134,7 +146,9 @@ async fn run_loop_follows_the_control_server() {
     // Certificates valid for 20 days: the node renews after its first report.
     ctl.state.lock().unwrap().cert_days = 20;
     let root = temp_root("run");
-    join::join(&root, &ctl.token(), &loopback_args()).await.unwrap();
+    join::join(&root, &ctl.token(), &loopback_args())
+        .await
+        .unwrap();
     use_free_internal_ports(&root);
     let auth_port = settings::load_node(&root).unwrap().unwrap().auth_port;
 
@@ -152,11 +166,19 @@ async fn run_loop_follows_the_control_server() {
     ctl.upsert(a.clone());
     let pw = a.hy2_password.expose().to_owned();
     assert!(
-        wait_for(10, || store::load_state(&root).0.credentials.iter().any(|c| c.id == "cred-a")).await
+        wait_for(10, || store::load_state(&root)
+            .0
+            .credentials
+            .iter()
+            .any(|c| c.id == "cred-a"))
+        .await
     );
     let mut ok = false;
     for _ in 0..50 {
-        if ask_auth(auth_port, &pw).await.is_some_and(|r| r.ok && r.id == "cred-a") {
+        if ask_auth(auth_port, &pw)
+            .await
+            .is_some_and(|r| r.ok && r.id == "cred-a")
+        {
             ok = true;
             break;
         }
@@ -166,17 +188,25 @@ async fn run_loop_follows_the_control_server() {
 
     // Renewal after a report (20 days < 30).
     assert!(wait_for(10, || ctl.state.lock().unwrap().renewals >= 1).await);
-    assert!(wait_for(10, || ctl.reports().iter().any(|r| r.health.cert_expires_at > 0)).await);
+    assert!(
+        wait_for(10, || ctl
+            .reports()
+            .iter()
+            .any(|r| r.health.cert_expires_at > 0))
+        .await
+    );
 
     // Cap change: a cap of 0 is reached at once; reported as capped.
     let mut capped = a.clone();
     capped.cap_bytes = 0;
     ctl.upsert(capped);
     assert!(
-        wait_for(10, || ctl.reports().iter().any(|r| r
-            .totals
+        wait_for(10, || ctl
+            .reports()
             .iter()
-            .any(|t| t.id == "cred-a" && t.state == CredentialState::Capped)))
+            .any(|r| r.totals.iter().any(
+                |t| t.id == "cred-a" && t.state == CredentialState::Capped
+            )))
         .await
     );
     assert!(!ask_auth(auth_port, &pw).await.unwrap().ok);
@@ -194,9 +224,7 @@ async fn run_loop_follows_the_control_server() {
 
     // Revoke.
     ctl.remove("cred-a");
-    assert!(
-        wait_for(10, || store::load_state(&root).0.credentials.is_empty()).await
-    );
+    assert!(wait_for(10, || store::load_state(&root).0.credentials.is_empty()).await);
     assert!(!ask_auth(auth_port, &pw).await.unwrap().ok);
 
     // Restart: the node asks from its last revision, not 0.
@@ -210,10 +238,19 @@ async fn run_loop_follows_the_control_server() {
     let r3 = root.clone();
     let node = tokio::spawn(async move { run::run(fast(&r3), std::future::pending()).await });
     assert!(
-        wait_for(10, || store::load_state(&root).0.credentials.iter().any(|c| c.id == "cred-b")).await
+        wait_for(10, || store::load_state(&root)
+            .0
+            .credentials
+            .iter()
+            .any(|c| c.id == "cred-b"))
+        .await
     );
     let polls = ctl.state.lock().unwrap().polls.clone();
-    assert_eq!(polls[polls_before], rev, "restart asked with since={}", polls[polls_before]);
+    assert_eq!(
+        polls[polls_before], rev,
+        "restart asked with since={}",
+        polls[polls_before]
+    );
 
     // Removal: 403 node_removed wipes the state and stops.
     ctl.remove_node();

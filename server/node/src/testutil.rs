@@ -22,8 +22,8 @@ use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig};
 use sulam_core::protocol::{
-    Credential, JOIN_SECRET_LEN, JoinRequest, JoinResponse, JoinToken, RenewRequest,
-    RenewResponse, Report, StateResponse,
+    Credential, JOIN_SECRET_LEN, JoinRequest, JoinResponse, JoinToken, RenewRequest, RenewResponse,
+    Report, StateResponse,
 };
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
@@ -99,7 +99,10 @@ impl TestControl {
         let ca_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
         ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::DigitalSignature];
+        ca_params.key_usages = vec![
+            KeyUsagePurpose::KeyCertSign,
+            KeyUsagePurpose::DigitalSignature,
+        ];
         let ca_cert = ca_params.self_signed(&ca_key).unwrap();
         let ca_der = ca_cert.der().clone();
         let ca_pem = ca_cert.pem();
@@ -113,10 +116,11 @@ impl TestControl {
 
         let mut roots = RootCertStore::empty();
         roots.add(ca_der.clone()).unwrap();
-        let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), tlsconf::provider())
-            .allow_unauthenticated()
-            .build()
-            .unwrap();
+        let verifier =
+            WebPkiClientVerifier::builder_with_provider(Arc::new(roots), tlsconf::provider())
+                .allow_unauthenticated()
+                .build()
+                .unwrap();
         let config = ServerConfig::builder_with_provider(tlsconf::provider())
             .with_protocol_versions(&[&rustls::version::TLS13])
             .unwrap()
@@ -144,15 +148,31 @@ impl TestControl {
                 let Ok((tcp, _)) = listener.accept().await else {
                     continue;
                 };
-                let (acceptor, st, ch, ca, ca_pem) =
-                    (acceptor.clone(), st.clone(), ch.clone(), ca.clone(), ca_pem2.clone());
+                let (acceptor, st, ch, ca, ca_pem) = (
+                    acceptor.clone(),
+                    st.clone(),
+                    ch.clone(),
+                    ca.clone(),
+                    ca_pem2.clone(),
+                );
                 tokio::spawn(async move {
                     let Ok(tls) = acceptor.accept(tcp).await else {
                         return;
                     };
-                    let has_cert = tls.get_ref().1.peer_certificates().is_some_and(|c| !c.is_empty());
+                    let has_cert = tls
+                        .get_ref()
+                        .1
+                        .peer_certificates()
+                        .is_some_and(|c| !c.is_empty());
                     let svc = service_fn(move |req| {
-                        handle(req, has_cert, st.clone(), ch.clone(), ca.clone(), ca_pem.clone())
+                        handle(
+                            req,
+                            has_cert,
+                            st.clone(),
+                            ch.clone(),
+                            ca.clone(),
+                            ca_pem.clone(),
+                        )
                     });
                     let _ = hyper::server::conn::http1::Builder::new()
                         .serve_connection(TokioIo::new(tls), svc)

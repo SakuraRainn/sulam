@@ -374,9 +374,15 @@ mod tests {
         assert_eq!(clients[0]["email"], "c1");
         assert_eq!(clients[0]["flow"], FLOW);
         // No loopback hole outside tests; port 25 blocked.
-        let rules = c["outbounds"][0]["settings"]["finalRules"].as_array().unwrap();
+        let rules = c["outbounds"][0]["settings"]["finalRules"]
+            .as_array()
+            .unwrap();
         assert!(rules.iter().all(|r| r["action"] != "allow"));
-        assert!(rules.iter().any(|r| r["action"] == "block" && r["port"] == "25"));
+        assert!(
+            rules
+                .iter()
+                .any(|r| r["action"] == "block" && r["port"] == "25")
+        );
         // Every address in the config is on loopback.
         let text = c.to_string();
         assert!(!text.contains("0.0.0.0"));

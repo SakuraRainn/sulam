@@ -175,7 +175,9 @@ pub struct StatsApi {
 
 impl std::fmt::Debug for StatsApi {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("StatsApi").field("port", &self.port).finish()
+        f.debug_struct("StatsApi")
+            .field("port", &self.port)
+            .finish()
     }
 }
 
@@ -252,7 +254,10 @@ pub fn decide(table: &AuthTable, body: &[u8]) -> Option<AuthResponse> {
 /// Largest auth request read; Hysteria's are a few hundred bytes.
 const MAX_AUTH_BODY: usize = 4096;
 
-async fn handle(table: AuthTable, req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infallible> {
+async fn handle(
+    table: AuthTable,
+    req: Request<Incoming>,
+) -> Result<Response<Full<Bytes>>, Infallible> {
     let reply = |status: StatusCode, body: Vec<u8>| {
         let mut r = Response::new(Full::new(Bytes::from(body)));
         *r.status_mut() = status;
@@ -306,7 +311,13 @@ mod tests {
 
     #[test]
     fn config_keeps_apis_on_loopback_with_a_secret() {
-        let c = config(&sample(), "/c.crt", "/c.key", "SECRET", &TestHooks::default());
+        let c = config(
+            &sample(),
+            "/c.crt",
+            "/c.key",
+            "SECRET",
+            &TestHooks::default(),
+        );
         assert_eq!(c["trafficStats"]["listen"], "127.0.0.1:62790");
         assert_eq!(c["trafficStats"]["secret"], "SECRET");
         assert_eq!(c["auth"]["type"], "http");
@@ -340,8 +351,16 @@ mod tests {
         assert_eq!(
             d,
             [
-                Delta { id: "c0".into(), up: 1, down: 0 },
-                Delta { id: "c1".into(), up: 10, down: 2000 },
+                Delta {
+                    id: "c0".into(),
+                    up: 1,
+                    down: 0
+                },
+                Delta {
+                    id: "c1".into(),
+                    up: 10,
+                    down: 2000
+                },
             ]
         );
         assert_eq!(parse_traffic(b"{}").unwrap(), []);
@@ -387,7 +406,13 @@ mod tests {
         let r = ask("good-pw").await;
         assert_eq!(r.status, 200);
         let a: AuthResponse = serde_json::from_slice(&r.body).unwrap();
-        assert_eq!(a, AuthResponse { ok: true, id: "cred-1".into() });
+        assert_eq!(
+            a,
+            AuthResponse {
+                ok: true,
+                id: "cred-1".into()
+            }
+        );
         let r = ask("bad-pw").await;
         let a: AuthResponse = serde_json::from_slice(&r.body).unwrap();
         assert!(!a.ok);

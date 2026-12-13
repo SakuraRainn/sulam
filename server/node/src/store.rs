@@ -85,7 +85,9 @@ pub fn load_state(root: &Root) -> (StateFile, Option<String>) {
         },
         Err(e) => (
             StateFile::default(),
-            Some(format!("cannot read state.json ({e}); starting with a full sync")),
+            Some(format!(
+                "cannot read state.json ({e}); starting with a full sync"
+            )),
         ),
     }
 }
@@ -110,7 +112,9 @@ pub fn load_counters(root: &Root) -> (Counters, Option<String>) {
         },
         Err(e) => (
             Counters::new(),
-            Some(format!("cannot read counters.json ({e}); starting a new epoch")),
+            Some(format!(
+                "cannot read counters.json ({e}); starting a new epoch"
+            )),
         ),
     }
 }
