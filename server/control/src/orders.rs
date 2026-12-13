@@ -7,8 +7,11 @@
 //!   → Flagged (waits for the operator) | Cleared
 //!   → Cleared ── seller-watch --send (opens the case) ──→ Opened: credential at 10%
 //!   → Opened ── judge accepted (awaitDelivery): seller-claim ──→ Delivered
-//!   → Delivered ── completed, or the confirmation window passed, or
-//!                  Keep and unlock (seller-confirm-bysig) ──→ Unlocked: full plan
+//!   → Opened ── delivery window ended undelivered (T1) ──→ DeliveryLapsed:
+//!                  credential revoked; seller-advance refunds the buyer ──→ Refunded
+//!   → Delivered ── confirmation window ended: seller-advance releases to the split;
+//!                  the chain shows `completed` ──→ Unlocked: full plan
+//!   → Delivered ── Keep and unlock (seller-confirm-bysig landed) ──→ Unlocked
 //!   → Delivered/Opened ── buyer asks within 3 days ──→ RefundRequested
 //!                  (credential revoked at once) ── seller-refund ──→ Refunded
 //!   → any live order ── credential expiry ──→ Expired (wallet link deleted)
@@ -343,14 +346,17 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
         OrderStatus::Opened => {
             let row = app.eravon.order_show(&o.instance).await?;
             note_state(app, id, &row.state).await?;
+            let now = app.now();
             match row.state.as_str() {
+                // T1: the delivery window ended with nothing delivered. The
+                // credential goes at once; `advance` refunds the buyer.
+                "awaitDelivery" if row.deadline > 0 && now > row.deadline => {
+                    lapse_delivery(app, id).await
+                }
                 "awaitDelivery" => deliver(app, &o).await,
                 // Delivered already (a claim that landed before a crash).
-                "awaitConfirm" | "confirmHanded" => {
-                    let now = app.now();
-                    delivered(app, &o, now, None).await
-                }
-                "completed" | "lapsed" => unlock(app, id).await,
+                "awaitConfirm" | "confirmHanded" => delivered(app, &o, now, None).await,
+                "completed" => unlock(app, id).await,
                 "refunded" | "cancelled" | "expired" | "revoked" => {
                     end(app, id, OrderStatus::Refunded, &row.state).await
                 }
@@ -362,11 +368,17 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
             note_state(app, id, &row.state).await?;
             let now = app.now();
             match row.state.as_str() {
-                "completed" | "lapsed" => unlock(app, id).await,
-                // The confirmation window passed without a refund request.
-                "awaitConfirm" if row.deadline > 0 && now > row.deadline => unlock(app, id).await,
+                // Released on chain (phase Released reads `completed`,
+                // ../eravon crates/eravon-orders/src/status.rs `judge_noted`).
+                "completed" => unlock(app, id).await,
+                // The confirmation window ended: stamp the seat so the
+                // payment is released to the split. The cap lifts only once
+                // the chain shows the release (next read).
+                "awaitConfirm" if row.deadline > 0 && now > row.deadline => {
+                    advance(app, &o, &row, RELEASE_PENDING).await
+                }
                 "refunded" => end(app, id, OrderStatus::Refunded, "refunded").await,
-                "disputed" | "ruled" | "settled" => {
+                "disputed" | "ruled" | "settled" | "lapsed" => {
                     let n = format!("operator_check:{}", row.state);
                     update(app, id, |o| o.note = n).await
                 }
@@ -374,6 +386,17 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
             }
         }
         OrderStatus::Unlocked => Ok(()),
+        OrderStatus::DeliveryLapsed => {
+            let row = app.eravon.order_show(&o.instance).await?;
+            note_state(app, id, &row.state).await?;
+            match row.state.as_str() {
+                "refunded" | "cancelled" | "expired" | "revoked" => {
+                    end(app, id, OrderStatus::Refunded, &row.state).await
+                }
+                "awaitDelivery" | "awaitAccept" => advance(app, &o, &row, T1_PENDING).await,
+                _ => Ok(()),
+            }
+        }
         OrderStatus::RefundRequested => {
             let row = app.eravon.order_show(&o.instance).await?;
             note_state(app, id, &row.state).await?;
@@ -395,6 +418,59 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
         }
         OrderStatus::Refunded | OrderStatus::Expired | OrderStatus::Ended => Ok(()),
     }
+}
+
+/// Console note: the release is due but sending is off (or it failed).
+pub const RELEASE_PENDING: &str = "release_pending";
+/// Console note: the T1 refund is due but sending is off (or it failed).
+pub const T1_PENDING: &str = "t1_refund_pending";
+
+/// Sends `seller-advance` for the seat in play (`seats - 1`). With sending
+/// off, only notes `pending` for the console. The outcome is read from the
+/// chain at the next step, never assumed.
+async fn advance(
+    app: &App,
+    o: &OrderRec,
+    row: &crate::eravon::OrderRow,
+    pending: &'static str,
+) -> Result<(), FlowError> {
+    if !app.eravon.sends() || row.seats == 0 {
+        return update(app, &o.id, |o| o.note = pending.into()).await;
+    }
+    match app
+        .eravon
+        .advance(&o.instance, &o.case_id, row.seats - 1)
+        .await
+    {
+        Ok(s) if s.sent => {
+            crate::log::line("seat advanced after its window ended");
+            update(app, &o.id, |o| o.note.clear()).await
+        }
+        Ok(_) => update(app, &o.id, |o| o.note = pending.into()).await,
+        Err(e) => {
+            let n = format!("{pending}:{}", e.code());
+            update(app, &o.id, |o| o.note = n).await
+        }
+    }
+}
+
+/// T1: nothing was delivered in the delivery window. Revokes the credential
+/// at once; the refund follows from `seller-advance` (or anyone's `advance`).
+async fn lapse_delivery(app: &App, id: &str) -> Result<(), FlowError> {
+    let now = app.now();
+    app.write(|d| {
+        let cred = d.orders.get(id).and_then(|o| o.credential_id.clone());
+        if let Some(c) = cred {
+            d.revoke_credential(&c, now);
+        }
+        if let Some(o) = d.orders.get_mut(id) {
+            o.status = OrderStatus::DeliveryLapsed;
+            o.updated_at = now;
+        }
+    })
+    .await?;
+    crate::log::line("delivery window ended undelivered; credential revoked");
+    Ok(())
 }
 
 async fn note_state(app: &App, id: &str, state: &str) -> Result<(), FlowError> {

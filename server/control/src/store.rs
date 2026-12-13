@@ -154,9 +154,12 @@ pub enum OrderStatus {
     Cleared,
     /// Case opened, credential created at 10% cap; delivery waits for the judge to accept.
     Opened,
+    /// The delivery window ended with nothing delivered (T1): credential
+    /// revoked; `seller-advance` refunds the buyer.
+    DeliveryLapsed,
     /// Link delivered (`claimDelivery`); in the 3-day refund window.
     Delivered,
-    /// Released or confirmed: cap lifted to the full plan.
+    /// Released on chain or the buyer's confirmation landed: cap lifted to the full plan.
     Unlocked,
     /// The buyer asked for a refund; `seller-refund` to be sent.
     RefundRequested,
@@ -175,6 +178,7 @@ impl OrderStatus {
             OrderStatus::Rejected => "rejected",
             OrderStatus::Cleared => "cleared",
             OrderStatus::Opened => "opened",
+            OrderStatus::DeliveryLapsed => "delivery_lapsed",
             OrderStatus::Delivered => "delivered",
             OrderStatus::Unlocked => "unlocked",
             OrderStatus::RefundRequested => "refund_requested",
