@@ -283,5 +283,3 @@ sulam-check / guilds ──► read chain + Zikaron ──► conformance level
 2. Checkout popup (later): where it's served from, and Eravon's checks in WebAssembly (PROPOSAL §11 Q2).
 3. Which panels should `--adopt` support first? (later phase)
 4. When will Eravon have an iPhone app?
-5. A test judge on Sepolia: the project registers one for the first VPS test, coordinated with the Eravon side.
-6. The donation share X (PROPOSAL §11 Q1): a placeholder value is needed for testing.
