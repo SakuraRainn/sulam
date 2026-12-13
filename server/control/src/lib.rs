@@ -12,4 +12,6 @@ pub mod orders;
 pub mod pki;
 pub mod screening;
 pub mod store;
+pub mod subscription;
 pub mod util;
+pub mod web;
