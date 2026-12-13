@@ -1,0 +1,779 @@
+//! The order flow (docs/design/operations.md#what-runs-automatically,
+//! docs/proposal/mechanisms.md#plans-delivery-and-refunds-g5):
+//!
+//! ```text
+//! return page / pasted receipt / found on chain
+//!   → AwaitingPayment ── funded (seller-watch: ready) ──→ screening
+//!   → Flagged (waits for the operator) | Cleared
+//!   → Cleared ── seller-watch --send (opens the case) ──→ Opened: credential at 10%
+//!   → Opened ── judge accepted (awaitDelivery): seller-claim ──→ Delivered
+//!   → Delivered ── completed, or the confirmation window passed, or
+//!                  Keep and unlock (seller-confirm-bysig) ──→ Unlocked: full plan
+//!   → Delivered/Opened ── buyer asks within 3 days ──→ RefundRequested
+//!                  (credential revoked at once) ── seller-refund ──→ Refunded
+//!   → any live order ── credential expiry ──→ Expired (wallet link deleted)
+//! ```
+//!
+//! Every step reads Eravon's state first and is safe to run again: a step
+//! that failed or crashed half way is simply tried at the next pass.
+
+use crate::app::App;
+use crate::config::{CHECKOUT_TTL_SECS, REFUND_WINDOW_SECS};
+use crate::eravon::{EravonError, ReceiptPeek};
+use crate::screening;
+use crate::store::{OrderRec, OrderStatus};
+use crate::util;
+
+/// How long the dashboard link of an ended order (refunded, rejected…) still shows its outcome.
+const ENDED_CHECKOUT_SECS: i64 = 7 * 86_400;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FlowError {
+    BadRequest(&'static str),
+    NotFound,
+    Conflict(&'static str),
+    /// Eravon or the disk could not answer; try again.
+    Unavailable(String),
+}
+
+impl From<EravonError> for FlowError {
+    fn from(e: EravonError) -> Self {
+        FlowError::Unavailable(e.code())
+    }
+}
+
+impl From<String> for FlowError {
+    fn from(e: String) -> Self {
+        FlowError::Unavailable(e)
+    }
+}
+
+/// A receipt came back (return page) or was pasted. Checks it with
+/// `seller-receipt-paste`, compares the order address that came back, and
+/// runs the flow at once. A return can be forged; only these checks and the
+/// chain count (manual §5.13).
+pub async fn accept_receipt(
+    app: &App,
+    checkout_hash: Option<&str>,
+    receipt_text: &str,
+    chain: Option<&str>,
+    order_addr: Option<&str>,
+) -> Result<String, FlowError> {
+    if let Some(c) = chain
+        && c != app.cfg.chain_id.to_string()
+    {
+        return Err(FlowError::BadRequest("wrong_chain"));
+    }
+    let peek = ReceiptPeek::parse(receipt_text).map_err(FlowError::BadRequest)?;
+    let now = app.now();
+    if let Some(h) = checkout_hash {
+        let ok = app
+            .read(|d| {
+                d.checkouts.get(h).is_some_and(|c| {
+                    now - c.created_at <= CHECKOUT_TTL_SECS || c.order_id.is_some()
+                })
+            })
+            .await;
+        if !ok {
+            return Err(FlowError::NotFound);
+        }
+    }
+    let _flow = app.flow.lock().await;
+    let pasted = match app.eravon.receipt_paste(&peek).await {
+        Ok(p) => p,
+        Err(EravonError::Refused { exit: 1, .. }) => {
+            return Err(FlowError::BadRequest("receipt_refused"));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    if let Some(a) = order_addr
+        && !a.eq_ignore_ascii_case(&pasted.instance)
+    {
+        return Err(FlowError::BadRequest("order_mismatch"));
+    }
+    let plan_id = app
+        .cfg
+        .plan_by_terms(&peek.terms_hash)
+        .map(|p| p.id.clone());
+    let id = pasted.id.clone();
+    let chain_id = app.cfg.chain_id;
+    let checkout = checkout_hash.map(String::from);
+    app.write(|d| {
+        if let Some(h) = &checkout
+            && let Some(c) = d.checkouts.get(h)
+            && c.order_id.as_ref().is_some_and(|o| o != &id)
+        {
+            return Err(FlowError::Conflict("checkout_has_another_order"));
+        }
+        let o = d.orders.entry(id.clone()).or_insert_with(|| OrderRec {
+            id: id.clone(),
+            instance: pasted.instance.to_ascii_lowercase(),
+            case_id: pasted.case_id.clone(),
+            chain_id,
+            plan_id: plan_id.clone(),
+            status: OrderStatus::AwaitingPayment,
+            buyer_key: Some(if pasted.buyer_key.is_empty() {
+                peek.buyer_key.clone()
+            } else {
+                pasted.buyer_key.to_ascii_lowercase()
+            }),
+            buyer_payout: Some(peek.buyer_payout.clone()),
+            flag: None,
+            credential_id: None,
+            delivered_at: None,
+            open_tx: None,
+            claim_tx: None,
+            refund_tx: None,
+            confirm_tx: None,
+            checkout: None,
+            eravon_state: String::new(),
+            note: String::new(),
+            created_at: now,
+            updated_at: now,
+        });
+        if o.plan_id.is_none() {
+            o.plan_id = plan_id.clone();
+        }
+        if o.case_id.is_empty() {
+            o.case_id = pasted.case_id.clone();
+        }
+        if let Some(h) = &checkout {
+            o.checkout = Some(h.clone());
+            if let Some(c) = d.checkouts.get_mut(h) {
+                c.order_id = Some(id.clone());
+            }
+        }
+        Ok(())
+    })
+    .await??;
+    drop(_flow);
+    tick_order(app, &id).await;
+    Ok(id)
+}
+
+/// One pass of the order watcher.
+pub async fn tick_all(app: &App) {
+    housekeeping(app).await;
+    {
+        let _flow = app.flow.lock().await;
+        if let Err(e) = app.eravon.watch_scan().await {
+            crate::log::line(&format!("order watcher: scan: {}", e.code()));
+        }
+        match app.eravon.order_list().await {
+            Ok(rows) => enrol_unknown(app, rows).await,
+            Err(e) => crate::log::line(&format!("order watcher: list: {}", e.code())),
+        }
+    }
+    let ids: Vec<String> = app
+        .read(|d| {
+            d.orders
+                .values()
+                .filter(|o| !o.status.terminal())
+                .map(|o| o.id.clone())
+                .collect()
+        })
+        .await;
+    for id in ids {
+        tick_order(app, &id).await;
+    }
+    expire(app).await;
+}
+
+/// Orders Eravon knows that Sulam does not (a buyer who did not come back
+/// but whose receipt reached the seat another way, or a case found on
+/// chain). Their plan is not known from the list, so they wait for the
+/// operator once paid.
+async fn enrol_unknown(app: &App, rows: Vec<crate::eravon::OrderRow>) {
+    let chain = app.cfg.chain_id;
+    let now = app.now();
+    let r = app
+        .write(|d| {
+            for r in rows {
+                if r.record.is_empty()
+                    || r.instance.is_empty()
+                    || (r.chain_id != 0 && r.chain_id != chain)
+                {
+                    continue;
+                }
+                if d.orders.contains_key(&r.record) || d.order_by_instance(&r.instance).is_some() {
+                    continue;
+                }
+                if matches!(
+                    r.state.as_str(),
+                    "completed"
+                        | "ruled"
+                        | "settled"
+                        | "refunded"
+                        | "lapsed"
+                        | "expired"
+                        | "cancelled"
+                        | "revoked"
+                ) {
+                    continue;
+                }
+                d.orders.insert(
+                    r.record.clone(),
+                    OrderRec {
+                        id: r.record.clone(),
+                        instance: r.instance.to_ascii_lowercase(),
+                        case_id: r.case_id.clone(),
+                        chain_id: chain,
+                        plan_id: None,
+                        status: OrderStatus::AwaitingPayment,
+                        buyer_key: (!r.buyer.is_empty()).then(|| r.buyer.to_ascii_lowercase()),
+                        buyer_payout: None,
+                        flag: None,
+                        credential_id: None,
+                        delivered_at: None,
+                        open_tx: None,
+                        claim_tx: None,
+                        refund_tx: None,
+                        confirm_tx: None,
+                        checkout: None,
+                        eravon_state: r.state.clone(),
+                        note: "found_without_receipt".into(),
+                        created_at: now,
+                        updated_at: now,
+                    },
+                );
+            }
+        })
+        .await;
+    if let Err(e) = r {
+        crate::log::line(&format!("order watcher: {e}"));
+    }
+}
+
+/// Runs the flow for one order until it stops moving (at most a few steps).
+pub async fn tick_order(app: &App, id: &str) {
+    for _ in 0..6 {
+        let _flow = app.flow.lock().await;
+        let Some(before) = app.read(|d| d.orders.get(id).map(|o| o.status)).await else {
+            return;
+        };
+        if let Err(e) = step(app, id).await {
+            let code = match &e {
+                FlowError::Unavailable(c) => c.clone(),
+                FlowError::BadRequest(c) | FlowError::Conflict(c) => (*c).to_string(),
+                FlowError::NotFound => "not_found".into(),
+            };
+            let now = app.now();
+            let _ = app
+                .write(|d| {
+                    if let Some(o) = d.orders.get_mut(id) {
+                        o.note = code.clone();
+                        o.updated_at = now;
+                    }
+                })
+                .await;
+            return;
+        }
+        let after = app.read(|d| d.orders.get(id).map(|o| o.status)).await;
+        if after == Some(before) {
+            return;
+        }
+    }
+}
+
+async fn order(app: &App, id: &str) -> Result<OrderRec, FlowError> {
+    app.read(|d| d.orders.get(id).cloned())
+        .await
+        .ok_or(FlowError::NotFound)
+}
+
+/// Changes one order.
+async fn update(app: &App, id: &str, f: impl FnOnce(&mut OrderRec)) -> Result<(), FlowError> {
+    let now = app.now();
+    app.write(|d| {
+        if let Some(o) = d.orders.get_mut(id) {
+            f(o);
+            o.updated_at = now;
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+async fn step(app: &App, id: &str) -> Result<(), FlowError> {
+    let o = order(app, id).await?;
+    match o.status {
+        OrderStatus::AwaitingPayment => {
+            let w = app.eravon.watch_order(id, false).await?;
+            note_state(app, id, &w.state).await?;
+            match w.state.as_str() {
+                "ready" => screen(app, &o, None).await,
+                // Opened already (by the buyer, or by an earlier run): screen
+                // it all the same; a flagged one waits for the operator.
+                "deployed" => {
+                    let deploy = (!w.deploy_tx.is_empty()).then_some(w.deploy_tx);
+                    screen(app, &o, deploy).await
+                }
+                "expired" | "revoked" | "cancelled" => {
+                    end(app, id, OrderStatus::Ended, &w.state).await
+                }
+                _ => Ok(()),
+            }
+        }
+        OrderStatus::Flagged | OrderStatus::Rejected => Ok(()),
+        OrderStatus::Cleared => {
+            if !app.eravon.sends() {
+                // Only read; the operator has not turned sending on.
+                let w = app.eravon.watch_order(id, false).await?;
+                note_state(app, id, &w.state).await?;
+                if w.state == "deployed" {
+                    return opened(app, id, Some(w.deploy_tx)).await;
+                }
+                return update(app, id, |o| o.note = "sending_off".into()).await;
+            }
+            let w = app.eravon.watch_order(id, true).await?;
+            note_state(app, id, &w.state).await?;
+            match w.state.as_str() {
+                "deployed" => {
+                    opened(app, id, (!w.deploy_tx.is_empty()).then_some(w.deploy_tx)).await
+                }
+                "expired" | "revoked" | "cancelled" => {
+                    end(app, id, OrderStatus::Ended, &w.state).await
+                }
+                other => {
+                    let n = format!("not_opened:{other}");
+                    update(app, id, |o| o.note = n).await
+                }
+            }
+        }
+        OrderStatus::Opened => {
+            let row = app.eravon.order_show(&o.instance).await?;
+            note_state(app, id, &row.state).await?;
+            match row.state.as_str() {
+                "awaitDelivery" => deliver(app, &o).await,
+                // Delivered already (a claim that landed before a crash).
+                "awaitConfirm" | "confirmHanded" => {
+                    let now = app.now();
+                    delivered(app, &o, now, None).await
+                }
+                "completed" | "lapsed" => unlock(app, id).await,
+                "refunded" | "cancelled" | "expired" | "revoked" => {
+                    end(app, id, OrderStatus::Refunded, &row.state).await
+                }
+                _ => Ok(()),
+            }
+        }
+        OrderStatus::Delivered => {
+            let row = app.eravon.order_show(&o.instance).await?;
+            note_state(app, id, &row.state).await?;
+            let now = app.now();
+            match row.state.as_str() {
+                "completed" | "lapsed" => unlock(app, id).await,
+                // The confirmation window passed without a refund request.
+                "awaitConfirm" if row.deadline > 0 && now > row.deadline => unlock(app, id).await,
+                "refunded" => end(app, id, OrderStatus::Refunded, "refunded").await,
+                "disputed" | "ruled" | "settled" => {
+                    let n = format!("operator_check:{}", row.state);
+                    update(app, id, |o| o.note = n).await
+                }
+                _ => Ok(()),
+            }
+        }
+        OrderStatus::Unlocked => Ok(()),
+        OrderStatus::RefundRequested => {
+            let row = app.eravon.order_show(&o.instance).await?;
+            note_state(app, id, &row.state).await?;
+            if row.state == "refunded" {
+                return end(app, id, OrderStatus::Refunded, "refunded").await;
+            }
+            if !app.eravon.sends() {
+                return update(app, id, |o| o.note = "sending_off".into()).await;
+            }
+            match app.eravon.refund(&o.instance).await {
+                Ok(s) if s.sent => {
+                    let tx = s.tx_hash.clone();
+                    update(app, id, |o| o.refund_tx = tx).await?;
+                    end(app, id, OrderStatus::Refunded, "refunded").await
+                }
+                Ok(_) => update(app, id, |o| o.note = "refund_not_sent".into()).await,
+                Err(e) => Err(e.into()),
+            }
+        }
+        OrderStatus::Refunded | OrderStatus::Expired | OrderStatus::Ended => Ok(()),
+    }
+}
+
+async fn note_state(app: &App, id: &str, state: &str) -> Result<(), FlowError> {
+    let s = state.to_string();
+    update(app, id, |o| o.eravon_state = s).await
+}
+
+/// Screening before opening. `opened_tx`: the case is open already.
+async fn screen(app: &App, o: &OrderRec, opened_tx: Option<String>) -> Result<(), FlowError> {
+    let flag = if o.plan_id.as_ref().and_then(|p| app.cfg.plan(p)).is_none() {
+        Some("plan_unknown".to_string())
+    } else {
+        let addrs: Vec<&str> = [o.buyer_key.as_deref(), o.buyer_payout.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        screening::screen(app.cfg.sanctions_list.as_deref(), &addrs)
+    };
+    match flag {
+        Some(reason) => {
+            crate::log::line(&format!("order flagged by screening: {reason}"));
+            update(app, &o.id, |o| {
+                o.status = OrderStatus::Flagged;
+                o.flag = Some(reason);
+            })
+            .await
+        }
+        None => {
+            update(app, &o.id, |o| {
+                o.status = OrderStatus::Cleared;
+                o.buyer_payout = None;
+                o.flag = None;
+            })
+            .await?;
+            if opened_tx.is_some() || o.eravon_state == "deployed" {
+                return opened(app, &o.id, opened_tx).await;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// The operator's decision on a flagged order. `plan` sets the plan of an
+/// order whose plan was not known.
+pub async fn decide(
+    app: &App,
+    id: &str,
+    approve: bool,
+    plan: Option<&str>,
+) -> Result<(), FlowError> {
+    if let Some(p) = plan
+        && app.cfg.plan(p).is_none()
+    {
+        return Err(FlowError::BadRequest("unknown_plan"));
+    }
+    {
+        let _flow = app.flow.lock().await;
+        let o = order(app, id).await?;
+        if o.status != OrderStatus::Flagged {
+            return Err(FlowError::Conflict("not_flagged"));
+        }
+        let plan_id = plan.map(String::from).or(o.plan_id.clone());
+        if approve && plan_id.is_none() {
+            return Err(FlowError::BadRequest("plan_needed"));
+        }
+        update(app, id, |o| {
+            o.plan_id = plan_id;
+            o.flag = None;
+            if approve {
+                o.status = OrderStatus::Cleared;
+                o.buyer_payout = None;
+            } else {
+                o.status = OrderStatus::Rejected;
+                o.buyer_key = None;
+                o.buyer_payout = None;
+            }
+        })
+        .await?;
+        crate::log::line(if approve {
+            "operator approved a flagged order"
+        } else {
+            "operator rejected a flagged order; it will not be opened"
+        });
+    }
+    tick_order(app, id).await;
+    Ok(())
+}
+
+/// The case is open: make the credential (10% cap) if not made yet.
+async fn opened(app: &App, id: &str, tx: Option<String>) -> Result<(), FlowError> {
+    let o = order(app, id).await?;
+    let Some(plan) = o.plan_id.as_ref().and_then(|p| app.cfg.plan(p)).cloned() else {
+        return update(app, id, |o| {
+            o.status = OrderStatus::Flagged;
+            o.flag = Some("plan_unknown".into());
+        })
+        .await;
+    };
+    let now = app.now();
+    app.write(|d| {
+        let has = d
+            .orders
+            .get(id)
+            .and_then(|o| o.credential_id.as_ref())
+            .is_some_and(|c| d.credentials.contains_key(c));
+        let cred = if has {
+            None
+        } else {
+            Some(d.create_credential(plan.bytes, now + i64::from(plan.days) * 86_400))
+        };
+        if let Some(o) = d.orders.get_mut(id) {
+            if let Some(c) = cred {
+                o.credential_id = Some(c);
+            }
+            if o.open_tx.is_none() {
+                o.open_tx = tx;
+            }
+            o.status = OrderStatus::Opened;
+            o.note.clear();
+            o.updated_at = now;
+        }
+    })
+    .await?;
+    crate::log::line("order opened; credential created at the trial cap");
+    Ok(())
+}
+
+/// Hands the subscription link over: written to a file in the order's
+/// delivery folder, then `seller-claim` puts only the manifest's hash on chain.
+async fn deliver(app: &App, o: &OrderRec) -> Result<(), FlowError> {
+    let token = app
+        .read(|d| {
+            o.credential_id
+                .as_ref()
+                .and_then(|c| d.credentials.get(c))
+                .map(|c| c.sub_token.expose().to_string())
+        })
+        .await;
+    let Some(token) = token else {
+        return update(app, &o.id, |o| o.note = "no_credential".into()).await;
+    };
+    let dir = app.delivery_dir(&o.id);
+    util::private_dir(&dir)
+        .map_err(|e| FlowError::Unavailable(format!("delivery folder: {}", e.kind())))?;
+    let link = format!("{}\n", app.subscription_url(&token));
+    util::write_private(&dir.join("subscription.txt"), link.as_bytes())
+        .map_err(|e| FlowError::Unavailable(format!("delivery file: {}", e.kind())))?;
+    if !app.eravon.sends() {
+        return update(app, &o.id, |o| o.note = "sending_off".into()).await;
+    }
+    let s = app
+        .eravon
+        .claim(&o.instance, &o.case_id, &o.id, &dir)
+        .await?;
+    if !s.sent {
+        return update(app, &o.id, |o| o.note = "claim_not_sent".into()).await;
+    }
+    let now = app.now();
+    delivered(app, o, now, s.tx_hash).await
+}
+
+/// Records the delivery: the refund window and the subscription period
+/// start now (mechanisms.md: the refund clock starts at delivery).
+async fn delivered(app: &App, o: &OrderRec, at: i64, tx: Option<String>) -> Result<(), FlowError> {
+    let days = o
+        .plan_id
+        .as_ref()
+        .and_then(|p| app.cfg.plan(p))
+        .map(|p| p.days)
+        .unwrap_or(0);
+    let id = o.id.clone();
+    let cred = o.credential_id.clone();
+    app.write(|d| {
+        if let Some(c) = &cred {
+            d.update_credential(c, None, Some(at + i64::from(days) * 86_400));
+        }
+        if let Some(o) = d.orders.get_mut(&id) {
+            o.status = OrderStatus::Delivered;
+            o.delivered_at.get_or_insert(at);
+            if o.claim_tx.is_none() {
+                o.claim_tx = tx;
+            }
+            o.note.clear();
+            o.updated_at = at;
+        }
+    })
+    .await?;
+    crate::log::line("subscription link delivered; refund window started");
+    Ok(())
+}
+
+/// Lifts the cap to the full plan.
+async fn unlock(app: &App, id: &str) -> Result<(), FlowError> {
+    let now = app.now();
+    app.write(|d| {
+        let cred = d.orders.get(id).and_then(|o| o.credential_id.clone());
+        if let Some(c) = cred {
+            d.unlock_credential(&c);
+        }
+        if let Some(o) = d.orders.get_mut(id) {
+            o.status = OrderStatus::Unlocked;
+            o.note.clear();
+            o.updated_at = now;
+        }
+    })
+    .await?;
+    crate::log::line("order released or confirmed; cap lifted to the full plan");
+    Ok(())
+}
+
+/// Ends an order: revokes its credential and deletes the wallet link.
+async fn end(app: &App, id: &str, status: OrderStatus, why: &str) -> Result<(), FlowError> {
+    let now = app.now();
+    let why = why.to_string();
+    app.write(|d| close(d, id, status, &why, now)).await?;
+    let _ = std::fs::remove_dir_all(app.delivery_dir(id));
+    Ok(())
+}
+
+/// Revokes the credential and deletes the buyer's address. On expiry the
+/// checkout link goes too; after a refund or another end it stays a week so
+/// the buyer can see the outcome (`housekeeping`).
+fn close(d: &mut crate::store::Data, id: &str, status: OrderStatus, why: &str, now: i64) {
+    let cred = d.orders.get(id).and_then(|o| o.credential_id.clone());
+    if let Some(c) = cred {
+        d.revoke_credential(&c, now);
+    }
+    let Some(o) = d.orders.get_mut(id) else {
+        return;
+    };
+    o.status = status;
+    o.note = why.to_string();
+    o.buyer_key = None;
+    o.buyer_payout = None;
+    o.updated_at = now;
+    if status == OrderStatus::Expired
+        && let Some(h) = o.checkout.take()
+    {
+        d.checkouts.remove(&h);
+    }
+}
+
+/// The buyer asks for a refund (`Refund` in the dashboard). Allowed until
+/// 3 days after delivery, and before delivery. The credential is revoked at
+/// once; `seller-refund` follows in the flow.
+pub async fn request_refund(app: &App, checkout_hash: &str) -> Result<(), FlowError> {
+    let id = {
+        let _flow = app.flow.lock().await;
+        let o = app
+            .read(|d| d.order_by_checkout(checkout_hash).cloned())
+            .await
+            .ok_or(FlowError::NotFound)?;
+        let now = app.now();
+        match o.status {
+            OrderStatus::RefundRequested | OrderStatus::Refunded => return Ok(()),
+            OrderStatus::Opened => {}
+            OrderStatus::Delivered
+                if o.delivered_at.is_some_and(|t| now < t + REFUND_WINDOW_SECS) => {}
+            OrderStatus::Delivered | OrderStatus::Unlocked => {
+                return Err(FlowError::Conflict("refund_window_closed"));
+            }
+            _ => return Err(FlowError::Conflict("not_refundable")),
+        }
+        let id = o.id.clone();
+        app.write(|d| {
+            let cred = d.orders.get(&id).and_then(|o| o.credential_id.clone());
+            if let Some(c) = cred {
+                d.revoke_credential(&c, now);
+            }
+            if let Some(o) = d.orders.get_mut(&id) {
+                o.status = OrderStatus::RefundRequested;
+                o.updated_at = now;
+            }
+        })
+        .await?;
+        crate::log::line("refund requested; credential revoked");
+        id
+    };
+    tick_order(app, &id).await;
+    Ok(())
+}
+
+/// "Keep and unlock". Without a signature the buyer confirms in the Eravon
+/// app and the watcher sees it on chain. With Eravon's signed confirmation
+/// (`buyer-confirm` signs a `confirmBySig`), the server relays it with
+/// `seller-confirm-bysig` so the buyer pays no gas.
+pub async fn keep(app: &App, checkout_hash: &str, sig: Option<&str>) -> Result<bool, FlowError> {
+    let o = app
+        .read(|d| d.order_by_checkout(checkout_hash).cloned())
+        .await
+        .ok_or(FlowError::NotFound)?;
+    match o.status {
+        OrderStatus::Unlocked => return Ok(true),
+        OrderStatus::Delivered => {}
+        _ => return Err(FlowError::Conflict("not_delivered")),
+    }
+    let Some(sig) = sig else {
+        return Ok(false);
+    };
+    let s = sig.trim();
+    let hex = s.strip_prefix("0x").unwrap_or("");
+    if hex.len() != 130 || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(FlowError::BadRequest("signature_form"));
+    }
+    if !app.eravon.sends() {
+        return Err(FlowError::Unavailable("sending_off".into()));
+    }
+    let _flow = app.flow.lock().await;
+    let sent = match app.eravon.confirm_bysig(&o.instance, s).await {
+        Ok(x) => x,
+        Err(EravonError::Refused { exit: 1, .. }) => {
+            return Err(FlowError::BadRequest("signature_refused"));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    if !sent.sent {
+        return Err(FlowError::Unavailable("confirm_not_sent".into()));
+    }
+    let tx = sent.tx_hash.clone();
+    update(app, &o.id, |o| o.confirm_tx = tx).await?;
+    unlock(app, &o.id).await?;
+    Ok(true)
+}
+
+/// Expiry: a credential whose time is up is revoked; the order's wallet
+/// link (buyer address, checkout) is deleted (docs/design/control.md).
+pub async fn expire(app: &App) {
+    let now = app.now();
+    let r = app
+        .write(|d| {
+            let due: Vec<String> = d
+                .orders
+                .values()
+                .filter(|o| !o.status.terminal())
+                .filter(|o| {
+                    o.credential_id
+                        .as_ref()
+                        .and_then(|c| d.credentials.get(c))
+                        .is_some_and(|c| c.expires_at <= now)
+                })
+                .map(|o| o.id.clone())
+                .collect();
+            for id in &due {
+                close(d, id, OrderStatus::Expired, "expired", now);
+            }
+            due
+        })
+        .await;
+    match r {
+        Ok(due) => {
+            for id in due {
+                let _ = std::fs::remove_dir_all(app.delivery_dir(&id));
+                crate::log::line("subscription expired; credential revoked, wallet link deleted");
+            }
+        }
+        Err(e) => crate::log::line(&format!("expiry pass: {e}")),
+    }
+}
+
+/// Old checkouts, tombstones and tokens.
+async fn housekeeping(app: &App) {
+    let now = app.now();
+    let _ = app
+        .write(|d| {
+            let orders = &d.orders;
+            d.checkouts.retain(
+                |_, c| match c.order_id.as_ref().and_then(|o| orders.get(o)) {
+                    None => c.order_id.is_none() && now - c.created_at <= CHECKOUT_TTL_SECS,
+                    Some(o) => !o.status.terminal() || now - o.updated_at <= ENDED_CHECKOUT_SECS,
+                },
+            );
+            let live: std::collections::BTreeSet<String> = d.checkouts.keys().cloned().collect();
+            for o in d.orders.values_mut() {
+                if o.checkout.as_ref().is_some_and(|h| !live.contains(h)) {
+                    o.checkout = None;
+                }
+            }
+            d.prune_tombstones(now);
+            d.prune_tokens(now);
+        })
+        .await;
+}

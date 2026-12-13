@@ -2,9 +2,12 @@
 //! (docs/design/protocol.md), the Eravon seller seat, order watcher,
 //! screening, provisioning, buyer API and subscription endpoint.
 
+pub mod app;
 pub mod config;
 pub mod eravon;
 pub mod log;
+pub mod orders;
 pub mod pki;
+pub mod screening;
 pub mod store;
 pub mod util;
