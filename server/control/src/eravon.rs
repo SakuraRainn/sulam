@@ -149,6 +149,11 @@ pub struct OrderRow {
     /// The buyer's address. Used for screening only, never shown.
     pub buyer: String,
     pub chain_id: u64,
+    /// `seller-order-show` only: how many seats the case has had (`status.seats`,
+    /// crates/eravon-cli/src/buyer/orders.rs `status_row`). The seat in play,
+    /// the one `seller-advance --seat` names, is `seats - 1`, as Eravon's own
+    /// app picks it (crates/eravon-after/src/act.rs `advance`). 0: none.
+    pub seats: u64,
 }
 
 /// What a sending verb answers (send members, CLI-SCHEMA.md §7).
@@ -331,7 +336,41 @@ impl Eravon {
         let o = v
             .get("order")
             .ok_or_else(|| EravonError::BadAnswer("seller-order-show: no order".into()))?;
-        Ok(order_row(o))
+        let mut row = order_row(o);
+        // `status` cells are decimal strings (word_row of a uint256).
+        row.seats = match v.get("status").and_then(|s| s.get("seats")) {
+            Some(Value::String(x)) => x.parse().unwrap_or(0),
+            Some(Value::Number(n)) => n.as_u64().unwrap_or(0),
+            _ => 0,
+        };
+        Ok(row)
+    }
+
+    /// `seller-advance --instance --case --seat`: stamps an expired seat so
+    /// the case moves on (CLI-SCHEMA.md §5). Past the confirmation window with
+    /// the case in Claimed it releases the payment to the payout address
+    /// (the split); past the delivery window with the case still Funded it
+    /// refunds the buyer (T1) (base/eravon-standard/src/Eravon.sol `advance`,
+    /// `_due` causes 5 and 4). The CLI refuses when nothing is due
+    /// (crates/eravon-cli/src/shared.rs `advance_gate`).
+    pub async fn advance(
+        &self,
+        instance: &str,
+        case_id: &str,
+        seat: u64,
+    ) -> Result<Sent, EravonError> {
+        let v = self
+            .run(
+                "seller-advance",
+                &[
+                    arg("--instance", instance),
+                    arg("--case", case_id),
+                    arg("--seat", &seat.to_string()),
+                    self.send_flag(),
+                ],
+            )
+            .await?;
+        Ok(sent_of(&v))
     }
 
     /// `seller-claim`: builds the delivery manifest from the files in
@@ -416,6 +455,7 @@ fn order_row(o: &Value) -> OrderRow {
         deadline: o.get("deadline").and_then(Value::as_i64).unwrap_or(0),
         buyer: str_of(o, "buyer"),
         chain_id: o.get("chainId").and_then(Value::as_u64).unwrap_or(0),
+        seats: 0,
     }
 }
 
