@@ -150,7 +150,7 @@ impl Env {
             &json!({"ok": true, "agreement": "single", "instance": INSTANCE,
                     "order": {"record": ORDER_ID, "instance": INSTANCE, "caseId": CASE, "state": state,
                               "deadline": deadline, "buyer": BUYER, "chainId": 11155111},
-                    "status": {}, "history": [], "moments": 0, "fee": {}, "terms": "ok", "detail": {}}),
+                    "status": {"seats": "1"}, "history": [], "moments": 0, "fee": {}, "terms": "ok", "detail": {}}),
             0,
         );
     }

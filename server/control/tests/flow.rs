@@ -330,27 +330,45 @@ async fn refund_within_window_revokes_then_refunds() {
     assert_eq!(v["status"], "refunded");
 }
 
-#[tokio::test]
-async fn refund_window_ends_and_cap_lifts_on_deadline() {
-    let env = Env::new("deadline", true);
-    env.order_ready(BUYER);
-    let app = env.open();
-    let c = checkout(&app).await;
+/// Pays and opens; the claim answers as given. Returns the checkout.
+async fn opened_order(env: &Env, app: &std::sync::Arc<App>, claim: (Value, i32)) -> String {
+    let c = checkout(app).await;
     call(
-        &app,
+        app,
         "GET",
         &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
         &Value::Null,
     )
     .await;
-    env.show("awaitDelivery", 0);
+    env.show("awaitDelivery", T0 + 86400);
+    env.answer(&format!("seller-claim@{INSTANCE}"), &claim.0, claim.1);
+    orders::tick_all(app).await;
+    c
+}
+
+fn advance_line(env: &Env) -> Option<String> {
+    env.calls()
+        .lines()
+        .find(|l| l.contains("seller-advance"))
+        .map(str::to_string)
+}
+
+#[tokio::test]
+async fn confirmation_deadline_advances_then_release_lifts_cap() {
+    let env = Env::new("deadline", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = opened_order(&env, &app, (sent_answer("claimDelivery", "0xc1"), 0)).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    let trial = cap(&app).await;
+    assert!(trial < Some(PLAN_BYTES));
+
+    env.show("awaitConfirm", T0 + 3 * 86400);
     env.answer(
-        &format!("seller-claim@{INSTANCE}"),
-        &sent_answer("claimDelivery", "0xc1"),
+        &format!("seller-advance@{INSTANCE}@send"),
+        &sent_answer("advance", "0xad"),
         0,
     );
-    orders::tick_all(&app).await;
-    env.show("awaitConfirm", T0 + 3 * 86400);
     env.clock.set(T0 + 3 * 86400 + 1);
     let (s, _, _) = call(
         &app,
@@ -360,9 +378,89 @@ async fn refund_window_ends_and_cap_lifts_on_deadline() {
     )
     .await;
     assert_eq!(s, 409);
+
+    // The deadline alone does not lift the cap: it sends the advance.
+    orders::tick_all(&app).await;
+    let adv = advance_line(&env).expect("seller-advance sent");
+    assert!(adv.contains(&format!("--instance {INSTANCE}")), "{adv}");
+    assert!(adv.contains(&format!("--case {CASE}")), "{adv}");
+    assert!(adv.contains("--seat 0"), "seat = status.seats - 1: {adv}");
+    assert!(adv.contains("--send true"), "{adv}");
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    assert_eq!(cap(&app).await, trial);
+
+    // The chain shows the release: now the cap lifts.
+    env.show("completed", T0 + 3 * 86400);
     orders::tick_all(&app).await;
     assert_eq!(status(&app).await, OrderStatus::Unlocked);
     assert_eq!(cap(&app).await, Some(PLAN_BYTES));
+}
+
+#[tokio::test]
+async fn deadline_with_sending_off_flags_release_pending() {
+    let env = Env::new("deadline-off", false);
+    env.order_ready(BUYER);
+    let app = env.open();
+    // Sending off: the operator opened and delivered by hand; the server
+    // only reads the chain.
+    env.watch("deployed", "");
+    let c = checkout(&app).await;
+    call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    env.show("awaitConfirm", T0 + 3 * 86400);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    let trial = cap(&app).await;
+
+    env.clock.set(T0 + 3 * 86400 + 1);
+    orders::tick_all(&app).await;
+    assert!(advance_line(&env).is_none(), "nothing is sent");
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    assert_eq!(cap(&app).await, trial);
+    let q = sulam_control::admin::run(&app, sulam_control::admin::Cmd::Queue).await;
+    assert_eq!(q["orders"][0]["note"], orders::RELEASE_PENDING, "{q}");
+}
+
+#[tokio::test]
+async fn t1_undelivered_revokes_then_refund() {
+    let env = Env::new("t1", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    // The claim fails: the order stays Opened, undelivered.
+    opened_order(&env, &app, (json!({"ok": false}), 3)).await;
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+    let cred = app
+        .read(|d| d.orders[ORDER_ID].credential_id.clone())
+        .await
+        .expect("provisioned");
+
+    env.answer(
+        &format!("seller-advance@{INSTANCE}@send"),
+        &sent_answer("advance", "0xad"),
+        0,
+    );
+    env.clock.set(T0 + 86400 + 1);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::DeliveryLapsed);
+    assert!(
+        app.read(|d| !d.credentials.contains_key(&cred) && d.tombstones.contains_key(&cred))
+            .await,
+        "credential revoked at T1"
+    );
+    let adv = advance_line(&env).expect("advance sent");
+    assert!(
+        adv.contains("--seat 0") && adv.contains("--send true"),
+        "{adv}"
+    );
+
+    env.show("refunded", T0 + 86400);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
 }
 
 #[tokio::test]
