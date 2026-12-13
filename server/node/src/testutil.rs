@@ -22,8 +22,8 @@ use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig};
 use sulam_core::protocol::{
-    Credential, JOIN_SECRET_LEN, JoinRequest, JoinResponse, JoinToken, RenewRequest, RenewResponse,
-    Report, StateResponse,
+    Credential, Endpoints, JOIN_SECRET_LEN, JoinRequest, JoinResponse, JoinToken, RenewRequest,
+    RenewResponse, Report, StateResponse,
 };
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
@@ -42,6 +42,8 @@ pub struct CtlState {
     pub token_secret: String,
     /// CSR and answer of the join that used the token.
     pub joined: Option<(String, JoinResponse)>,
+    /// The endpoints of the last join request.
+    pub join_endpoints: Option<Endpoints>,
     /// Answer 500 once, after signing (an answer lost in a crash).
     pub lose_next_join_answer: bool,
     pub rev: u64,
@@ -264,6 +266,7 @@ async fn handle(
         if j.secret.expose() != s.token_secret {
             return err(403, "bad_token");
         }
+        s.join_endpoints = Some(j.endpoints.clone());
         if let Some((csr, resp)) = &s.joined {
             if *csr == j.csr {
                 return json(200, serde_json::to_vec(resp).unwrap());

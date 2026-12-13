@@ -77,6 +77,8 @@ struct Node {
     settings: NodeSettings,
     control_settings: ControlSettings,
     reality: RealityKey,
+    /// SHA-256 of Hysteria's certificate, sent in the endpoints.
+    hy2_pin: String,
     core: Mutex<Core>,
     control: Control,
     auth: AuthTable,
@@ -110,6 +112,7 @@ pub async fn run(
     let node_settings =
         settings::load_node(&root)?.ok_or("node.toml is missing; run `sulam-node join` again")?;
     let reality = join::load_reality_key(&root)?.ok_or("reality.key is missing")?;
+    let hy2_pin = join::hy2_pin(&root)?;
     finish_pending_renewal(&root)?;
     let read = |abs: &str| {
         fsutil::read_opt(&root.path(abs))
@@ -153,6 +156,7 @@ pub async fn run(
         settings: node_settings,
         control_settings,
         reality,
+        hy2_pin,
         core: Mutex::new(core),
         control,
         auth: Default::default(),
@@ -548,7 +552,7 @@ impl Node {
             load1: load1().unwrap_or(0.0),
             mem_pct: mem_pct().unwrap_or(0),
             cert_expires_at: self.cert_not_after.load(Ordering::SeqCst),
-            endpoints: self.settings.endpoints(&self.reality.public),
+            endpoints: self.settings.endpoints(&self.reality.public, &self.hy2_pin),
         }
     }
 

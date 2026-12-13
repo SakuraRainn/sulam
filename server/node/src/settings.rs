@@ -89,8 +89,10 @@ impl NodeSettings {
     }
 
     /// What subscription configs need: the node's own host, never a buyer's
-    /// (docs/design/protocol.md#messages).
-    pub fn endpoints(&self, reality_public_key: &str) -> Endpoints {
+    /// (docs/design/protocol.md#messages). `hy2_pin_sha256` is the SHA-256 of
+    /// Hysteria's certificate ([`crate::keys::CertInfo::sha256_hex`]); the
+    /// flow is the one Xray is configured with ([`crate::xray::FLOW`]).
+    pub fn endpoints(&self, reality_public_key: &str, hy2_pin_sha256: &str) -> Endpoints {
         Endpoints {
             vless: VlessEndpoint {
                 host: self.host.clone(),
@@ -98,11 +100,13 @@ impl NodeSettings {
                 sni: self.reality_server_name.clone(),
                 reality_public_key: reality_public_key.to_owned(),
                 short_id: self.reality_short_id.clone(),
+                flow: crate::xray::FLOW.to_owned(),
             },
             hy2: Hy2Endpoint {
                 host: self.host.clone(),
                 port: self.hy2_port,
                 sni: self.hy2_sni(),
+                pin_sha256: hy2_pin_sha256.to_owned(),
             },
         }
     }
@@ -181,9 +185,11 @@ pub(crate) mod tests {
 
     #[test]
     fn endpoints_hold_only_the_nodes_own_host() {
-        let e = sample().endpoints("PUB");
+        let e = sample().endpoints("PUB", "ab12");
         assert_eq!(e.vless.host, "node.example.net");
         assert_eq!(e.vless.reality_public_key, "PUB");
         assert_eq!(e.hy2.sni, "node.example.net");
+        assert_eq!(e.hy2.pin_sha256, "ab12");
+        assert_eq!(e.vless.flow, crate::xray::FLOW);
     }
 }

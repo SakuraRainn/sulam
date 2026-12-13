@@ -51,7 +51,7 @@ pub async fn join(root: &Root, token: &str, args: &JoinArgs) -> Result<Joined, S
 
     let node = ensure_node_settings(root, args)?;
     let reality = ensure_reality_key(root)?;
-    ensure_hy2_cert(root, &node.host)?;
+    let hy2_pin = ensure_hy2_cert(root, &node.host)?;
     let (key_pem, csr) = ensure_key_and_csr(root)?;
 
     let req = JoinRequest {
@@ -59,7 +59,7 @@ pub async fn join(root: &Root, token: &str, args: &JoinArgs) -> Result<Joined, S
         csr,
         name: node.name.clone(),
         version: VERSION.to_owned(),
-        endpoints: node.endpoints(&reality.public),
+        endpoints: node.endpoints(&reality.public, &hy2_pin),
     };
     let tls = tlsconf::join_config(token.ca_fingerprint)?;
     let resp = control::join(&token.addr, tls, &req)
@@ -164,15 +164,27 @@ fn ensure_reality_key(root: &Root) -> Result<RealityKey, String> {
     Ok(k)
 }
 
-fn ensure_hy2_cert(root: &Root, host: &str) -> Result<(), String> {
-    if root.path(paths::HY2_CRT).exists() && root.path(paths::HY2_KEY).exists() {
-        return Ok(());
+/// SHA-256 (lowercase hex) of Hysteria's certificate in `hy2.crt`, the pin
+/// clients check.
+pub fn hy2_pin(root: &Root) -> Result<String, String> {
+    let pem = fsutil::read_opt(&root.path(paths::HY2_CRT))
+        .map_err(|e| format!("cannot read hy2.crt: {e}"))?
+        .ok_or("hy2.crt is missing")?;
+    Ok(keys::cert_info(&pem)
+        .map_err(|e| format!("hy2.crt: {e}"))?
+        .sha256_hex())
+}
+
+/// Makes Hysteria's certificate once; returns its pin.
+fn ensure_hy2_cert(root: &Root, host: &str) -> Result<String, String> {
+    if !(root.path(paths::HY2_CRT).exists() && root.path(paths::HY2_KEY).exists()) {
+        let (cert, key) = keys::hy2_cert(host, util::now_unix())?;
+        fsutil::write_private(&root.path(paths::HY2_KEY), key.as_bytes())
+            .map_err(|e| format!("cannot write hy2.key: {e}"))?;
+        fsutil::write_private(&root.path(paths::HY2_CRT), cert.as_bytes())
+            .map_err(|e| format!("cannot write hy2.crt: {e}"))?;
     }
-    let (cert, key) = keys::hy2_cert(host, util::now_unix())?;
-    fsutil::write_private(&root.path(paths::HY2_KEY), key.as_bytes())
-        .map_err(|e| format!("cannot write hy2.key: {e}"))?;
-    fsutil::write_private(&root.path(paths::HY2_CRT), cert.as_bytes())
-        .map_err(|e| format!("cannot write hy2.crt: {e}"))
+    hy2_pin(root)
 }
 
 /// The node key and the request for it, made once and kept until the join

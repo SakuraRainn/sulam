@@ -327,11 +327,13 @@ mod tests {
                     sni: "s".into(),
                     reality_public_key: "k".into(),
                     short_id: "0".into(),
+                    flow: crate::xray::FLOW.into(),
                 },
                 hy2: Hy2Endpoint {
                     host: "h".into(),
                     port: 443,
                     sni: "h".into(),
+                    pin_sha256: String::new(),
                 },
             },
         }

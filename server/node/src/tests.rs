@@ -285,3 +285,51 @@ fn renewal_finishes_after_a_crash() {
     assert!(!new_key.exists());
     assert_eq!(std::fs::read(&key).unwrap(), b"new key");
 }
+
+/// The endpoints the node sends, at join and in its reports, carry the
+/// SHA-256 of its own Hysteria certificate and the flow its Xray config uses.
+#[tokio::test(flavor = "multi_thread")]
+async fn endpoints_carry_the_hy2_pin_and_the_xray_flow() {
+    let ctl = TestControl::start().await;
+    let root = temp_root("endpoints");
+    join::join(&root, &ctl.token(), &loopback_args())
+        .await
+        .unwrap();
+    use_free_internal_ports(&root);
+
+    // The pin, computed here from hy2.crt's DER.
+    let pem = std::fs::read_to_string(root.path(paths::HY2_CRT)).unwrap();
+    let (_, p) = x509_parser::pem::parse_x509_pem(pem.as_bytes()).unwrap();
+    let pin = crate::util::hex(&crate::util::sha256(&p.contents));
+    assert_eq!(pin.len(), 64);
+    assert_eq!(pin, pin.to_lowercase());
+
+    let at_join = ctl.state.lock().unwrap().join_endpoints.clone().unwrap();
+    assert_eq!(at_join.hy2.pin_sha256, pin);
+
+    // Run until a report is in and Xray's config has a user.
+    ctl.upsert(cred("cred-e", 1_000_000));
+    let r2 = root.clone();
+    let node = tokio::spawn(async move { run::run(fast(&r2), std::future::pending()).await });
+    let xray_config = root.path(paths::XRAY_CONFIG);
+    assert!(
+        wait_for(10, || !ctl.reports().is_empty()
+            && std::fs::read_to_string(&xray_config)
+                .is_ok_and(|t| t.contains("cred-e")))
+        .await
+    );
+    node.abort();
+
+    let cfg: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&xray_config).unwrap()).unwrap();
+    let flow = cfg["inbounds"][0]["settings"]["clients"][0]["flow"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(!flow.is_empty());
+    assert_eq!(at_join.vless.flow, flow);
+    for r in ctl.reports() {
+        assert_eq!(r.health.endpoints.hy2.pin_sha256, pin);
+        assert_eq!(r.health.endpoints.vless.flow, flow);
+    }
+}
