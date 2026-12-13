@@ -18,6 +18,26 @@ impl Network {
             Network::EthereumMainnet => 1,
         }
     }
+
+    /// The network's name, as Eravon names it
+    /// (`../eravon/crates/eravon-vault/src/own.rs`, `chains.rs`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Network::Sepolia => "sepolia",
+            Network::OpMainnet => "op-mainnet",
+            Network::EthereumMainnet => "mainnet",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Network> {
+        [
+            Network::Sepolia,
+            Network::OpMainnet,
+            Network::EthereumMainnet,
+        ]
+        .into_iter()
+        .find(|n| n.name() == name)
+    }
 }
 
 #[cfg(test)]
@@ -29,5 +49,17 @@ mod tests {
         assert_eq!(Network::Sepolia.chain_id(), 11_155_111);
         assert_eq!(Network::OpMainnet.chain_id(), 10);
         assert_eq!(Network::EthereumMainnet.chain_id(), 1);
+    }
+
+    #[test]
+    fn names_round_trip() {
+        for n in [
+            Network::Sepolia,
+            Network::OpMainnet,
+            Network::EthereumMainnet,
+        ] {
+            assert_eq!(Network::from_name(n.name()), Some(n));
+        }
+        assert_eq!(Network::from_name("ethereum"), None);
     }
 }

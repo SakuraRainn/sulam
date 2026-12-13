@@ -169,7 +169,7 @@ sulam install --role control                    # or the control server alone
 
 Every step records its progress in `/var/lib/sulam/install-state.json`; after a failure, `sulam install --resume` continues from that step. Every question can also be answered in a config file (`--config sulam.toml`).
 
-0. **Preflight:** Linux on x86_64 or aarch64 with systemd and kernel 5.10 or newer, root, a public IP, ports 443/tcp, 443/udp, 80/tcp and 8443/tcp free. Preflight names the distro and warns if it has not been tested yet. The binaries are static (musl), so no distro packages are needed.
+0. **Preflight:** Linux on x86_64 or aarch64 with systemd and kernel 5.10 or newer, root, a public IP, ports 443/tcp, 443/udp, 80/tcp and 8443/tcp free. Preflight names the distro and warns if it has not been tested yet. The binaries are static (musl), so no distro packages are needed. `sulam preflight [--role …]` runs the same checks alone and changes nothing. A missing public address is only a warning: preflight does not ask an outside service, and the server may be behind 1:1 NAT; steps 3 and 10 find out whether it can be reached. A port held by one of Sulam's own systemd units (all named `sulam-*.service`) counts as free, so preflight passes again on `--resume`.
 1. **Download and verify:** Sulam, the Eravon command line, Xray and Hysteria, at the versions the release pins; each file's hash is checked against the release record (in Zikaron, once releases are recorded there).
 2. **System:** a `sulam` system user, systemd services, and nftables firewall rules (preflight warns if ufw or firewalld is active): 443/tcp and 443/udp open, outbound port 25 blocked, no inbound forwarding (PROPOSAL §7.2).
 3. **Domain and TLS:** the operator's domain, or a free `<ip>.sslip.io` name for testing. A Let's Encrypt certificate for the dashboard. A domain is required: Eravon only returns buyers to `https://` addresses with a domain name.
@@ -283,5 +283,3 @@ sulam-check / guilds ──► read chain + Zikaron ──► conformance level
 2. Checkout popup (later): where it's served from, and Eravon's checks in WebAssembly (PROPOSAL §11 Q2).
 3. Which panels should `--adopt` support first? (later phase)
 4. When will Eravon have an iPhone app?
-5. A test judge on Sepolia: the project registers one for the first VPS test, coordinated with the Eravon side.
-6. The donation share X (PROPOSAL §11 Q1): a placeholder value is needed for testing.
