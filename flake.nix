@@ -42,6 +42,9 @@
           # glibc C compiler of the shell: `cargo build --release --target <arch>-unknown-linux-musl`.
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER = "rust-lld";
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER = "rust-lld";
+          # C code in dependencies (aws-lc-sys) is compiled against musl, not the shell's glibc.
+          CC_x86_64_unknown_linux_musl = "${pkgs.pkgsCross.musl64.stdenv.cc}/bin/x86_64-unknown-linux-musl-cc";
+          CC_aarch64_unknown_linux_musl = "${pkgs.pkgsCross.aarch64-multiplatform-musl.stdenv.cc}/bin/aarch64-unknown-linux-musl-cc";
         };
       });
     };
