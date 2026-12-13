@@ -1,0 +1,64 @@
+//! Where the installer reads and writes.
+//!
+//! Every path the install steps touch is an absolute system path joined onto
+//! a [`Root`]. On a server the root is `/`. Tests, and anyone who wants to see
+//! what an install would write, set `SULAM_ROOT` to another directory; with a
+//! root other than `/` the installer runs no system commands at all (it only
+//! prints them, see `runner::DryRun`), so it never changes the real system.
+
+use std::path::{Path, PathBuf};
+
+/// The install state (docs/design/installer.md, "Setup flow").
+pub const STATE: &str = "/var/lib/sulam/install-state.json";
+
+/// The environment variable that moves the root (for tests).
+pub const ROOT_ENV: &str = "SULAM_ROOT";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Root(PathBuf);
+
+impl Root {
+    pub fn system() -> Root {
+        Root(PathBuf::from("/"))
+    }
+
+    pub fn at(dir: impl Into<PathBuf>) -> Root {
+        Root(dir.into())
+    }
+
+    /// `SULAM_ROOT` if it is set and not empty, otherwise `/`.
+    pub fn from_env() -> Root {
+        match std::env::var_os(ROOT_ENV) {
+            Some(dir) if !dir.is_empty() => Root::at(dir),
+            _ => Root::system(),
+        }
+    }
+
+    /// True when this is the real system (`/`).
+    pub fn is_system(&self) -> bool {
+        self.0 == Path::new("/")
+    }
+
+    /// `abs`, an absolute system path, under this root.
+    pub fn path(&self, abs: &str) -> PathBuf {
+        debug_assert!(abs.starts_with('/'), "{abs} is not absolute");
+        self.0.join(abs.trim_start_matches('/'))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn joins_under_the_root() {
+        assert_eq!(Root::system().path(STATE), PathBuf::from(STATE));
+        assert!(Root::system().is_system());
+        let r = Root::at("/tmp/x");
+        assert_eq!(
+            r.path(STATE),
+            PathBuf::from("/tmp/x/var/lib/sulam/install-state.json")
+        );
+        assert!(!r.is_system());
+    }
+}
