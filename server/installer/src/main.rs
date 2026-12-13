@@ -1,6 +1,7 @@
 //! Linux installer: sulam install --role all|control|node (docs/design/installer.md).
 
 mod config;
+mod download;
 mod fsutil;
 mod install;
 mod paths;

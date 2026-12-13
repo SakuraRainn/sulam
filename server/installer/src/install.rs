@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use sulam_core::Network;
 
 use crate::config::Config;
+use crate::download;
 use crate::paths::{self, Root};
 use crate::preflight::Role;
 use crate::state::{State, Step};
@@ -26,7 +27,10 @@ pub enum Start {
 }
 
 /// What every step gets.
-#[expect(dead_code, reason = "read by steps 1–3, added in the next commits")]
+#[allow(
+    dead_code,
+    reason = "config is read by step 3, added in a later commit"
+)]
 pub struct Ctx<'a> {
     pub root: &'a Root,
     pub config: Config,
@@ -34,7 +38,17 @@ pub struct Ctx<'a> {
     state_path: PathBuf,
 }
 
-impl Ctx<'_> {
+impl<'a> Ctx<'a> {
+    #[cfg(test)]
+    pub fn for_test(root: &'a Root, state: State) -> Ctx<'a> {
+        Ctx {
+            root,
+            config: Config::default(),
+            state,
+            state_path: root.path(paths::STATE),
+        }
+    }
+
     /// Writes the state now, e.g. after each program a step installs.
     pub fn save(&self) -> Result<(), String> {
         self.state.save(&self.state_path)
@@ -116,9 +130,10 @@ pub fn run(
 }
 
 /// The real steps.
-pub fn step(step: Step, _ctx: &mut Ctx) -> Result<(), String> {
+pub fn step(step: Step, ctx: &mut Ctx) -> Result<(), String> {
     match step {
-        Step::Download | Step::System | Step::Tls => Err("not implemented yet".into()),
+        Step::Download => download::run(ctx),
+        Step::System | Step::Tls => Err("not implemented yet".into()),
     }
 }
 

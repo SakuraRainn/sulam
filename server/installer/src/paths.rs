@@ -10,6 +10,10 @@ use std::path::{Path, PathBuf};
 
 /// The install state (docs/design/installer.md, "Setup flow").
 pub const STATE: &str = "/var/lib/sulam/install-state.json";
+/// Downloads in progress, and verified downloads not installed yet.
+pub const DOWNLOADS: &str = "/var/lib/sulam/downloads";
+/// The installed programs: sulam-control, sulam-node, eravon, xray, hysteria.
+pub const BIN_DIR: &str = "/opt/sulam/bin";
 
 /// The environment variable that moves the root (for tests).
 pub const ROOT_ENV: &str = "SULAM_ROOT";

@@ -1,0 +1,474 @@
+//! Step 1 of the setup flow: download and verify
+//! (docs/design/installer.md, "Setup flow").
+//!
+//! For each program the role needs: download it (continuing a partial
+//! download), check its SHA-256 against the pin, check it against the release
+//! record (Zikaron, once releases are recorded there), take the program out
+//! of its archive, check that it is an ELF program for this architecture, and
+//! install it into `/opt/sulam/bin` atomically. Nothing downloaded is run, and
+//! nothing reaches `/opt/sulam/bin` before its hash has matched.
+
+mod fetch;
+mod pins;
+
+use std::fs;
+use std::io::{Cursor, Read};
+use std::path::{Path, PathBuf};
+
+use ureq::Agent;
+
+pub use fetch::sha256_file;
+use fetch::{MAX_SIZE, sha256};
+use pins::{Arch, Pin, Pins, RELEASE_PINS, RecordCheck, ReleaseRecord, ZikaronRecord};
+
+use crate::fsutil;
+use crate::install::Ctx;
+use crate::paths;
+use crate::state::Installed;
+
+pub fn run(ctx: &mut Ctx) -> Result<(), String> {
+    let arch = Arch::from_std(std::env::consts::ARCH)
+        .ok_or_else(|| format!("{} is not supported", std::env::consts::ARCH))?;
+    let pins = Pins::parse(RELEASE_PINS)?.resolve(ctx.state.role(), arch)?;
+    install_all(ctx, &pins, &fetch::agent(), &ZikaronRecord)
+}
+
+fn install_all(
+    ctx: &mut Ctx,
+    pins: &[Pin],
+    agent: &Agent,
+    record: &dyn ReleaseRecord,
+) -> Result<(), String> {
+    let downloads = ctx.root.path(paths::DOWNLOADS);
+    let bin = ctx.root.path(paths::BIN_DIR);
+    fsutil::ensure_dir(&downloads, 0o700).map_err(|e| format!("{}: {e}", downloads.display()))?;
+    fsutil::ensure_dir(&bin, 0o755).map_err(|e| format!("{}: {e}", bin.display()))?;
+
+    let mut noted = false;
+    for pin in pins {
+        let dest = bin.join(&pin.name);
+        if already_installed(ctx, pin, &dest) {
+            println!("  {} {}: installed earlier.", pin.name, pin.version);
+            continue;
+        }
+        let verified = download_verified(agent, pin, &downloads)?;
+        match record.check(pin) {
+            RecordCheck::Matches => {}
+            RecordCheck::Mismatch(why) => {
+                let _ = fs::remove_file(&verified);
+                return Err(format!(
+                    "{} {}: the release record disagrees: {why}; refusing it",
+                    pin.name, pin.version
+                ));
+            }
+            RecordCheck::NotRecorded(why) => {
+                if !noted {
+                    println!("  Note: {why}.");
+                    noted = true;
+                }
+            }
+        }
+        let program = program_bytes(pin, &verified)?;
+        check_elf(&program, pin.arch).map_err(|e| format!("{}: {e}", pin.name))?;
+        fsutil::write_atomic(&dest, &program, 0o755)
+            .map_err(|e| format!("{}: {e}", dest.display()))?;
+        ctx.state.components.insert(
+            pin.name.clone(),
+            Installed {
+                version: pin.version.clone(),
+                download_sha256: pin.sha256.clone(),
+                sha256: sha256(&program),
+            },
+        );
+        ctx.save()?;
+        let _ = fs::remove_file(&verified);
+        println!("  {} {}: verified and installed.", pin.name, pin.version);
+    }
+    Ok(())
+}
+
+/// True if the state records this pin as installed and the file on disk still
+/// has the hash it was installed with.
+fn already_installed(ctx: &Ctx, pin: &Pin, dest: &Path) -> bool {
+    ctx.state.components.get(&pin.name).is_some_and(|i| {
+        i.version == pin.version
+            && i.download_sha256 == pin.sha256
+            && sha256_file(dest).is_ok_and(|h| h == i.sha256)
+    })
+}
+
+/// Downloads the pinned file and returns its path once its hash matches.
+/// A verified file is kept under its hash, so a later run does not fetch it
+/// again; a partial download is kept as `.part` and continued.
+fn download_verified(agent: &Agent, pin: &Pin, downloads: &Path) -> Result<PathBuf, String> {
+    let verified = downloads.join(&pin.sha256);
+    if sha256_file(&verified).is_ok_and(|h| h == pin.sha256) {
+        return Ok(verified);
+    }
+    let part = downloads.join(format!("{}-{}-{}.part", pin.name, pin.version, pin.arch));
+    println!("  {} {}: downloading {}", pin.name, pin.version, pin.url);
+    fetch::fetch(agent, &pin.url, &part)?;
+    let got = sha256_file(&part).map_err(|e| format!("{}: {e}", part.display()))?;
+    if got != pin.sha256 {
+        // Start from nothing next time: the part file may be what is wrong.
+        let _ = fs::remove_file(&part);
+        return Err(format!(
+            "{} {}: SHA-256 of {} is {got}, but the release pins {}; refusing it",
+            pin.name, pin.version, pin.url, pin.sha256
+        ));
+    }
+    fsutil::rename_durable(&part, &verified).map_err(|e| format!("{}: {e}", verified.display()))?;
+    Ok(verified)
+}
+
+/// The program: the verified file itself, or one file out of it if it is a
+/// zip archive. Only ever called on a file whose hash has matched.
+fn program_bytes(pin: &Pin, verified: &Path) -> Result<Vec<u8>, String> {
+    let data = fs::read(verified).map_err(|e| format!("{}: {e}", verified.display()))?;
+    let Some(member) = &pin.zip_member else {
+        return Ok(data);
+    };
+    let err = |e: &dyn std::fmt::Display| format!("{}: {e}", pin.url);
+    let mut zip = zip::ZipArchive::new(Cursor::new(data)).map_err(|e| err(&e))?;
+    let mut file = zip
+        .by_name(member)
+        .map_err(|_| format!("{}: has no file {member:?}", pin.url))?;
+    if file.size() > MAX_SIZE {
+        return Err(err(&format!("{member} is too large")));
+    }
+    let mut out = Vec::with_capacity(file.size() as usize);
+    (&mut file)
+        .take(MAX_SIZE)
+        .read_to_end(&mut out)
+        .map_err(|e| err(&e))?;
+    Ok(out)
+}
+
+/// Refuses a file that is not a 64-bit little-endian ELF program for `arch`,
+/// so a wrong pin cannot install a program this server cannot run.
+fn check_elf(data: &[u8], arch: Arch) -> Result<(), String> {
+    if data.len() < 20 || &data[..4] != b"\x7fELF" {
+        return Err("not an ELF program".into());
+    }
+    if data[4] != 2 || data[5] != 1 {
+        return Err("not a 64-bit little-endian ELF program".into());
+    }
+    let machine = u16::from_le_bytes([data[18], data[19]]);
+    if machine != arch.elf_machine() {
+        let built_for = [Arch::X86_64, Arch::Aarch64]
+            .into_iter()
+            .find(|a| a.elf_machine() == machine)
+            .map_or(format!("ELF machine {machine}"), |a| a.name().to_string());
+        return Err(format!("built for {built_for}, but this server is {arch}"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fsutil::{TestDir, mode_of};
+    use crate::preflight::Role;
+    use crate::state::State;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+    use sulam_core::Network;
+
+    /// A minimal ELF header for `arch`, padded with `tag`.
+    fn elf(arch: Arch, tag: &[u8]) -> Vec<u8> {
+        let mut v = b"\x7fELF\x02\x01\x01".to_vec();
+        v.resize(18, 0);
+        v.extend_from_slice(&arch.elf_machine().to_le_bytes());
+        v.extend_from_slice(tag);
+        v
+    }
+
+    fn pin(name: &str, url: String, data: &[u8]) -> Pin {
+        Pin {
+            name: name.into(),
+            version: "1.0".into(),
+            arch: Arch::X86_64,
+            url,
+            sha256: sha256(data),
+            zip_member: None,
+        }
+    }
+
+    fn ctx<'a>(root: &'a crate::paths::Root) -> Ctx<'a> {
+        Ctx::for_test(root, State::new(Role::Node, Network::Sepolia, None))
+    }
+
+    /// Serves `body` over HTTP on 127.0.0.1, honouring `Range: bytes=N-` if
+    /// `ranges` is set. Records the Range header of each request.
+    struct Server {
+        url: String,
+        ranges_seen: Arc<Mutex<Vec<Option<String>>>>,
+    }
+
+    fn serve(body: Vec<u8>, ranges: bool, requests: usize) -> Server {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://127.0.0.1:{}/file",
+            listener.local_addr().unwrap().port()
+        );
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen2 = seen.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming().take(requests) {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut range = None;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    let line = line.trim_end();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                        range = Some(v.trim_end_matches('-').to_string());
+                    }
+                }
+                seen2.lock().unwrap().push(range.clone());
+                let start: usize = match (&range, ranges) {
+                    (Some(r), true) => r.parse().unwrap(),
+                    _ => 0,
+                };
+                let rest = &body[start..];
+                let head = if start > 0 {
+                    format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{}/{}\r\n",
+                        body.len() - 1,
+                        body.len()
+                    )
+                } else {
+                    "HTTP/1.1 200 OK\r\n".to_string()
+                };
+                let _ = write!(
+                    stream,
+                    "{head}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    rest.len()
+                );
+                let _ = stream.write_all(rest);
+            }
+        });
+        Server {
+            url,
+            ranges_seen: seen,
+        }
+    }
+
+    struct Agrees;
+    impl ReleaseRecord for Agrees {
+        fn check(&self, _: &Pin) -> RecordCheck {
+            RecordCheck::Matches
+        }
+    }
+
+    #[test]
+    fn installs_a_verified_program_and_skips_it_next_time() {
+        let t = TestDir::new("dl-install");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let data = elf(Arch::X86_64, b"hysteria");
+        let src = t.0.join("hysteria-linux-amd64");
+        fs::write(&src, &data).unwrap();
+        let p = pin("hysteria", format!("file://{}", src.display()), &data);
+
+        install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap();
+        let dest = root.path("/opt/sulam/bin/hysteria");
+        assert_eq!(fs::read(&dest).unwrap(), data);
+        assert_eq!(mode_of(&dest).unwrap(), 0o755);
+        assert_eq!(ctx.state.components["hysteria"].sha256, sha256(&data));
+        // The verified download is removed once installed.
+        assert!(
+            !root
+                .path("/var/lib/sulam/downloads")
+                .join(&p.sha256)
+                .exists()
+        );
+        // The state on disk has it too, for --resume.
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert!(saved.components.contains_key("hysteria"));
+
+        // Second run: the source is gone, but nothing needs fetching.
+        fs::remove_file(&src).unwrap();
+        install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap();
+
+        // A changed file on disk is noticed and fetched again (and fails here).
+        fs::write(&dest, b"tampered").unwrap();
+        assert!(install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).is_err());
+    }
+
+    #[test]
+    fn a_hash_mismatch_is_refused_and_nothing_is_installed() {
+        let t = TestDir::new("dl-mismatch");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let src = t.0.join("xray");
+        fs::write(&src, elf(Arch::X86_64, b"evil")).unwrap();
+        let p = pin(
+            "xray",
+            format!("file://{}", src.display()),
+            &elf(Arch::X86_64, b"good"),
+        );
+        let e = install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap_err();
+        assert!(e.contains("refusing"), "{e}");
+        assert!(e.contains(&p.sha256), "{e}");
+        assert!(!root.path("/opt/sulam/bin/xray").exists());
+        assert!(ctx.state.components.is_empty());
+        // The bad part file is gone, so a retry starts from nothing.
+        let left: Vec<_> = fs::read_dir(root.path(paths::DOWNLOADS)).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn a_partial_download_is_continued_with_a_range_request() {
+        let t = TestDir::new("dl-resume");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let data = elf(Arch::X86_64, &[7u8; 100_000]);
+        let server = serve(data.clone(), true, 1);
+        let p = pin("sulam-node", server.url.clone(), &data);
+
+        // An earlier run stopped after 40 000 bytes.
+        let downloads = root.path(paths::DOWNLOADS);
+        fs::create_dir_all(&downloads).unwrap();
+        fs::write(
+            downloads.join("sulam-node-1.0-x86_64.part"),
+            &data[..40_000],
+        )
+        .unwrap();
+
+        install_all(&mut ctx, &[p], &fetch::agent(), &Agrees).unwrap();
+        assert_eq!(
+            fs::read(root.path("/opt/sulam/bin/sulam-node")).unwrap(),
+            data
+        );
+        assert_eq!(
+            *server.ranges_seen.lock().unwrap(),
+            [Some("40000".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_server_that_ignores_ranges_gets_a_fresh_download() {
+        let t = TestDir::new("dl-norange");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let data = elf(Arch::X86_64, &[9u8; 5000]);
+        let server = serve(data.clone(), false, 1);
+        let p = pin("sulam-node", server.url.clone(), &data);
+        let downloads = root.path(paths::DOWNLOADS);
+        fs::create_dir_all(&downloads).unwrap();
+        // A stale part file that is not even a prefix of the file.
+        fs::write(downloads.join("sulam-node-1.0-x86_64.part"), b"junk").unwrap();
+
+        install_all(&mut ctx, &[p], &fetch::agent(), &Agrees).unwrap();
+        assert_eq!(
+            fs::read(root.path("/opt/sulam/bin/sulam-node")).unwrap(),
+            data
+        );
+    }
+
+    #[test]
+    fn a_program_for_the_wrong_architecture_is_refused() {
+        let t = TestDir::new("dl-arch");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let data = elf(Arch::Aarch64, b"hysteria");
+        let src = t.0.join("hysteria-linux-arm64");
+        fs::write(&src, &data).unwrap();
+        // The pin's hash matches, but it was pinned under x86_64 by mistake.
+        let p = pin("hysteria", format!("file://{}", src.display()), &data);
+        let e = install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).unwrap_err();
+        assert_eq!(e, "hysteria: built for aarch64, but this server is x86_64");
+        assert!(!root.path("/opt/sulam/bin/hysteria").exists());
+    }
+
+    #[test]
+    fn a_release_record_mismatch_is_refused() {
+        struct Disagrees;
+        impl ReleaseRecord for Disagrees {
+            fn check(&self, _: &Pin) -> RecordCheck {
+                RecordCheck::Mismatch("recorded hash is 00…".into())
+            }
+        }
+        let t = TestDir::new("dl-record");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let data = elf(Arch::X86_64, b"x");
+        let src = t.0.join("x");
+        fs::write(&src, &data).unwrap();
+        let p = pin("eravon", format!("file://{}", src.display()), &data);
+        let e = install_all(&mut ctx, &[p], &fetch::agent(), &Disagrees).unwrap_err();
+        assert!(e.contains("release record disagrees"), "{e}");
+        assert!(!root.path("/opt/sulam/bin/eravon").exists());
+    }
+
+    #[test]
+    fn takes_the_program_out_of_a_zip_archive() {
+        use zip::write::{SimpleFileOptions, ZipWriter};
+        let t = TestDir::new("dl-zip");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let program = elf(Arch::X86_64, b"xray");
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        zip.start_file("README.md", opts).unwrap();
+        zip.write_all(b"readme").unwrap();
+        zip.start_file("xray", opts).unwrap();
+        zip.write_all(&program).unwrap();
+        let archive = zip.finish().unwrap().into_inner();
+        let src = t.0.join("Xray-linux-64.zip");
+        fs::write(&src, &archive).unwrap();
+
+        let mut p = pin("xray", format!("file://{}", src.display()), &archive);
+        p.zip_member = Some("geoip.dat".into());
+        let e = install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap_err();
+        assert!(e.contains("has no file \"geoip.dat\""), "{e}");
+
+        p.zip_member = Some("xray".into());
+        install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).unwrap();
+        assert_eq!(fs::read(root.path("/opt/sulam/bin/xray")).unwrap(), program);
+        let rec = &ctx.state.components["xray"];
+        assert_eq!(rec.download_sha256, sha256(&archive));
+        assert_eq!(rec.sha256, sha256(&program));
+    }
+
+    #[test]
+    fn elf_checks() {
+        assert!(check_elf(&elf(Arch::X86_64, b""), Arch::X86_64).is_ok());
+        assert!(check_elf(&elf(Arch::Aarch64, b""), Arch::Aarch64).is_ok());
+        assert!(check_elf(b"#!/bin/sh\necho hi\n", Arch::X86_64).is_err());
+        let mut v = elf(Arch::X86_64, b"");
+        v[4] = 1; // 32-bit
+        assert!(check_elf(&v, Arch::X86_64).is_err());
+    }
+}

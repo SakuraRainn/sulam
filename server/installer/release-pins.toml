@@ -1,0 +1,38 @@
+# Release pins: what step 1 of the setup flow downloads
+# (docs/design/installer.md, "Setup flow"). This file is compiled into the
+# installer, so the installer's own hash covers it.
+#
+# One table per program, with the version and, per architecture, the URL and
+# the SHA-256 of the file at that URL. The installer refuses a download whose
+# SHA-256 differs, and never runs a file it has not checked.
+# `zip_member` means the URL is a zip archive and the program is that file in it.
+#
+# version = "UNPINNED" marks a placeholder: step 1 refuses to run while a
+# program the role needs is unpinned. The versions of Xray, Hysteria and the
+# Eravon command line are chosen by the user (AGENTS.md, "Decisions"); Sulam's
+# own programs are pinned when a release is built (docs/design/release.md).
+
+[sulam-control]
+version = "UNPINNED"
+x86_64 = { url = "", sha256 = "" }
+aarch64 = { url = "", sha256 = "" }
+
+[sulam-node]
+version = "UNPINNED"
+x86_64 = { url = "", sha256 = "" }
+aarch64 = { url = "", sha256 = "" }
+
+[eravon]
+version = "UNPINNED"
+x86_64 = { url = "", sha256 = "" }
+aarch64 = { url = "", sha256 = "" }
+
+[xray]
+version = "UNPINNED"
+x86_64 = { url = "", sha256 = "", zip_member = "xray" }
+aarch64 = { url = "", sha256 = "", zip_member = "xray" }
+
+[hysteria]
+version = "UNPINNED"
+x86_64 = { url = "", sha256 = "" }
+aarch64 = { url = "", sha256 = "" }
