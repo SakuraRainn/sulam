@@ -29,3 +29,7 @@ cargo build        # Rust workspace (toolchain pinned in rust-toolchain.toml)
 cargo test
 pnpm install       # TypeScript workspace
 ```
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).
