@@ -4,5 +4,6 @@
 
 pub mod config;
 pub mod log;
+pub mod pki;
 pub mod store;
 pub mod util;
