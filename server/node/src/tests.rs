@@ -1,0 +1,250 @@
+//! Join and run loop against the loopback mutual-TLS test control server
+//! ([`crate::testutil`]), without Xray and Hysteria (their supervisors keep
+//! failing to start them, which is part of what is tested: the control
+//! channel and enforcement do not depend on them).
+
+use std::os::unix::fs::MetadataExt as _;
+use std::time::Duration;
+
+use sulam_core::protocol::{CredentialState, JoinToken};
+
+use crate::hysteria::AuthResponse;
+use crate::join::{self, Joined};
+use crate::paths;
+use crate::run::{self, Options, Outcome};
+use crate::settings;
+use crate::store;
+use crate::testutil::*;
+
+fn mode(p: &std::path::Path) -> u32 {
+    std::fs::metadata(p).unwrap().mode() & 0o777
+}
+
+#[tokio::test]
+async fn join_refuses_a_server_whose_ca_does_not_match() {
+    let ctl = TestControl::start().await;
+    let good = JoinToken::decode(&ctl.token()).unwrap();
+    let mut fp = good.ca_fingerprint;
+    fp[0] ^= 1;
+    let bad = JoinToken {
+        ca_fingerprint: fp,
+        ..good
+    }
+    .encode();
+    let root = temp_root("join-bad-fp");
+    let e = join::join(&root, &bad, &loopback_args()).await.unwrap_err();
+    assert!(e.contains("fingerprint"), "{e}");
+    assert!(!root.path(paths::NODE_CRT).exists());
+    assert!(!root.path(paths::CONTROL_TOML).exists());
+    // The same node then joins with the right token.
+    let j = join::join(&root, &ctl.token(), &loopback_args()).await.unwrap();
+    assert!(matches!(j, Joined::New { .. }));
+}
+
+#[tokio::test]
+async fn join_stores_private_files_and_runs_once() {
+    let ctl = TestControl::start().await;
+    let root = temp_root("join-files");
+    let Joined::New { node_id } = join::join(&root, &ctl.token(), &loopback_args())
+        .await
+        .unwrap()
+    else {
+        panic!("not a new join")
+    };
+    assert_eq!(mode(&root.path(paths::ETC_NODE)), 0o700);
+    for p in [
+        paths::NODE_KEY,
+        paths::NODE_CRT,
+        paths::CA_CRT,
+        paths::CONTROL_TOML,
+        paths::NODE_TOML,
+        paths::REALITY_KEY,
+        paths::HY2_KEY,
+        paths::HY2_CRT,
+    ] {
+        assert_eq!(mode(&root.path(p)), 0o600, "{p}");
+    }
+    assert!(!root.path(paths::JOIN_CSR).exists());
+    let c = settings::load_control(&root).unwrap().unwrap();
+    assert_eq!(c.node_id, node_id);
+    assert_eq!(c.addr, ctl.addr);
+    // The endpoints sent at join hold the node's own host only.
+    let s = ctl.state.lock().unwrap();
+    let (csr, _) = s.joined.as_ref().unwrap();
+    assert!(csr.contains("CERTIFICATE REQUEST"));
+    drop(s);
+    // Again: nothing to do.
+    assert_eq!(
+        join::join(&root, &ctl.token(), &loopback_args()).await.unwrap(),
+        Joined::Already { node_id }
+    );
+}
+
+/// A lost answer (crash during join): the repeat sends the same request and
+/// gets the same node; another node cannot reuse the token.
+#[tokio::test]
+async fn join_repeats_after_a_lost_answer_and_the_token_works_once() {
+    let ctl = TestControl::start().await;
+    ctl.state.lock().unwrap().lose_next_join_answer = true;
+    let root = temp_root("join-repeat");
+    assert!(join::join(&root, &ctl.token(), &loopback_args()).await.is_err());
+    assert!(root.path(paths::JOIN_CSR).exists());
+    let Joined::New { node_id } = join::join(&root, &ctl.token(), &loopback_args())
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        ctl.state.lock().unwrap().joined.as_ref().unwrap().1.node_id,
+        node_id
+    );
+    let other = temp_root("join-other");
+    let e = join::join(&other, &ctl.token(), &loopback_args()).await.unwrap_err();
+    assert!(e.contains("token_used"), "{e}");
+}
+
+async fn ask_auth(port: u16, password: &str) -> Option<AuthResponse> {
+    let body = format!(r#"{{"addr":"203.0.113.9:4000","auth":"{password}","tx":0}}"#);
+    let r = crate::http::local_request(
+        port,
+        "POST",
+        "/auth",
+        &[],
+        Some(body.into_bytes()),
+        Duration::from_secs(2),
+    )
+    .await
+    .ok()?;
+    serde_json::from_slice(&r.body).ok()
+}
+
+fn fast(root: &crate::paths::Root) -> Options {
+    let mut o = Options::new(root.clone());
+    o.tick = Duration::from_millis(100);
+    o.report_every = Duration::from_millis(200);
+    o
+}
+
+/// Create, cap change, revoke, restart, renewal and removal, through the
+/// loopback mutual-TLS control server.
+#[tokio::test(flavor = "multi_thread")]
+async fn run_loop_follows_the_control_server() {
+    let ctl = TestControl::start().await;
+    // Certificates valid for 20 days: the node renews after its first report.
+    ctl.state.lock().unwrap().cert_days = 20;
+    let root = temp_root("run");
+    join::join(&root, &ctl.token(), &loopback_args()).await.unwrap();
+    use_free_internal_ports(&root);
+    let auth_port = settings::load_node(&root).unwrap().unwrap().auth_port;
+
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let r2 = root.clone();
+    let node = tokio::spawn(async move {
+        run::run(fast(&r2), async {
+            let _ = stop_rx.await;
+        })
+        .await
+    });
+
+    // Create.
+    let a = cred("cred-a", 1_000_000);
+    ctl.upsert(a.clone());
+    let pw = a.hy2_password.expose().to_owned();
+    assert!(
+        wait_for(10, || store::load_state(&root).0.credentials.iter().any(|c| c.id == "cred-a")).await
+    );
+    let mut ok = false;
+    for _ in 0..50 {
+        if ask_auth(auth_port, &pw).await.is_some_and(|r| r.ok && r.id == "cred-a") {
+            ok = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(ok, "Hysteria auth does not accept the new credential");
+
+    // Renewal after a report (20 days < 30).
+    assert!(wait_for(10, || ctl.state.lock().unwrap().renewals >= 1).await);
+    assert!(wait_for(10, || ctl.reports().iter().any(|r| r.health.cert_expires_at > 0)).await);
+
+    // Cap change: a cap of 0 is reached at once; reported as capped.
+    let mut capped = a.clone();
+    capped.cap_bytes = 0;
+    ctl.upsert(capped);
+    assert!(
+        wait_for(10, || ctl.reports().iter().any(|r| r
+            .totals
+            .iter()
+            .any(|t| t.id == "cred-a" && t.state == CredentialState::Capped)))
+        .await
+    );
+    assert!(!ask_auth(auth_port, &pw).await.unwrap().ok);
+    // Back to a higher cap: on again.
+    ctl.upsert(a.clone());
+    let mut back = false;
+    for _ in 0..50 {
+        if ask_auth(auth_port, &pw).await.is_some_and(|r| r.ok) {
+            back = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(back);
+
+    // Revoke.
+    ctl.remove("cred-a");
+    assert!(
+        wait_for(10, || store::load_state(&root).0.credentials.is_empty()).await
+    );
+    assert!(!ask_auth(auth_port, &pw).await.unwrap().ok);
+
+    // Restart: the node asks from its last revision, not 0.
+    stop_tx.send(()).unwrap();
+    assert_eq!(node.await.unwrap().unwrap(), Outcome::Stopped);
+    let rev = store::load_state(&root).0.applied_rev;
+    assert!(rev >= 4);
+    let b = cred("cred-b", 1_000_000);
+    ctl.upsert(b);
+    let polls_before = ctl.state.lock().unwrap().polls.len();
+    let r3 = root.clone();
+    let node = tokio::spawn(async move { run::run(fast(&r3), std::future::pending()).await });
+    assert!(
+        wait_for(10, || store::load_state(&root).0.credentials.iter().any(|c| c.id == "cred-b")).await
+    );
+    let polls = ctl.state.lock().unwrap().polls.clone();
+    assert_eq!(polls[polls_before], rev, "restart asked with since={}", polls[polls_before]);
+
+    // Removal: 403 node_removed wipes the state and stops.
+    ctl.remove_node();
+    let outcome = tokio::time::timeout(Duration::from_secs(10), node)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(outcome, Outcome::Removed);
+    assert!(!root.path(paths::STATE).exists());
+    assert!(!root.path(paths::COUNTERS).exists());
+    assert!(!root.path(paths::XRAY_CONFIG).exists());
+}
+
+#[test]
+fn renewal_finishes_after_a_crash() {
+    let root = temp_root("renew-crash");
+    let key = root.path(paths::NODE_KEY);
+    let crt = root.path(paths::NODE_CRT);
+    let new_key = root.path(&format!("{}.new", paths::NODE_KEY));
+    let new_crt = root.path(&format!("{}.new", paths::NODE_CRT));
+    crate::fsutil::write_private(&key, b"old key").unwrap();
+    crate::fsutil::write_private(&crt, b"old crt").unwrap();
+    // Crash after the key was renamed, before the certificate.
+    crate::fsutil::write_private(&key, b"new key").unwrap();
+    crate::fsutil::write_private(&new_crt, b"new crt").unwrap();
+    run::finish_pending_renewal(&root).unwrap();
+    assert_eq!(std::fs::read(&crt).unwrap(), b"new crt");
+    // A request whose certificate never came: dropped.
+    crate::fsutil::write_private(&new_key, b"newer key").unwrap();
+    run::finish_pending_renewal(&root).unwrap();
+    assert!(!new_key.exists());
+    assert_eq!(std::fs::read(&key).unwrap(), b"new key");
+}

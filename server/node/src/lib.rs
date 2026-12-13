@@ -5,16 +5,24 @@
 
 pub mod log;
 
+pub mod control;
 pub mod core;
 pub mod filter;
 pub mod fsutil;
 pub mod http;
+pub mod join;
 pub mod hysteria;
 pub mod keys;
 pub mod paths;
+pub mod run;
 pub mod settings;
 pub mod store;
 pub mod supervise;
 pub mod tlsconf;
 pub mod util;
 pub mod xray;
+
+#[cfg(test)]
+mod testutil;
+#[cfg(test)]
+mod tests;

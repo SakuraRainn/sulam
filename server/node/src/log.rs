@@ -30,6 +30,21 @@ fn write(line: &str) {
     let _ = writeln!(std::io::stderr().lock(), "{line}");
 }
 
+#[macro_export]
+macro_rules! info {
+    ($($t:tt)*) => { $crate::log::emit("info", format_args!($($t)*)) };
+}
+
+#[macro_export]
+macro_rules! warn {
+    ($($t:tt)*) => { $crate::log::emit("warning", format_args!($($t)*)) };
+}
+
+#[macro_export]
+macro_rules! error {
+    ($($t:tt)*) => { $crate::log::emit("error", format_args!($($t)*)) };
+}
+
 /// Tests read back every line sulam-node wrote (the G6 test greps them).
 #[cfg(test)]
 pub mod capture {
@@ -44,19 +59,4 @@ pub mod capture {
     pub fn all() -> Vec<String> {
         LINES.lock().unwrap().clone()
     }
-}
-
-#[macro_export]
-macro_rules! info {
-    ($($t:tt)*) => { $crate::log::emit("info", format_args!($($t)*)) };
-}
-
-#[macro_export]
-macro_rules! warn {
-    ($($t:tt)*) => { $crate::log::emit("warning", format_args!($($t)*)) };
-}
-
-#[macro_export]
-macro_rules! error {
-    ($($t:tt)*) => { $crate::log::emit("error", format_args!($($t)*)) };
 }
