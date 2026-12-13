@@ -5,6 +5,14 @@
 //! `sulam-firewall.service`. Each part checks what is already there, so the
 //! step can run again after a failure. The other services are only written
 //! here; step 10 starts them.
+//!
+//! For a node, step 2 also creates `/etc/sulam/node` (0700, owned by `sulam`),
+//! which the node unit needs to exist for its `ReadWritePaths=`. Joining is a
+//! later step: as root it runs
+//! `/opt/sulam/bin/sulam-node join --host <public host> [--name …]
+//! [--reality-target …] [--reality-server-name …] [--vless-port …]
+//! [--hy2-port …] -` with the join token on stdin (never on the command line,
+//! where `ps` would show it), then enables and starts `sulam-node.service`.
 
 mod nft;
 mod units;
@@ -39,6 +47,9 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     let etc = root.path(paths::ETC);
     fsutil::ensure_dir(&etc, 0o755).map_err(|e| format!("{}: {e}", etc.display()))?;
     write(root, paths::FIREWALL_SCRIPT, &nft::script(role))?;
+    if matches!(role, Role::All | Role::Node) {
+        ensure_node_dir(ctx.runner, root)?;
+    }
     ctx.runner
         .run_ok(nft, &["-c", "-f", paths::FIREWALL_SCRIPT])?;
 
@@ -65,6 +76,20 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         nft::TABLE,
         role.name()
     );
+    Ok(())
+}
+
+/// `/etc/sulam/node`, 0700 and owned by `sulam`, so sulam-node can renew its
+/// key and certificate there. The user is created just before this.
+fn ensure_node_dir(r: &mut dyn Runner, root: &Root) -> Result<(), String> {
+    let dir = root.path(paths::ETC_NODE);
+    fsutil::ensure_dir(&dir, 0o700).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if let Some((uid, gid)) = lookup_user(r)? {
+        std::os::unix::fs::chown(&dir, Some(uid), Some(gid))
+            .map_err(|e| format!("chown {}: {e}", dir.display()))?;
+    } else if !r.is_dry() {
+        return Err(format!("the {USER} user does not exist"));
+    }
     Ok(())
 }
 
@@ -154,6 +179,18 @@ mod tests {
         fs::write(&p, b"").unwrap();
     }
 
+    /// A passwd line for `sulam` with the uid and gid running the tests
+    /// (`/proc/self` belongs to them), so chown works without root.
+    fn me_passwd() -> String {
+        use std::os::unix::fs::MetadataExt;
+        let m = fs::metadata("/proc/self").unwrap();
+        format!(
+            "sulam:x:{}:{}::/nonexistent:/usr/sbin/nologin\n",
+            m.uid(),
+            m.gid()
+        )
+    }
+
     fn run_step(t: &TestDir, role: Role, runner: &mut Script) -> Result<(), String> {
         let root = t.root();
         let mut ctx = Ctx::for_test(&root, State::new(role, Network::Sepolia, None), runner);
@@ -164,9 +201,15 @@ mod tests {
     fn creates_the_user_writes_units_and_loads_only_our_table() {
         let t = TestDir::new("system-all");
         fake_nft(&t);
-        let mut r = Script::new(|cmd| match cmd {
+        // No user at first; useradd creates it.
+        let mut created = false;
+        let mut r = Script::new(move |cmd| match cmd {
+            "getent passwd sulam" if created => Output::code(0, &me_passwd()),
             "getent passwd sulam" => Output::code(2, ""),
-            _ => Output::code(0, ""),
+            c => {
+                created |= c.starts_with("useradd");
+                Output::code(0, "")
+            }
         });
         run_step(&t, Role::All, &mut r).unwrap();
         assert_eq!(
@@ -175,6 +218,7 @@ mod tests {
                 "getent passwd sulam",
                 "useradd --system --user-group --no-create-home --home-dir /nonexistent \
                  --shell /usr/sbin/nologin --comment Sulam sulam",
+                "getent passwd sulam",
                 "/usr/sbin/nft -c -f /etc/sulam/firewall.nft",
                 "systemctl daemon-reload",
                 "systemctl enable sulam-firewall.service",
@@ -203,9 +247,7 @@ mod tests {
         let t = TestDir::new("system-node");
         fake_nft(&t);
         let mut r = Script::new(|cmd| match cmd {
-            "getent passwd sulam" => {
-                Output::code(0, "sulam:x:998:998:Sulam:/nonexistent:/usr/sbin/nologin\n")
-            }
+            "getent passwd sulam" => Output::code(0, &me_passwd()),
             _ => Output::code(0, ""),
         });
         run_step(&t, Role::Node, &mut r).unwrap();
@@ -224,7 +266,7 @@ mod tests {
         let t = TestDir::new("system-badscript");
         fake_nft(&t);
         let mut r = Script::new(|cmd| match cmd {
-            "getent passwd sulam" => Output::code(2, ""),
+            "getent passwd sulam" => Output::code(0, &me_passwd()),
             c if c.contains("nft -c") => Output {
                 code: Some(1),
                 stdout: String::new(),
@@ -246,7 +288,7 @@ mod tests {
         assert!(run_step(&t, Role::All, &mut r).is_err());
 
         let answer = |cmd: &str| match cmd {
-            "getent passwd sulam" => Output::code(0, "sulam:x:998:998::/nonexistent:/bin/false"),
+            "getent passwd sulam" => Output::code(0, &me_passwd()),
             _ => Output::code(0, ""),
         };
         run_step(&t, Role::All, &mut Script::new(answer)).unwrap();
@@ -255,6 +297,44 @@ mod tests {
         run_step(&t, Role::All, &mut Script::new(answer)).unwrap();
         let after = fs::read(root.path("/etc/systemd/system/sulam-node.service")).unwrap();
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn a_node_gets_its_private_config_directory() {
+        use std::os::unix::fs::MetadataExt;
+        for role in [Role::Node, Role::All] {
+            let t = TestDir::new("system-etc-node");
+            fake_nft(&t);
+            let mut r = Script::new(|cmd| match cmd {
+                "getent passwd sulam" => Output::code(0, &me_passwd()),
+                _ => Output::code(0, ""),
+            });
+            run_step(&t, role, &mut r).unwrap();
+            let dir = t.root().path(paths::ETC_NODE);
+            assert_eq!(mode_of(&dir).unwrap(), 0o700, "{role:?}");
+            let me = fs::metadata("/proc/self").unwrap();
+            let m = fs::metadata(&dir).unwrap();
+            assert_eq!((m.uid(), m.gid()), (me.uid(), me.gid()), "{role:?}");
+            // Running again keeps it.
+            run_step(
+                &t,
+                role,
+                &mut Script::new(|cmd| match cmd {
+                    "getent passwd sulam" => Output::code(0, &me_passwd()),
+                    _ => Output::code(0, ""),
+                }),
+            )
+            .unwrap();
+            assert_eq!(mode_of(&dir).unwrap(), 0o700);
+        }
+        let t = TestDir::new("system-etc-control");
+        fake_nft(&t);
+        let mut r = Script::new(|cmd| match cmd {
+            "getent passwd sulam" => Output::code(0, &me_passwd()),
+            _ => Output::code(0, ""),
+        });
+        run_step(&t, Role::Control, &mut r).unwrap();
+        assert!(!t.root().path(paths::ETC_NODE).exists());
     }
 
     #[test]

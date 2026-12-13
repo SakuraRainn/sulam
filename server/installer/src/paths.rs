@@ -16,6 +16,11 @@ pub const DOWNLOADS: &str = "/var/lib/sulam/downloads";
 pub const BIN_DIR: &str = "/opt/sulam/bin";
 /// Sulam's configuration.
 pub const ETC: &str = "/etc/sulam";
+/// sulam-node's key, certificates and control address (written by
+/// `sulam-node join`, renewed in place by sulam-node).
+pub const ETC_NODE: &str = "/etc/sulam/node";
+/// sulam-node's state (`state.json`, `counters.json`); its unit's StateDirectory.
+pub const VAR_NODE: &str = "/var/lib/sulam/node";
 /// The nftables script for Sulam's own table.
 pub const FIREWALL_SCRIPT: &str = "/etc/sulam/firewall.nft";
 /// The dashboard certificate, its key and the ACME account.

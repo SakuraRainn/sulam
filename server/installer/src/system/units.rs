@@ -13,6 +13,9 @@
 //!   proxy ports, and sulam-node can rewrite their configs and restart them
 //!   without any right to manage systemd units.
 //!
+//! sulam-node exits with code 0 when the control server answers
+//! `403 node_removed`, so its unit restarts it only on failure, never always.
+//!
 //! The services run as the `sulam` user with only CAP_NET_BIND_SERVICE (for
 //! ports 80, 443 and 8443) and a read-only view of the system. Step 10 starts
 //! and enables them; step 2 only writes them.
@@ -120,6 +123,7 @@ WantedBy=multi-user.target
 
 pub fn node() -> String {
     let bin = paths::BIN_DIR;
+    let (etc_node, var_node) = (paths::ETC_NODE, paths::VAR_NODE);
     format!(
         "\
 # Written by `sulam install` (step 2). sulam-node (docs/design/node.md);
@@ -138,9 +142,12 @@ Group=sulam
 ExecStart={bin}/sulam-node
 Restart=on-failure
 RestartSec=5s
+# {var_node}: state.json and counters.json (writable as the StateDirectory).
 StateDirectory=sulam/node
 StateDirectoryMode=0700
-WorkingDirectory=/var/lib/sulam/node
+WorkingDirectory={var_node}
+# Renews node.key and node.crt in place (node.*.new, then rename).
+ReadWritePaths={etc_node}
 LimitNOFILE=1048576
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
@@ -194,6 +201,35 @@ mod tests {
     #[test]
     fn the_node_needs_the_firewall() {
         assert!(keys(&node()).contains(&"Requires=sulam-firewall.service"));
+    }
+
+    #[test]
+    fn the_node_can_write_its_key_and_state() {
+        // ProtectSystem=strict makes /etc and /var read-only; these are the
+        // two places sulam-node writes (docs/design/protocol.md on the node
+        // branch: /etc/sulam/node/node.{key,crt}, /var/lib/sulam/node/*.json).
+        let unit = node();
+        let k = keys(&unit);
+        assert!(k.contains(&"ProtectSystem=strict"));
+        assert!(k.contains(&"ReadWritePaths=/etc/sulam/node"), "{unit}");
+        // StateDirectory= is writable under ProtectSystem=strict and owned by User=.
+        assert!(k.contains(&"StateDirectory=sulam/node"), "{unit}");
+        assert!(
+            k.contains(&"WorkingDirectory=/var/lib/sulam/node"),
+            "{unit}"
+        );
+        assert_eq!(format!("/var/lib/{}", "sulam/node"), paths::VAR_NODE);
+    }
+
+    #[test]
+    fn a_removed_node_is_not_restarted() {
+        // On 403 node_removed sulam-node exits 0; Restart=always would start
+        // it again in a loop.
+        for unit in [node(), control()] {
+            let k = keys(&unit);
+            assert!(k.contains(&"Restart=on-failure"), "{unit}");
+            assert!(!k.iter().any(|l| l.starts_with("Restart=always")), "{unit}");
+        }
     }
 
     #[test]
