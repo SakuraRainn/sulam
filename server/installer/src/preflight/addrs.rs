@@ -36,8 +36,9 @@ pub fn check_public_ip(fib_trie: &str, if_inet6: &str) -> Check {
         (true, true) => Check::new(
             name,
             Status::Warn,
-            "no public address on this server's interfaces; if it is behind NAT, \
-             forward the ports below to it",
+            "no public address on this server's interfaces; if the provider maps one \
+             to it (1:1 NAT), open the ports below in the provider's firewall too \
+             (security list, security group)",
         ),
     }
 }

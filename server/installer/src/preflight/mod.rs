@@ -2,12 +2,14 @@
 //!
 //! Preflight only reads the system. It changes nothing and contacts no one,
 //! so it is safe to run any number of times, before or after an install.
-//! Each check is a pure function over text read from `/proc`, `/etc` and
-//! `systemctl`, so it can be tested with fixed inputs.
+//! Each check is a pure function over text read from `/proc`, `/etc`,
+//! `systemctl`, `nft` and `df`, so it can be tested with fixed inputs.
 
 mod addrs;
+mod firewall;
 mod os;
 mod ports;
+mod resources;
 
 use std::fmt;
 use std::fs;
@@ -138,6 +140,15 @@ pub fn run(role: Role) -> Report {
         "ufw.service",
         "firewalld.service",
     ])));
+    checks.push(firewall::check_rules(
+        output("nft", &["list", "ruleset"]).as_deref(),
+        &role.ports(),
+        &rule_loaders(),
+    ));
+    checks.push(resources::check_memory(&read("/proc/meminfo")));
+    checks.push(resources::check_disk(
+        &output("df", &["-Pk", "/var"]).unwrap_or_default(),
+    ));
     Report { role, checks }
 }
 
@@ -151,6 +162,26 @@ fn read_os_release() -> String {
     fs::read_to_string("/etc/os-release")
         .or_else(|_| fs::read_to_string("/usr/lib/os-release"))
         .unwrap_or_default()
+}
+
+/// The output of a command, or `None` if it is missing or fails.
+fn output(cmd: &str, args: &[&str]) -> Option<String> {
+    let out = Command::new(cmd).args(args).output().ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The active units that load firewall rules at boot. On Debian and Ubuntu
+/// `iptables.service` is an alias of `netfilter-persistent.service`, so it is
+/// only asked about when the others are not active.
+fn rule_loaders() -> Vec<&'static str> {
+    let found = active_units(&["netfilter-persistent.service", "nftables.service"]);
+    if found.is_empty() {
+        active_units(&["iptables.service"])
+    } else {
+        found
+    }
 }
 
 /// The units among `units` that systemd reports active.
