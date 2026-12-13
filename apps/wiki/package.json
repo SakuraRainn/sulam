@@ -3,7 +3,7 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "Docs, templates and audit checklist, English and Chinese (github.io, DESIGN §3.1)",
+  "description": "Docs, templates and audit checklist, English and Chinese (github.io, docs/design/wiki.md)",
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",

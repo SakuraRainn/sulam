@@ -2,11 +2,12 @@
 
 use super::{Check, Status};
 
-/// Distros the newcomer setup is tested on (DESIGN §4.5). Others are allowed
-/// but reported as untested until someone runs the §4.5 list on them.
+/// Distros the newcomer setup is tested on (docs/design/installer.md, "Testing
+/// on one server"). Others are allowed but reported as untested until someone
+/// runs that test list on them.
 const TESTED_DISTROS: &[&str] = &["ubuntu", "debian"];
 
-/// Oldest kernel Sulam supports (DESIGN §4.1).
+/// Oldest kernel Sulam supports (docs/design/installer.md, "Setup flow").
 const MIN_KERNEL: (u32, u32) = (5, 10);
 
 pub fn check_platform(os: &str, arch: &str) -> Check {

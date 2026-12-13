@@ -6,6 +6,7 @@
 
 - [PROPOSAL.zh.md](PROPOSAL.zh.md)：Sulam 承诺什么，为什么。
 - [DESIGN.zh.md](DESIGN.zh.md)：软件分成哪些部分。
+- [docs/](docs/)：两者的细节，每个主题一个文件。
 
 ## 目录结构
 

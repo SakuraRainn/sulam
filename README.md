@@ -6,6 +6,7 @@ Open-source software for running a transparent proxy subscription service: escro
 
 - [PROPOSAL.md](PROPOSAL.md): what Sulam promises and why.
 - [DESIGN.md](DESIGN.md): how the software is split into parts.
+- [docs/](docs/): the details of both, one file per topic.
 
 ## Layout
 

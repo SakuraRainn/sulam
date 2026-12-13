@@ -1,6 +1,6 @@
 # `@sulam/wiki`
 
-Static Astro site for the Sulam wiki (English and Chinese, DESIGN §3.1).
+Static Astro site for the Sulam wiki (English and Chinese, [Wiki (`apps/wiki`)](../../docs/design/wiki.md)).
 
 - English: `/`, `/vision/`, `/features/`, `/conformance/`, `/limits/`
 - Chinese: `/zh/`, `/zh/vision/`, `/zh/features/`, `/zh/conformance/`, `/zh/limits/`

@@ -1,6 +1,6 @@
-//! Sulam core: chain client and shared types (DESIGN §3.9).
+//! Sulam core: chain client and shared types (docs/design/core.md).
 
-/// Networks a Sulam service can run on (PROPOSAL G4, DESIGN §4.1).
+/// Networks a Sulam service can run on (PROPOSAL G4, docs/design/installer.md, "Setup flow").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Network {
     /// Test network; the default until the operator switches.

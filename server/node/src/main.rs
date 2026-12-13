@@ -1,4 +1,4 @@
-//! Proxy node: Xray (VLESS) + Hysteria 2, no activity logs (DESIGN §3.6)
+//! Proxy node: Xray (VLESS) + Hysteria 2, no activity logs (docs/design/node.md)
 
 fn main() {
     eprintln!("sulam-node: not implemented yet");

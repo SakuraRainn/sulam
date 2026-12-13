@@ -5,7 +5,8 @@ Rules for every agent (and person) that works in this repository.
 ## 1. Sources of truth
 
 1. `PROPOSAL.md` says what Sulam promises and why. `DESIGN.md` says how it is built. Code follows DESIGN; DESIGN follows PROPOSAL.
-2. The guarantees (PROPOSAL §4, G1–G10) are hard limits. A change that would weaken one is never made quietly: stop and ask the user.
+   The files in `docs/proposal/` and `docs/design/` are parts of PROPOSAL and DESIGN. The two top files stay the entry points and link to every part.
+2. The [guarantees](PROPOSAL.md#guarantees) (G1–G10) are hard limits. A change that would weaken one is never made quietly: stop and ask the user.
 3. Facts about Eravon, Galeed and Zikaron come from their own repositories (`../eravon`, `../galeed`, `../zikaron`): their specs, manuals and CLI schemas. Cite the file when a design depends on one. If it was not checked, say so.
 
 ## 2. Decisions
@@ -19,6 +20,8 @@ Rules for every agent (and person) that works in this repository.
 1. Every English document has a Chinese twin (`*.zh.md`), changed in the same commit. This file is the exception: it is in English only.
 2. Chinese terms follow PROPOSAL.zh.md: 机场, 判官, 行会, 等级, 自称, 经证明.
 3. Plain, short sentences. No marketing.
+4. Refer to another part by file and heading (`docs/design/installer.md#setup-flow`), not by section number.
+5. One topic per file. A new component gets its own file in `docs/design/` instead of a longer `DESIGN.md`.
 
 ## 4. Do
 
@@ -42,7 +45,7 @@ Rules for every agent (and person) that works in this repository.
 5. **No other ways to pay:** no cards, exchanges, hosted wallets, email or social logins; USDC only in the MVP (G3, G4).
 6. **No buyer addresses** in Sulam's own pages (G1).
 7. **No claim beyond what can be checked.** No-logs is "claimed" or "attested", never a bare "no logs".
-8. **No features built for crime:** no residential exit IPs, no inbound ports for hosting, no bulletproof hosting (PROPOSAL §7.7).
+8. **No features built for crime:** no residential exit IPs, no inbound ports for hosting, no bulletproof hosting ([What Sulam can and cannot prevent](docs/proposal/operator-duties.md#what-sulam-can-and-cannot-prevent)).
 9. **No outward actions without the user's yes:** no push, no publishing, no mainnet transactions, no deleting user data.
 10. **No edits to sibling repositories** (Eravon, Galeed, Zikaron). Report what they need instead.
 11. **No new dependency without a reason** stated in the commit, and never an unpinned or "latest" version.

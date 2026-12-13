@@ -1,4 +1,4 @@
-//! Step 0 of the setup flow: preflight (DESIGN §4.1).
+//! Step 0 of the setup flow: preflight (docs/design/installer.md, "Setup flow").
 //!
 //! Preflight only reads the system. It changes nothing and contacts no one,
 //! so it is safe to run any number of times, before or after an install.
@@ -18,7 +18,7 @@ use std::process::Command;
 
 pub use ports::{Port, Proto};
 
-/// What a server will run (DESIGN §3.7).
+/// What a server will run (docs/design/installer.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     /// Control server and one node on the same server.
@@ -47,7 +47,7 @@ impl Role {
         }
     }
 
-    /// Ports the role needs free (DESIGN §4.1, "Ports").
+    /// Ports the role needs free (docs/design/installer.md, "Setup flow", "Ports").
     pub fn ports(self) -> Vec<Port> {
         let node = [Port::new(443, Proto::Tcp), Port::new(443, Proto::Udp)];
         let control = [Port::new(80, Proto::Tcp), Port::new(8443, Proto::Tcp)];

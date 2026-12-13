@@ -2,5 +2,5 @@
   "name": "@sulam/web",
   "private": true,
   "license": "MIT",
-  "description": "Buyer dashboard and operator console, served by the control server (DESIGN §3.4)"
+  "description": "Buyer dashboard and operator console, served by the control server (docs/design/web.md)"
 }

@@ -1,6 +1,6 @@
 [package]
 name = "sulam-core"
-description = "Chain client and shared types (DESIGN §3.9)"
+description = "Chain client and shared types (docs/design/core.md)"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
