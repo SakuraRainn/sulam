@@ -5,11 +5,13 @@
 
 pub mod log;
 
+pub mod core;
 pub mod filter;
 pub mod fsutil;
 pub mod http;
 pub mod keys;
 pub mod paths;
 pub mod settings;
+pub mod store;
 pub mod tlsconf;
 pub mod util;
