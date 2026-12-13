@@ -1,0 +1,55 @@
+# 安装程序（`server/installer`）
+
+[English](installer.md) | 中文
+
+本文件是 [DESIGN.zh.md](../../DESIGN.zh.md) 的一部分。
+
+- 在全新的 Linux 服务器（x86_64 或 aarch64，使用 systemd）上一条命令完成安装。
+- `--role control`：安装控制服务器和网页应用。
+- `--role node --join <令牌>`：安装 sulam-node 并将其注册到控制服务器。
+- `--role all`：在同一台服务器上安装控制服务器和一个节点，用于测试或很小的服务。
+- `--adopt`：接管已有的代理服务及其客户（[两种接入方式](adopt.zh.md)，后期阶段）。
+- 将每个下载的构建的哈希与链上 Zikaron 记录的版本比对，因此无需信任下载服务器。
+
+## 安装流程
+
+```
+sulam install --role all --network sepolia      # 单台服务器
+sulam install --role control                    # 或只装控制服务器
+```
+
+每一步都会把进度记录在 `/var/lib/sulam/install-state.json`；失败后，`sulam install --resume` 从该步继续。所有问题也都可以在配置文件中回答（`--config sulam.toml`）。
+
+0. **预检：** x86_64 或 aarch64 架构、使用 systemd、内核 5.10 或更新的 Linux，root 权限、公网 IP，以及 443/tcp、443/udp、80/tcp、8443/tcp 端口空闲。预检会显示发行版名称，若该发行版尚未测试过则给出警告。程序是静态编译的（musl），不需要安装发行版软件包。`sulam preflight [--role …]` 单独运行同样的检查，不做任何改动。找不到公网地址只给出警告：预检不向外部服务查询，而服务器也可能位于 1:1 NAT 之后；能否从外部访问由第 3 步和第 10 步确认。被 Sulam 自己的 systemd 单元（一律命名为 `sulam-*.service`）占用的端口视为空闲，所以 `--resume` 时预检仍能通过。预检还会读取已加载的防火墙规则（`nft list ruleset`），若其会拒绝该角色所需的端口则给出警告；内存低于 512 MiB 或 `/var` 下可用空间低于 2 GiB 时也会警告。这些下限在实测之前只是暂定值。
+1. **下载并核验：** 按发布版本固定的版本下载 Sulam、Eravon 命令行、Xray 和 Hysteria；每个文件的哈希都与发布记录核对（版本记录进 Zikaron 之后，与 Zikaron 核对）。
+2. **系统：** 一个 `sulam` 系统用户、systemd 服务和 nftables 防火墙规则（若 ufw 或 firewalld 正在运行，预检会给出警告）：开放 443/tcp 与 443/udp，封锁对外 25 端口，不做入站转发（[网络层默认限制（内置于 sulam-node）](../proposal/operator-duties.zh.md#网络层默认限制内置于-sulam-node)）。Sulam 添加自己的 nftables 表，绝不清空已有规则：有些服务商需要保留自己的规则（例如 Oracle 的 `InstanceServices` 链保护启动卷和元数据服务）。
+3. **域名与 TLS：** 运营者自己的域名，或用于测试的免费 `<ip>.sslip.io` 名称。为控制面板申请 Let's Encrypt 证书。域名是必需的：Eravon 只会把买家送回带域名的 `https://` 地址。
+4. **卖家密钥：** 在服务器上创建 Eravon 卖家身份（`eravon seller-vault-init`）。它的 12 个恢复词只显示**一次**，由运营者抄下，不做保存。保险库密码保存在只有 root 能读取的文件中。
+5. **充值：** 显示卖家地址，等待其中有支付 gas 的 ETH 和支付仲裁费、保证金的 USDC（`seller-fund-check`）。在 Sepolia 上会给出水龙头链接。
+6. **分账：** 询问各共有人的地址和份额，显示捐赠份额，用卖家密钥部署 sulam-split，并将其设为 Eravon 收款地址（`seller-payout-set`）。分账合约没有所有者，因此由哪个密钥部署都无所谓。
+7. **保证金库与开案：** 设置保证金库授权额度（`seller-fund-setup`），并关闭“付款即开案”，让每笔订单先经筛查（`seller-payways-set`）。
+8. **判官：** 把推荐的判官和行会加为候选（`seller-candidate-add`）。
+9. **第一个套餐：** 例如“100 GB / 30 天 / 5 USDC”，发布为 Eravon 商品，交付期限 1 小时，确认期限 3 天，并写入退款条款（`seller-product-new`、`seller-product-publish --send true`）。若提供年付套餐，则发布为一组 12 期分期。
+10. **启动并检查：** 启动各项服务；检查 VLESS 和 Hysteria 能否连通、订阅 URL 能否使用、订单监视器能否读取链上数据。
+11. **完成：** 打印控制面板 URL、付款链接、该服务的 sulam-check 页面（第 1 级合规）、卖家地址，以及配置保存的位置。运营者自己的钱包只用于登录管理后台和作为分账收款人；安装程序从不要求它签署任何东西。
+
+`--role node --join <令牌>` 只执行第 0–2 步并安装 sulam-node，然后向控制服务器注册。`--role all` 把控制服务器和一个节点装在同一台服务器上，用于测试或很小的服务。
+
+**端口**
+
+| 端口 | 用途 |
+|---|---|
+| 443/tcp | VLESS（Reality） |
+| 443/udp | Hysteria 2 |
+| 8443/tcp | 控制面板、管理后台和 Eravon 返回页（HTTPS） |
+| 80/tcp | 仅用于 Let's Encrypt |
+
+## 在单台服务器上测试
+
+第一个测试目标是一台 VPS，在 Sepolia 上用测试 USDC 运行 `--role all`。先在 Ubuntu 和 Debian 上测试；其他使用 systemd 的发行版在有人按此清单测过之前都算未测试：
+
+1. 安装，发布一个套餐。
+2. 用测试钱包通过 Eravon 应用付款（调用与返回）。
+3. 检查订阅链接能否在 Clash / sing-box / v2rayN 中使用。
+4. 3 天内：检查 10% 上限是否生效；申请退款，检查凭证是否被撤销。再下一笔订单，按下“保留并解锁”，检查货款是否放出、上限是否解除。
+5. 记录每一步所用的时间。凡是需要查文档才能完成的步骤，都算安装流程的缺陷。

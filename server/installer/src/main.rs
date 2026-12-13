@@ -1,4 +1,4 @@
-//! Linux installer: sulam install --role all|control|node (DESIGN §3.7, §4.1).
+//! Linux installer: sulam install --role all|control|node (docs/design/installer.md).
 
 mod preflight;
 
@@ -13,7 +13,7 @@ Usage:
   sulam install --role all|control|node [--network sepolia|op-mainnet|mainnet] [--join <token>]
 
 preflight  Checks that this server can run Sulam. Changes nothing.
-install    Runs preflight, then sets up Sulam (DESIGN §4.1).
+install    Runs preflight, then sets up Sulam (docs/design/installer.md).
            --role node needs --join <token> from a control server.
            --network defaults to sepolia.";
 
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn install() {
-        // The command from DESIGN §4.1.
+        // The command from docs/design/installer.md, "Setup flow".
         assert_eq!(
             p("install --role all --network sepolia"),
             Ok(Cmd::Install {

@@ -1,6 +1,6 @@
 [package]
 name = "sulam-installer"
-description = "Linux installer: sulam install --role all|control|node (DESIGN §3.7)"
+description = "Linux installer: sulam install --role all|control|node (docs/design/installer.md)"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

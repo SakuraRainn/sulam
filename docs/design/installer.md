@@ -1,0 +1,55 @@
+# Installer (`server/installer`)
+
+English | [中文](installer.zh.md)
+
+Part of [DESIGN.md](../../DESIGN.md).
+
+- One command on a fresh Linux server (x86_64 or aarch64, systemd).
+- `--role control`: installs the control server and web app.
+- `--role node --join <token>`: installs sulam-node and registers it with a control server.
+- `--role all`: control server and one node on the same server, for testing or a very small service.
+- `--adopt`: takes over an existing proxy service and its customers ([Two ways in](adopt.md), later phase).
+- Checks each downloaded build's hash against the release recorded in Zikaron on chain, so it doesn't have to trust the download server.
+
+## Setup flow
+
+```
+sulam install --role all --network sepolia      # one server
+sulam install --role control                    # or the control server alone
+```
+
+Every step records its progress in `/var/lib/sulam/install-state.json`; after a failure, `sulam install --resume` continues from that step. Every question can also be answered in a config file (`--config sulam.toml`).
+
+0. **Preflight:** Linux on x86_64 or aarch64 with systemd and kernel 5.10 or newer, root, a public IP, ports 443/tcp, 443/udp, 80/tcp and 8443/tcp free. Preflight names the distro and warns if it has not been tested yet. The binaries are static (musl), so no distro packages are needed. `sulam preflight [--role …]` runs the same checks alone and changes nothing. A missing public address is only a warning: preflight does not ask an outside service, and the server may be behind 1:1 NAT; steps 3 and 10 find out whether it can be reached. A port held by one of Sulam's own systemd units (all named `sulam-*.service`) counts as free, so preflight passes again on `--resume`. Preflight also reads the firewall rules already loaded (`nft list ruleset`) and warns if they would reject one of the role's ports, and warns below 512 MiB of memory or 2 GiB free under `/var`. These minimums are provisional until measured.
+1. **Download and verify:** Sulam, the Eravon command line, Xray and Hysteria, at the versions the release pins; each file's hash is checked against the release record (in Zikaron, once releases are recorded there).
+2. **System:** a `sulam` system user, systemd services, and nftables firewall rules (preflight warns if ufw or firewalld is active): 443/tcp and 443/udp open, outbound port 25 blocked, no inbound forwarding ([Network defaults (in sulam-node)](../proposal/operator-duties.md#network-defaults-in-sulam-node)). Sulam adds its own nftables table and never flushes the existing rules: some providers need their own (Oracle's `InstanceServices` chain protects the boot volume and metadata service).
+3. **Domain and TLS:** the operator's domain, or a free `<ip>.sslip.io` name for testing. A Let's Encrypt certificate for the dashboard. A domain is required: Eravon only returns buyers to `https://` addresses with a domain name.
+4. **Seller key:** creates the Eravon seller identity on the server (`eravon seller-vault-init`). Its 12 recovery words are shown **once**, for the operator to write down; they are not stored. The vault passcode is kept in a file only root can read.
+5. **Funding:** shows the seller address and waits until it holds ETH for gas and USDC for judge fees and deposits (`seller-fund-check`). On Sepolia it links to faucets.
+6. **Split:** asks for the co-owners' addresses and shares, shows the donation share, deploys sulam-split from the seller key, and sets it as the Eravon payout address (`seller-payout-set`). The split has no owner, so it doesn't matter which key deploys it.
+7. **Vault and opening:** sets the vault allowance (`seller-fund-setup`) and turns off "open on payment", so every order is screened first (`seller-payways-set`).
+8. **Judges:** adds the suggested judges and guilds as candidates (`seller-candidate-add`).
+9. **First plan:** e.g. "100 GB / 30 days / 5 USDC", published as an Eravon product with a 1-hour delivery window, a 3-day confirmation window and the refund terms (`seller-product-new`, `seller-product-publish --send true`). A yearly plan, if offered, is published as a series of 12 installments.
+10. **Start and check:** starts the services; checks that VLESS and Hysteria answer, the subscription URL works and the order watcher reads the chain.
+11. **Done:** prints the dashboard URL, the payment link, the service's sulam-check page (conformance level 1), the seller address, and where the config is kept. The operator's own wallet is only needed to sign into the console and as a split recipient; the installer never asks it to sign anything.
+
+`--role node --join <token>` installs only steps 0–2 and sulam-node, then registers with the control server. `--role all` puts the control server and one node on the same server, for testing or a very small service.
+
+**Ports**
+
+| Port | Use |
+|---|---|
+| 443/tcp | VLESS with Reality |
+| 443/udp | Hysteria 2 |
+| 8443/tcp | Dashboard, console and the Eravon return page (HTTPS) |
+| 80/tcp | Let's Encrypt only |
+
+## Testing on one server
+
+The first test target is one VPS running `--role all` on Sepolia with test USDC. Ubuntu and Debian are tested first; other systemd distros count as untested until someone runs this list on them:
+
+1. Install, publish one plan.
+2. Pay with a test wallet through the Eravon app (call and return).
+3. Check the subscription link works in Clash / sing-box / v2rayN.
+4. Within 3 days: check the 10% cap holds; request a refund and check the credential is revoked. On a second order, press "Keep and unlock" and check the payment is released and the cap lifts.
+5. Time each step. Anything that needs the docs is a bug in the setup.

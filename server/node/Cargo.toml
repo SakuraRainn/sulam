@@ -1,6 +1,6 @@
 [package]
 name = "sulam-node"
-description = "Proxy node: Xray (VLESS) + Hysteria 2, no activity logs (DESIGN §3.6)"
+description = "Proxy node: Xray (VLESS) + Hysteria 2, no activity logs (docs/design/node.md)"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
