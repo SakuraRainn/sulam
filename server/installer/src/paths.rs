@@ -14,6 +14,14 @@ pub const STATE: &str = "/var/lib/sulam/install-state.json";
 pub const DOWNLOADS: &str = "/var/lib/sulam/downloads";
 /// The installed programs: sulam-control, sulam-node, eravon, xray, hysteria.
 pub const BIN_DIR: &str = "/opt/sulam/bin";
+/// Sulam's configuration.
+pub const ETC: &str = "/etc/sulam";
+/// The nftables script for Sulam's own table.
+pub const FIREWALL_SCRIPT: &str = "/etc/sulam/firewall.nft";
+/// The dashboard certificate, its key and the ACME account.
+pub const TLS_DIR: &str = "/etc/sulam/tls";
+/// Where the installer writes systemd units.
+pub const UNIT_DIR: &str = "/etc/systemd/system";
 
 /// The environment variable that moves the root (for tests).
 pub const ROOT_ENV: &str = "SULAM_ROOT";

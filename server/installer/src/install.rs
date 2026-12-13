@@ -13,7 +13,9 @@ use crate::config::Config;
 use crate::download;
 use crate::paths::{self, Root};
 use crate::preflight::Role;
+use crate::runner::Runner;
 use crate::state::{State, Step};
+use crate::system;
 
 /// How the install was started.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +35,7 @@ pub enum Start {
 )]
 pub struct Ctx<'a> {
     pub root: &'a Root,
+    pub runner: &'a mut dyn Runner,
     pub config: Config,
     pub state: State,
     state_path: PathBuf,
@@ -40,9 +43,10 @@ pub struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     #[cfg(test)]
-    pub fn for_test(root: &'a Root, state: State) -> Ctx<'a> {
+    pub fn for_test(root: &'a Root, state: State, runner: &'a mut dyn Runner) -> Ctx<'a> {
         Ctx {
             root,
+            runner,
             config: Config::default(),
             state,
             state_path: root.path(paths::STATE),
@@ -103,11 +107,13 @@ fn absolute(p: &Path) -> Result<PathBuf, String> {
 pub fn run(
     state: State,
     root: &Root,
+    runner: &mut dyn Runner,
     mut steps: impl FnMut(Step, &mut Ctx) -> Result<(), String>,
 ) -> Result<(), String> {
     let config = Config::load(state.config.as_deref())?;
     let mut ctx = Ctx {
         root,
+        runner,
         config,
         state,
         state_path: root.path(paths::STATE),
@@ -133,7 +139,8 @@ pub fn run(
 pub fn step(step: Step, ctx: &mut Ctx) -> Result<(), String> {
     match step {
         Step::Download => download::run(ctx),
-        Step::System | Step::Tls => Err("not implemented yet".into()),
+        Step::System => system::run(ctx),
+        Step::Tls => Err("not implemented yet".into()),
     }
 }
 
@@ -141,6 +148,7 @@ pub fn step(step: Step, ctx: &mut Ctx) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::fsutil::TestDir;
+    use crate::runner::DryRun;
 
     fn fresh(role: Role) -> Start {
         Start::Fresh {
@@ -165,7 +173,7 @@ mod tests {
         // First run: step 2 fails part-way.
         let mut ran = Vec::new();
         let state = prepare(&fresh(Role::All), &root).unwrap();
-        let e = run(state, &root, |s, _| {
+        let e = run(state, &root, &mut DryRun, |s, _| {
             ran.push(s);
             if s == Step::System {
                 Err("nft is missing".into())
@@ -183,7 +191,7 @@ mod tests {
         assert_eq!(state.done, [Step::Download]);
         assert_eq!(state.next_step(), Some(Step::System));
         let mut ran = Vec::new();
-        run(state, &root, |s, _| {
+        run(state, &root, &mut DryRun, |s, _| {
             ran.push(s);
             Ok(())
         })
@@ -192,7 +200,7 @@ mod tests {
 
         // Once everything is done, running again does nothing.
         let state = prepare(&fresh(Role::All), &root).unwrap();
-        run(state, &root, |s, _| panic!("{s} ran again")).unwrap();
+        run(state, &root, &mut DryRun, |s, _| panic!("{s} ran again")).unwrap();
     }
 
     #[test]
@@ -200,7 +208,7 @@ mod tests {
         let t = TestDir::new("install-other");
         let root = t.root();
         let state = prepare(&fresh(Role::Node), &root).unwrap();
-        run(state, &root, |_, _| Err("stop".into())).unwrap_err();
+        run(state, &root, &mut DryRun, |_, _| Err("stop".into())).unwrap_err();
         let e = prepare(&fresh(Role::All), &root).unwrap_err();
         assert!(
             e.contains("role node on sepolia is already recorded"),
@@ -224,7 +232,7 @@ mod tests {
             state.config.as_deref(),
             Some(cfg.canonicalize().unwrap().as_path())
         );
-        run(state, &root, |_, ctx| {
+        run(state, &root, &mut DryRun, |_, ctx| {
             assert_eq!(ctx.config.server.domain.as_deref(), Some("vpn.example.com"));
             Err("stop".into())
         })
@@ -233,7 +241,7 @@ mod tests {
         // A config file that has since gone is an error, not a silent default.
         std::fs::remove_file(&cfg).unwrap();
         let state = prepare(&Start::Resume, &root).unwrap();
-        let e = run(state, &root, |_, _| Ok(())).unwrap_err();
+        let e = run(state, &root, &mut DryRun, |_, _| Ok(())).unwrap_err();
         assert!(e.contains("cannot read"), "{e}");
     }
 }

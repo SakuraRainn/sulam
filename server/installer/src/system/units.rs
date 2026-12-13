@@ -1,0 +1,213 @@
+//! The systemd units Sulam installs. All are named `sulam-*.service`, which
+//! preflight relies on to tell Sulam's own ports from others
+//! (docs/design/installer.md, "Setup flow").
+//!
+//! - `sulam-firewall.service` loads Sulam's nftables table at boot, after the
+//!   distro's own firewall loader, so a loader that flushes the ruleset
+//!   (Debian's `nftables.service`) does not wipe it. It does not edit
+//!   `/etc/nftables.conf`.
+//! - `sulam-control.service` runs the control server.
+//! - `sulam-node.service` runs sulam-node, which starts Xray and Hysteria as
+//!   its own child processes (docs/design/node.md: it "configures and runs"
+//!   them). One unit means one sandbox and one capability grant for the
+//!   proxy ports, and sulam-node can rewrite their configs and restart them
+//!   without any right to manage systemd units.
+//!
+//! The services run as the `sulam` user with only CAP_NET_BIND_SERVICE (for
+//! ports 80, 443 and 8443) and a read-only view of the system. Step 10 starts
+//! and enables them; step 2 only writes them.
+
+use crate::paths;
+
+pub const FIREWALL: &str = "sulam-firewall.service";
+pub const CONTROL: &str = "sulam-control.service";
+pub const NODE: &str = "sulam-node.service";
+
+/// Hardening shared by the control server and the node.
+const HARDENING: &str = "\
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+";
+
+pub fn firewall(nft: &str) -> String {
+    let script = paths::FIREWALL_SCRIPT;
+    format!(
+        "\
+# Written by `sulam install` (step 2). Loads Sulam's own nftables table
+# (inet sulam) and nothing else; stopping it deletes only that table.
+[Unit]
+Description=Sulam firewall (nftables table inet sulam)
+DefaultDependencies=no
+After=local-fs.target nftables.service netfilter-persistent.service
+Before=network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+# A restart of the distro's loader flushes the ruleset; load ours again after it.
+PartOf=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart={nft} -f {script}
+ExecReload={nft} -f {script}
+ExecStop=-{nft} delete table inet sulam
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+RestrictAddressFamilies=AF_NETLINK AF_UNIX
+
+[Install]
+WantedBy=sysinit.target
+"
+    )
+}
+
+pub fn control() -> String {
+    let bin = paths::BIN_DIR;
+    let tls = paths::TLS_DIR;
+    format!(
+        "\
+# Written by `sulam install` (step 2). The control server
+# (docs/design/control.md); it runs the `eravon` command line.
+[Unit]
+Description=Sulam control server
+After=network-online.target {FIREWALL}
+Wants=network-online.target {FIREWALL}
+
+[Service]
+Type=simple
+User=sulam
+Group=sulam
+ExecStart={bin}/sulam-control
+Restart=on-failure
+RestartSec=5s
+StateDirectory=sulam/control
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/sulam/control
+Environment=HOME=/var/lib/sulam/control
+# Renews the dashboard certificate in place.
+ReadWritePaths={tls}
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+{HARDENING}
+[Install]
+WantedBy=multi-user.target
+"
+    )
+}
+
+pub fn node() -> String {
+    let bin = paths::BIN_DIR;
+    format!(
+        "\
+# Written by `sulam install` (step 2). sulam-node (docs/design/node.md);
+# it starts Xray and Hysteria from {bin} as its own child processes.
+# It needs Sulam's firewall (port 25 blocked, no forwarding) to be loaded.
+[Unit]
+Description=Sulam node (Xray and Hysteria)
+After=network-online.target {FIREWALL}
+Wants=network-online.target
+Requires={FIREWALL}
+
+[Service]
+Type=simple
+User=sulam
+Group=sulam
+ExecStart={bin}/sulam-node
+Restart=on-failure
+RestartSec=5s
+StateDirectory=sulam/node
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/sulam/node
+LimitNOFILE=1048576
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+MemoryDenyWriteExecute=yes
+{HARDENING}
+[Install]
+WantedBy=multi-user.target
+"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys(unit: &str) -> Vec<&str> {
+        unit.lines()
+            .filter(|l| !l.starts_with('#') && l.contains('='))
+            .collect()
+    }
+
+    #[test]
+    fn names_are_sulam_units() {
+        for u in [FIREWALL, CONTROL, NODE] {
+            assert!(u.starts_with("sulam-") && u.ends_with(".service"));
+        }
+    }
+
+    #[test]
+    fn services_run_hardened_as_sulam() {
+        for unit in [control(), node()] {
+            let k = keys(&unit);
+            for want in [
+                "User=sulam",
+                "NoNewPrivileges=yes",
+                "ProtectSystem=strict",
+                "ProtectHome=yes",
+                "PrivateTmp=yes",
+                "CapabilityBoundingSet=CAP_NET_BIND_SERVICE",
+                "AmbientCapabilities=CAP_NET_BIND_SERVICE",
+            ] {
+                assert!(k.contains(&want), "missing {want} in\n{unit}");
+            }
+            assert!(!unit.contains("User=root"));
+        }
+        assert!(keys(&control()).contains(&"ExecStart=/opt/sulam/bin/sulam-control"));
+        assert!(keys(&node()).contains(&"ExecStart=/opt/sulam/bin/sulam-node"));
+    }
+
+    #[test]
+    fn the_node_needs_the_firewall() {
+        assert!(keys(&node()).contains(&"Requires=sulam-firewall.service"));
+    }
+
+    #[test]
+    fn the_firewall_unit_loads_and_removes_only_our_table() {
+        let u = firewall("/usr/sbin/nft");
+        let k = keys(&u);
+        assert!(k.contains(&"ExecStart=/usr/sbin/nft -f /etc/sulam/firewall.nft"));
+        assert!(k.contains(&"ExecStop=-/usr/sbin/nft delete table inet sulam"));
+        assert!(k.contains(&"Type=oneshot"));
+        assert!(k.contains(&"RemainAfterExit=yes"));
+        assert!(
+            !k.iter()
+                .any(|l| l.contains("flush") || l.contains("ruleset"))
+        );
+        assert!(!u.contains("/etc/nftables.conf"));
+    }
+}

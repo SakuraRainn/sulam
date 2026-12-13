@@ -6,7 +6,9 @@ mod fsutil;
 mod install;
 mod paths;
 mod preflight;
+mod runner;
 mod state;
+mod system;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -179,7 +181,14 @@ fn install(start: &Start) -> Result<(), String> {
     if !preflight_passes(role) {
         return Err("preflight failed".into());
     }
-    install::run(state, &root, install::step)?;
+    let mut system = runner::System;
+    let mut dry = runner::DryRun;
+    let runner: &mut dyn runner::Runner = if root.is_system() {
+        &mut system
+    } else {
+        &mut dry
+    };
+    install::run(state, &root, runner, install::step)?;
     Err(format!(
         "steps 1–3 are done; steps 4–11 on {} are not implemented yet.",
         network.name()

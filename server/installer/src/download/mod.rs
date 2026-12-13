@@ -197,7 +197,8 @@ mod tests {
     }
 
     fn ctx<'a>(root: &'a crate::paths::Root) -> Ctx<'a> {
-        Ctx::for_test(root, State::new(Role::Node, Network::Sepolia, None))
+        let runner = Box::leak(Box::new(crate::runner::DryRun));
+        Ctx::for_test(root, State::new(Role::Node, Network::Sepolia, None), runner)
     }
 
     /// Serves `body` over HTTP on 127.0.0.1, honouring `Range: bytes=N-` if
