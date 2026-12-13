@@ -1,1 +1,8 @@
-//! Control server (docs/design/control.md).
+//! Control server (docs/design/control.md): management API for nodes
+//! (docs/design/protocol.md), the Eravon seller seat, order watcher,
+//! screening, provisioning, buyer API and subscription endpoint.
+
+pub mod config;
+pub mod log;
+pub mod store;
+pub mod util;

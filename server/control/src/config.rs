@@ -1,0 +1,165 @@
+//! Configuration: one JSON file, written by the installer
+//! (`/etc/sulam/control/control.json`).
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+/// G5: the refund window, 3 days from delivery. Not configurable.
+pub const REFUND_WINDOW_SECS: i64 = 3 * 86_400;
+/// G5: during the refund window the cap is 10% of the plan. Not configurable.
+pub const TRIAL_CAP_PERCENT: u64 = 10;
+/// docs/design/protocol.md#messages: a node reports every 60 s.
+pub const REPORT_INTERVAL_SECS: i64 = 60;
+/// docs/design/protocol.md#failure-behaviour: after 3 missed reports a node
+/// is dropped from subscriptions.
+pub const MISSED_REPORTS: i64 = 3;
+/// docs/design/protocol.md#join: a join token lasts 1 hour.
+pub const TOKEN_TTL_SECS: i64 = 3_600;
+/// docs/design/protocol.md#join: a node certificate is valid for 90 days.
+pub const NODE_CERT_DAYS: i64 = 90;
+/// docs/design/protocol.md#messages: a long poll answers after 30 s without change.
+pub const LONG_POLL_SECS: u64 = 30;
+/// A checkout that never got a paid order is forgotten after a day.
+pub const CHECKOUT_TTL_SECS: i64 = 86_400;
+/// Tombstones of removed credentials are kept this long; a node asking from
+/// an older revision gets a full state.
+pub const TOMBSTONE_TTL_SECS: i64 = 30 * 86_400;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Config {
+    /// `/var/lib/sulam/control`: the store and delivered links.
+    pub state_dir: PathBuf,
+    /// `/etc/sulam/control`: management CA and listener certificate.
+    pub pki_dir: PathBuf,
+    /// Where the management listener binds. `127.0.0.1:9443` for `--role all`.
+    #[serde(default = "default_mgmt_listen")]
+    pub mgmt_listen: String,
+    /// The management address written into join tokens (`a`), `<host>:<port>`.
+    #[serde(default = "default_mgmt_listen")]
+    pub mgmt_addr: String,
+    /// Where the web listener (dashboard API, return page, subscriptions) binds.
+    pub web_listen: String,
+    /// TLS for the web listener (the Let's Encrypt certificate). Absent:
+    /// plain HTTP, only for loopback or behind a TLS proxy.
+    #[serde(default)]
+    pub web_tls: Option<WebTls>,
+    /// The public `https://` base of the web listener, without a trailing `/`.
+    pub public_url: String,
+    /// Unix socket for `sulam-control node …` and the console's commands.
+    pub admin_socket: PathBuf,
+    /// The chain orders are on (11155111 for Sepolia).
+    pub chain_id: u64,
+    #[serde(default)]
+    pub plans: Vec<Plan>,
+    pub eravon: EravonConfig,
+    /// A local sanctions list: one `0x…` address a line, `#` starts a comment.
+    /// Absent: every paid order waits for the operator.
+    #[serde(default)]
+    pub sanctions_list: Option<PathBuf>,
+    /// Seconds between two passes of the order watcher.
+    #[serde(default = "default_watch_interval")]
+    pub watch_interval_secs: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebTls {
+    pub cert: PathBuf,
+    pub key: PathBuf,
+}
+
+/// A plan, published as an Eravon product (docs/design/installer.md#setup-flow, step 9).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Plan {
+    pub id: String,
+    pub title: String,
+    /// Traffic of the whole plan, in bytes.
+    pub bytes: u64,
+    /// Length of the subscription, in days.
+    pub days: u32,
+    /// Price as shown, e.g. "5 USDC".
+    pub price: String,
+    /// The Eravon payment link, `eravon://open?e=…`.
+    pub link: String,
+    /// Terms hashes of the published versions of this product
+    /// (`termsHash` of `seller-product-publish`); a receipt names one.
+    pub terms_hashes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EravonConfig {
+    /// The `eravon` executable. Tests point it at `tests/fake-eravon`.
+    pub bin: PathBuf,
+    /// The seller seat's data root (`--data`).
+    pub data: PathBuf,
+    /// File holding the vault passcode, readable by its owner only
+    /// (`--passcode-file`, CLI-SCHEMA.md §1 rule 8).
+    #[serde(default)]
+    pub passcode_file: Option<PathBuf>,
+    /// Whether verbs that make transactions send them (`--send true`).
+    /// Off by default: AGENTS.md asks for a yes before any transaction.
+    #[serde(default)]
+    pub send: bool,
+    /// Seconds one `eravon` run may take.
+    #[serde(default = "default_eravon_timeout")]
+    pub timeout_secs: u64,
+}
+
+fn default_mgmt_listen() -> String {
+    "127.0.0.1:9443".to_string()
+}
+
+fn default_watch_interval() -> u64 {
+    30
+}
+
+fn default_eravon_timeout() -> u64 {
+    180
+}
+
+impl Config {
+    pub fn load(path: &std::path::Path) -> Result<Config, String> {
+        let bytes =
+            std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let cfg: Config = serde_json::from_slice(&bytes)
+            .map_err(|e| format!("{} is not a valid config: {e}", path.display()))?;
+        cfg.check()?;
+        Ok(cfg)
+    }
+
+    pub fn check(&self) -> Result<(), String> {
+        if !self.public_url.starts_with("https://") && !self.public_url.starts_with("http://") {
+            return Err("public_url must start with https://".into());
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for p in &self.plans {
+            if !ids.insert(&p.id) {
+                return Err(format!("plan id {} is used twice", p.id));
+            }
+            if !p.link.starts_with("eravon://open?e=") {
+                return Err(format!("plan {}: link must start with eravon://open?e=", p.id));
+            }
+            if p.bytes == 0 || p.days == 0 {
+                return Err(format!("plan {}: bytes and days must be above 0", p.id));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn plan(&self, id: &str) -> Option<&Plan> {
+        self.plans.iter().find(|p| p.id == id)
+    }
+
+    /// The plan whose published versions include `terms_hash`.
+    pub fn plan_by_terms(&self, terms_hash: &str) -> Option<&Plan> {
+        self.plans.iter().find(|p| {
+            p.terms_hashes
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case(terms_hash))
+        })
+    }
+
+    pub fn public_base(&self) -> &str {
+        self.public_url.trim_end_matches('/')
+    }
+}
