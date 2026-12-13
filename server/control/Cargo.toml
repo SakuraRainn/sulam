@@ -4,6 +4,7 @@ description = "Control server: order watcher, Eravon seller seat, screening, pro
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "sulam-control"

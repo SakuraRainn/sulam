@@ -29,3 +29,7 @@ cargo build        # Rust 工作区（工具链固定在 rust-toolchain.toml）
 cargo test
 pnpm install       # TypeScript 工作区
 ```
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。

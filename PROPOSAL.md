@@ -335,7 +335,7 @@ Sulam is closest to **panel software plus Eravon escrow, Galeed judges and publi
 
 ## 10. MVP scope
 
-The authors publish software; the MVP is proven on the Sepolia testnet (Eravon supports test USDC there). Running the first mainnet service is a decision for an independent operator.
+The authors publish software under the MIT licence; the MVP is proven on the Sepolia testnet (Eravon supports test USDC there). Running the first mainnet service is a decision for an independent operator.
 
 In scope:
 - sulam-node for VLESS and Hysteria 2, with the network defaults and no activity logs.
@@ -370,5 +370,4 @@ Out of scope for the MVP:
 6. Which settings may operators change without it counting as a deviation (ports, domain, plan sizes, …)?
 7. Which guilds will audit operators, and how is an audit paid for?
 8. Should level-3 attestation stay optional, or become required for some guarantees (for example, to claim G6)?
-9. Which open-source licence?
-10. Penalties for logging: should operators post a bond that a judge can take if they are shown to have kept logs (for example, by handing over data they said they never collected)? How would it fit the operator rules?
+9. Penalties for logging: should operators post a bond that a judge can take if they are shown to have kept logs (for example, by handing over data they said they never collected)? How would it fit the operator rules?
