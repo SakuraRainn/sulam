@@ -5,7 +5,9 @@
 pub mod app;
 pub mod config;
 pub mod eravon;
+pub mod http;
 pub mod log;
+pub mod mgmt;
 pub mod orders;
 pub mod pki;
 pub mod screening;
