@@ -168,6 +168,29 @@ mod tests {
     }
 
     #[test]
+    fn outbound_smtp_is_rejected_for_control_node_and_all() {
+        // Decided by the user: port 25 stays blocked on every role, the
+        // control server included.
+        for role in [Role::Control, Role::Node, Role::All] {
+            let s = script(role);
+            let output = s
+                .split("chain output {")
+                .nth(1)
+                .and_then(|rest| rest.split('}').next())
+                .unwrap_or_else(|| panic!("{role:?}: no output chain"));
+            let c = code(output);
+            assert!(
+                c.contains(&"type filter hook output priority filter; policy accept;"),
+                "{role:?}: {c:?}"
+            );
+            assert!(
+                c.contains(&"tcp dport 25 reject with tcp reset"),
+                "{role:?}: {c:?}"
+            );
+        }
+    }
+
+    #[test]
     fn network_defaults_for_every_role() {
         for role in [Role::All, Role::Control, Role::Node] {
             let c = code(&script(role)).join("\n");
