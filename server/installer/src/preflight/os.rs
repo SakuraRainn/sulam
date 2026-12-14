@@ -126,6 +126,23 @@ pub fn check_root(status: &str) -> Check {
 }
 
 /// `active` lists the firewall managers systemd reports active.
+/// Where distros put `nft`. Step 2 loads Sulam's table with it and its
+/// systemd unit needs an absolute path.
+pub const NFT_PATHS: &[&str] = &["/usr/sbin/nft", "/sbin/nft", "/usr/bin/nft", "/bin/nft"];
+
+/// `found` is the first of [`NFT_PATHS`] that exists. Every role needs it:
+/// step 2 loads Sulam's firewall table with it.
+pub fn check_nft(found: Option<&str>) -> Check {
+    match found {
+        Some(path) => Check::new("nftables", Status::Ok, path),
+        None => Check::new(
+            "nftables",
+            Status::Fail,
+            "nft not found; install the nftables package (e.g. `apt install nftables`)",
+        ),
+    }
+}
+
 pub fn check_firewall(active: &[&str]) -> Check {
     if active.is_empty() {
         Check::new(
@@ -321,6 +338,17 @@ ID_LIKE=debian
     #[test]
     fn firewall() {
         assert_eq!(check_firewall(&[]).status, Status::Ok);
+        let nft = check_nft(Some("/usr/sbin/nft"));
+        assert_eq!(
+            (nft.status, nft.detail.as_str()),
+            (Status::Ok, "/usr/sbin/nft")
+        );
+        let none = check_nft(None);
+        assert_eq!(none.status, Status::Fail);
+        assert_eq!(
+            none.detail,
+            "nft not found; install the nftables package (e.g. `apt install nftables`)"
+        );
         let c = check_firewall(&["ufw.service"]);
         assert_eq!(c.status, Status::Warn);
         assert!(c.detail.starts_with("ufw.service is active"));

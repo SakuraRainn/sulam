@@ -16,6 +16,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+pub use os::NFT_PATHS;
 pub use ports::{Port, Proto};
 
 /// What a server will run (docs/design/installer.md).
@@ -141,6 +142,10 @@ pub fn run(role: Role) -> Report {
         addrs::check_public_ip(&read("/proc/net/fib_trie"), &read("/proc/net/if_inet6")),
     ];
     checks.extend(ports::check_ports(&role.ports()));
+    // Every role: step 2 loads Sulam's firewall table with nft.
+    checks.push(os::check_nft(
+        NFT_PATHS.iter().copied().find(|p| Path::new(p).exists()),
+    ));
     checks.push(os::check_firewall(&active_units(&[
         "ufw.service",
         "firewalld.service",

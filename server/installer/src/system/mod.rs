@@ -20,14 +20,12 @@ mod units;
 use crate::fsutil;
 use crate::install::Ctx;
 use crate::paths::{self, Root};
-use crate::preflight::Role;
+use crate::preflight::{NFT_PATHS, Role};
 use crate::runner::Runner;
 
 /// The system user every Sulam service runs as.
 pub const USER: &str = "sulam";
 
-/// Where distros put `nft`; the unit needs an absolute path.
-const NFT_PATHS: &[&str] = &["/usr/sbin/nft", "/sbin/nft", "/usr/bin/nft", "/bin/nft"];
 /// Where distros put `nologin`.
 const NOLOGIN_PATHS: &[&str] = &["/usr/sbin/nologin", "/sbin/nologin", "/usr/bin/nologin"];
 
