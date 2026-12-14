@@ -1,5 +1,6 @@
 ---
 import WikiLayout from '../../layouts/WikiLayout.astro';
+import { pageHref } from '../../lib/wiki';
 ---
 
 <WikiLayout
@@ -9,6 +10,7 @@ import WikiLayout from '../../layouts/WikiLayout.astro';
   toc={[
     { id: 'levels', label: '三个规范符合等级' },
     { id: 'nologs', label: '「自称」与「经证明」' },
+    { id: 'stored', label: 'Sulam 的软件保留什么' },
     { id: 'deviations', label: '发现偏离时' },
   ]}
 >
@@ -89,6 +91,44 @@ import WikiLayout from '../../layouts/WikiLayout.astro';
   </p>
   <p>
     即使是等级 3 也有局限：它证明虚拟机内的软件不保留日志，但虚拟机外的人——例如云服务商，或运营者通过自己的云账户——仍然可以看到服务器连接了哪些目标。通信内容保持加密。
+  </p>
+
+  <h2 id="stored">Sulam 的软件保留什么</h2>
+  <p>
+    以下说的是 Sulam 发布的代码。在等级 3 以下，这仍然是<strong>自称</strong>：运营者可以在同一台服务器上运行其他软件。
+  </p>
+  <dl>
+    <div>
+      <dt>保留在运营者的控制服务器上</dt>
+      <dd>
+        <ul>
+          <li>每个订阅：凭证、流量上限、到期日，以及已用流量的累计总数。节点每次上报都覆盖上一次，不保留历史。</li>
+          <li>每台服务器：名称、证书、最近一次健康状态，以及最近一次上报的时间。</li>
+          <li>订阅链接，保留到订阅到期，以备质量争议；退款时即删除。</li>
+          <li>退款地址，只保留到筛查完成。</li>
+        </ul>
+      </dd>
+    </div>
+    <div>
+      <dt>从不保留，也不在服务器之间传送</dt>
+      <dd>你的来源 IP、连接历史、访问目标、DNS 查询、通信内容，以及任何按连接的记录或时间。</dd>
+    </div>
+    <div>
+      <dt>代码如何做到</dt>
+      <dd>
+        <ul>
+          <li>Xray 关闭访问日志，Hysteria 本来就没有访问日志。两者都只记录错误。</li>
+          <li>它们输出中凡含 IP 地址的行，在进入系统日志之前就被丢弃。</li>
+          <li>Hysteria 的登录检查会传来客户端地址，<code>sulam-node</code> 不读取，直接丢弃。</li>
+          <li><code>sulam-node</code> 从不调用列出连接或访问目标的接口。</li>
+        </ul>
+        以上每一点在代码中都有测试。
+      </dd>
+    </div>
+  </dl>
+  <p>
+    你的付款仍然在链上公开：见{' '}
+    <a href={`${pageHref('zh', 'limits')}#limits`}>边界与现状</a>。
   </p>
 
   <h2 id="deviations">发现偏离时</h2>
