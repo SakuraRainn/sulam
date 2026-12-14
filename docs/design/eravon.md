@@ -48,7 +48,7 @@ During the 3 days the subscription is capped at 10% of the plan's traffic. The c
 
 Asked of Eravon's maintainers on 2026-12-13.
 
-1. A standalone `eravon` command line for Linux servers: static builds for x86_64 and aarch64, with checksums. 0.1.4 ships only a glibc x86_64 `.deb` and an AppImage bundled with the desktop app; the command line first has to be split from the desktop app. Agreed with Eravon's author; waiting for the build.
+1. A standalone `eravon` command line for Linux servers: static builds for x86_64 and aarch64, with checksums. 0.1.4 ships only a glibc x86_64 `.deb` and an AppImage bundled with the desktop app; The command line only links the desktop libraries; it builds without them. Agreed with Eravon's author; the build is in progress.
 2. A way to find paid orders whose buyer never came back. Without the receipt the seller doesn't know the order's budget address, and `seller-watch --scan` only finds orders it already knows. No money is lost (the order lapses back to the buyer), but that buyer is not served. The fix has to come from the buyer's side (for example, a notice the seller can find); that is Eravon's design decision.
 3. The address(es) that funded an order, so screening checks the real payer ([Sanctions screening](../proposal/operator-duties.md#sanctions-screening)). Answer pending.
 4. `termsHash` in each `seller-order-list` row, to match orders to plans. Answer pending.
