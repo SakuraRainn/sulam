@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stand-in for `eravon` in the unit tests of src/eravon.rs: answers with its
+# arguments and HOME. Checked in, executable, and never written by a test,
+# so no test can hit ETXTBSY running it.
+printf '{"ok":true,"args":"%s","home":"%s","homeSet":"%s"}' "$*" "$HOME" "${HOME+yes}"

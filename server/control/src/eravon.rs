@@ -581,22 +581,17 @@ pub fn passcode_path(
 mod tests {
     use super::*;
 
-    /// An `eravon` stand-in that answers with its arguments and HOME.
-    fn echo_eravon(dir: &Path) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt as _;
-        let p = dir.join("echo-eravon");
-        std::fs::write(
-            &p,
-            "#!/bin/sh\nprintf '{\"ok\":true,\"args\":\"%s\",\"home\":\"%s\",\"homeSet\":\"%s\"}' \"$*\" \"$HOME\" \"${HOME+yes}\"\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700)).unwrap();
-        p
+    /// An `eravon` stand-in that answers with its arguments and HOME. It is
+    /// a checked-in file, not one a test writes: a script written and then
+    /// run at once can fail with ETXTBSY when another test thread forks
+    /// while the write descriptor is open (the child holds it until exec).
+    fn echo_eravon() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/echo-eravon")
     }
 
     fn echo_cfg(dir: &Path, passcode: Option<PathBuf>) -> EravonConfig {
         EravonConfig {
-            bin: echo_eravon(dir),
+            bin: echo_eravon(),
             data: dir.join("data"),
             passcode_file: passcode,
             send: false,
