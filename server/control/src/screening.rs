@@ -74,6 +74,12 @@ mod tests {
             screen(None, &["0x02"]).as_deref(),
             Some("no_sanctions_list")
         );
+        // An empty list file (or comments only) is a list: every order passes.
+        let empty = dir.join("empty.txt");
+        std::fs::write(&empty, "").unwrap();
+        assert_eq!(screen(Some(&empty), &["0x02"]), None);
+        std::fs::write(&empty, "# no entries yet\n\n").unwrap();
+        assert_eq!(screen(Some(&empty), &["0x02"]), None);
         assert_eq!(
             screen(Some(&dir.join("missing")), &["0x02"]).as_deref(),
             Some("sanctions_list_unreadable")
