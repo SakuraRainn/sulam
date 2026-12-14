@@ -143,11 +143,11 @@ pub async fn run(
     store::save_counters(&root, &core.counters)?;
     fsutil::ensure_private_dir(&root.path(paths::RUN_DIR))
         .map_err(|e| format!("cannot make {}: {e}", paths::RUN_DIR))?;
+    let xray_sock = root.path(paths::XRAY_API_SOCK);
+    xray::check_api_sock(&xray_sock)?;
 
     let node = Arc::new(Node {
-        xray_api: xray::Api {
-            port: node_settings.xray_api_port,
-        },
+        xray_api: xray::Api { sock: xray_sock },
         hy_api: hysteria::StatsApi {
             port: node_settings.hysteria_stats_port,
             secret: util::random_secret(),
@@ -312,7 +312,18 @@ impl Node {
                     .iter()
                     .map(|c| (c.id.clone(), c.vless_uuid.expose().to_owned()))
                     .collect();
-                let cfg = xray::config(&node.settings, &node.reality, &list, &node.opts.xray_hooks);
+                let cfg = xray::config(
+                    &node.settings,
+                    &node.reality,
+                    &node.xray_api.sock,
+                    &list,
+                    &node.opts.xray_hooks,
+                );
+                // A socket left by an Xray that was killed would make its
+                // bind fail. No Xray is running here: the supervisor starts
+                // one only after the last has exited.
+                fsutil::remove(&node.xray_api.sock)
+                    .map_err(|e| format!("cannot remove the old Xray API socket: {e}"))?;
                 fsutil::write_private(
                     &node.root.path(paths::XRAY_CONFIG),
                     cfg.to_string().as_bytes(),

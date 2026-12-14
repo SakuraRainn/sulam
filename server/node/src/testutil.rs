@@ -384,9 +384,12 @@ pub fn free_port() -> u16 {
     }
 }
 
-/// A fresh root directory.
+/// A fresh root directory. Its name is short so that the Xray API socket
+/// under it fits in a Unix socket address (see `xray::check_api_sock`).
 pub fn temp_root(tag: &str) -> crate::paths::Root {
-    crate::paths::Root::at(std::env::temp_dir().join(format!("sulam-{tag}-{}", util::uuid_v4())))
+    crate::paths::Root::at(
+        std::env::temp_dir().join(format!("sulam-{tag}-{}", &util::uuid_v4()[..8])),
+    )
 }
 
 /// Join arguments for a node on loopback.
@@ -402,10 +405,10 @@ pub fn loopback_args() -> JoinArgs {
     }
 }
 
-/// Sets free loopback ports for the internal APIs in `node.toml`.
+/// Sets free loopback ports for the internal TCP APIs (Hysteria's stats, the
+/// auth endpoint) in `node.toml`. Xray's API is a Unix socket under the root.
 pub fn use_free_internal_ports(root: &crate::paths::Root) {
     let mut s = crate::settings::load_node(root).unwrap().unwrap();
-    s.xray_api_port = free_port();
     s.hysteria_stats_port = free_port();
     s.auth_port = free_port();
     crate::settings::save_node(root, &s).unwrap();

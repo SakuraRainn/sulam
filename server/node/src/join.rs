@@ -135,7 +135,6 @@ fn ensure_node_settings(root: &Root, a: &JoinArgs) -> Result<NodeSettings, Strin
         reality_target: a.reality_target.clone(),
         reality_server_name: a.reality_server_name.clone(),
         reality_short_id: keys::new_short_id(),
-        xray_api_port: settings::DEFAULT_XRAY_API_PORT,
         hysteria_stats_port: settings::DEFAULT_HYSTERIA_STATS_PORT,
         auth_port: settings::DEFAULT_AUTH_PORT,
         offline_limit_days: settings::DEFAULT_OFFLINE_LIMIT_DAYS,

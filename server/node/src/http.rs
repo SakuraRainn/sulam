@@ -1,14 +1,15 @@
 //! Small HTTP clients on top of hyper: HTTP/1.1 over any stream (TLS to the
 //! control server, plain TCP to Hysteria on `127.0.0.1`), and gRPC over
-//! HTTP/2 without TLS (Xray's API on `127.0.0.1`).
+//! HTTP/2 without TLS (Xray's API on a Unix socket).
 
+use std::path::Path;
 use std::time::Duration;
 
 use http_body_util::{BodyExt as _, Full, Limited};
 use hyper::body::Bytes;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
+use tokio::net::{TcpStream, UnixStream};
 
 #[derive(Debug)]
 pub struct Response {
@@ -100,20 +101,20 @@ impl std::fmt::Display for GrpcError {
     }
 }
 
-/// One unary gRPC call to `127.0.0.1:<port>` over HTTP/2 without TLS.
+/// One unary gRPC call over HTTP/2 without TLS, to the Unix socket `sock`.
 /// `path` is `/<package>.<Service>/<Method>`; `msg` the encoded request.
 pub async fn grpc_call(
-    port: u16,
+    sock: &Path,
     path: &str,
     msg: &[u8],
     timeout: Duration,
 ) -> Result<Result<Vec<u8>, GrpcError>, String> {
     let fut = async {
-        let tcp = TcpStream::connect(("127.0.0.1", port))
+        let stream = UnixStream::connect(sock)
             .await
             .map_err(|e| format!("connect: {e}"))?;
         let (mut sender, conn) =
-            hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(tcp))
+            hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(stream))
                 .await
                 .map_err(|e| format!("HTTP/2 handshake: {e}"))?;
         let conn = tokio::spawn(async move {
@@ -125,7 +126,7 @@ pub async fn grpc_call(
         framed.extend_from_slice(msg);
         let req = hyper::Request::builder()
             .method("POST")
-            .uri(format!("http://127.0.0.1:{port}{path}"))
+            .uri(format!("http://localhost{path}"))
             .header("content-type", "application/grpc")
             .header("te", "trailers")
             .body(Full::new(Bytes::from(framed)))

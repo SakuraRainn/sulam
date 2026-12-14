@@ -1,5 +1,5 @@
-//! Xray: VLESS + Reality on 443/tcp, its config, and its gRPC API on
-//! `127.0.0.1` (HandlerService to add and remove users, StatsService to read
+//! Xray: VLESS + Reality on 443/tcp, its config, and its gRPC API on a Unix
+//! socket (HandlerService to add and remove users, StatsService to read
 //! per-user traffic with reset).
 //!
 //! Checked against Xray-core v26.11.9 (the proposed pin):
@@ -8,7 +8,14 @@
 //!   `loglevel: "error"`; `maskAddress: "full"` masks any address that still
 //!   reaches the error log (app/log/log.go).
 //! - `api.listen` serves the API on that address only, without a
-//!   dokodemo-door inbound (app/commander/commander.go).
+//!   dokodemo-door inbound. A value starting with `/` is a Unix socket path,
+//!   not a TCP address (app/commander/commander.go, `Commander.Start`).
+//!   A `,<octal>` suffix sets the socket file's mode after bind, and Xray
+//!   holds an flock on `<path>.lock` while it listens
+//!   (transport/internet/system_listener.go, `DefaultListener.Listen`;
+//!   transport/internet/filelocker_other.go). Go removes the socket on a
+//!   clean close but not when Xray is killed, so a stale socket is removed
+//!   before each start.
 //! - Per-user stats `user>>>[email]>>>traffic>>>uplink|downlink` need
 //!   `policy.levels.0.statsUserUplink/Downlink`. `statsUserOnline` stays off:
 //!   it keeps users' IPs for `GetStatsOnlineIpList`.
@@ -21,6 +28,7 @@
 //! - freedom blocks private and loopback destinations by default for VLESS
 //!   inbounds (proxy/freedom/freedom.go `getDefaultFinalRule`).
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -57,6 +65,7 @@ pub struct TestHooks {
 pub fn config(
     s: &NodeSettings,
     reality: &RealityKey,
+    api_sock: &Path,
     users: &[(String, String)],
     hooks: &TestHooks,
 ) -> Value {
@@ -103,7 +112,7 @@ pub fn config(
         },
         "api": {
             "tag": "api",
-            "listen": format!("127.0.0.1:{}", s.xray_api_port),
+            "listen": format!("{},0600", api_sock.display()),
             "services": ["HandlerService", "StatsService"],
         },
         "stats": {},
@@ -285,10 +294,32 @@ pub fn stats_to_deltas(stats: &[(String, i64)]) -> Vec<Delta> {
     by_id.into_values().collect()
 }
 
-/// Xray's API on `127.0.0.1:<port>`.
+/// Longest path a Unix socket address holds on Linux (`sun_path` is 108
+/// bytes with the closing NUL).
+const MAX_SOCK_PATH: usize = 107;
+
+/// Checks that Xray can listen on `sock` as given in `api.listen`: an absolute
+/// path that fits in a socket address, without the `,` Xray reads as the
+/// start of a file mode.
+pub fn check_api_sock(sock: &Path) -> Result<(), String> {
+    let text = sock
+        .to_str()
+        .ok_or("the Xray API socket path is not UTF-8")?;
+    if !sock.is_absolute() || text.contains(',') {
+        return Err(format!("{text} cannot be Xray's API socket"));
+    }
+    if text.len() > MAX_SOCK_PATH {
+        return Err(format!(
+            "{text} is longer than {MAX_SOCK_PATH} bytes, too long for a Unix socket"
+        ));
+    }
+    Ok(())
+}
+
+/// Xray's API on the Unix socket `sock`.
 #[derive(Debug, Clone)]
 pub struct Api {
-    pub port: u16,
+    pub sock: PathBuf,
 }
 
 impl Api {
@@ -316,7 +347,7 @@ impl Api {
     }
 
     async fn alter(&self, req: &[u8]) -> Result<Result<(), GrpcError>, String> {
-        Ok(http::grpc_call(self.port, ALTER_INBOUND, req, API_TIMEOUT)
+        Ok(http::grpc_call(&self.sock, ALTER_INBOUND, req, API_TIMEOUT)
             .await?
             .map(|_| ()))
     }
@@ -324,7 +355,7 @@ impl Api {
     /// Per-user traffic since the last read; the counters are reset.
     pub async fn read_and_reset(&self) -> Result<Vec<Delta>, String> {
         let body = http::grpc_call(
-            self.port,
+            &self.sock,
             QUERY_STATS,
             &query_stats_request(STATS_PREFIX, true),
             API_TIMEOUT,
@@ -348,15 +379,59 @@ mod tests {
         )]
     }
 
+    const SOCK: &str = "/var/lib/sulam/node/run/xray-api.sock";
+
     #[test]
-    fn access_log_off_and_api_on_loopback_only() {
+    fn api_on_a_unix_socket_and_no_tcp_listener() {
         let key = RealityKey::generate().unwrap();
-        let c = config(&sample(), &key, &users(), &TestHooks::default());
+        let c = config(
+            &sample(),
+            &key,
+            Path::new(SOCK),
+            &users(),
+            &TestHooks::default(),
+        );
+        assert_eq!(c["api"]["listen"], format!("{SOCK},0600"));
+        // Xray reads a listen value as a Unix socket only when it starts with
+        // `/` or `@` (app/commander/commander.go).
+        assert!(c["api"]["listen"].as_str().unwrap().starts_with('/'));
+        // The only TCP listener is the VLESS inbound: no API inbound, no
+        // dokodemo-door, no routing rule sending traffic to the API.
+        let inbounds = c["inbounds"].as_array().unwrap();
+        assert_eq!(inbounds.len(), 1);
+        assert_eq!(inbounds[0]["protocol"], "vless");
+        assert_eq!(inbounds[0]["tag"], INBOUND_TAG);
+        assert!(c.get("routing").is_none());
+        let text = c.to_string();
+        assert!(!text.contains("dokodemo"));
+        assert!(!text.contains("62789"));
+        assert!(!text.contains("127.0.0.1"));
+    }
+
+    #[test]
+    fn api_socket_paths() {
+        check_api_sock(Path::new(SOCK)).unwrap();
+        assert!(check_api_sock(Path::new("run/xray-api.sock")).is_err());
+        assert!(check_api_sock(Path::new("/a,b/xray-api.sock")).is_err());
+        let long = format!("/{}", "x".repeat(MAX_SOCK_PATH));
+        assert!(check_api_sock(Path::new(&long)).is_err());
+        check_api_sock(Path::new(&long[..MAX_SOCK_PATH])).unwrap();
+    }
+
+    #[test]
+    fn access_log_off() {
+        let key = RealityKey::generate().unwrap();
+        let c = config(
+            &sample(),
+            &key,
+            Path::new(SOCK),
+            &users(),
+            &TestHooks::default(),
+        );
         assert_eq!(c["log"]["access"], "none");
         assert_eq!(c["log"]["loglevel"], "error");
         assert_eq!(c["log"]["maskAddress"], "full");
         assert_eq!(c["log"]["dnsLog"], false);
-        assert_eq!(c["api"]["listen"], "127.0.0.1:62789");
         let level = &c["policy"]["levels"]["0"];
         assert_eq!(level["statsUserUplink"], true);
         assert_eq!(level["statsUserOnline"], false);

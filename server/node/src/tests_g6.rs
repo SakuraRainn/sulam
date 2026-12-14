@@ -208,12 +208,55 @@ fn files(dir: &Path) -> Vec<PathBuf> {
             let p = e.path();
             if p.is_dir() {
                 out.extend(files(&p));
-            } else {
+            } else if p.is_file() {
+                // Sockets (Xray's API) hold no data to search.
                 out.push(p);
             }
         }
     }
     out
+}
+
+/// TCP ports the process started with `config` in its command line listens
+/// on: its socket inodes matched against `/proc/net/tcp` and `tcp6` (state
+/// `0A` is LISTEN).
+fn tcp_listen_ports(config: &Path) -> Vec<u16> {
+    let want = config.display().to_string();
+    let mut inodes = std::collections::BTreeSet::new();
+    for e in std::fs::read_dir("/proc").unwrap().flatten() {
+        let dir = e.path();
+        let Ok(cmd) = std::fs::read(dir.join("cmdline")) else {
+            continue;
+        };
+        if !cmd.split(|b| *b == 0).any(|a| a == want.as_bytes()) {
+            continue;
+        }
+        let Ok(fds) = std::fs::read_dir(dir.join("fd")) else {
+            continue;
+        };
+        for fd in fds.flatten() {
+            if let Ok(t) = std::fs::read_link(fd.path()) {
+                let t = t.display().to_string();
+                if let Some(n) = t.strip_prefix("socket:[") {
+                    inodes.insert(n.trim_end_matches(']').to_string());
+                }
+            }
+        }
+    }
+    assert!(!inodes.is_empty(), "no process found for {want}");
+    let mut ports = Vec::new();
+    for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        for line in std::fs::read_to_string(table).unwrap().lines().skip(1) {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            if f.len() > 9 && f[3] == "0A" && inodes.contains(f[9]) {
+                let port = f[1].rsplit(':').next().unwrap();
+                ports.push(u16::from_str_radix(port, 16).unwrap());
+            }
+        }
+    }
+    ports.sort();
+    ports.dedup();
+    ports
 }
 
 fn totals(ctl: &TestControl, id: &str) -> (u64, u64) {
@@ -262,6 +305,19 @@ async fn g6_no_buyer_address_is_kept() {
         .await,
         "Xray and Hysteria did not come up"
     );
+    // Xray's API is a Unix socket, mode 0600, and the only TCP port Xray
+    // listens on is the VLESS inbound.
+    {
+        use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
+        let meta = std::fs::metadata(root.path(paths::XRAY_API_SOCK)).unwrap();
+        assert!(meta.file_type().is_socket());
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        let s = settings::load_node(&root).unwrap().unwrap();
+        assert_eq!(
+            tcp_listen_ports(&root.path(paths::XRAY_CONFIG)),
+            vec![s.vless_port]
+        );
+    }
     let c = cred("g6-cred", 1 << 40);
     ctl.upsert(c.clone());
     assert!(wait_for(10, || store::load_state(&root).0.credentials.len() == 1).await);

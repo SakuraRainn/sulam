@@ -19,8 +19,6 @@ pub struct ControlSettings {
     pub node_id: String,
 }
 
-/// Port of Xray's gRPC API on `127.0.0.1`.
-pub const DEFAULT_XRAY_API_PORT: u16 = 62789;
 /// Port of Hysteria's traffic stats API on `127.0.0.1`.
 pub const DEFAULT_HYSTERIA_STATS_PORT: u16 = 62790;
 /// Port of sulam-node's Hysteria auth endpoint on `127.0.0.1`.
@@ -46,8 +44,6 @@ pub struct NodeSettings {
     pub reality_server_name: String,
     /// Reality short ID, hex.
     pub reality_short_id: String,
-    #[serde(default = "default_xray_api_port")]
-    pub xray_api_port: u16,
     #[serde(default = "default_hysteria_stats_port")]
     pub hysteria_stats_port: u16,
     #[serde(default = "default_auth_port")]
@@ -63,9 +59,6 @@ pub struct NodeSettings {
 
 fn default_443() -> u16 {
     443
-}
-fn default_xray_api_port() -> u16 {
-    DEFAULT_XRAY_API_PORT
 }
 fn default_hysteria_stats_port() -> u16 {
     DEFAULT_HYSTERIA_STATS_PORT
@@ -161,7 +154,6 @@ pub(crate) mod tests {
             reality_target: "www.example.com:443".into(),
             reality_server_name: "www.example.com".into(),
             reality_short_id: "0123456789abcdef".into(),
-            xray_api_port: DEFAULT_XRAY_API_PORT,
             hysteria_stats_port: DEFAULT_HYSTERIA_STATS_PORT,
             auth_port: DEFAULT_AUTH_PORT,
             offline_limit_days: 7,

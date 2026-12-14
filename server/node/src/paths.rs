@@ -32,6 +32,9 @@ pub const COUNTERS: &str = "/var/lib/sulam/node/counters.json";
 pub const RUN_DIR: &str = "/var/lib/sulam/node/run";
 pub const XRAY_CONFIG: &str = "/var/lib/sulam/node/run/xray.json";
 pub const HYSTERIA_CONFIG: &str = "/var/lib/sulam/node/run/hysteria.json";
+/// Xray's gRPC API. A Unix socket in the 0700 run directory, so only the
+/// node's user can reach it; there is no TCP listener.
+pub const XRAY_API_SOCK: &str = "/var/lib/sulam/node/run/xray-api.sock";
 
 /// The installed programs (server/installer/src/paths.rs, `BIN_DIR`).
 pub const XRAY_BIN: &str = "/opt/sulam/bin/xray";
