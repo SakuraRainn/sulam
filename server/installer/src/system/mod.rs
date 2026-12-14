@@ -46,7 +46,11 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
 
     let etc = root.path(paths::ETC);
     fsutil::ensure_dir(&etc, 0o755).map_err(|e| format!("{}: {e}", etc.display()))?;
-    write(root, paths::FIREWALL_SCRIPT, &nft::script(role))?;
+    write(
+        root,
+        paths::FIREWALL_SCRIPT,
+        &nft::script(role, &ctx.config.limits),
+    )?;
     if matches!(role, Role::All | Role::Node) {
         ensure_node_dir(ctx.runner, root)?;
     }
@@ -233,7 +237,7 @@ mod tests {
 
         let root = t.root();
         let script = fs::read_to_string(root.path("/etc/sulam/firewall.nft")).unwrap();
-        assert_eq!(script, nft::script(Role::All));
+        assert_eq!(script, nft::script(Role::All, &Default::default()));
         for unit in ["sulam-firewall", "sulam-control", "sulam-node"] {
             let p = root.path(&format!("/etc/systemd/system/{unit}.service"));
             assert_eq!(mode_of(&p).unwrap(), 0o644, "{unit}");
