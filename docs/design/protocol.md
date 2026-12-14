@@ -24,12 +24,12 @@ How the [control server](control.md) and each [sulam-node](node.md) talk: joinin
 
 **`--role all`.** The installer issues a token internally and joins over `127.0.0.1`. The management listener binds to loopback only, and its port stays closed in the firewall. The first `sulam node add` on such a host asks whether to listen publicly, then rebinds and opens the port in Sulam's nftables table.
 
-**Files.** Directories `0700`, files `0600`, all owned by the `sulam` user.
+**Files.** Directories `0700`, files `0600`, all owned by the `sulam` user. The control server's PKI is under `/var/lib/sulam/control/pki`, because `/etc` is read-only for the service.
 
 | Host | Path | Content |
 |---|---|---|
-| Control | `/etc/sulam/control/mgmt-ca.{key,crt}` | Management CA (made at install, valid 10 years) |
-| Control | `/etc/sulam/control/mgmt-server.{key,crt}` | Listener certificate, signed by the CA, SAN = the address in tokens |
+| Control | `/var/lib/sulam/control/pki/mgmt-ca.{key,crt}` | Management CA (made at install, valid 10 years) |
+| Control | `/var/lib/sulam/control/pki/mgmt-server.{key,crt}` | Listener certificate, signed by the CA, SAN = the address in tokens |
 | Node | `/etc/sulam/node/node.{key,crt}`, `ca.crt`, `control.toml` | Node key and certificate, pinned CA, control address |
 | Node | `/var/lib/sulam/node/state.json` | Current credentials (they include secrets) and the last applied revision |
 | Node | `/var/lib/sulam/node/counters.json` | Counter epoch and per-credential totals |
