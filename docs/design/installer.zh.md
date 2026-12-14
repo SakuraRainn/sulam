@@ -26,7 +26,7 @@ sulam install --role control                    # 或只装控制服务器
 3. **域名与 TLS：** 运营者自己的域名，或用于测试的免费 `<ip>.sslip.io` 名称。为控制面板申请 Let's Encrypt 证书。域名是必需的：Eravon 只会把买家送回带域名的 `https://` 地址。运营者须明确同意 Let's Encrypt 的订户协议：在提示时确认，或在 `sulam.toml` 中设 `acme.accept_terms = true`；否则此步停止，同意后用 `--resume` 继续。不发送联系邮箱。
 4. **卖家密钥：** 在服务器上创建 Eravon 卖家身份（`eravon seller-vault-init`）。它的 12 个恢复词只显示**一次**，由运营者抄下，不做保存。保险库密码（8 位字母或数字）保存在 `/etc/sulam/control/eravon.pass`，只有 root 能读取；systemd 通过 `LoadCredential=` 把它交给控制服务器，因此它从不放在 `sulam` 用户能读取的文件里。
 5. **充值：** 显示卖家地址，等待其中有支付 gas 的 ETH 和支付仲裁费、保证金的 USDC（`seller-fund-check`）。在 Sepolia 上会给出水龙头链接。
-6. **分账：** 询问各共有人的地址和份额，显示捐赠份额，用卖家密钥部署 sulam-split，并将其设为 Eravon 收款地址（`seller-payout-set`）。分账合约没有所有者，因此由哪个密钥部署都无所谓。在 Eravon 能从保证金库部署之前（[Sulam 需要 Eravon 提供的](eravon.zh.md#sulam-需要-eravon-提供的)），仅限 Sepolia，运营者可以自己部署分账合约并提供其地址（`split.address`）；安装程序在使用前核对其代码哈希和份额。
+6. **分账：** 询问各共有人的地址和份额，显示捐赠份额，用卖家密钥部署 sulam-split，并将其设为 Eravon 收款地址（`seller-payout-set`）。分账合约没有所有者，因此由哪个密钥部署都无所谓。在 Eravon 能从保证金库部署之前（[Sulam 需要 Eravon 提供的](eravon.zh.md#sulam-需要-eravon-提供的)），仅限 Sepolia，运营者可以自己部署分账合约并提供其地址（`split.address`）；安装程序在使用前核对其代码哈希和份额。安装程序通过 JSON-RPC（`eth_getCode`、`eth_call`）读取链上数据来做这项核对，使用 Eravon 的 Sepolia 节点（`seller-chain-list`）或 `split.rpc_url`：`eravon` 没有读取合约代码的命令，而能做到的 Eravon 配套程序不在服务器上。
 7. **保证金库与开案：** 设置保证金库授权额度（`seller-fund-setup`），并关闭“付款即开案”，让每笔订单先经筛查（`seller-payways-set`）。
 8. **判官：** 把推荐的判官和行会加为候选（`seller-candidate-add`）。
 9. **第一个套餐：** 例如“100 GB / 30 天 / 5 USDC”，发布为 Eravon 商品，交付期限 1 小时，确认期限 3 天，退款档位为 0%、25%、50%、75% 和 100%（`seller-product-new`、`seller-product-publish --send true`）。若提供年付套餐，则发布为一组 12 期分期。
