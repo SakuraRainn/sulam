@@ -53,6 +53,10 @@ pub struct Data {
     pub orders: BTreeMap<String, OrderRec>,
     /// SHA-256 (hex) of a checkout secret → checkout.
     pub checkouts: BTreeMap<String, CheckoutRec>,
+    /// The operator's sending switch (`sulam-control send on|off`). Set,
+    /// it wins over `eravon.send` in the config; unset, the config holds.
+    #[serde(default)]
+    pub send: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

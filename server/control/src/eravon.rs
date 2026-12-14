@@ -27,6 +27,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -97,6 +98,9 @@ impl std::fmt::Display for EravonError {
 /// The seller seat.
 pub struct Eravon {
     cfg: EravonConfig,
+    /// Whether sending verbs send (`--send true`). Starts from
+    /// `eravon.send`; the admin socket's `send on|off` changes it.
+    send: AtomicBool,
     /// An empty directory as the working directory, so no argument can
     /// name a file there.
     workdir: PathBuf,
@@ -170,6 +174,7 @@ impl Eravon {
         let workdir = state_dir.join("eravon-cwd");
         util::private_dir(&workdir)?;
         Ok(Eravon {
+            send: AtomicBool::new(cfg.send),
             cfg,
             workdir,
             lock: tokio::sync::Mutex::new(()),
@@ -178,13 +183,17 @@ impl Eravon {
     }
 
     pub fn sends(&self) -> bool {
-        self.cfg.send
+        self.send.load(Ordering::SeqCst)
+    }
+
+    pub fn set_send(&self, on: bool) {
+        self.send.store(on, Ordering::SeqCst);
     }
 
     fn send_flag(&self) -> (String, String) {
         (
             "--send".into(),
-            if self.cfg.send { "true" } else { "false" }.into(),
+            if self.sends() { "true" } else { "false" }.into(),
         )
     }
 

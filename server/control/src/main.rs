@@ -23,7 +23,7 @@ const DEFAULT_CONFIG: &str = "/etc/sulam/control/control.json";
 
 fn usage() -> ! {
     eprintln!(
-        "usage: sulam-control [--config <path>] init | serve | node add [--name <label>] | node tokens | node revoke-token <handle> | node remove <node_id> | node list | queue | approve <order> [--plan <id>] | reject <order> | orders | suspend <order> | reinstate <order> | tick"
+        "usage: sulam-control [--config <path>] init | serve | node add [--name <label>] | node tokens | node revoke-token <handle> | node remove <node_id> | node list | queue | approve <order> [--plan <id>] | reject <order> | orders | suspend <order> | reinstate <order> | tick | send [on|off]"
     );
     std::process::exit(2)
 }
@@ -90,6 +90,9 @@ fn client(cfg: &Config, mut args: Vec<String>) -> i32 {
         ["suspend", o] => json!({"cmd": "suspend", "order": o, "on": true}),
         ["reinstate", o] => json!({"cmd": "suspend", "order": o, "on": false}),
         ["tick"] => json!({"cmd": "tick"}),
+        ["send"] => json!({"cmd": "send"}),
+        ["send", "on"] => json!({"cmd": "send", "on": true}),
+        ["send", "off"] => json!({"cmd": "send", "on": false}),
         _ => usage(),
     };
     match admin::call(&cfg.admin_socket, &cmd) {

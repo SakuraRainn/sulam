@@ -517,6 +517,49 @@ async fn operator_approves_a_flagged_order() {
 }
 
 #[tokio::test]
+async fn send_switch_is_shown_set_and_kept_across_restart() {
+    use sulam_control::admin::{Cmd, run};
+    let env = Env::new("switch", false);
+    env.order_ready(BUYER);
+    let app = env.open();
+    assert_eq!(run(&app, Cmd::Send { on: None }).await["send"], false);
+    assert_eq!(run(&app, Cmd::Queue).await["send"], false);
+    assert_eq!(run(&app, Cmd::Orders).await["send"], false);
+
+    let c = checkout(&app).await;
+    call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(status(&app).await, OrderStatus::Cleared);
+    assert!(!env.calls().contains("--send true"));
+
+    // The installer's step: on, kept in the state.
+    let r = run(&app, Cmd::Send { on: Some(true) }).await;
+    assert_eq!(r, json!({"ok": true, "send": true}));
+    assert_eq!(app.read(|d| d.send).await, Some(true));
+    drop(app);
+
+    // The config still says off; the switch wins after a restart.
+    assert!(!env.cfg.eravon.send);
+    let app = env.open();
+    assert!(app.eravon.sends());
+    assert_eq!(run(&app, Cmd::Orders).await["send"], true);
+    orders::tick_all(&app).await;
+    assert!(env.calls().contains("--send true"));
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+
+    run(&app, Cmd::Send { on: Some(false) }).await;
+    drop(app);
+    let app = env.open();
+    assert!(!app.eravon.sends());
+    assert_eq!(run(&app, Cmd::Send { on: None }).await["send"], false);
+}
+
+#[tokio::test]
 async fn sending_off_sends_nothing() {
     let env = Env::new("nosend", false);
     env.order_ready(BUYER);

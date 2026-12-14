@@ -34,6 +34,9 @@ impl App {
         store.save(&data)?;
         let eravon = Eravon::new(cfg.eravon.clone(), &cfg.state_dir, clock.clone())
             .map_err(|e| format!("cannot make the eravon work folder: {e}"))?;
+        if let Some(on) = data.send {
+            eravon.set_send(on);
+        }
         let (rev_tx, _) = watch::channel(data.rev);
         Ok(Arc::new(App {
             cfg,

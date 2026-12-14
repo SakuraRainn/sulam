@@ -46,6 +46,13 @@ pub enum Cmd {
         on: bool,
     },
     Tick,
+    /// Shows the sending switch; with `on`, sets it and keeps it in the
+    /// state, so it survives a restart. The installer turns it on after
+    /// its self-check.
+    Send {
+        #[serde(default)]
+        on: Option<bool>,
+    },
 }
 
 pub async fn run(app: &App, cmd: Cmd) -> Value {
@@ -92,7 +99,7 @@ pub async fn run(app: &App, cmd: Cmd) -> Value {
                         .collect::<Vec<_>>()
                 })
                 .await;
-            json!({"ok": true, "orders": list})
+            json!({"ok": true, "send": app.eravon.sends(), "orders": list})
         }
         Cmd::Decide {
             order,
@@ -106,7 +113,7 @@ pub async fn run(app: &App, cmd: Cmd) -> Value {
             let list = app
                 .read(|d| d.orders.values().map(order_row).collect::<Vec<_>>())
                 .await;
-            json!({"ok": true, "orders": list})
+            json!({"ok": true, "send": app.eravon.sends(), "orders": list})
         }
         Cmd::Suspend { order, on } => {
             let r = app
@@ -125,6 +132,19 @@ pub async fn run(app: &App, cmd: Cmd) -> Value {
             orders::tick_all(app).await;
             json!({"ok": true})
         }
+        Cmd::Send { on: None } => json!({"ok": true, "send": app.eravon.sends()}),
+        Cmd::Send { on: Some(on) } => match app.write(|d| d.send = Some(on)).await {
+            Ok(()) => {
+                app.eravon.set_send(on);
+                crate::log::line(if on {
+                    "sending turned on"
+                } else {
+                    "sending turned off"
+                });
+                json!({"ok": true, "send": on})
+            }
+            Err(e) => json!({"ok": false, "error": e, "send": app.eravon.sends()}),
+        },
     }
 }
 
