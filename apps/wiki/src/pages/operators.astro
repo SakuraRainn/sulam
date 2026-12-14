@@ -1,0 +1,128 @@
+---
+import WikiLayout from '../layouts/WikiLayout.astro';
+import { pageHref } from '../lib/wiki';
+---
+
+<WikiLayout
+  lang="en"
+  slug="operators"
+  description="What each Sulam operator is responsible for: the acceptable use policy, network defaults, data retention, sanctions screening, and handling abuse."
+  toc={[
+    { id: 'aup', label: 'Acceptable use policy' },
+    { id: 'network', label: 'Network defaults' },
+    { id: 'retention', label: 'Data retention' },
+    { id: 'sanctions', label: 'Sanctions screening' },
+    { id: 'abuse', label: 'Handling abuse' },
+    { id: 'counsel', label: 'Questions to take to a lawyer' },
+  ]}
+>
+  <h1>Operator duties</h1>
+  <p class="lede">
+    Each operator runs their service under the law that applies to them. Sulam
+    provides the tools and defaults below; using them responsibly is the
+    operator’s job.
+  </p>
+
+  <h2 id="aup">Acceptable use policy (template)</h2>
+  <p>
+    The template bans specific acts: unauthorized intrusion, DDoS attacks,
+    spreading malware, spam, phishing and fraud, identity theft, ransomware,
+    and CSAM. It deliberately does not say “don’t break any country’s law”,
+    since that would turn reading banned news into a breach of contract.
+  </p>
+
+  <h2 id="network">Network defaults</h2>
+  <p>
+    <code>sulam-node</code> and the installer set these limits, and none of
+    them needs logs:
+  </p>
+  <ul>
+    <li>outbound SMTP (port 25) is blocked;</li>
+    <li>no inbound port forwarding;</li>
+    <li>no access to private networks or the cloud’s metadata service;</li>
+    <li>the management channel between servers is separate from user traffic;</li>
+    <li>per-source connection limits and a SYN rate limit;</li>
+    <li>
+      each plan’s traffic cap: 10% during the refund window, the full plan
+      after.
+    </li>
+  </ul>
+  <p>There is no deep packet inspection and no automated scanning of content.</p>
+
+  <h2 id="retention">Data retention</h2>
+  <dl>
+    <div>
+      <dt>Kept</dt>
+      <dd>
+        Order ID, payment transaction hash (already public on chain), the
+        subscription’s credential and expiry, traffic remaining, suspension
+        status, overall server load.
+      </dd>
+    </div>
+    <div>
+      <dt>Never kept</dt>
+      <dd>Source IPs, connection history, destinations, DNS queries, traffic content.</dd>
+    </div>
+  </dl>
+  <p>
+    Evidence in an abuse case is kept only as far as needed and only as the law
+    requires. Details:{' '}
+    <a href={`${pageHref('en', 'conformance')}#stored`}>What Sulam’s software keeps</a>.
+  </p>
+
+  <h2 id="sanctions">Sanctions screening</h2>
+  <p>
+    “Open on payment” is off by default. Before a paid order is opened, the
+    console checks the paying address against a local sanctions list file,
+    such as the OFAC SDN list. If the address matches, or no list is
+    installed, the order waits for the operator. An order that is never opened
+    lapses when its delivery window ends.
+  </p>
+  <p>
+    There is no blocking by region: it would need buyers’ IP addresses, which
+    Sulam never keeps.
+  </p>
+  <div class="call">
+    <p>
+      <strong>Open:</strong> some sanctions regimes require a sanctioned
+      payer’s funds to be frozen and reported, not returned. Each operator
+      needs advice on how that works with escrow that nobody controls.
+    </p>
+  </div>
+
+  <h2 id="abuse">Handling abuse</h2>
+  <ol>
+    <li>
+      Verify that the complaint or legal request is genuine and which law
+      applies.
+    </li>
+    <li>
+      If it can’t be tied to a specific subscription (for example, only a
+      shared node IP and a time), say so honestly, tighten network protections
+      where useful, and don’t guess or punish anyone.
+    </li>
+    <li>
+      If there is credible evidence that points to a specific subscription,
+      suspend that subscription, preserve and report as the law requires, and
+      record the outcome.
+    </li>
+    <li>Publish the total counts in the quarterly transparency report.</li>
+  </ol>
+
+  <h2 id="counsel">Questions to take to a lawyer</h2>
+  <ul>
+    <li>
+      Whether a paid proxy service is legal where you live, and which regions
+      you may serve.
+    </li>
+    <li>Sanctions: blocking versus returning funds held in escrow.</li>
+    <li>Export controls on encrypted services, where they apply.</li>
+    <li>Tax on USDC income, and business registration.</li>
+    <li>Liability protections for a pure transit provider in your jurisdiction.</li>
+  </ul>
+  <p>
+    What software cannot prevent, such as forks without safeguards or logging
+    outside Sulam: see{' '}
+    <a href={`${pageHref('en', 'limits')}#limits`}>Limits and status</a>.
+  </p>
+</WikiLayout>
