@@ -237,6 +237,13 @@ async fn paid_order_to_unlock_and_expiry() {
         (409, Some("refund_window_closed"))
     );
 
+    // The link file and the buyer key stay while the subscription runs.
+    env.clock.set(T0 + 30 * 86400 - 1);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Unlocked);
+    assert!(file.exists(), "link file kept until expiry");
+    assert!(app.read(|d| d.orders[ORDER_ID].buyer_key.is_some()).await);
+
     // Expiry: credential revoked, wallet link deleted, link file gone.
     let state_path = app.store_path().to_path_buf();
     assert!(
@@ -291,6 +298,8 @@ async fn refund_within_window_revokes_then_refunds() {
     orders::tick_all(&app).await;
     assert_eq!(status(&app).await, OrderStatus::Delivered);
     let rev = app.read(|d| d.rev).await;
+    let file = app.delivery_dir(ORDER_ID).join("subscription.txt");
+    assert!(file.exists());
 
     env.show("awaitConfirm", T0 + 3 * 86400);
     env.answer(
@@ -325,6 +334,8 @@ async fn refund_within_window_revokes_then_refunds() {
         Some("0xref")
     );
     assert!(app.read(|d| d.orders[ORDER_ID].buyer_key.is_none()).await);
+    assert!(!file.exists(), "link file deleted at the refund");
+    assert!(!app.delivery_dir(ORDER_ID).exists());
     // The buyer still sees the outcome.
     let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
     assert_eq!(v["status"], "refunded");
@@ -447,6 +458,10 @@ async fn t1_undelivered_revokes_then_refund() {
     env.clock.set(T0 + 86400 + 1);
     orders::tick_all(&app).await;
     assert_eq!(status(&app).await, OrderStatus::DeliveryLapsed);
+    assert!(
+        !app.delivery_dir(ORDER_ID).exists(),
+        "no subscription: link file deleted"
+    );
     assert!(
         app.read(|d| !d.credentials.contains_key(&cred) && d.tombstones.contains_key(&cred))
             .await,

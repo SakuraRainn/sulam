@@ -469,6 +469,7 @@ async fn lapse_delivery(app: &App, id: &str) -> Result<(), FlowError> {
         }
     })
     .await?;
+    forget_delivery(app, id);
     crate::log::line("delivery window ended undelivered; credential revoked");
     Ok(())
 }
@@ -682,12 +683,22 @@ async fn unlock(app: &App, id: &str) -> Result<(), FlowError> {
 }
 
 /// Ends an order: revokes its credential and deletes the wallet link.
+/// The orders that reach here (refunded, rejected, ended) have no
+/// subscription left, so the delivered link file goes too.
 async fn end(app: &App, id: &str, status: OrderStatus, why: &str) -> Result<(), FlowError> {
     let now = app.now();
     let why = why.to_string();
     app.write(|d| close(d, id, status, &why, now)).await?;
-    let _ = std::fs::remove_dir_all(app.delivery_dir(id));
+    forget_delivery(app, id);
     Ok(())
+}
+
+/// Deletes the delivered link file (the order's delivery folder). It is
+/// kept while the subscription runs, so the buyer can fetch the link from
+/// Eravon again, and deleted at expiry, at a refund, or when the order is
+/// closed without a subscription.
+fn forget_delivery(app: &App, id: &str) {
+    let _ = std::fs::remove_dir_all(app.delivery_dir(id));
 }
 
 /// Revokes the credential and deletes the buyer's address. On expiry the
@@ -746,6 +757,7 @@ pub async fn request_refund(app: &App, checkout_hash: &str) -> Result<(), FlowEr
             }
         })
         .await?;
+        forget_delivery(app, &id);
         crate::log::line("refund requested; credential revoked");
         id
     };
@@ -822,7 +834,7 @@ pub async fn expire(app: &App) {
     match r {
         Ok(due) => {
             for id in due {
-                let _ = std::fs::remove_dir_all(app.delivery_dir(&id));
+                forget_delivery(app, &id);
                 crate::log::line("subscription expired; credential revoked, wallet link deleted");
             }
         }
