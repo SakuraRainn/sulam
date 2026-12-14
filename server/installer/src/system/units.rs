@@ -95,6 +95,7 @@ pub fn control() -> String {
     let tls = paths::TLS_DIR;
     let pass = paths::ERAVON_PASS;
     let var_control = paths::VAR_CONTROL;
+    let config = paths::CONTROL_CONFIG;
     format!(
         "\
 # Written by `sulam install` (step 2). The control server
@@ -108,7 +109,7 @@ Wants=network-online.target {FIREWALL}
 Type=simple
 User=sulam
 Group=sulam
-ExecStart={bin}/sulam-control
+ExecStart={bin}/sulam-control --config {config} serve
 Restart=on-failure
 RestartSec=5s
 StateDirectory=sulam/control
@@ -152,7 +153,7 @@ Requires={FIREWALL}
 Type=simple
 User=sulam
 Group=sulam
-ExecStart={bin}/sulam-node
+ExecStart={bin}/sulam-node run
 Restart=on-failure
 RestartSec=5s
 # {var_node}: state.json and counters.json (writable as the StateDirectory).
@@ -207,8 +208,10 @@ mod tests {
             }
             assert!(!unit.contains("User=root"));
         }
-        assert!(keys(&control()).contains(&"ExecStart=/opt/sulam/bin/sulam-control"));
-        assert!(keys(&node()).contains(&"ExecStart=/opt/sulam/bin/sulam-node"));
+        assert!(keys(&control()).contains(
+            &"ExecStart=/opt/sulam/bin/sulam-control --config /etc/sulam/control/control.json serve"
+        ));
+        assert!(keys(&node()).contains(&"ExecStart=/opt/sulam/bin/sulam-node run"));
     }
 
     #[test]

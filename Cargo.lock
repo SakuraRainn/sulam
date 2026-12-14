@@ -1143,6 +1143,7 @@ name = "sulam-installer"
 version = "0.0.0"
 dependencies = [
  "flate2",
+ "getrandom 0.4.4",
  "instant-acme",
  "rcgen",
  "serde",

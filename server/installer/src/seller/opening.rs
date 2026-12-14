@@ -1,0 +1,175 @@
+//! Step 7: the vault and case opening (docs/design/installer.md, "Setup
+//! flow"; docs/proposal/mechanisms.md, "Plans, delivery and refunds (G5)").
+//!
+//! 1. `seller-fund-setup --token <USDC> --amount <vault.allowance>` without
+//!    `--send` builds the calls that set the allowance Eravon's logic contract
+//!    may draw and accept the funding (`calls`, `why`; CLI-SCHEMA.md §5;
+//!    `--amount` is in the token's smallest units,
+//!    ../eravon/crates/eravon-cli/src/seller/fund.rs). No calls: already in
+//!    place. Otherwise they are shown, confirmed, and sent with
+//!    `--send true` (§8; a resend first reads back the earlier send, §12).
+//! 2. `seller-payways-set --auto-open false --fund-own true`: "Open on
+//!    payment" off, so every paid order waits for screening
+//!    (docs/proposal/operator-duties.md, "Sanctions screening"). Local; it
+//!    sends nothing.
+
+use serde_json::Value;
+
+use crate::config::{USDC_DECIMALS, decimal};
+use crate::install::Ctx;
+
+use super::{confirm_send, open, said, usdc};
+
+pub fn run(ctx: &mut Ctx) -> Result<(), String> {
+    let network = ctx.state.network();
+    let token = usdc(network);
+    let units = ctx.config.vault.allowance_units()?;
+    let amount = units.to_string();
+    let s = open(ctx)?;
+    let args = [("--token", token), ("--amount", amount.as_str())];
+
+    let plan = s
+        .call("seller-fund-setup", &args)
+        .map_err(|e| said("seller-fund-setup", &e))?;
+    let calls = plan
+        .get("calls")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if calls.is_empty() {
+        println!(
+            "  The vault already allows {} USDC.",
+            decimal(units, USDC_DECIMALS)
+        );
+    } else {
+        println!(
+            "  To send on {}: {} transaction(s) from the seller key that let Eravon's \
+             logic contract draw up to {} USDC ({token}) for judge fees and deposits:",
+            network.name(),
+            calls.len(),
+            decimal(units, USDC_DECIMALS)
+        );
+        for c in &calls {
+            println!("    {}", describe(c));
+        }
+        confirm_send(ctx, "Send the vault allowance")?;
+        let mut send = args.to_vec();
+        send.push(("--send", "true"));
+        let sent = s
+            .call("seller-fund-setup", &send)
+            .map_err(|e| said("seller-fund-setup", &e))?;
+        if sent.get("sent").and_then(Value::as_bool) == Some(false) {
+            let why = sent.get("why").map(Value::to_string).unwrap_or_default();
+            return Err(format!("seller-fund-setup: not sent: {why}"));
+        }
+        for tx in sent
+            .get("txs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            println!("  sent {}", describe(tx));
+        }
+    }
+
+    s.call(
+        "seller-payways-set",
+        &[("--auto-open", "false"), ("--fund-own", "true")],
+    )
+    .map_err(|e| said("seller-payways-set", &e))?;
+    println!("  \"Open on payment\" is off: paid orders wait for screening.");
+    Ok(())
+}
+
+/// One call or transaction of an answer, on one line.
+fn describe(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Object(m) => m
+            .iter()
+            .filter(|(_, v)| !v.is_object() && !v.is_array())
+            .map(|(k, v)| match v {
+                Value::String(s) => format!("{k}={s}"),
+                _ => format!("{k}={v}"),
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => v.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::{World, runner};
+    use super::*;
+    use crate::term::Scripted;
+
+    fn run_with(w: &World, f: impl FnOnce(&mut Ctx)) -> Result<(), String> {
+        let root = w.t.root();
+        let mut r = runner();
+        let mut ctx = Ctx::for_test(&root, w.state(true), &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        f(&mut ctx);
+        run(&mut ctx)
+    }
+
+    const CALLS: &str = r#"{"ok":true,"calls":[{"to":"0xusdc","what":"approve"},{"to":"0xlogic","what":"acceptFunding"}],"why":[]}"#;
+
+    #[test]
+    fn asks_then_sends_the_allowance_and_turns_auto_open_off() {
+        let w = World::new("opening", true);
+        w.fake.answer("seller-fund-setup", CALLS, 0);
+        w.fake.answer(
+            "seller-fund-setup@send",
+            r#"{"ok":true,"sent":true,"txs":[{"hash":"0xab"}]}"#,
+            0,
+        );
+        w.fake.answer(
+            "seller-payways-set",
+            r#"{"ok":true,"saved":{"autoOpen":false}}"#,
+            0,
+        );
+        run_with(&w, |ctx| ctx.term = Box::new(Scripted::new(&["y"]))).unwrap();
+        let calls = w.fake.calls();
+        assert_eq!(calls.len(), 3, "{calls:?}");
+        assert!(calls[0].contains("--amount 25000000") && !calls[0].contains("--send"));
+        assert!(calls[1].ends_with("--send true"));
+        assert!(calls[2].contains("--auto-open false --fund-own true"));
+    }
+
+    #[test]
+    fn a_no_sends_nothing() {
+        let w = World::new("opening-no", true);
+        w.fake.answer("seller-fund-setup", CALLS, 0);
+        let e = run_with(&w, |ctx| ctx.term = Box::new(Scripted::new(&["n"]))).unwrap_err();
+        assert!(e.contains("nothing sent"), "{e}");
+        assert_eq!(w.fake.calls().len(), 1);
+
+        let w = World::new("opening-tty", true);
+        w.fake.answer("seller-fund-setup", CALLS, 0);
+        let e = run_with(&w, |_| {}).unwrap_err();
+        assert!(e.contains("confirm_transactions"), "{e}");
+    }
+
+    #[test]
+    fn unattended_runs_send_and_a_set_allowance_sends_nothing() {
+        let w = World::new("opening-auto", true);
+        w.fake.answer("seller-fund-setup", CALLS, 0);
+        w.fake.answer(
+            "seller-fund-setup@send",
+            r#"{"ok":true,"sent":true,"txs":[]}"#,
+            0,
+        );
+        w.fake.answer("seller-payways-set", r#"{"ok":true}"#, 0);
+        run_with(&w, |ctx| ctx.config.install.confirm_transactions = false).unwrap();
+        assert_eq!(w.fake.calls().len(), 3);
+
+        let w = World::new("opening-done", true);
+        w.fake
+            .answer("seller-fund-setup", r#"{"ok":true,"calls":[]}"#, 0);
+        w.fake.answer("seller-payways-set", r#"{"ok":true}"#, 0);
+        run_with(&w, |_| {}).unwrap();
+        let calls = w.fake.calls();
+        assert!(calls.iter().all(|c| !c.contains("--send")), "{calls:?}");
+    }
+}

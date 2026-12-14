@@ -1,0 +1,396 @@
+//! Step 4: seller key (docs/design/installer.md, "Setup flow").
+//!
+//! Creates the Eravon seller identity on this server with
+//! `eravon seller-vault-init --chain <id> --label … --phrase-file …
+//! --passcode-file …` (CLI-SCHEMA.md §5 `<seat>-vault-init`; flags from
+//! `eravon contract`). Eravon takes the recovery words in and does not make
+//! them (../eravon/crates/eravon-cli/src/seller/vault.rs `vault_init`), so the
+//! installer makes them (`crate::secret`).
+//!
+//! Order, so that no failure leaves a key whose words nobody saw:
+//! 1. `seller-vault-list` (no passcode): a vault there (`count` > 0) means
+//!    an earlier run made it. Then the address is read with
+//!    `seller-vault-accounts` (`current`), and the words are never shown or
+//!    made again.
+//! 2. The passcode file is written first (root:root 0600, atomically), or an
+//!    earlier one is kept.
+//! 3. The words are shown once, on the terminal only; the operator types
+//!    three of them back.
+//! 4. Only then `seller-vault-init`, with the words in a 0600 file on /run
+//!    that is overwritten and deleted as soon as it returns.
+//!
+//! The words are never written to the state, a log, or a file that outlives
+//! the call. If the operator loses them, `eravon seller-vault-phrase` shows
+//! them again after a passcode check (CLI-SCHEMA.md §5).
+
+use crate::eravon::str_of;
+use crate::fsutil;
+use crate::install::Ctx;
+use crate::paths;
+use crate::secret;
+
+use super::{chain, open, said, seat};
+
+/// The label of the seller key on this machine (`--label`).
+const LABEL: &str = "Sulam seller";
+
+pub fn run(ctx: &mut Ctx) -> Result<(), String> {
+    let s = seat(ctx)?;
+    let listed = s
+        .call("seller-vault-list", &[], None)
+        .map_err(|e| said("seller-vault-list", &e))?;
+    let pass_path = ctx.root.path(paths::ERAVON_PASS);
+    if listed.get("count").and_then(|c| c.as_u64()).unwrap_or(0) > 0 {
+        if !pass_path.exists() {
+            return Err(format!(
+                "a vault already exists in {} but its passcode file {} is missing. \
+                 Put the passcode back in that file (root, mode 0600), or recover \
+                 the vault with its recovery words (`eravon seller-vault-recover`).",
+                s.data.display(),
+                pass_path.display()
+            ));
+        }
+        if listed
+            .get("wrongCount")
+            .and_then(|c| c.as_u64())
+            .unwrap_or(0)
+            > 0
+        {
+            return Err(format!(
+                "the vault counts wrong passcodes already; after five it locks for good. \
+                 Check {} before running again.",
+                pass_path.display()
+            ));
+        }
+        let session = open(ctx)?;
+        let acc = session
+            .call("seller-vault-accounts", &[])
+            .map_err(|e| said("seller-vault-accounts", &e))?;
+        let address = str_of(&acc, "current").to_string();
+        if address.is_empty() {
+            return Err("the vault has no current seller key".into());
+        }
+        println!("  seller key: {address} (made earlier; its recovery words are not shown again).");
+        ctx.state.seller.address = Some(address);
+        return Ok(());
+    }
+
+    if !ctx.term.interactive() {
+        return Err(
+            "the seller key's recovery words are shown once, on a terminal. \
+             Run `sulam install --resume` on a terminal."
+                .into(),
+        );
+    }
+    ensure_passcode(ctx)?;
+    let words = secret::mnemonic()?;
+    show_and_confirm(ctx, &words)?;
+
+    let session = open(ctx)?;
+    let phrase = session.dir.write("phrase", &words.phrase())?;
+    drop(words);
+    let chain = chain(ctx);
+    let phrase_path = phrase.path().display().to_string();
+    let made = session.call(
+        "seller-vault-init",
+        &[
+            ("--chain", &chain),
+            ("--label", LABEL),
+            ("--phrase-file", &phrase_path),
+        ],
+    );
+    drop(phrase);
+    let made = made.map_err(|e| {
+        format!(
+            "{}. The words shown are not used: throw them away. \
+             `sulam install --resume` makes new ones.",
+            said("seller-vault-init", &e)
+        )
+    })?;
+    let address = str_of(&made, "address").to_string();
+    if address.is_empty() {
+        return Err("seller-vault-init answered no address".into());
+    }
+    println!("  seller key: {address}");
+    ctx.state.seller.address = Some(address);
+    Ok(())
+}
+
+/// Writes a new passcode unless one is there from an earlier run.
+fn ensure_passcode(ctx: &Ctx) -> Result<(), String> {
+    let path = ctx.root.path(paths::ERAVON_PASS);
+    if path.exists() {
+        let p = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if secret::passcode_ok(&p) {
+            return Ok(());
+        }
+        return Err(format!(
+            "{} does not hold a passcode of 8 letters or digits; remove it and run again",
+            path.display()
+        ));
+    }
+    let dir = ctx.root.path(paths::ETC_CONTROL);
+    fsutil::ensure_dir(&dir, 0o755).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let pass = secret::passcode()?;
+    fsutil::write_atomic(&path, pass.as_bytes(), 0o600)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    println!("  vault passcode: made, in {} (root only).", path.display());
+    Ok(())
+}
+
+fn show_and_confirm(ctx: &mut Ctx, words: &secret::Words) -> Result<(), String> {
+    let mut text = String::from(
+        "\n  Your seller key's 12 recovery words. Write them on paper, in order.\n  \
+         They are shown this once and are not stored anywhere. Anyone who has\n  \
+         them controls the seller key.\n\n",
+    );
+    for (i, w) in words.list().iter().enumerate() {
+        text.push_str(&format!("  {:>2}. {w:<10}", i + 1));
+        if i % 4 == 3 {
+            text.push('\n');
+        }
+    }
+    text.push('\n');
+    if ctx
+        .term
+        .ask("Make sure no one can see your screen, then press Enter to show them. ")
+        .is_none()
+    {
+        return Err("no answer; nothing was made".into());
+    }
+    ctx.term.show_secret(&text)?;
+    let picks = three_positions()?;
+    for _ in 0..3 {
+        if ctx
+            .term
+            .ask("Press Enter once you have written them down. ")
+            .is_none()
+        {
+            ctx.term.clear();
+            return Err("no answer; nothing was made".into());
+        }
+        let ok = picks.iter().all(|&n| {
+            ctx.term
+                .ask(&format!("Word {}: ", n + 1))
+                .is_some_and(|a| a.trim().eq_ignore_ascii_case(words.list()[n]))
+        });
+        if ok {
+            ctx.term.clear();
+            println!("  recovery words: confirmed.");
+            return Ok(());
+        }
+        println!("  That does not match. Check what you wrote, then try again.");
+    }
+    ctx.term.clear();
+    Err("the recovery words were not confirmed; nothing was made. \
+         `sulam install --resume` shows new words."
+        .into())
+}
+
+/// Three different word positions, in order.
+fn three_positions() -> Result<Vec<usize>, String> {
+    let mut picks: Vec<usize> = Vec::new();
+    while picks.len() < 3 {
+        let mut b = [0u8; 1];
+        secret::fill(&mut b)?;
+        let n = usize::from(b[0] % 12);
+        if !picks.contains(&n) && b[0] < 252 {
+            picks.push(n);
+        }
+    }
+    picks.sort_unstable();
+    Ok(picks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::{SELLER, World, runner};
+    use super::*;
+    use crate::fsutil::mode_of;
+    use crate::term::Scripted;
+
+    const LIST_EMPTY: &str =
+        r#"{"count":0,"identities":[],"locked":false,"ok":true,"wrongCount":0}"#;
+    const LIST_ONE: &str = r#"{"count":3,"locked":true,"ok":true,"wrongCount":0}"#;
+    const INIT: &str = r#"{"address":"0x98e503f35d0a019cb0a251ad243a4ccfcf371f46","identities":2,"kdfLogN":18,"kdfMs":614,"ok":true,"seat":"seller"}"#;
+    const ACCOUNTS: &str = r#"{"accounts":[],"current":"0x98e503f35d0a019cb0a251ad243a4ccfcf371f46","ok":true,"seat":"seller"}"#;
+
+    /// Runs the step; answers the result, the state after it, and what the
+    /// terminal showed.
+    fn ctx_run(
+        w: &World,
+        term: Scripted,
+    ) -> (Result<(), String>, crate::state::State, Vec<String>) {
+        let root = w.t.root();
+        let mut r = runner();
+        let seen = term.seen.clone();
+        let mut ctx = Ctx::for_test(&root, w.state(false), &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        ctx.term = Box::new(term);
+        let res = run(&mut ctx);
+        let shown = seen.borrow().shown.clone();
+        (res, ctx.state.clone(), shown)
+    }
+
+    const CONFIRM: &[&str] = &["", "", "<word>", "<word>", "<word>"];
+
+    #[test]
+    fn makes_the_key_once_and_never_keeps_the_words() {
+        let w = World::new("key-new", false);
+        w.fake.answer("seller-vault-list", LIST_EMPTY, 0);
+        w.fake.answer("seller-vault-init", INIT, 0);
+        let root = w.t.root();
+        let (res, state, _) = ctx_run(&w, Scripted::new(CONFIRM));
+        res.unwrap();
+        assert_eq!(state.seller.address.as_deref(), Some(SELLER));
+
+        // The passcode: root-only, Eravon's shape.
+        let pass = root.path(paths::ERAVON_PASS);
+        assert_eq!(mode_of(&pass).unwrap(), 0o600);
+        let p = std::fs::read_to_string(&pass).unwrap();
+        assert!(secret::passcode_ok(&p));
+
+        // Eravon got both secrets by file, and the call is as documented.
+        let calls = w.fake.calls();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        let init = &calls[1];
+        assert!(init.starts_with("seller-vault-init --data "), "{init}");
+        for part in [
+            "--passcode-file <file>",
+            "--chain 11155111",
+            "--label Sulam seller",
+            "--phrase-file <file>",
+        ] {
+            assert!(init.contains(part), "{part} in {init}");
+        }
+        assert!(!init.contains(&p));
+        // Nothing secret is left on /run or in the state.
+        assert!(!root.path(paths::SECRETS).exists());
+        let state = serde_json::to_string(&state).unwrap();
+        assert!(!state.contains(&p));
+    }
+
+    #[test]
+    fn words_are_shown_on_the_terminal_once_then_cleared() {
+        let w = World::new("key-shown", false);
+        w.fake.answer("seller-vault-list", LIST_EMPTY, 0);
+        w.fake.answer("seller-vault-init", INIT, 0);
+        let (res, state, shown) = ctx_run(&w, Scripted::new(CONFIRM));
+        res.unwrap();
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert!(shown[0].contains(" 1. ") && shown[0].contains("12. "));
+        assert_eq!(shown[1], "<clear>");
+        // The twelve words: each follows its number.
+        let tokens: Vec<&str> = shown[0].split_whitespace().collect();
+        let words: Vec<&str> = (1..=12)
+            .map(|n| {
+                let i = tokens.iter().position(|t| *t == format!("{n}.")).unwrap();
+                tokens[i + 1]
+            })
+            .collect();
+        // None of them is in the state, eravon's call log or its environment.
+        let state = serde_json::to_string(&state).unwrap();
+        let log = w.fake.calls().join(" ");
+        let env = std::fs::read_to_string(w.fake.dir.join("env.log")).unwrap();
+        let phrase = words.join(" ");
+        assert!(!state.contains(&phrase) && !log.contains(&phrase) && !env.contains(&phrase));
+        for word in words {
+            assert!(!state.contains(&format!("\"{word}\"")), "{word}");
+            assert!(!log.split_whitespace().any(|t| t == word), "{word}");
+        }
+    }
+
+    #[test]
+    fn wrong_words_make_nothing() {
+        let w = World::new("key-wrong", false);
+        w.fake.answer("seller-vault-list", LIST_EMPTY, 0);
+        w.fake.answer("seller-vault-init", INIT, 0);
+        let mut answers = vec!["".to_string()];
+        for _ in 0..3 {
+            answers.extend(["".into(), "nope".into(), "nope".into(), "nope".into()]);
+        }
+        let a: Vec<&str> = answers.iter().map(String::as_str).collect();
+        let (res, state, _) = ctx_run(&w, Scripted::new(&a));
+        let e = res.unwrap_err();
+        assert!(e.contains("not confirmed"), "{e}");
+        assert_eq!(state.seller.address, None);
+        assert!(
+            !w.fake
+                .calls()
+                .iter()
+                .any(|c| c.starts_with("seller-vault-init"))
+        );
+    }
+
+    #[test]
+    fn without_a_terminal_it_stops_before_making_anything() {
+        let w = World::new("key-noterm", false);
+        w.fake.answer("seller-vault-list", LIST_EMPTY, 0);
+        let (res, _, _) = ctx_run(&w, Scripted::none());
+        assert!(res.unwrap_err().contains("on a terminal"));
+        assert!(!w.t.root().path(paths::ERAVON_PASS).exists());
+    }
+
+    #[test]
+    fn on_resume_an_existing_vault_is_read_not_made_again() {
+        let w = World::new("key-resume", true);
+        w.fake.answer("seller-vault-list", LIST_ONE, 0);
+        w.fake.answer("seller-vault-accounts", ACCOUNTS, 0);
+        let (res, state, _) = ctx_run(&w, Scripted::none());
+        res.unwrap();
+        assert_eq!(state.seller.address.as_deref(), Some(SELLER));
+        let calls = w.fake.calls();
+        assert!(
+            !calls.iter().any(|c| c.starts_with("seller-vault-init")),
+            "{calls:?}"
+        );
+        assert!(calls[1].contains("--passcode-file <file>"));
+    }
+
+    #[test]
+    fn a_vault_without_its_passcode_file_is_an_error() {
+        let w = World::new("key-nopass", false);
+        w.fake.answer("seller-vault-list", LIST_ONE, 0);
+        let (res, _, _) = ctx_run(&w, Scripted::new(&[""]));
+        assert!(res.unwrap_err().contains("passcode file"));
+    }
+
+    #[test]
+    fn an_earlier_passcode_is_kept() {
+        let w = World::new("key-keep", true);
+        w.fake.answer("seller-vault-list", LIST_EMPTY, 0);
+        w.fake.answer("seller-vault-init", INIT, 0);
+        let (res, _, _) = ctx_run(&w, Scripted::new(CONFIRM));
+        res.unwrap();
+        let p = std::fs::read_to_string(w.t.root().path(paths::ERAVON_PASS)).unwrap();
+        assert_eq!(p, "Ab3dE7gH");
+    }
+
+    #[test]
+    fn a_failed_init_says_the_words_are_void() {
+        let w = World::new("key-fail", false);
+        w.fake.answer("seller-vault-list", LIST_EMPTY, 0);
+        w.fake.answer(
+            "seller-vault-init",
+            r#"{"ok":false,"reason":"E_V_DOWN","downToken":"E_VAULT_RULE","detail":"x"}"#,
+            1,
+        );
+        let (res, state, _) = ctx_run(&w, Scripted::new(CONFIRM));
+        let e = res.unwrap_err();
+        assert!(
+            e.contains("E_VAULT_RULE") && e.contains("throw them away"),
+            "{e}"
+        );
+        assert_eq!(state.seller.address, None);
+        assert!(!w.t.root().path(paths::SECRETS).exists());
+    }
+
+    #[test]
+    fn positions_are_three_different_words() {
+        for _ in 0..50 {
+            let p = three_positions().unwrap();
+            assert_eq!(p.len(), 3);
+            assert!(p[0] < p[1] && p[1] < p[2] && p[2] < 12);
+        }
+    }
+}

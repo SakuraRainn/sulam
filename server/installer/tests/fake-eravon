@@ -1,0 +1,76 @@
+#!/bin/sh
+# A stand-in for the `eravon` command line in the installer's tests. It sends
+# nothing and holds no key. It answers canned JSON written by the test, in
+# the shapes of ../eravon/CLI-SCHEMA.md (§1 rules, §2 exit codes, §3 shapes).
+# Checked in and never written by a test (ETXTBSY, commit 7cdeee6).
+#
+# - Every verb must be given `--data <dir>` and `--now <secs>` (§6).
+# - Secrets on the command line (`--passcode`, `--phrase`, `--key`,
+#   `--new-passcode`) are misuse: Sulam passes them only by file.
+# - `--passcode-file` and `--phrase-file` must be 0600 or 0400
+#   (§1 rule 8), else E_UNREADABLE. A phrase file must hold 12 words.
+# - Answers come from <data>/fake/, the first that exists of:
+#     <verb>@send.<n>.json, <verb>@send.json   (only with `--send true`)
+#     <verb>.<n>.json, <verb>.json             (<n>: this verb's call count)
+#   with the exit code from the same name's .exit (default 0). None: misuse.
+# - Every call is appended to <data>/fake/calls.log, secret files shown as
+#   `<file>`; the environment of the last call is in <data>/fake/env.log.
+
+verb="$1"
+[ $# -gt 0 ] && shift
+
+data=""; now=""; send=""; prev=""; line="$verb"
+for a in "$@"; do
+  shown="$a"
+  case "$prev" in
+    --data) data="$a" ;;
+    --now) now="$a" ;;
+    --send) send="$a" ;;
+    --passcode-file|--phrase-file)
+      shown="<file>"
+      mode=$(stat -c %a "$a" 2>/dev/null)
+      case "$mode" in
+        600|400) ;;
+        *) echo "E_UNREADABLE $prev" >&2; exit 2 ;;
+      esac
+      if [ "$prev" = "--phrase-file" ]; then
+        n=$(wc -w < "$a")
+        [ "$n" -eq 12 ] || { echo "E_ARGS $prev" >&2; exit 2; }
+      fi
+      ;;
+  esac
+  case "$a" in
+    --passcode|--phrase|--key|--new-passcode) echo "E_ARGS $a" >&2; exit 2 ;;
+  esac
+  line="$line $shown"
+  prev="$a"
+done
+
+if [ -z "$data" ]; then echo "E_ARGS --data" >&2; exit 2; fi
+if [ -z "$now" ]; then echo "E_ARGS --now" >&2; exit 2; fi
+
+dir="$data/fake"
+mkdir -p "$dir"
+printf '%s\n' "$line" >> "$dir/calls.log"
+env | sort > "$dir/env.log"
+
+count=0
+[ -f "$dir/count-$verb" ] && count=$(cat "$dir/count-$verb")
+count=$((count + 1))
+printf '%s' "$count" > "$dir/count-$verb"
+
+base=""
+for name in "$verb@send.$count" "$verb@send" "$verb.$count" "$verb"; do
+  case "$name" in
+    *@send*) [ "$send" = "true" ] || continue ;;
+  esac
+  if [ -f "$dir/$name.json" ]; then base="$dir/$name"; break; fi
+done
+if [ -z "$base" ]; then
+  echo "E_ARGS #1 (${#verb} bytes)" >&2
+  exit 2
+fi
+cat "$base.json"
+code=0
+[ -f "$base.exit" ] && code=$(cat "$base.exit")
+exit "$code"

@@ -14,13 +14,50 @@
 //! syn_per_second = 50          # new TCP connections per second, per source
 //! syn_burst = 200              # ... allowed in a burst above that rate
 //! connections_per_source = 512 # open connections to 443/tcp, per source
+//!
+//! [install]
+//! confirm_transactions = true  # false: send steps 6–9's transactions unasked
+//!
+//! [funding]                    # step 5: what the seller address must hold
+//! min_eth = "0.05"             # ETH for gas (default by network, see Funding)
+//! min_usdc = "25"              # USDC for judge fees and deposits
+//! poll_seconds = 15
+//!
+//! [split]                      # step 6 (docs/proposal/mechanisms.md, G2)
+//! donations = [                # upstream maintainers; no default; >= 300 bps
+//!   { address = "0x…", bps = 150, label = "Xray-core / XTLS" },
+//!   { address = "0x…", bps = 150, label = "Hysteria / apernet" },
+//! ]
+//! contributors = [             # co-owners; asked at a prompt when absent
+//!   { address = "0x…", bps = 9700, label = "operator" },
+//! ]
+//!
+//! [vault]
+//! allowance = "25"             # step 7: USDC Eravon may draw for deposits
+//!
+//! [[judges]]                   # step 8: no default; at least one
+//! address = "0x…"              # a judge, or
+//! guild = "galeed:guild:1:0x…" # a guild
+//! label = "…"
+//!
+//! [plan]                       # step 9: the first plan
+//! id = "p100"
+//! title = "100 GB / 30 days"
+//! gb = 100
+//! days = 30
+//! price = "5"                  # USDC
+//! delivery_hours = 1           # Eravon's delivery window
+//!
+//! [control]
+//! sanctions_list = "/etc/sulam/control/sanctions.txt"  # absent: every order waits
 //! ```
 
 use std::fs;
 use std::net::IpAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+use sulam_core::Network;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,6 +68,307 @@ pub struct Config {
     pub acme: Acme,
     #[serde(default)]
     pub limits: Limits,
+    #[serde(default)]
+    pub install: Install,
+    #[serde(default)]
+    pub funding: Funding,
+    #[serde(default)]
+    pub split: Split,
+    #[serde(default)]
+    pub vault: Vault,
+    #[serde(default)]
+    pub judges: Vec<Judge>,
+    #[serde(default)]
+    pub plan: Plan,
+    #[serde(default)]
+    pub control: Control,
+}
+
+/// How the install runs.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Install {
+    /// Ask yes or no before each on-chain transaction of steps 6–9
+    /// (AGENTS.md, "Do" 7). `false` is for unattended runs; the installer
+    /// then says so before it sends anything.
+    pub confirm_transactions: bool,
+}
+
+impl Default for Install {
+    fn default() -> Install {
+        Install {
+            confirm_transactions: true,
+        }
+    }
+}
+
+/// Step 5: what the seller address must hold before the install goes on.
+///
+/// The defaults are estimates, not measurements. Setup sends about 2
+/// million gas (the split deployment, about 1.1 million for its 4252 bytes
+/// of init code, 2453 bytes of runtime code and a few recipients; the vault
+/// allowance; posting the plan), and each order about half a million more
+/// (opening, delivery, release or refund). The ETH defaults cover setup and
+/// roughly the first ten orders: on Sepolia at a few gwei, 0.05 ETH; on OP
+/// Mainnet, where gas costs a small fraction of that, 0.002 ETH; on
+/// Ethereum mainnet at 10–15 gwei, 0.1 ETH.
+///
+/// USDC pays judge fees and deposits when cases open, drawn through the
+/// vault allowance of step 7; the default is that allowance, so the vault
+/// can be used in full. Keep it small: the server's key can spend the vault
+/// (docs/design/operations.md, "Keys and signing").
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Funding {
+    /// ETH for gas, in ETH (e.g. "0.05"). Default by network.
+    pub min_eth: Option<String>,
+    /// USDC for fees and deposits, in USDC. Default: `vault.allowance`.
+    pub min_usdc: Option<String>,
+    /// Seconds between two balance reads.
+    pub poll_seconds: u64,
+}
+
+impl Default for Funding {
+    fn default() -> Funding {
+        Funding {
+            min_eth: None,
+            min_usdc: None,
+            poll_seconds: 15,
+        }
+    }
+}
+
+impl Funding {
+    /// The ETH needed, in wei.
+    pub fn min_wei(&self, network: Network) -> Result<u128, String> {
+        let text = self.min_eth.as_deref().unwrap_or(match network {
+            Network::Sepolia => "0.05",
+            Network::OpMainnet => "0.002",
+            Network::EthereumMainnet => "0.1",
+        });
+        units(text, 18).map_err(|e| format!("funding.min_eth: {e}"))
+    }
+
+    /// The USDC needed, in its smallest units.
+    pub fn min_usdc_units(&self, vault: &Vault) -> Result<u128, String> {
+        match &self.min_usdc {
+            Some(t) => units(t, USDC_DECIMALS).map_err(|e| format!("funding.min_usdc: {e}")),
+            None => vault.allowance_units(),
+        }
+    }
+}
+
+/// USDC has 6 decimals on every chain Sulam takes
+/// (../eravon/crates/eravon-literals/src/constants.rs, settlement tokens).
+pub const USDC_DECIMALS: u32 = 6;
+
+/// One recipient of the split.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Share {
+    pub address: String,
+    /// Basis points of each released payment (10000 = all of it).
+    pub bps: u32,
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// Step 6: the split (docs/proposal/mechanisms.md, "Revenue split (G2)").
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Split {
+    /// The upstream maintainers. No default: their addresses are not
+    /// confirmed yet (mechanisms.md, "Open").
+    #[serde(default)]
+    pub donations: Vec<Share>,
+    /// The co-owners. Asked at a prompt when absent.
+    #[serde(default)]
+    pub contributors: Vec<Share>,
+}
+
+/// Step 7: the vault.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Vault {
+    /// The USDC allowance Eravon's logic contract may draw for judge fees
+    /// and deposits (`seller-fund-setup --amount`), in USDC.
+    pub allowance: String,
+}
+
+impl Default for Vault {
+    fn default() -> Vault {
+        Vault {
+            allowance: "25".into(),
+        }
+    }
+}
+
+impl Vault {
+    pub fn allowance_units(&self) -> Result<u128, String> {
+        units(&self.allowance, USDC_DECIMALS).map_err(|e| format!("vault.allowance: {e}"))
+    }
+}
+
+/// Step 8: a judge or a guild offered to buyers.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Judge {
+    /// A judge's address.
+    #[serde(default)]
+    pub address: Option<String>,
+    /// A guild's pointer, `galeed:guild:1:0x…`.
+    #[serde(default)]
+    pub guild: Option<String>,
+    pub label: String,
+}
+
+impl Judge {
+    /// What `seller-candidate-add --candidate` takes, and its `--kind`.
+    pub fn candidate(&self) -> Result<(&str, &'static str), String> {
+        match (&self.address, &self.guild) {
+            (Some(a), None) => {
+                check_address(a).map_err(|e| format!("judges: {e}"))?;
+                Ok((a, "judge"))
+            }
+            (None, Some(g)) => {
+                let addr = g
+                    .strip_prefix("galeed:guild:")
+                    .and_then(|r| r.split_once(':'))
+                    .map(|(_, a)| a)
+                    .ok_or_else(|| {
+                        format!("judges: {g:?} is not a galeed:guild:<v>:0x… pointer")
+                    })?;
+                check_address(addr).map_err(|e| format!("judges: {e}"))?;
+                Ok((g, "guild"))
+            }
+            _ => Err(format!(
+                "judges: {:?} needs exactly one of address or guild",
+                self.label
+            )),
+        }
+    }
+
+    /// The address that stands for this candidate in a product's `cands`.
+    pub fn cand_address(&self) -> Result<String, String> {
+        let (c, kind) = self.candidate()?;
+        let a = if kind == "guild" {
+            c.rsplit(':').next().unwrap_or(c)
+        } else {
+            c
+        };
+        Ok(a.to_ascii_lowercase())
+    }
+}
+
+/// Step 9: the first plan. The confirmation window (3 days) and the refund
+/// levels are G5 and not settings.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Plan {
+    pub id: String,
+    pub title: String,
+    /// Traffic, in GB (10^9 bytes).
+    pub gb: u64,
+    pub days: u32,
+    /// Price in USDC.
+    pub price: String,
+    /// Eravon's delivery window, in hours (docs/proposal/mechanisms.md:
+    /// "Short (proposed: 1 hour), since provisioning is automatic").
+    pub delivery_hours: u32,
+}
+
+impl Default for Plan {
+    fn default() -> Plan {
+        Plan {
+            id: "p100".into(),
+            title: "100 GB / 30 days".into(),
+            gb: 100,
+            days: 30,
+            price: "5".into(),
+            delivery_hours: 1,
+        }
+    }
+}
+
+impl Plan {
+    fn check(&self) -> Result<(), String> {
+        if self.id.is_empty()
+            || !self
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return Err("plan.id: letters, digits and - only".into());
+        }
+        if self.title.trim().is_empty() || self.title.contains('\n') {
+            return Err("plan.title: one line, not empty".into());
+        }
+        if self.gb == 0 || self.days == 0 {
+            return Err("plan: gb and days must be above 0".into());
+        }
+        if units(&self.price, USDC_DECIMALS).map_err(|e| format!("plan.price: {e}"))? == 0 {
+            return Err("plan.price: must be above 0".into());
+        }
+        if self.delivery_hours == 0 || self.delivery_hours > 24 * 7 {
+            return Err("plan.delivery_hours: 1 to 168".into());
+        }
+        Ok(())
+    }
+}
+
+/// Settings written into the control server's config (step 10).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Control {
+    /// A local sanctions list, one `0x…` address a line
+    /// (docs/design/control.md). Absent: every paid order waits for the
+    /// operator in the console.
+    #[serde(default)]
+    pub sanctions_list: Option<PathBuf>,
+}
+
+/// An Ethereum address: `0x` and 40 hex digits.
+pub fn check_address(a: &str) -> Result<(), String> {
+    let ok = a.len() == 42 && a.starts_with("0x") && a[2..].bytes().all(|b| b.is_ascii_hexdigit());
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("{a:?} is not an address (0x and 40 hex digits)"))
+    }
+}
+
+/// A decimal amount (`"12.5"`) in units of 10^-`decimals`.
+pub fn units(text: &str, decimals: u32) -> Result<u128, String> {
+    let t = text.trim();
+    let (whole, frac) = t.split_once('.').unwrap_or((t, ""));
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if whole.is_empty() || !digits(whole) || !digits(frac) || t.ends_with('.') {
+        return Err(format!("{text:?} is not a decimal amount"));
+    }
+    if frac.len() > decimals as usize {
+        return Err(format!("{text:?} has more than {decimals} decimals"));
+    }
+    let too_large = || format!("{text:?} is too large");
+    let w: u128 = whole.parse().map_err(|_| too_large())?;
+    let f: u128 = if frac.is_empty() {
+        0
+    } else {
+        frac.parse::<u128>().map_err(|_| too_large())? * 10u128.pow(decimals - frac.len() as u32)
+    };
+    w.checked_mul(10u128.pow(decimals))
+        .and_then(|x| x.checked_add(f))
+        .ok_or_else(too_large)
+}
+
+/// `units` back to a decimal text, trailing zeros dropped.
+pub fn decimal(amount: u128, decimals: u32) -> String {
+    let scale = 10u128.pow(decimals);
+    let (w, f) = (amount / scale, amount % scale);
+    if f == 0 {
+        return w.to_string();
+    }
+    let frac = format!("{f:0width$}", width = decimals as usize);
+    format!("{w}.{}", frac.trim_end_matches('0'))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -102,6 +440,21 @@ impl Config {
     pub fn parse(text: &str) -> Result<Config, String> {
         let c: Config = toml::from_str(text).map_err(|e| e.to_string())?;
         c.limits.check()?;
+        c.plan.check()?;
+        c.vault.allowance_units()?;
+        if let Some(t) = &c.funding.min_eth {
+            units(t, 18).map_err(|e| format!("funding.min_eth: {e}"))?;
+        }
+        c.funding.min_usdc_units(&c.vault)?;
+        for s in c.split.donations.iter().chain(&c.split.contributors) {
+            check_address(&s.address).map_err(|e| format!("split: {e}"))?;
+            if s.bps == 0 || s.bps > 10_000 {
+                return Err(format!("split: {}: bps must be 1 to 10000", s.address));
+            }
+        }
+        for j in &c.judges {
+            j.candidate()?;
+        }
         Ok(c)
     }
 
@@ -159,6 +512,76 @@ mod tests {
         assert!(Config::parse("[limits]\nconnections_per_source = -1\n").is_err());
         assert!(Config::parse("[limits]\nsyn_per_second = 2000000\n").is_err());
         assert!(Config::parse("[limits]\nper_ip_log = true\n").is_err());
+    }
+
+    #[test]
+    fn seller_sections_have_defaults() {
+        let c = Config::parse("").unwrap();
+        assert!(c.install.confirm_transactions);
+        assert_eq!(c.plan, Plan::default());
+        assert_eq!(c.vault.allowance_units(), Ok(25_000_000));
+        assert_eq!(c.funding.min_usdc_units(&c.vault), Ok(25_000_000));
+        assert_eq!(
+            c.funding.min_wei(Network::Sepolia),
+            Ok(50_000_000_000_000_000)
+        );
+        assert!(c.judges.is_empty() && c.split.donations.is_empty());
+    }
+
+    #[test]
+    fn reads_the_seller_sections() {
+        let c = Config::parse(
+            r#"
+[install]
+confirm_transactions = false
+[split]
+donations = [{ address = "0x00000000000000000000000000000000000000d1", bps = 300 }]
+contributors = [{ address = "0x00000000000000000000000000000000000000c1", bps = 9700, label = "me" }]
+[[judges]]
+address = "0x00000000000000000000000000000000000000a1"
+label = "J"
+[[judges]]
+guild = "galeed:guild:1:0x00000000000000000000000000000000000000A2"
+label = "G"
+[plan]
+price = "7.5"
+"#,
+        )
+        .unwrap();
+        assert!(!c.install.confirm_transactions);
+        assert_eq!(c.split.donations[0].bps, 300);
+        assert_eq!(c.judges[0].candidate().unwrap().1, "judge");
+        assert_eq!(c.judges[1].candidate().unwrap().1, "guild");
+        assert_eq!(
+            c.judges[1].cand_address().unwrap(),
+            "0x00000000000000000000000000000000000000a2"
+        );
+        assert_eq!(c.plan.price, "7.5");
+        assert_eq!(c.plan.title, "100 GB / 30 days");
+        for bad in [
+            "[[judges]]\nlabel = \"x\"\n",
+            "[[judges]]\naddress = \"0x1\"\nlabel = \"x\"\n",
+            "[split]\ndonations = [{ address = \"0xzz\", bps = 1 }]\n",
+            "[plan]\nprice = \"0\"\n",
+            // G5: the confirmation window is not a setting.
+            "[plan]\nconfirmation_days = 1\n",
+            "[vault]\nallowance = \"1.0000001\"\n",
+        ] {
+            assert!(Config::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn amounts() {
+        assert_eq!(units("5", 6), Ok(5_000_000));
+        assert_eq!(units("0.05", 18), Ok(50_000_000_000_000_000));
+        assert_eq!(units("12.5", 6), Ok(12_500_000));
+        for bad in ["1.2.3", "", "-1", ".5", "5.", "1e3"] {
+            assert!(units(bad, 6).is_err(), "{bad}");
+        }
+        assert_eq!(decimal(12_500_000, 6), "12.5");
+        assert_eq!(decimal(5_000_000, 6), "5");
+        assert_eq!(decimal(1, 18), "0.000000000000000001");
     }
 
     #[test]
