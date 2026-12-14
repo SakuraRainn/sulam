@@ -12,3 +12,14 @@ path = "src/main.rs"
 
 [dependencies]
 sulam-core.workspace = true
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+toml = "=1.2.3"
+sha2 = "=0.11.3"
+ureq = { version = "=3.6.0", default-features = false, features = ["rustls"] }
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
+instant-acme = { version = "=0.8.6", default-features = false, features = ["aws-lc-rs", "hyper-rustls", "rcgen"] }
+rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+tokio = { version = "=1.54.2", features = ["rt", "net", "io-util", "time"] }
+x509-parser = { version = "=0.18.1", default-features = false }

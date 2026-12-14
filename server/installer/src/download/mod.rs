@@ -1,0 +1,831 @@
+//! Step 1 of the setup flow: download and verify
+//! (docs/design/installer.md, "Setup flow").
+//!
+//! For each program the role needs: download it (continuing a partial
+//! download), check its SHA-256 against the pin, check it against the release
+//! record (Zikaron, once releases are recorded there), take the program out
+//! of its archive (zip, .tar.gz, or a Debian package read without dpkg), check the
+//! program's own hash where it is pinned, check that it is an ELF program for
+//! this architecture, and
+//! install it into `/opt/sulam/bin` atomically. Nothing downloaded is run, and
+//! nothing reaches `/opt/sulam/bin` before its hash has matched.
+
+mod deb;
+mod fetch;
+mod pins;
+mod tar;
+
+use std::fs;
+use std::io::{Cursor, Read};
+use std::path::{Path, PathBuf};
+
+use ureq::Agent;
+
+pub use fetch::sha256_file;
+use fetch::{MAX_SIZE, sha256};
+use pins::{Arch, Kind, Pin, Pins, RELEASE_PINS, RecordCheck, ReleaseRecord, ZikaronRecord};
+
+use crate::fsutil;
+use crate::install::Ctx;
+use crate::paths;
+use crate::state::Installed;
+
+pub fn run(ctx: &mut Ctx) -> Result<(), String> {
+    let arch = Arch::from_std(std::env::consts::ARCH)
+        .ok_or_else(|| format!("{} is not supported", std::env::consts::ARCH))?;
+    let pins = Pins::parse(RELEASE_PINS)?.resolve(ctx.state.role(), arch)?;
+    install_all(ctx, &pins, &fetch::agent(), &ZikaronRecord)
+}
+
+fn install_all(
+    ctx: &mut Ctx,
+    pins: &[Pin],
+    agent: &Agent,
+    record: &dyn ReleaseRecord,
+) -> Result<(), String> {
+    let downloads = ctx.root.path(paths::DOWNLOADS);
+    let bin = ctx.root.path(paths::BIN_DIR);
+    fsutil::ensure_dir(&downloads, 0o700).map_err(|e| format!("{}: {e}", downloads.display()))?;
+    fsutil::ensure_dir(&bin, 0o755).map_err(|e| format!("{}: {e}", bin.display()))?;
+
+    let mut noted = false;
+    for pin in pins {
+        let dest = bin.join(&pin.name);
+        if already_installed(ctx, pin, &dest) {
+            println!("  {} {}: installed earlier.", pin.name, pin.version);
+            continue;
+        }
+        let verified = download_verified(agent, pin, &downloads)?;
+        match record.check(pin) {
+            RecordCheck::Matches => {}
+            RecordCheck::Mismatch(why) => {
+                let _ = fs::remove_file(&verified);
+                return Err(format!(
+                    "{} {}: the release record disagrees: {why}; refusing it",
+                    pin.name, pin.version
+                ));
+            }
+            RecordCheck::NotRecorded(why) => {
+                if !noted {
+                    println!("  Note: {why}.");
+                    noted = true;
+                }
+            }
+        }
+        let program = program_bytes(pin, &verified)?;
+        check_elf(&program, pin.arch).map_err(|e| format!("{}: {e}", pin.name))?;
+        fsutil::write_atomic(&dest, &program, 0o755)
+            .map_err(|e| format!("{}: {e}", dest.display()))?;
+        ctx.state.components.insert(
+            pin.name.clone(),
+            Installed {
+                version: pin.version.clone(),
+                download_sha256: pin.sha256.clone(),
+                sha256: sha256(&program),
+            },
+        );
+        ctx.save()?;
+        let _ = fs::remove_file(&verified);
+        println!("  {} {}: verified and installed.", pin.name, pin.version);
+    }
+    Ok(())
+}
+
+/// True if the state records this pin as installed and the file on disk still
+/// has the hash it was installed with.
+fn already_installed(ctx: &Ctx, pin: &Pin, dest: &Path) -> bool {
+    ctx.state.components.get(&pin.name).is_some_and(|i| {
+        i.version == pin.version
+            && i.download_sha256 == pin.sha256
+            && sha256_file(dest).is_ok_and(|h| h == i.sha256)
+    })
+}
+
+/// Downloads the pinned file and returns its path once its hash matches.
+/// A verified file is kept under its hash, so a later run does not fetch it
+/// again; a partial download is kept as `.part` and continued.
+fn download_verified(agent: &Agent, pin: &Pin, downloads: &Path) -> Result<PathBuf, String> {
+    let verified = downloads.join(&pin.sha256);
+    if sha256_file(&verified).is_ok_and(|h| h == pin.sha256) {
+        return Ok(verified);
+    }
+    let part = downloads.join(part_name(pin));
+    println!("  {} {}: downloading {}", pin.name, pin.version, pin.url);
+    fetch::fetch(agent, &pin.url, &part)?;
+    let got = sha256_file(&part).map_err(|e| format!("{}: {e}", part.display()))?;
+    if got != pin.sha256 {
+        // Start from nothing next time: the part file may be what is wrong.
+        let _ = fs::remove_file(&part);
+        return Err(format!(
+            "{} {}: SHA-256 of {} is {got}, but the release pins {}; refusing it",
+            pin.name, pin.version, pin.url, pin.sha256
+        ));
+    }
+    fsutil::rename_durable(&part, &verified).map_err(|e| format!("{}: {e}", verified.display()))?;
+    Ok(verified)
+}
+
+/// The partial download's file name. Versions may hold a `/` (Hysteria's
+/// `app/v2.14.0`), so anything but letters, digits, `.`, `-` and `_` becomes `_`.
+fn part_name(pin: &Pin) -> String {
+    let name = format!("{}-{}-{}.part", pin.name, pin.version, pin.arch);
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// The program: the verified file itself, or one file out of it if it is an
+/// archive. Only ever called on a file whose hash has matched; the file taken
+/// out is checked against `member_sha256` when the pin has one.
+fn program_bytes(pin: &Pin, verified: &Path) -> Result<Vec<u8>, String> {
+    let data = fs::read(verified).map_err(|e| format!("{}: {e}", verified.display()))?;
+    let Some(archive) = &pin.archive else {
+        return Ok(data);
+    };
+    let member = &archive.member;
+    let program = match archive.kind {
+        Kind::Zip => unzip(data, member),
+        Kind::Deb => deb::extract(&data, member, MAX_SIZE),
+        Kind::TarGz => tar::extract_gz(&data, member, MAX_SIZE),
+    }
+    .map_err(|e| format!("{} {}: {e}", pin.name, pin.version))?;
+    if let Some(want) = &archive.sha256 {
+        let got = sha256(&program);
+        if &got != want {
+            return Err(format!(
+                "{} {}: SHA-256 of {member} in {} is {got}, but the release pins {want}; refusing it",
+                pin.name, pin.version, pin.url
+            ));
+        }
+    }
+    Ok(program)
+}
+
+fn unzip(data: Vec<u8>, member: &str) -> Result<Vec<u8>, String> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(data)).map_err(|e| e.to_string())?;
+    let mut file = zip
+        .by_name(member)
+        .map_err(|_| format!("the archive has no file {member:?}"))?;
+    if file.size() > MAX_SIZE {
+        return Err(format!("{member} is too large"));
+    }
+    let mut out = Vec::with_capacity(file.size() as usize);
+    (&mut file)
+        .take(MAX_SIZE)
+        .read_to_end(&mut out)
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// Refuses a file that is not a 64-bit little-endian ELF program for `arch`,
+/// so a wrong pin cannot install a program this server cannot run.
+fn check_elf(data: &[u8], arch: Arch) -> Result<(), String> {
+    if data.len() < 20 || &data[..4] != b"\x7fELF" {
+        return Err("not an ELF program".into());
+    }
+    if data[4] != 2 || data[5] != 1 {
+        return Err("not a 64-bit little-endian ELF program".into());
+    }
+    let machine = u16::from_le_bytes([data[18], data[19]]);
+    if machine != arch.elf_machine() {
+        let built_for = [Arch::X86_64, Arch::Aarch64]
+            .into_iter()
+            .find(|a| a.elf_machine() == machine)
+            .map_or(format!("ELF machine {machine}"), |a| a.name().to_string());
+        return Err(format!("built for {built_for}, but this server is {arch}"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fsutil::{TestDir, mode_of};
+    use crate::preflight::Role;
+    use crate::state::State;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+    use sulam_core::Network;
+
+    /// A minimal ELF header for `arch`, padded with `tag`.
+    fn elf(arch: Arch, tag: &[u8]) -> Vec<u8> {
+        let mut v = b"\x7fELF\x02\x01\x01".to_vec();
+        v.resize(18, 0);
+        v.extend_from_slice(&arch.elf_machine().to_le_bytes());
+        v.extend_from_slice(tag);
+        v
+    }
+
+    fn pin(name: &str, url: String, data: &[u8]) -> Pin {
+        Pin {
+            name: name.into(),
+            version: "1.0".into(),
+            arch: Arch::X86_64,
+            url,
+            sha256: sha256(data),
+            archive: None,
+        }
+    }
+
+    fn ctx<'a>(root: &'a crate::paths::Root) -> Ctx<'a> {
+        let runner = Box::leak(Box::new(crate::runner::DryRun));
+        Ctx::for_test(root, State::new(Role::Node, Network::Sepolia, None), runner)
+    }
+
+    /// Serves `body` over HTTP on 127.0.0.1, honouring `Range: bytes=N-` if
+    /// `ranges` is set. Records the Range header of each request.
+    struct Server {
+        url: String,
+        ranges_seen: Arc<Mutex<Vec<Option<String>>>>,
+    }
+
+    fn serve(body: Vec<u8>, ranges: bool, requests: usize) -> Server {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://127.0.0.1:{}/file",
+            listener.local_addr().unwrap().port()
+        );
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen2 = seen.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming().take(requests) {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut range = None;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    let line = line.trim_end();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                        range = Some(v.trim_end_matches('-').to_string());
+                    }
+                }
+                seen2.lock().unwrap().push(range.clone());
+                let start: usize = match (&range, ranges) {
+                    (Some(r), true) => r.parse().unwrap(),
+                    _ => 0,
+                };
+                let rest = &body[start..];
+                let head = if start > 0 {
+                    format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{}/{}\r\n",
+                        body.len() - 1,
+                        body.len()
+                    )
+                } else {
+                    "HTTP/1.1 200 OK\r\n".to_string()
+                };
+                let _ = write!(
+                    stream,
+                    "{head}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    rest.len()
+                );
+                let _ = stream.write_all(rest);
+            }
+        });
+        Server {
+            url,
+            ranges_seen: seen,
+        }
+    }
+
+    struct Agrees;
+    impl ReleaseRecord for Agrees {
+        fn check(&self, _: &Pin) -> RecordCheck {
+            RecordCheck::Matches
+        }
+    }
+
+    #[test]
+    fn installs_a_verified_program_and_skips_it_next_time() {
+        let t = TestDir::new("dl-install");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let data = elf(Arch::X86_64, b"hysteria");
+        let src = t.0.join("hysteria-linux-amd64");
+        fs::write(&src, &data).unwrap();
+        let p = pin("hysteria", format!("file://{}", src.display()), &data);
+
+        install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap();
+        let dest = root.path("/opt/sulam/bin/hysteria");
+        assert_eq!(fs::read(&dest).unwrap(), data);
+        assert_eq!(mode_of(&dest).unwrap(), 0o755);
+        assert_eq!(ctx.state.components["hysteria"].sha256, sha256(&data));
+        // The verified download is removed once installed.
+        assert!(
+            !root
+                .path("/var/lib/sulam/downloads")
+                .join(&p.sha256)
+                .exists()
+        );
+        // The state on disk has it too, for --resume.
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert!(saved.components.contains_key("hysteria"));
+
+        // Second run: the source is gone, but nothing needs fetching.
+        fs::remove_file(&src).unwrap();
+        install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap();
+
+        // A changed file on disk is noticed and fetched again (and fails here).
+        fs::write(&dest, b"tampered").unwrap();
+        assert!(install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).is_err());
+    }
+
+    #[test]
+    fn a_hash_mismatch_is_refused_and_nothing_is_installed() {
+        let t = TestDir::new("dl-mismatch");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let src = t.0.join("xray");
+        fs::write(&src, elf(Arch::X86_64, b"evil")).unwrap();
+        let p = pin(
+            "xray",
+            format!("file://{}", src.display()),
+            &elf(Arch::X86_64, b"good"),
+        );
+        let e = install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap_err();
+        assert!(e.contains("refusing"), "{e}");
+        assert!(e.contains(&p.sha256), "{e}");
+        assert!(!root.path("/opt/sulam/bin/xray").exists());
+        assert!(ctx.state.components.is_empty());
+        // The bad part file is gone, so a retry starts from nothing.
+        let left: Vec<_> = fs::read_dir(root.path(paths::DOWNLOADS)).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn a_partial_download_is_continued_with_a_range_request() {
+        let t = TestDir::new("dl-resume");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let data = elf(Arch::X86_64, &[7u8; 100_000]);
+        let server = serve(data.clone(), true, 1);
+        let p = pin("sulam-node", server.url.clone(), &data);
+
+        // An earlier run stopped after 40 000 bytes.
+        let downloads = root.path(paths::DOWNLOADS);
+        fs::create_dir_all(&downloads).unwrap();
+        fs::write(
+            downloads.join("sulam-node-1.0-x86_64.part"),
+            &data[..40_000],
+        )
+        .unwrap();
+
+        install_all(&mut ctx, &[p], &fetch::agent(), &Agrees).unwrap();
+        assert_eq!(
+            fs::read(root.path("/opt/sulam/bin/sulam-node")).unwrap(),
+            data
+        );
+        assert_eq!(
+            *server.ranges_seen.lock().unwrap(),
+            [Some("40000".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_server_that_ignores_ranges_gets_a_fresh_download() {
+        let t = TestDir::new("dl-norange");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let data = elf(Arch::X86_64, &[9u8; 5000]);
+        let server = serve(data.clone(), false, 1);
+        let p = pin("sulam-node", server.url.clone(), &data);
+        let downloads = root.path(paths::DOWNLOADS);
+        fs::create_dir_all(&downloads).unwrap();
+        // A stale part file that is not even a prefix of the file.
+        fs::write(downloads.join("sulam-node-1.0-x86_64.part"), b"junk").unwrap();
+
+        install_all(&mut ctx, &[p], &fetch::agent(), &Agrees).unwrap();
+        assert_eq!(
+            fs::read(root.path("/opt/sulam/bin/sulam-node")).unwrap(),
+            data
+        );
+    }
+
+    #[test]
+    fn a_program_for_the_wrong_architecture_is_refused() {
+        let t = TestDir::new("dl-arch");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let data = elf(Arch::Aarch64, b"hysteria");
+        let src = t.0.join("hysteria-linux-arm64");
+        fs::write(&src, &data).unwrap();
+        // The pin's hash matches, but it was pinned under x86_64 by mistake.
+        let p = pin("hysteria", format!("file://{}", src.display()), &data);
+        let e = install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).unwrap_err();
+        assert_eq!(e, "hysteria: built for aarch64, but this server is x86_64");
+        assert!(!root.path("/opt/sulam/bin/hysteria").exists());
+    }
+
+    #[test]
+    fn a_release_record_mismatch_is_refused() {
+        struct Disagrees;
+        impl ReleaseRecord for Disagrees {
+            fn check(&self, _: &Pin) -> RecordCheck {
+                RecordCheck::Mismatch("recorded hash is 00…".into())
+            }
+        }
+        let t = TestDir::new("dl-record");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let data = elf(Arch::X86_64, b"x");
+        let src = t.0.join("x");
+        fs::write(&src, &data).unwrap();
+        let p = pin("eravon", format!("file://{}", src.display()), &data);
+        let e = install_all(&mut ctx, &[p], &fetch::agent(), &Disagrees).unwrap_err();
+        assert!(e.contains("release record disagrees"), "{e}");
+        assert!(!root.path("/opt/sulam/bin/eravon").exists());
+    }
+
+    #[test]
+    fn takes_the_program_out_of_a_zip_archive() {
+        use zip::write::{SimpleFileOptions, ZipWriter};
+        let t = TestDir::new("dl-zip");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let program = elf(Arch::X86_64, b"xray");
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        zip.start_file("README.md", opts).unwrap();
+        zip.write_all(b"readme").unwrap();
+        zip.start_file("xray", opts).unwrap();
+        zip.write_all(&program).unwrap();
+        let archive = zip.finish().unwrap().into_inner();
+        let src = t.0.join("Xray-linux-64.zip");
+        fs::write(&src, &archive).unwrap();
+
+        let mut p = pin("xray", format!("file://{}", src.display()), &archive);
+        let zip = |member: &str| {
+            Some(pins::Archive {
+                kind: Kind::Zip,
+                member: member.into(),
+                sha256: None,
+            })
+        };
+        p.archive = zip("geoip.dat");
+        let e = install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap_err();
+        assert!(e.contains("has no file \"geoip.dat\""), "{e}");
+
+        p.archive = zip("xray");
+        install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).unwrap();
+        assert_eq!(fs::read(root.path("/opt/sulam/bin/xray")).unwrap(), program);
+        let rec = &ctx.state.components["xray"];
+        assert_eq!(rec.download_sha256, sha256(&archive));
+        assert_eq!(rec.sha256, sha256(&program));
+    }
+
+    /// A pin for `eravon` from a synthetic .deb at `src`.
+    fn deb_pin(src: &Path, deb: &[u8], inner: &[u8]) -> Pin {
+        let mut p = pin("eravon", format!("file://{}", src.display()), deb);
+        p.archive = Some(pins::Archive {
+            kind: Kind::Deb,
+            member: "usr/bin/eravon".into(),
+            sha256: Some(sha256(inner)),
+        });
+        p
+    }
+
+    #[test]
+    fn installs_only_the_pinned_file_from_a_deb() {
+        let t = TestDir::new("dl-deb");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let cli = elf(Arch::X86_64, b"eravon cli");
+        let deb = deb::fixture::deb(&[
+            ("./usr/bin/eravon-app", &elf(Arch::X86_64, b"gui")),
+            ("./usr/bin/eravon", &cli),
+        ]);
+        let src = t.0.join("eravon-app_0.1.4_amd64.deb");
+        fs::write(&src, &deb).unwrap();
+        let p = deb_pin(&src, &deb, &cli);
+        install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap();
+
+        let bin = root.path(paths::BIN_DIR);
+        assert_eq!(fs::read(bin.join("eravon")).unwrap(), cli);
+        assert_eq!(mode_of(&bin.join("eravon")).unwrap(), 0o755);
+        let installed: Vec<_> = fs::read_dir(&bin)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(installed, ["eravon"]);
+        let rec = &ctx.state.components["eravon"];
+        assert_eq!(
+            (rec.download_sha256.as_str(), rec.sha256.as_str()),
+            (p.sha256.as_str(), sha256(&cli).as_str())
+        );
+    }
+
+    #[test]
+    fn a_deb_with_the_wrong_outer_hash_is_not_opened() {
+        let t = TestDir::new("dl-deb-outer");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let cli = elf(Arch::X86_64, b"eravon cli");
+        let good = deb::fixture::deb(&[("./usr/bin/eravon", &cli)]);
+        // The file served differs from the pinned one, but holds the same program.
+        let served = deb::fixture::deb(&[("./usr/bin/eravon", &cli), ("./x", b"x")]);
+        let src = t.0.join("e.deb");
+        fs::write(&src, &served).unwrap();
+        let e = install_all(
+            &mut ctx,
+            &[deb_pin(&src, &good, &cli)],
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap_err();
+        assert!(e.contains("SHA-256 of file://"), "{e}");
+        assert!(!root.path("/opt/sulam/bin/eravon").exists());
+    }
+
+    #[test]
+    fn a_deb_whose_inner_file_has_the_wrong_hash_is_refused() {
+        let t = TestDir::new("dl-deb-inner");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let cli = elf(Arch::X86_64, b"a different build");
+        let deb = deb::fixture::deb(&[("./usr/bin/eravon", &cli)]);
+        let src = t.0.join("e.deb");
+        fs::write(&src, &deb).unwrap();
+        let p = deb_pin(&src, &deb, &elf(Arch::X86_64, b"the pinned build"));
+        let e = install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).unwrap_err();
+        assert!(e.contains("SHA-256 of usr/bin/eravon in"), "{e}");
+        assert!(e.contains("refusing"), "{e}");
+        assert!(!root.path("/opt/sulam/bin/eravon").exists());
+        assert!(ctx.state.components.is_empty());
+    }
+
+    #[test]
+    fn a_deb_without_the_inner_file_is_refused() {
+        let t = TestDir::new("dl-deb-missing");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let gui = elf(Arch::X86_64, b"gui");
+        let deb = deb::fixture::deb(&[("./usr/bin/eravon-app", &gui)]);
+        let src = t.0.join("e.deb");
+        fs::write(&src, &deb).unwrap();
+        let e = install_all(
+            &mut ctx,
+            &[deb_pin(&src, &deb, &gui)],
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap_err();
+        assert_eq!(e, "eravon 1.0: the archive has no file usr/bin/eravon");
+        assert!(!root.path("/opt/sulam/bin/eravon").exists());
+    }
+
+    /// Eravon's server archive layout: one top folder with the program and
+    /// its licences.
+    fn eravon_tgz(program: &[u8]) -> Vec<u8> {
+        let top = "eravon-0.2.0-linux-x86_64-musl";
+        tar::fixture::gz(&tar::fixture::tar_plain(
+            &[&format!("{top}/")],
+            &[
+                (&format!("{top}/eravon"), program),
+                (&format!("{top}/LICENSE"), b"license"),
+                (&format!("{top}/THIRD-PARTY-LICENSES.txt"), b"third party"),
+            ],
+        ))
+    }
+
+    /// A pin for `eravon` from a synthetic .tar.gz at `src`.
+    fn tgz_pin(src: &Path, tgz: &[u8], inner: &[u8]) -> Pin {
+        let mut p = pin("eravon", format!("file://{}", src.display()), tgz);
+        p.archive = Some(pins::Archive {
+            kind: Kind::TarGz,
+            member: "eravon-0.2.0-linux-x86_64-musl/eravon".into(),
+            sha256: Some(sha256(inner)),
+        });
+        p
+    }
+
+    #[test]
+    fn installs_only_the_program_from_a_tar_gz() {
+        let t = TestDir::new("dl-tgz");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let cli = elf(Arch::X86_64, b"eravon server");
+        let tgz = eravon_tgz(&cli);
+        let src = t.0.join("eravon-0.2.0-linux-x86_64-musl.tar.gz");
+        fs::write(&src, &tgz).unwrap();
+        let p = tgz_pin(&src, &tgz, &cli);
+        install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap();
+
+        let bin = root.path(paths::BIN_DIR);
+        assert_eq!(fs::read(bin.join("eravon")).unwrap(), cli);
+        assert_eq!(mode_of(&bin.join("eravon")).unwrap(), 0o755);
+        let installed: Vec<_> = fs::read_dir(&bin)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(installed, ["eravon"]);
+        let rec = &ctx.state.components["eravon"];
+        assert_eq!(
+            (rec.download_sha256.as_str(), rec.sha256.as_str()),
+            (sha256(&tgz).as_str(), sha256(&cli).as_str())
+        );
+    }
+
+    #[test]
+    fn a_tar_gz_whose_program_has_the_wrong_hash_is_refused() {
+        let t = TestDir::new("dl-tgz-inner");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let tgz = eravon_tgz(&elf(Arch::X86_64, b"a different build"));
+        let src = t.0.join("e.tar.gz");
+        fs::write(&src, &tgz).unwrap();
+        let p = tgz_pin(&src, &tgz, &elf(Arch::X86_64, b"the pinned build"));
+        let e = install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).unwrap_err();
+        assert!(
+            e.contains("SHA-256 of eravon-0.2.0-linux-x86_64-musl/eravon in"),
+            "{e}"
+        );
+        assert!(!root.path("/opt/sulam/bin/eravon").exists());
+        assert!(ctx.state.components.is_empty());
+    }
+
+    #[test]
+    fn a_tar_gz_without_the_program_is_refused() {
+        let t = TestDir::new("dl-tgz-missing");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let top = "eravon-0.2.0-linux-x86_64-musl";
+        let tgz = tar::fixture::gz(&tar::fixture::tar_plain(
+            &[&format!("{top}/")],
+            &[(&format!("{top}/LICENSE"), b"license")],
+        ));
+        let src = t.0.join("e.tar.gz");
+        fs::write(&src, &tgz).unwrap();
+        let e = install_all(
+            &mut ctx,
+            &[tgz_pin(&src, &tgz, b"x")],
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap_err();
+        assert_eq!(
+            e,
+            "eravon 1.0: the archive has no file eravon-0.2.0-linux-x86_64-musl/eravon"
+        );
+        assert!(!root.path("/opt/sulam/bin/eravon").exists());
+    }
+
+    #[test]
+    fn a_deb_built_for_another_architecture_is_refused() {
+        let t = TestDir::new("dl-deb-arch");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let cli = elf(Arch::Aarch64, b"eravon cli");
+        let deb = deb::fixture::deb(&[("./usr/bin/eravon", &cli)]);
+        let src = t.0.join("e.deb");
+        fs::write(&src, &deb).unwrap();
+        // Both hashes match the pin; the program is still for the wrong machine.
+        let e = install_all(
+            &mut ctx,
+            &[deb_pin(&src, &deb, &cli)],
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap_err();
+        assert_eq!(e, "eravon: built for aarch64, but this server is x86_64");
+        assert!(!root.path("/opt/sulam/bin/eravon").exists());
+        // And on an aarch64 server step 1 refuses before downloading anything.
+        let e = Pins::parse(RELEASE_PINS)
+            .unwrap()
+            .resolve(crate::preflight::Role::Control, Arch::Aarch64)
+            .unwrap_err();
+        assert!(e.contains("eravon: not available on aarch64"), "{e}");
+    }
+
+    /// Opt-in: installs the real Xray v26.11.9 and Hysteria app/v2.14.0
+    /// through step 1, from local copies of the release files, with the pins
+    /// shipped in release-pins.toml (only the URLs point at the copies).
+    /// `SULAM_RELEASE_DIR` holds Xray-linux-64.zip, Xray-linux-arm64-v8a.zip,
+    /// hysteria-linux-amd64 and hysteria-linux-arm64. The build for this
+    /// server's architecture installs; the other one, run through step 1 as
+    /// if pinned for this server, is refused by the ELF check after its
+    /// hashes matched.
+    #[test]
+    fn real_xray_and_hysteria_from_local_copies() {
+        let Some(dir) = std::env::var_os("SULAM_RELEASE_DIR") else {
+            return;
+        };
+        let dir = PathBuf::from(dir);
+        let here = Arch::from_std(std::env::consts::ARCH).unwrap();
+        let pins = Pins::parse(RELEASE_PINS).unwrap();
+        for arch in [Arch::X86_64, Arch::Aarch64] {
+            for name in ["xray", "hysteria"] {
+                let mut p = pins.resolve_one(name, arch).unwrap();
+                let file = p.url.rsplit('/').next().unwrap().to_string();
+                p.url = format!("file://{}", dir.join(&file).display());
+                // Step 1 only ever resolves pins for this server's
+                // architecture. The other build goes through the same path
+                // as if it had been pinned here by mistake: its hashes match,
+                // and the ELF check must refuse it.
+                p.arch = here;
+                let t = TestDir::new("dl-real");
+                let root = t.root();
+                let mut ctx = ctx(&root);
+                let r = install_all(
+                    &mut ctx,
+                    std::slice::from_ref(&p),
+                    &fetch::agent(),
+                    &ZikaronRecord,
+                );
+                let dest = root.path(paths::BIN_DIR).join(name);
+                if arch == here {
+                    r.unwrap();
+                    let want = p
+                        .archive
+                        .as_ref()
+                        .and_then(|a| a.sha256.clone())
+                        .unwrap_or(p.sha256.clone());
+                    assert_eq!(sha256_file(&dest).unwrap(), want, "{name} {arch}");
+                    assert_eq!(mode_of(&dest).unwrap(), 0o755);
+                } else {
+                    let e = r.unwrap_err();
+                    assert_eq!(
+                        e,
+                        format!("{name}: built for {arch}, but this server is {here}")
+                    );
+                    assert!(!dest.exists());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_version_with_a_slash_downloads_into_one_file() {
+        let t = TestDir::new("dl-slash");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let data = elf(Arch::X86_64, b"hysteria");
+        let src = t.0.join("hysteria-linux-amd64");
+        fs::write(&src, &data).unwrap();
+        let mut p = pin("hysteria", format!("file://{}", src.display()), &data);
+        p.version = "app/v2.14.0".into();
+        assert_eq!(part_name(&p), "hysteria-app_v2.14.0-x86_64.part");
+        install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).unwrap();
+        assert_eq!(
+            fs::read(root.path("/opt/sulam/bin/hysteria")).unwrap(),
+            data
+        );
+    }
+
+    #[test]
+    fn elf_checks() {
+        assert!(check_elf(&elf(Arch::X86_64, b""), Arch::X86_64).is_ok());
+        assert!(check_elf(&elf(Arch::Aarch64, b""), Arch::Aarch64).is_ok());
+        assert!(check_elf(b"#!/bin/sh\necho hi\n", Arch::X86_64).is_err());
+        let mut v = elf(Arch::X86_64, b"");
+        v[4] = 1; // 32-bit
+        assert!(check_elf(&v, Arch::X86_64).is_err());
+    }
+}

@@ -16,6 +16,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+pub use os::NFT_PATHS;
 pub use ports::{Port, Proto};
 
 /// What a server will run (docs/design/installer.md).
@@ -45,6 +46,11 @@ impl Role {
             Role::Control => "control",
             Role::Node => "node",
         }
+    }
+
+    /// True if the role runs a control server, which runs the eravon command line.
+    pub fn needs_eravon(self) -> bool {
+        matches!(self, Role::All | Role::Control)
     }
 
     /// Ports the role needs free (docs/design/installer.md, "Setup flow", "Ports").
@@ -136,6 +142,10 @@ pub fn run(role: Role) -> Report {
         addrs::check_public_ip(&read("/proc/net/fib_trie"), &read("/proc/net/if_inet6")),
     ];
     checks.extend(ports::check_ports(&role.ports()));
+    // Every role: step 2 loads Sulam's firewall table with nft.
+    checks.push(os::check_nft(
+        NFT_PATHS.iter().copied().find(|p| Path::new(p).exists()),
+    ));
     checks.push(os::check_firewall(&active_units(&[
         "ufw.service",
         "firewalld.service",
@@ -145,11 +155,29 @@ pub fn run(role: Role) -> Report {
         &role.ports(),
         &rule_loaders(),
     ));
+    if role.needs_eravon() {
+        let getconf = output("getconf", &["GNU_LIBC_VERSION"]);
+        let ldd = match os::glibc_version(getconf.as_deref(), None) {
+            Some(_) => None,
+            None => output("ldd", &["--version"]),
+        };
+        checks.push(os::check_eravon_platform(
+            std::env::consts::ARCH,
+            getconf.as_deref(),
+            ldd.as_deref(),
+        ));
+    }
     checks.push(resources::check_memory(&read("/proc/meminfo")));
     checks.push(resources::check_disk(
         &output("df", &["-Pk", "/var"]).unwrap_or_default(),
     ));
     Report { role, checks }
+}
+
+/// The public addresses on this server's interfaces, IPv4 first (the same
+/// ones the address check reports). Asks no outside service.
+pub fn public_addrs() -> Vec<std::net::IpAddr> {
+    addrs::public_addrs(&read("/proc/net/fib_trie"), &read("/proc/net/if_inet6"))
 }
 
 /// Reads a file, or gives "" if it cannot be read (the check then says so).
@@ -211,6 +239,14 @@ mod tests {
         );
         assert_eq!(names(Role::Control), ["80/tcp", "8443/tcp"]);
         assert_eq!(names(Role::Node), ["443/tcp", "443/udp"]);
+    }
+
+    #[test]
+    fn only_control_roles_check_for_eravon() {
+        // A node does not install eravon, so musl and aarch64 are fine for it.
+        assert!(!Role::Node.needs_eravon());
+        assert!(Role::Control.needs_eravon());
+        assert!(Role::All.needs_eravon());
     }
 
     #[test]

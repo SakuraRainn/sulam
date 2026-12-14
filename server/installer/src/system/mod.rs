@@ -1,0 +1,359 @@
+//! Step 2 of the setup flow: system (docs/design/installer.md, "Setup flow").
+//!
+//! Creates the `sulam` system user, writes Sulam's nftables script and
+//! systemd units, and loads Sulam's own firewall table through
+//! `sulam-firewall.service`. Each part checks what is already there, so the
+//! step can run again after a failure. The other services are only written
+//! here; step 10 starts them.
+//!
+//! For a node, step 2 also creates `/etc/sulam/node` (0700, owned by `sulam`),
+//! which the node unit needs to exist for its `ReadWritePaths=`. Joining is a
+//! later step: as root it runs
+//! `/opt/sulam/bin/sulam-node join --host <public host> [--name …]
+//! [--reality-target …] [--reality-server-name …] [--vless-port …]
+//! [--hy2-port …] -` with the join token on stdin (never on the command line,
+//! where `ps` would show it), then enables and starts `sulam-node.service`.
+
+mod nft;
+mod units;
+
+use crate::fsutil;
+use crate::install::Ctx;
+use crate::paths::{self, Root};
+use crate::preflight::{NFT_PATHS, Role};
+use crate::runner::Runner;
+
+/// The system user every Sulam service runs as.
+pub const USER: &str = "sulam";
+
+/// Where distros put `nologin`.
+const NOLOGIN_PATHS: &[&str] = &["/usr/sbin/nologin", "/sbin/nologin", "/usr/bin/nologin"];
+
+pub fn run(ctx: &mut Ctx) -> Result<(), String> {
+    let role = ctx.state.role();
+    let root = ctx.root;
+    let dry = ctx.runner.is_dry();
+    let nft = find(root, NFT_PATHS)
+        .or(dry.then_some(NFT_PATHS[0]))
+        .ok_or(
+            "nft not found; install the nftables package (e.g. `apt install nftables`), \
+             then run `sulam install --resume`",
+        )?;
+
+    ensure_user(ctx.runner, root)?;
+
+    let etc = root.path(paths::ETC);
+    fsutil::ensure_dir(&etc, 0o755).map_err(|e| format!("{}: {e}", etc.display()))?;
+    write(
+        root,
+        paths::FIREWALL_SCRIPT,
+        &nft::script(role, &ctx.config.limits),
+    )?;
+    if matches!(role, Role::All | Role::Node) {
+        ensure_node_dir(ctx.runner, root)?;
+    }
+    ctx.runner
+        .run_ok(nft, &["-c", "-f", paths::FIREWALL_SCRIPT])?;
+
+    let mut written = vec![units::FIREWALL];
+    write_unit(root, units::FIREWALL, &units::firewall(nft))?;
+    if matches!(role, Role::All | Role::Control) {
+        write_unit(root, units::CONTROL, &units::control())?;
+        written.push(units::CONTROL);
+    }
+    if matches!(role, Role::All | Role::Node) {
+        write_unit(root, units::NODE, &units::node())?;
+        written.push(units::NODE);
+    }
+    println!("  units: {}", written.join(", "));
+
+    let r = &mut *ctx.runner;
+    r.run_ok("systemctl", &["daemon-reload"])?;
+    r.run_ok("systemctl", &["enable", units::FIREWALL])?;
+    // restart, not start: a second run loads a changed script.
+    r.run_ok("systemctl", &["restart", units::FIREWALL])?;
+    r.run_ok(nft, &["list", "table", "inet", "sulam"])?;
+    println!(
+        "  firewall: table {} loaded (ports for role {}, outbound port 25 blocked, no port forwarding).",
+        nft::TABLE,
+        role.name()
+    );
+    Ok(())
+}
+
+/// `/etc/sulam/node`, 0700 and owned by `sulam`, so sulam-node can renew its
+/// key and certificate there. The user is created just before this.
+fn ensure_node_dir(r: &mut dyn Runner, root: &Root) -> Result<(), String> {
+    let dir = root.path(paths::ETC_NODE);
+    fsutil::ensure_dir(&dir, 0o700).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if let Some((uid, gid)) = lookup_user(r)? {
+        std::os::unix::fs::chown(&dir, Some(uid), Some(gid))
+            .map_err(|e| format!("chown {}: {e}", dir.display()))?;
+    } else if !r.is_dry() {
+        return Err(format!("the {USER} user does not exist"));
+    }
+    Ok(())
+}
+
+/// Creates the `sulam` system user (no login shell, no home) unless it exists.
+fn ensure_user(r: &mut dyn Runner, root: &Root) -> Result<(), String> {
+    if let Some((uid, _)) = lookup_user(r)? {
+        println!("  user {USER}: exists (uid {uid}).");
+        return Ok(());
+    }
+    let shell = find(root, NOLOGIN_PATHS).unwrap_or("/bin/false");
+    r.run_ok(
+        "useradd",
+        &[
+            "--system",
+            "--user-group",
+            "--no-create-home",
+            "--home-dir",
+            "/nonexistent",
+            "--shell",
+            shell,
+            "--comment",
+            "Sulam",
+            USER,
+        ],
+    )?;
+    println!("  user {USER}: created.");
+    Ok(())
+}
+
+/// The uid and gid of the `sulam` user, or `None` if there is none (or the
+/// commands are only printed).
+pub fn lookup_user(r: &mut dyn Runner) -> Result<Option<(u32, u32)>, String> {
+    if r.is_dry() {
+        return Ok(None);
+    }
+    let out = r.run("getent", &["passwd", USER])?;
+    match out.code {
+        Some(0) => parse_passwd(&out.stdout)
+            .map(Some)
+            .ok_or_else(|| format!("unexpected `getent passwd {USER}` output")),
+        // getent(1): 2 means the key was not found.
+        Some(2) => Ok(None),
+        _ => Err(format!(
+            "`getent passwd {USER}` failed: {}",
+            out.stderr.trim()
+        )),
+    }
+}
+
+/// uid and gid from a passwd(5) line: `name:x:uid:gid:gecos:home:shell`.
+fn parse_passwd(line: &str) -> Option<(u32, u32)> {
+    let f: Vec<&str> = line.lines().next()?.split(':').collect();
+    if f.len() != 7 || f[0] != USER {
+        return None;
+    }
+    Some((f[2].parse().ok()?, f[3].parse().ok()?))
+}
+
+fn find(root: &Root, candidates: &[&'static str]) -> Option<&'static str> {
+    candidates.iter().copied().find(|p| root.path(p).exists())
+}
+
+fn write(root: &Root, abs: &str, text: &str) -> Result<(), String> {
+    let path = root.path(abs);
+    fsutil::write_atomic(&path, text.as_bytes(), 0o644)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn write_unit(root: &Root, name: &str, text: &str) -> Result<(), String> {
+    write(root, &format!("{}/{name}", paths::UNIT_DIR), text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fsutil::{TestDir, mode_of};
+    use crate::runner::{Output, Script};
+    use crate::state::State;
+    use std::fs;
+    use sulam_core::Network;
+
+    fn fake_nft(t: &TestDir) {
+        let p = t.root().path("/usr/sbin/nft");
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, b"").unwrap();
+        let p = t.root().path("/usr/sbin/nologin");
+        fs::write(&p, b"").unwrap();
+    }
+
+    /// A passwd line for `sulam` with the uid and gid running the tests
+    /// (`/proc/self` belongs to them), so chown works without root.
+    fn me_passwd() -> String {
+        use std::os::unix::fs::MetadataExt;
+        let m = fs::metadata("/proc/self").unwrap();
+        format!(
+            "sulam:x:{}:{}::/nonexistent:/usr/sbin/nologin\n",
+            m.uid(),
+            m.gid()
+        )
+    }
+
+    fn run_step(t: &TestDir, role: Role, runner: &mut Script) -> Result<(), String> {
+        let root = t.root();
+        let mut ctx = Ctx::for_test(&root, State::new(role, Network::Sepolia, None), runner);
+        run(&mut ctx)
+    }
+
+    #[test]
+    fn creates_the_user_writes_units_and_loads_only_our_table() {
+        let t = TestDir::new("system-all");
+        fake_nft(&t);
+        // No user at first; useradd creates it.
+        let mut created = false;
+        let mut r = Script::new(move |cmd| match cmd {
+            "getent passwd sulam" if created => Output::code(0, &me_passwd()),
+            "getent passwd sulam" => Output::code(2, ""),
+            c => {
+                created |= c.starts_with("useradd");
+                Output::code(0, "")
+            }
+        });
+        run_step(&t, Role::All, &mut r).unwrap();
+        assert_eq!(
+            r.calls,
+            [
+                "getent passwd sulam",
+                "useradd --system --user-group --no-create-home --home-dir /nonexistent \
+                 --shell /usr/sbin/nologin --comment Sulam sulam",
+                "getent passwd sulam",
+                "/usr/sbin/nft -c -f /etc/sulam/firewall.nft",
+                "systemctl daemon-reload",
+                "systemctl enable sulam-firewall.service",
+                "systemctl restart sulam-firewall.service",
+                "/usr/sbin/nft list table inet sulam",
+            ]
+        );
+        // No command touches another table or the whole ruleset.
+        for c in &r.calls {
+            assert!(!c.contains("flush") && !c.contains("ruleset"), "{c}");
+        }
+
+        let root = t.root();
+        let script = fs::read_to_string(root.path("/etc/sulam/firewall.nft")).unwrap();
+        assert_eq!(script, nft::script(Role::All, &Default::default()));
+        for unit in ["sulam-firewall", "sulam-control", "sulam-node"] {
+            let p = root.path(&format!("/etc/systemd/system/{unit}.service"));
+            assert_eq!(mode_of(&p).unwrap(), 0o644, "{unit}");
+        }
+        // The distro's firewall config is left alone.
+        assert!(!root.path("/etc/nftables.conf").exists());
+    }
+
+    #[test]
+    fn an_existing_user_is_kept_and_a_node_gets_no_control_unit() {
+        let t = TestDir::new("system-node");
+        fake_nft(&t);
+        let mut r = Script::new(|cmd| match cmd {
+            "getent passwd sulam" => Output::code(0, &me_passwd()),
+            _ => Output::code(0, ""),
+        });
+        run_step(&t, Role::Node, &mut r).unwrap();
+        assert!(!r.calls.iter().any(|c| c.starts_with("useradd")));
+        let root = t.root();
+        assert!(root.path("/etc/systemd/system/sulam-node.service").exists());
+        assert!(
+            !root
+                .path("/etc/systemd/system/sulam-control.service")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn a_bad_script_stops_before_anything_is_loaded() {
+        let t = TestDir::new("system-badscript");
+        fake_nft(&t);
+        let mut r = Script::new(|cmd| match cmd {
+            "getent passwd sulam" => Output::code(0, &me_passwd()),
+            c if c.contains("nft -c") => Output {
+                code: Some(1),
+                stdout: String::new(),
+                stderr: "Error: syntax error".into(),
+            },
+            _ => Output::code(0, ""),
+        });
+        let e = run_step(&t, Role::All, &mut r).unwrap_err();
+        assert!(e.contains("syntax error"), "{e}");
+        assert!(!r.calls.iter().any(|c| c.starts_with("systemctl")));
+    }
+
+    #[test]
+    fn running_again_gives_the_same_files() {
+        let t = TestDir::new("system-again");
+        fake_nft(&t);
+        let mut r = Script::ok();
+        // getent answers 0 with no output: that is malformed, not "no user".
+        assert!(run_step(&t, Role::All, &mut r).is_err());
+
+        let answer = |cmd: &str| match cmd {
+            "getent passwd sulam" => Output::code(0, &me_passwd()),
+            _ => Output::code(0, ""),
+        };
+        run_step(&t, Role::All, &mut Script::new(answer)).unwrap();
+        let root = t.root();
+        let before = fs::read(root.path("/etc/systemd/system/sulam-node.service")).unwrap();
+        run_step(&t, Role::All, &mut Script::new(answer)).unwrap();
+        let after = fs::read(root.path("/etc/systemd/system/sulam-node.service")).unwrap();
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn a_node_gets_its_private_config_directory() {
+        use std::os::unix::fs::MetadataExt;
+        for role in [Role::Node, Role::All] {
+            let t = TestDir::new("system-etc-node");
+            fake_nft(&t);
+            let mut r = Script::new(|cmd| match cmd {
+                "getent passwd sulam" => Output::code(0, &me_passwd()),
+                _ => Output::code(0, ""),
+            });
+            run_step(&t, role, &mut r).unwrap();
+            let dir = t.root().path(paths::ETC_NODE);
+            assert_eq!(mode_of(&dir).unwrap(), 0o700, "{role:?}");
+            let me = fs::metadata("/proc/self").unwrap();
+            let m = fs::metadata(&dir).unwrap();
+            assert_eq!((m.uid(), m.gid()), (me.uid(), me.gid()), "{role:?}");
+            // Running again keeps it.
+            run_step(
+                &t,
+                role,
+                &mut Script::new(|cmd| match cmd {
+                    "getent passwd sulam" => Output::code(0, &me_passwd()),
+                    _ => Output::code(0, ""),
+                }),
+            )
+            .unwrap();
+            assert_eq!(mode_of(&dir).unwrap(), 0o700);
+        }
+        let t = TestDir::new("system-etc-control");
+        fake_nft(&t);
+        let mut r = Script::new(|cmd| match cmd {
+            "getent passwd sulam" => Output::code(0, &me_passwd()),
+            _ => Output::code(0, ""),
+        });
+        run_step(&t, Role::Control, &mut r).unwrap();
+        assert!(!t.root().path(paths::ETC_NODE).exists());
+    }
+
+    #[test]
+    fn missing_nft_is_a_clear_error() {
+        let t = TestDir::new("system-nonft");
+        let e = run_step(&t, Role::Node, &mut Script::ok()).unwrap_err();
+        assert!(e.contains("install the nftables package"), "{e}");
+    }
+
+    #[test]
+    fn passwd_lines() {
+        assert_eq!(
+            parse_passwd("sulam:x:998:997:Sulam:/nonexistent:/usr/sbin/nologin\n"),
+            Some((998, 997))
+        );
+        assert_eq!(parse_passwd("root:x:0:0:root:/root:/bin/bash"), None);
+        assert_eq!(parse_passwd(""), None);
+        assert_eq!(parse_passwd("sulam:x:a:b:::"), None);
+    }
+}

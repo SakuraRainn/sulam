@@ -1,33 +1,43 @@
 //! Linux installer: sulam install --role all|control|node (docs/design/installer.md).
 
+mod config;
+mod download;
+mod fsutil;
+mod install;
+mod paths;
 mod preflight;
+mod runner;
+mod state;
+mod system;
+mod tls;
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 
+use install::Start;
+use paths::Root;
 use preflight::Role;
 use sulam_core::Network;
 
 const USAGE: &str = "\
 Usage:
   sulam preflight [--role all|control|node]
-  sulam install --role all|control|node [--network sepolia|op-mainnet|mainnet] [--join <token>]
+  sulam install --role all|control|node [--network sepolia|op-mainnet|mainnet]
+                [--config sulam.toml] [--join <token>]
+  sulam install --resume [--join <token>]
 
 preflight  Checks that this server can run Sulam. Changes nothing.
 install    Runs preflight, then sets up Sulam (docs/design/installer.md).
            --role node needs --join <token> from a control server.
-           --network defaults to sepolia.";
+           --network defaults to sepolia.
+           --config answers the installer's questions from a file.
+           --resume continues a failed install from the step that failed.";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Cmd {
     Help,
-    Preflight {
-        role: Role,
-    },
-    Install {
-        role: Role,
-        network: Network,
-        join: Option<String>,
-    },
+    Preflight { role: Role },
+    Install { start: Start, join: Option<String> },
 }
 
 fn parse(args: &[String]) -> Result<Cmd, String> {
@@ -41,6 +51,8 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
     let mut role = None;
     let mut network = None;
     let mut join = None;
+    let mut config = None;
+    let mut resume = false;
     let mut it = rest.iter();
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -60,7 +72,9 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                 })?);
             }
             "--join" => join = Some(value()?.clone()),
-            "--resume" | "--config" | "--adopt" => {
+            "--config" => config = Some(PathBuf::from(value()?)),
+            "--resume" => resume = true,
+            "--adopt" => {
                 return Err(format!("{flag} is not implemented yet"));
             }
             other => return Err(format!("unknown option {other:?}")),
@@ -69,11 +83,22 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
 
     match cmd.as_str() {
         "preflight" => {
-            if network.is_some() || join.is_some() {
+            if network.is_some() || join.is_some() || config.is_some() || resume {
                 return Err("preflight takes only --role".into());
             }
             Ok(Cmd::Preflight {
                 role: role.unwrap_or(Role::All),
+            })
+        }
+        "install" if resume => {
+            if role.is_some() || network.is_some() || config.is_some() {
+                return Err(
+                    "--resume takes the role, network and config recorded by the first run".into(),
+                );
+            }
+            Ok(Cmd::Install {
+                start: Start::Resume,
+                join,
             })
         }
         "install" => {
@@ -86,8 +111,11 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                 _ => {}
             }
             Ok(Cmd::Install {
-                role,
-                network: network.unwrap_or(Network::Sepolia),
+                start: Start::Fresh {
+                    role,
+                    network: network.unwrap_or(Network::Sepolia),
+                    config,
+                },
                 join,
             })
         }
@@ -105,29 +133,67 @@ fn main() -> ExitCode {
         }
     };
 
-    let role = match cmd {
+    match cmd {
         Cmd::Help => {
             println!("{USAGE}");
-            return ExitCode::SUCCESS;
+            ExitCode::SUCCESS
         }
-        Cmd::Preflight { role } | Cmd::Install { role, .. } => role,
-    };
+        Cmd::Preflight { role } => {
+            if preflight_passes(role) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Cmd::Install { start, join: _ } => match install(&start) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("sulam: {e}");
+                ExitCode::FAILURE
+            }
+        },
+    }
+}
 
+fn preflight_passes(role: Role) -> bool {
     let report = preflight::run(role);
     println!("{report}");
     if report.failed() > 0 {
         eprintln!("sulam: fix the failed checks, then run this again.");
-        return ExitCode::FAILURE;
+        return false;
     }
+    true
+}
 
-    if let Cmd::Install { network, .. } = cmd {
-        eprintln!(
-            "sulam: preflight passed; install steps 1–11 on {} are not implemented yet.",
-            network.name()
+fn install(start: &Start) -> Result<(), String> {
+    let root = Root::from_env();
+    if !root.is_system() {
+        println!(
+            "{} is set: writing under {:?}; system commands are only printed.",
+            paths::ROOT_ENV,
+            root.path("/")
         );
-        return ExitCode::FAILURE;
     }
-    ExitCode::SUCCESS
+    let state = install::prepare(start, &root)?;
+    let (role, network) = (state.role(), state.network());
+    if let (Start::Resume, Some(next)) = (start, state.next_step()) {
+        println!("Resuming the install (role {}) at {next}.", role.name());
+    }
+    if !preflight_passes(role) {
+        return Err("preflight failed".into());
+    }
+    let mut system = runner::System;
+    let mut dry = runner::DryRun;
+    let runner: &mut dyn runner::Runner = if root.is_system() {
+        &mut system
+    } else {
+        &mut dry
+    };
+    install::run(state, &root, runner, install::step)?;
+    Err(format!(
+        "steps 1–3 are done; steps 4–11 on {} are not implemented yet.",
+        network.name()
+    ))
 }
 
 #[cfg(test)]
@@ -160,6 +226,8 @@ mod tests {
         assert!(p("preflight --network sepolia").is_err());
         assert!(p("preflight --role web").is_err());
         assert!(p("preflight --role").is_err());
+        assert!(p("preflight --resume").is_err());
+        assert!(p("preflight --config x.toml").is_err());
     }
 
     #[test]
@@ -168,24 +236,33 @@ mod tests {
         assert_eq!(
             p("install --role all --network sepolia"),
             Ok(Cmd::Install {
-                role: Role::All,
-                network: Network::Sepolia,
+                start: Start::Fresh {
+                    role: Role::All,
+                    network: Network::Sepolia,
+                    config: None
+                },
                 join: None
             })
         );
         assert_eq!(
-            p("install --role control --network op-mainnet"),
+            p("install --role control --network op-mainnet --config sulam.toml"),
             Ok(Cmd::Install {
-                role: Role::Control,
-                network: Network::OpMainnet,
+                start: Start::Fresh {
+                    role: Role::Control,
+                    network: Network::OpMainnet,
+                    config: Some("sulam.toml".into())
+                },
                 join: None
             })
         );
         assert_eq!(
             p("install --role node --join abc"),
             Ok(Cmd::Install {
-                role: Role::Node,
-                network: Network::Sepolia,
+                start: Start::Fresh {
+                    role: Role::Node,
+                    network: Network::Sepolia,
+                    config: None
+                },
                 join: Some("abc".into())
             })
         );
@@ -194,6 +271,27 @@ mod tests {
         assert!(p("install --role all --join abc").is_err());
         assert!(p("install --role all --network goerli").is_err());
         assert!(p("install --role all --resume").is_err());
+        assert!(p("install --resume --network sepolia").is_err());
+        assert!(p("install --resume --config x.toml").is_err());
+        assert!(p("install --role all --config").is_err());
         assert!(p("uninstall").is_err());
+    }
+
+    #[test]
+    fn resume() {
+        assert_eq!(
+            p("install --resume"),
+            Ok(Cmd::Install {
+                start: Start::Resume,
+                join: None
+            })
+        );
+        assert_eq!(
+            p("install --resume --join abc"),
+            Ok(Cmd::Install {
+                start: Start::Resume,
+                join: Some("abc".into())
+            })
+        );
     }
 }
