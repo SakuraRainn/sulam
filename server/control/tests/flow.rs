@@ -97,6 +97,16 @@ async fn paid_order_to_unlock_and_expiry() {
     assert_eq!(s, 303);
     assert_eq!(status(&app).await, OrderStatus::Opened);
     assert_eq!(cap(&app).await, Some(PLAN_BYTES / 10), "trial cap is 10%");
+    // Buyer data: the refund address goes after screening; the buyer key
+    // stays until expiry.
+    let (key, payout) = app
+        .read(|d| {
+            let o = &d.orders[ORDER_ID];
+            (o.buyer_key.clone(), o.buyer_payout.clone())
+        })
+        .await;
+    assert_eq!(key.as_deref(), Some(BUYER.to_ascii_lowercase().as_str()));
+    assert_eq!(payout, None, "refund address deleted after screening");
     let rev_opened = app.read(|d| d.rev).await;
     assert!(env.calls().contains("seller-watch --data"));
     assert!(
@@ -526,9 +536,20 @@ async fn operator_approves_a_flagged_order() {
     )
     .await;
     assert_eq!(status(&app).await, OrderStatus::Flagged);
+    // While the operator decides, the refund address is still there.
+    assert!(
+        app.read(|d| d.orders[ORDER_ID].buyer_payout.is_some())
+            .await
+    );
     orders::decide(&app, ORDER_ID, true, None).await.unwrap();
     assert_eq!(status(&app).await, OrderStatus::Opened);
     assert_eq!(cap(&app).await, Some(PLAN_BYTES / 10));
+    // Screening done: the refund address goes, the buyer key stays.
+    assert!(
+        app.read(|d| d.orders[ORDER_ID].buyer_payout.is_none())
+            .await
+    );
+    assert!(app.read(|d| d.orders[ORDER_ID].buyer_key.is_some()).await);
 }
 
 #[tokio::test]
