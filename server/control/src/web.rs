@@ -1,0 +1,373 @@
+//! The web listener: buyer API for apps/web, the Eravon return page, and
+//! the subscription endpoint (docs/design/control.md, docs/design/web.md).
+//!
+//! Access to an order is by its checkout secret, made when the buyer
+//! presses "Pay" and carried in the return address
+//! (`https://<site>/paid?c=<secret>`); only its SHA-256 is stored. Wallet
+//! sign-in (Sign-In with Ethereum, docs/design/web.md) is a STUB here:
+//! `POST /api/signin` answers 501.
+//!
+//! G1: no answer of this listener holds a buyer's address. G6: no request
+//! is logged (`http.rs`).
+
+use std::sync::Arc;
+
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::app::App;
+use crate::config::{CHECKOUT_TTL_SECS, REFUND_WINDOW_SECS};
+use crate::http::{Req, Resp};
+use crate::orders::{self, FlowError};
+use crate::store::{CheckoutRec, Data, OrderRec, OrderStatus};
+use crate::subscription::{self, Format};
+use crate::util;
+
+pub const BODY_LIMIT: usize = 64 * 1024;
+
+pub async fn handle(app: Arc<App>, req: Req) -> Resp {
+    let path = req.path.clone();
+    let segs: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let r = match (req.method.as_str(), segs.as_slice()) {
+        ("GET", [""]) => home(&app),
+        ("GET", ["api", "plans"]) => plans(&app),
+        ("POST", ["api", "checkout"]) => checkout(&app, &req.body).await,
+        ("GET", ["paid"]) => paid(&app, &req).await,
+        ("POST", ["api", "receipt"]) => receipt(&app, &req.body).await,
+        ("GET", ["order"]) => order_page(&app, &req).await,
+        ("GET", ["api", "orders", c]) => order_json(&app, c).await,
+        ("POST", ["api", "orders", c, "refund"]) => refund(&app, c).await,
+        ("POST", ["api", "orders", c, "keep"]) => keep(&app, c, &req.body).await,
+        ("POST", ["api", "signin"]) => Resp::error(501, "wallet_signin_not_implemented"),
+        ("GET", ["sub", token]) => sub(&app, token, &req).await,
+        _ => Resp::error(404, "not_found"),
+    };
+    // Pages and answers that carry secrets in their address must not leak
+    // them through the Referer header.
+    r.header("referrer-policy", "no-referrer")
+}
+
+fn flow_resp(e: FlowError) -> Resp {
+    match e {
+        FlowError::BadRequest(c) => Resp::error(400, c),
+        FlowError::NotFound => Resp::error(404, "not_found"),
+        FlowError::Conflict(c) => Resp::error(409, c),
+        FlowError::Unavailable(_) => Resp::error(503, "try_again"),
+    }
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn page(title: &str, body: &str) -> String {
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><title>{}</title></head><body>{body}</body></html>",
+        html_escape(title)
+    )
+}
+
+fn home(app: &App) -> Resp {
+    let mut b = String::from("<h1>Plans</h1><ul>");
+    for p in &app.cfg.plans {
+        b.push_str(&format!(
+            "<li>{} — {}</li>",
+            html_escape(&p.title),
+            html_escape(&p.price)
+        ));
+    }
+    b.push_str("</ul><p>No-logs: claimed.</p>");
+    Resp::text(200, "text/html; charset=utf-8", page("Sulam", &b))
+}
+
+fn plans(app: &App) -> Resp {
+    let list: Vec<_> = app
+        .cfg
+        .plans
+        .iter()
+        .map(|p| {
+            json!({
+                "id": p.id, "title": p.title, "bytes": p.bytes, "days": p.days,
+                "price": p.price, "link": p.link,
+                "trial_cap_bytes": crate::store::trial_cap(p.bytes),
+                "refund_window_secs": REFUND_WINDOW_SECS,
+            })
+        })
+        .collect();
+    Resp::json(200, &json!({ "plans": list }))
+}
+
+#[derive(Deserialize)]
+struct CheckoutBody {
+    plan: String,
+}
+
+/// Starts a payment: a checkout secret and the Eravon call form
+/// `eravon://launch?e=<link part>&back=<base64url of the return address>`
+/// (manual §5.13).
+async fn checkout(app: &App, body: &[u8]) -> Resp {
+    let Ok(b) = serde_json::from_slice::<CheckoutBody>(body) else {
+        return Resp::error(400, "bad_request");
+    };
+    let Some(plan) = app.cfg.plan(&b.plan) else {
+        return Resp::error(404, "unknown_plan");
+    };
+    let secret = util::random_token();
+    let now = app.now();
+    let plan_id = plan.id.clone();
+    if app
+        .write(|d| {
+            d.checkouts.insert(
+                util::sha256_hex(secret.as_bytes()),
+                CheckoutRec {
+                    plan_id,
+                    created_at: now,
+                    order_id: None,
+                },
+            )
+        })
+        .await
+        .is_err()
+    {
+        return Resp::error(503, "try_again");
+    }
+    let back = format!("{}/paid?c={secret}", app.cfg.public_base());
+    let e = plan.link.strip_prefix("eravon://open?e=").unwrap_or("");
+    let launch = format!(
+        "eravon://launch?e={e}&back={}",
+        util::b64url(back.as_bytes())
+    );
+    Resp::json(
+        200,
+        &json!({
+            "checkout": secret, "launch": launch, "link": plan.link,
+            "expires_in_secs": CHECKOUT_TTL_SECS,
+            "dashboard": format!("{}/order?c={secret}", app.cfg.public_base()),
+        }),
+    )
+}
+
+fn checkout_hash(c: &str) -> Option<String> {
+    (c.len() >= 20
+        && c.len() <= 64
+        && c.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+    .then(|| util::sha256_hex(c.as_bytes()))
+}
+
+/// The Eravon return page: `eravon_status`, `eravon_receipt`,
+/// `eravon_chain`, `eravon_order`, `eravon_open_tx` (manual §5.13).
+async fn paid(app: &App, req: &Req) -> Resp {
+    let Some(c) = req.q("c") else {
+        return Resp::error(400, "no_checkout");
+    };
+    let Some(h) = checkout_hash(c) else {
+        return Resp::error(400, "bad_checkout");
+    };
+    let Some(receipt) = req.q("eravon_receipt") else {
+        return Resp::error(400, "no_receipt");
+    };
+    match orders::accept_receipt(
+        app,
+        Some(&h),
+        receipt,
+        req.q("eravon_chain"),
+        req.q("eravon_order"),
+    )
+    .await
+    {
+        Ok(_) => Resp::redirect(&format!("/order?c={c}")),
+        Err(e) => {
+            let r = flow_resp(e);
+            let code = serde_json::from_slice::<serde_json::Value>(&r.body)
+                .ok()
+                .and_then(|v| v["error"].as_str().map(String::from))
+                .unwrap_or_default();
+            Resp::text(
+                r.status,
+                "text/html; charset=utf-8",
+                page(
+                    "Payment not confirmed",
+                    &format!(
+                        "<h1>Payment not confirmed yet</h1><p>Reason: {}</p><p>If you paid, paste the receipt from Eravon on your order page.</p>",
+                        html_escape(&code)
+                    ),
+                ),
+            )
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ReceiptBody {
+    checkout: String,
+    receipt: String,
+}
+
+/// A buyer who did not come back pastes the receipt Eravon shows
+/// ("Copy receipt", manual §6.2).
+async fn receipt(app: &App, body: &[u8]) -> Resp {
+    let Ok(b) = serde_json::from_slice::<ReceiptBody>(body) else {
+        return Resp::error(400, "bad_request");
+    };
+    let Some(h) = checkout_hash(&b.checkout) else {
+        return Resp::error(400, "bad_checkout");
+    };
+    match orders::accept_receipt(app, Some(&h), &b.receipt, None, None).await {
+        Ok(_) => order_json(app, &b.checkout).await,
+        Err(e) => flow_resp(e),
+    }
+}
+
+/// What the buyer sees. No address of anyone (G1).
+fn view(app: &App, d: &Data, o: &OrderRec) -> serde_json::Value {
+    let now = app.now();
+    let plan = o.plan_id.as_ref().and_then(|p| app.cfg.plan(p));
+    let cred = o.credential_id.as_ref().and_then(|c| d.credentials.get(c));
+    let refund_until = o.delivered_at.map(|t| t + REFUND_WINDOW_SECS);
+    let can_refund = match o.status {
+        OrderStatus::Opened => true,
+        OrderStatus::Delivered => refund_until.is_some_and(|t| now < t),
+        _ => false,
+    };
+    json!({
+        "status": o.status.word(),
+        "plan": plan.map(|p| json!({"id": p.id, "title": p.title, "bytes": p.bytes, "days": p.days})),
+        "subscription_url": cred.filter(|c| !c.suspended).map(|c| app.subscription_url(c.sub_token.expose())),
+        "cap_bytes": cred.map(|c| c.cap_bytes),
+        "used_bytes": cred.map(|c| c.used),
+        "expires_at": cred.map(|c| c.expires_at),
+        "refund_until": refund_until,
+        "can_refund": can_refund,
+        "can_keep": o.status == OrderStatus::Delivered,
+        "suspended": cred.is_some_and(|c| c.suspended),
+    })
+}
+
+async fn order_json(app: &App, c: &str) -> Resp {
+    let Some(h) = checkout_hash(c) else {
+        return Resp::error(404, "not_found");
+    };
+    let v = app
+        .read(|d| {
+            let co = d.checkouts.get(&h)?;
+            Some(match co.order_id.as_ref().and_then(|id| d.orders.get(id)) {
+                Some(o) => view(app, d, o),
+                None => json!({"status": "awaiting_return", "plan": {"id": co.plan_id}}),
+            })
+        })
+        .await;
+    match v {
+        Some(v) => Resp::json(200, &v),
+        None => Resp::error(404, "not_found"),
+    }
+}
+
+/// A plain status page for the return (apps/web replaces it).
+async fn order_page(app: &App, req: &Req) -> Resp {
+    let Some(c) = req.q("c") else {
+        return Resp::error(404, "not_found");
+    };
+    let r = order_json(app, c).await;
+    if r.status != 200 {
+        return Resp::text(
+            404,
+            "text/html; charset=utf-8",
+            page("Order", "<p>No such order.</p>"),
+        );
+    }
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap_or_default();
+    let mut b = format!(
+        "<h1>Order</h1><p>Status: {}</p>",
+        html_escape(v["status"].as_str().unwrap_or(""))
+    );
+    if let Some(u) = v["subscription_url"].as_str() {
+        b.push_str(&format!(
+            "<p>Subscription link (keep it private): <code>{}</code></p>",
+            html_escape(u)
+        ));
+    }
+    if v["can_refund"].as_bool() == Some(true) {
+        b.push_str("<p>You can ask for a full refund until the refund window ends. Keep and unlock gives up the refund.</p>");
+    }
+    Resp::text(200, "text/html; charset=utf-8", page("Order", &b))
+}
+
+async fn refund(app: &App, c: &str) -> Resp {
+    let Some(h) = checkout_hash(c) else {
+        return Resp::error(404, "not_found");
+    };
+    match orders::request_refund(app, &h).await {
+        Ok(()) => order_json(app, c).await,
+        Err(e) => flow_resp(e),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct KeepBody {
+    #[serde(default)]
+    sig: Option<String>,
+}
+
+async fn keep(app: &App, c: &str, body: &[u8]) -> Resp {
+    let Some(h) = checkout_hash(c) else {
+        return Resp::error(404, "not_found");
+    };
+    let b: KeepBody = if body.is_empty() {
+        KeepBody::default()
+    } else {
+        match serde_json::from_slice(body) {
+            Ok(b) => b,
+            Err(_) => return Resp::error(400, "bad_request"),
+        }
+    };
+    match orders::keep(app, &h, b.sig.as_deref()).await {
+        Ok(true) => order_json(app, c).await,
+        Ok(false) => Resp::json(
+            202,
+            &json!({
+                "status": "confirm_in_eravon",
+                "say": "Open this order in the Eravon app and confirm it. Confirming gives up the refund; the cap lifts once the confirmation is on chain.",
+            }),
+        ),
+        Err(e) => flow_resp(e),
+    }
+}
+
+/// `GET /sub/<token>[?format=sing-box|clash|v2rayn]`.
+async fn sub(app: &App, token: &str, req: &Req) -> Resp {
+    if token.len() < 20 || token.len() > 64 {
+        return Resp::error(404, "not_found");
+    }
+    let now = app.now();
+    let out = app
+        .read(|d| {
+            let c = d.credential_by_sub_token(token)?;
+            if c.suspended || c.expires_at <= now {
+                return None;
+            }
+            let nodes = d.serving_nodes(now);
+            let f = Format::pick(req.q("format"), &req.user_agent);
+            let (ct, body) = match f {
+                Format::V2rayN => ("text/plain; charset=utf-8", subscription::v2rayn(c, &nodes)),
+                Format::SingBox => (
+                    "application/json",
+                    serde_json::to_string_pretty(&subscription::sing_box(c, &nodes))
+                        .unwrap_or_default(),
+                ),
+                Format::Clash => ("text/yaml; charset=utf-8", subscription::clash(c, &nodes)),
+            };
+            Some((ct, body, subscription::userinfo(c)))
+        })
+        .await;
+    match out {
+        Some((ct, body, info)) => Resp::text(200, ct, body)
+            .header("subscription-userinfo", &info)
+            .header("profile-update-interval", "12")
+            .header("content-disposition", "attachment; filename=\"sulam\""),
+        None => Resp::error(404, "not_found"),
+    }
+}

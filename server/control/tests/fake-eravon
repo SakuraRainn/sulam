@@ -1,0 +1,70 @@
+#!/bin/sh
+# A stand-in for the `eravon` command line in tests. It sends nothing and
+# holds no key. It answers canned JSON written by the test, in the shapes of
+# ../eravon/CLI-SCHEMA.md (§1 rules, §2 exit codes, §3 answer shapes).
+#
+# - `contract` answers a small fixed object.
+# - Every other verb must be given `--data <dir>` and `--now <secs>`
+#   (CLI-SCHEMA.md §6); the answers are read from <dir>/fake/:
+#     <verb>@<key>@send.json when given `--send true`, else
+#     <verb>@<key>.json  where <key> is the value of --instance, else of --id,
+#     else <verb>.json; exit code from the same name with .exit (default 0).
+#   No answer file: misuse, exit 2, nothing on stdout.
+# - `--passcode` on the command line is refused (Sulam must use
+#   `--passcode-file`); a passcode file not 0600/0400 is refused as
+#   E_UNREADABLE (CLI-SCHEMA.md §1 rule 8).
+# - Every call is appended to <dir>/fake/calls.log.
+
+verb="$1"
+[ $# -gt 0 ] && shift
+
+if [ "$verb" = "contract" ]; then
+  printf '%s' '{"exits":[{"code":0,"name":"affirmed"}],"ok":true,"reasons":[],"standsFor":[{"flag":"passcode-file","for":"passcode"}],"verbs":[{"flags":[],"name":"contract","required":[]}]}'
+  exit 0
+fi
+
+data=""; now=""; key=""; inst=""; id=""; pfile=""; send=""; prev=""
+for a in "$@"; do
+  case "$prev" in
+    --data) data="$a" ;;
+    --now) now="$a" ;;
+    --instance) inst="$a" ;;
+    --id) id="$a" ;;
+    --passcode-file) pfile="$a" ;;
+    --send) send="$a" ;;
+    --passcode) echo "E_ARGS --passcode" >&2; exit 2 ;;
+  esac
+  prev="$a"
+done
+
+if [ -z "$data" ]; then echo "E_ARGS --data" >&2; exit 2; fi
+if [ -z "$now" ]; then echo "E_ARGS --now" >&2; exit 2; fi
+if [ -n "$pfile" ]; then
+  mode=$(stat -c %a "$pfile" 2>/dev/null)
+  case "$mode" in
+    600|400) ;;
+    *) echo "E_UNREADABLE --passcode-file" >&2; exit 2 ;;
+  esac
+fi
+
+dir="$data/fake"
+key="${inst:-$id}"
+mkdir -p "$dir"
+{ printf '%s' "$verb"; for a in "$@"; do printf ' %s' "$a"; done; printf '\n'; } >> "$dir/calls.log"
+
+base=""
+if [ "$send" = "true" ] && [ -n "$key" ] && [ -f "$dir/$verb@$key@send.json" ]; then
+  base="$dir/$verb@$key@send"
+elif [ -n "$key" ] && [ -f "$dir/$verb@$key.json" ]; then
+  base="$dir/$verb@$key"
+elif [ -f "$dir/$verb.json" ]; then
+  base="$dir/$verb"
+fi
+if [ -z "$base" ]; then
+  echo "E_ARGS #1 (${#verb} bytes)" >&2
+  exit 2
+fi
+cat "$base.json"
+code=0
+[ -f "$base.exit" ] && code=$(cat "$base.exit")
+exit "$code"

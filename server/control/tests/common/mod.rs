@@ -1,0 +1,180 @@
+//! Shared test setup: a control server in a temporary folder, with the fake
+//! `eravon` (tests/fake-eravon) as its seller seat.
+#![allow(dead_code)]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use sulam_control::app::App;
+use sulam_control::config::{Config, EravonConfig, Plan};
+use sulam_control::util::{self, Clock};
+
+pub const T0: i64 = 1_800_000_000;
+pub const TERMS: &str = "0x00000000000000000000000000000000000000000000000000000000000000aa";
+pub const BUYER: &str = "0x00000000000000000000000000000000000000b1";
+pub const BAD_BUYER: &str = "0x00000000000000000000000000000000000000ee";
+pub const INSTANCE: &str = "0x00000000000000000000000000000000000000c1";
+pub const CASE: &str = "0x00000000000000000000000000000000000000000000000000000000000000cc";
+pub const ORDER_ID: &str = "ord1";
+pub const PLAN_BYTES: u64 = 100_000_000_000;
+
+pub struct Env {
+    pub root: PathBuf,
+    pub cfg: Config,
+    pub clock: Arc<Clock>,
+}
+
+pub fn temp_dir(tag: &str) -> PathBuf {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let p = std::env::temp_dir().join(format!(
+        "sulam-control-it-{tag}-{}-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
+        util::hex(&util::random_bytes::<4>())
+    ));
+    std::fs::create_dir_all(&p).unwrap();
+    p
+}
+
+pub fn fake_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fake-eravon")
+}
+
+impl Env {
+    pub fn new(tag: &str, send: bool) -> Env {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = temp_dir(tag);
+        let data = root.join("eravon-data");
+        std::fs::create_dir_all(data.join("fake")).unwrap();
+        let pass = root.join("passcode");
+        std::fs::write(&pass, "not-a-real-passcode").unwrap();
+        std::fs::set_permissions(&pass, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let list = root.join("sanctions.txt");
+        std::fs::write(&list, format!("# test list\n{BAD_BUYER}\n")).unwrap();
+        let cfg = Config {
+            state_dir: root.join("state"),
+            pki_dir: root.join("pki"),
+            mgmt_listen: "127.0.0.1:0".into(),
+            mgmt_addr: "127.0.0.1:9443".into(),
+            web_listen: "127.0.0.1:0".into(),
+            web_tls: None,
+            public_url: "https://shop.example:8443".into(),
+            admin_socket: root.join("run/control.sock"),
+            chain_id: 11_155_111,
+            plans: vec![Plan {
+                id: "p100".into(),
+                title: "100 GB / 30 days".into(),
+                bytes: PLAN_BYTES,
+                days: 30,
+                price: "5 USDC".into(),
+                link: "eravon://open?e=AAAA".into(),
+                terms_hashes: vec![TERMS.into()],
+            }],
+            eravon: EravonConfig {
+                bin: fake_bin(),
+                data,
+                passcode_file: Some(pass),
+                send,
+                timeout_secs: 20,
+            },
+            sanctions_list: Some(list),
+            watch_interval_secs: 30,
+        };
+        let clock = Arc::new(Clock::default());
+        clock.set(T0);
+        Env { root, cfg, clock }
+    }
+
+    pub fn open(&self) -> Arc<App> {
+        App::open(self.cfg.clone(), self.clock.clone()).unwrap()
+    }
+
+    pub fn fake_dir(&self) -> PathBuf {
+        self.cfg.eravon.data.join("fake")
+    }
+
+    /// Writes a canned answer for `name` (`verb`, `verb@key`, `verb@key@send`).
+    pub fn answer(&self, name: &str, v: &Value, exit: i32) {
+        std::fs::write(self.fake_dir().join(format!("{name}.json")), v.to_string()).unwrap();
+        let e = self.fake_dir().join(format!("{name}.exit"));
+        if exit == 0 {
+            let _ = std::fs::remove_file(e);
+        } else {
+            std::fs::write(e, exit.to_string()).unwrap();
+        }
+    }
+
+    pub fn calls(&self) -> String {
+        std::fs::read_to_string(self.fake_dir().join("calls.log")).unwrap_or_default()
+    }
+
+    /// Answers for one order paid by `buyer`, funded and ready to open.
+    pub fn order_ready(&self, buyer: &str) {
+        self.answer(
+            "seller-receipt-paste",
+            &json!({"ok": true, "budget": INSTANCE, "buyerKey": buyer, "candidate": 0,
+                    "caseId": CASE, "id": ORDER_ID, "instance": INSTANCE, "openBy": T0 + 86400, "verdict": "ok"}),
+            0,
+        );
+        self.watch("ready", "");
+        self.answer(
+            &format!("seller-watch@{ORDER_ID}@send"),
+            &watch_answer("deployed", "deploy"),
+            0,
+        );
+        self.answer(
+            "seller-watch",
+            &json!({"ok": true, "enrolled": [], "foreign": 0, "marked": [], "failed": [], "ticked": [], "sends": [], "txs": []}),
+            0,
+        );
+        self.answer(
+            "seller-order-list",
+            &json!({"ok": true, "agreement": "single", "count": 0, "foreign": 0, "rows": []}),
+            0,
+        );
+        self.show("awaitAccept", 0);
+    }
+
+    pub fn watch(&self, state: &str, sent: &str) {
+        self.answer(
+            &format!("seller-watch@{ORDER_ID}"),
+            &watch_answer(state, sent),
+            0,
+        );
+    }
+
+    pub fn show(&self, state: &str, deadline: i64) {
+        self.answer(
+            &format!("seller-order-show@{INSTANCE}"),
+            &json!({"ok": true, "agreement": "single", "instance": INSTANCE,
+                    "order": {"record": ORDER_ID, "instance": INSTANCE, "caseId": CASE, "state": state,
+                              "deadline": deadline, "buyer": BUYER, "chainId": 11155111},
+                    "status": {"seats": "1"}, "history": [], "moments": 0, "fee": {}, "terms": "ok", "detail": {}}),
+            0,
+        );
+    }
+}
+
+pub fn watch_answer(state: &str, sent: &str) -> Value {
+    json!({"ok": true, "agreement": "single", "balance": "5000000", "caseId": CASE,
+           "deployTx": if state == "deployed" { "0xd0" } else { "" }, "expireTx": "", "gap": "", "gapNote": "",
+           "id": ORDER_ID, "instance": INSTANCE, "need": "5000000", "note": "", "notice": "",
+           "say": "", "state": state, "verdict": "ok", "sent": sent, "txs": []})
+}
+
+pub fn sent_answer(action: &str, tx: &str) -> Value {
+    json!({"ok": true, "action": action, "instance": INSTANCE,
+           "tx": {"data": "0x", "to": INSTANCE, "value": "0"}, "sent": true, "txHash": tx,
+           "receipt": {"status": 1, "waited": true}})
+}
+
+/// A receipt text with the given terms hash and buyer.
+pub fn receipt(terms: &str, buyer: &str) -> String {
+    let doc = json!({"v": 1, "termsHash": terms, "candidate": 0, "buyerKey": buyer, "buyerPayout": buyer,
+                     "openBy": 1, "prev": "0x0000000000000000000000000000000000000000", "sig": "0x00", "seq": 0});
+    format!(
+        "eravon-receipt:{}",
+        util::b64url(doc.to_string().as_bytes())
+    )
+}

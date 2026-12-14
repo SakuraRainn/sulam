@@ -1,0 +1,246 @@
+//! The local admin socket: `sulam-control node …`, the screening queue and
+//! order list for the operator. A Unix socket (0600, in a 0700 folder), one
+//! JSON request a line, one JSON answer a line. Only the `sulam` user and
+//! root reach it.
+//!
+//! G1: no answer holds a buyer's address; the operator looks an order up
+//! in Eravon by its order address when a decision needs more.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::net::UnixListener;
+
+use crate::app::App;
+use crate::orders::{self, FlowError};
+use crate::store::{Data, OrderStatus};
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum Cmd {
+    NodeAdd {
+        #[serde(default)]
+        name: String,
+    },
+    NodeTokens,
+    NodeRevokeToken {
+        handle: String,
+    },
+    NodeRemove {
+        node_id: String,
+    },
+    NodeList,
+    Queue,
+    Decide {
+        order: String,
+        approve: bool,
+        #[serde(default)]
+        plan: Option<String>,
+    },
+    Orders,
+    Suspend {
+        order: String,
+        on: bool,
+    },
+    Tick,
+    /// Shows the sending switch; with `on`, sets it and keeps it in the
+    /// state, so it survives a restart. The installer turns it on after
+    /// its self-check.
+    Send {
+        #[serde(default)]
+        on: Option<bool>,
+    },
+}
+
+pub async fn run(app: &App, cmd: Cmd) -> Value {
+    let now = app.now();
+    match cmd {
+        Cmd::NodeAdd { name } => match crate::mgmt::issue_token(app, &name).await {
+            Ok(t) => json!({"ok": true, "token": t}),
+            Err(e) => json!({"ok": false, "error": e}),
+        },
+        Cmd::NodeTokens => {
+            let list = app
+                .read(|d| {
+                    d.open_tokens(now)
+                        .into_iter()
+                        .map(|t| json!({"handle": t.handle(), "name": t.name, "expires_at": t.expires_at}))
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            json!({"ok": true, "tokens": list})
+        }
+        Cmd::NodeRevokeToken { handle } => match app.write(|d| d.revoke_token(&handle)).await {
+            Ok(hit) => json!({"ok": hit}),
+            Err(e) => json!({"ok": false, "error": e}),
+        },
+        Cmd::NodeRemove { node_id } => match crate::mgmt::remove_node(app, &node_id).await {
+            Ok(hit) => json!({"ok": hit}),
+            Err(e) => json!({"ok": false, "error": e}),
+        },
+        Cmd::NodeList => {
+            let list = app.read(|d| nodes(d, now)).await;
+            json!({"ok": true, "nodes": list})
+        }
+        Cmd::Queue => {
+            let list = app
+                .read(|d| {
+                    d.orders
+                        .values()
+                        .filter(|o| {
+                            o.status == OrderStatus::Flagged
+                                || o.note.starts_with(orders::RELEASE_PENDING)
+                                || o.note.starts_with(orders::T1_PENDING)
+                        })
+                        .map(order_row)
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            json!({"ok": true, "send": app.eravon.sends(), "orders": list})
+        }
+        Cmd::Decide {
+            order,
+            approve,
+            plan,
+        } => match orders::decide(app, &order, approve, plan.as_deref()).await {
+            Ok(()) => json!({"ok": true}),
+            Err(e) => flow_err(e),
+        },
+        Cmd::Orders => {
+            let list = app
+                .read(|d| d.orders.values().map(order_row).collect::<Vec<_>>())
+                .await;
+            json!({"ok": true, "send": app.eravon.sends(), "orders": list})
+        }
+        Cmd::Suspend { order, on } => {
+            let r = app
+                .write(|d| {
+                    let c = d.orders.get(&order).and_then(|o| o.credential_id.clone());
+                    c.map(|c| d.set_suspended(&c, on))
+                })
+                .await;
+            match r {
+                Ok(Some(_)) => json!({"ok": true}),
+                Ok(None) => json!({"ok": false, "error": "no_credential"}),
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
+        Cmd::Tick => {
+            orders::tick_all(app).await;
+            json!({"ok": true})
+        }
+        Cmd::Send { on: None } => json!({"ok": true, "send": app.eravon.sends()}),
+        Cmd::Send { on: Some(on) } => match app.write(|d| d.send = Some(on)).await {
+            Ok(()) => {
+                app.eravon.set_send(on);
+                crate::log::line(if on {
+                    "sending turned on"
+                } else {
+                    "sending turned off"
+                });
+                json!({"ok": true, "send": on})
+            }
+            Err(e) => json!({"ok": false, "error": e, "send": app.eravon.sends()}),
+        },
+    }
+}
+
+fn flow_err(e: FlowError) -> Value {
+    let code = match e {
+        FlowError::BadRequest(c) | FlowError::Conflict(c) => c.to_string(),
+        FlowError::NotFound => "not_found".into(),
+        FlowError::Unavailable(c) => c,
+    };
+    json!({"ok": false, "error": code})
+}
+
+fn order_row(o: &crate::store::OrderRec) -> Value {
+    json!({
+        "id": o.id, "order": o.instance, "status": o.status.word(), "plan": o.plan_id,
+        "flag": o.flag, "eravon_state": o.eravon_state, "note": o.note,
+        "open_tx": o.open_tx, "claim_tx": o.claim_tx, "refund_tx": o.refund_tx, "confirm_tx": o.confirm_tx,
+    })
+}
+
+fn nodes(d: &Data, now: i64) -> Vec<Value> {
+    d.nodes
+        .values()
+        .map(|n| {
+            json!({
+                "node_id": n.node_id, "name": n.name, "removed": n.removed,
+                "up": Data::node_up(n, now), "version": n.version,
+                "last_report_at": n.last_report_at, "applied_rev": n.applied_rev, "rev": d.rev,
+                "cert_expires_at": n.cert_expires_at, "refused_totals": n.refused_totals,
+                "health": n.health,
+            })
+        })
+        .collect()
+}
+
+/// Serves the admin socket until the process ends.
+pub async fn serve(app: Arc<App>, path: &Path) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        crate::util::private_dir(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+    }
+    let _ = std::fs::remove_file(path);
+    let listener =
+        UnixListener::bind(path).map_err(|e| format!("cannot bind {}: {e}", path.display()))?;
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("cannot set mode of {}: {e}", path.display()))?;
+    }
+    loop {
+        let Ok((stream, _)) = listener.accept().await else {
+            continue;
+        };
+        let app = app.clone();
+        tokio::spawn(async move {
+            let (r, mut w) = stream.into_split();
+            let mut line = String::new();
+            let mut reader = BufReader::new(r.take_limit());
+            if reader.read_line(&mut line).await.is_err() {
+                return;
+            }
+            let answer = match serde_json::from_str::<Cmd>(line.trim()) {
+                Ok(cmd) => run(&app, cmd).await,
+                Err(_) => json!({"ok": false, "error": "bad_command"}),
+            };
+            let mut out = serde_json::to_vec(&answer).unwrap_or_default();
+            out.push(b'\n');
+            let _ = w.write_all(&out).await;
+        });
+    }
+}
+
+trait TakeLimit: Sized {
+    fn take_limit(self) -> tokio::io::Take<Self>;
+}
+
+impl<R: tokio::io::AsyncRead> TakeLimit for R {
+    fn take_limit(self) -> tokio::io::Take<Self> {
+        tokio::io::AsyncReadExt::take(self, 64 * 1024)
+    }
+}
+
+/// Client side, for the `sulam-control` subcommands.
+pub fn call(path: &Path, cmd: &Value) -> Result<Value, String> {
+    use std::io::{BufRead as _, Write as _};
+    let mut s = std::os::unix::net::UnixStream::connect(path).map_err(|e| {
+        format!(
+            "cannot reach the control server at {} ({e}); is sulam-control serve running?",
+            path.display()
+        )
+    })?;
+    let mut line = serde_json::to_vec(cmd).map_err(|e| e.to_string())?;
+    line.push(b'\n');
+    s.write_all(&line).map_err(|e| e.to_string())?;
+    let mut out = String::new();
+    std::io::BufReader::new(s)
+        .read_line(&mut out)
+        .map_err(|e| e.to_string())?;
+    serde_json::from_str(&out).map_err(|e| format!("bad answer: {e}"))
+}
