@@ -86,9 +86,14 @@ WantedBy=sysinit.target
     )
 }
 
+/// The credential name sulam-control reads the Eravon vault passcode under:
+/// `$CREDENTIALS_DIRECTORY/eravon.pass`.
+pub const ERAVON_PASS_CREDENTIAL: &str = "eravon.pass";
+
 pub fn control() -> String {
     let bin = paths::BIN_DIR;
     let tls = paths::TLS_DIR;
+    let pass = paths::ERAVON_PASS;
     format!(
         "\
 # Written by `sulam install` (step 2). The control server
@@ -111,6 +116,10 @@ WorkingDirectory=/var/lib/sulam/control
 Environment=HOME=/var/lib/sulam/control
 # Renews the dashboard certificate in place.
 ReadWritePaths={tls}
+# The Eravon vault passcode stays root:root 0600 on disk; systemd hands a
+# copy to this service only, in its private credentials directory. Step 4
+# creates the file; the service is started (step 10) after that.
+LoadCredential={ERAVON_PASS_CREDENTIAL}:{pass}
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
@@ -196,6 +205,27 @@ mod tests {
         }
         assert!(keys(&control()).contains(&"ExecStart=/opt/sulam/bin/sulam-control"));
         assert!(keys(&node()).contains(&"ExecStart=/opt/sulam/bin/sulam-node"));
+    }
+
+    #[test]
+    fn the_control_server_gets_the_passcode_as_a_credential() {
+        let unit = control();
+        let k = keys(&unit);
+        assert!(
+            k.contains(&"LoadCredential=eravon.pass:/etc/sulam/control/eravon.pass"),
+            "{unit}"
+        );
+        // The passcode file itself is not opened up to the service.
+        assert!(
+            !k.iter()
+                .any(|l| l.starts_with("ReadWritePaths=") && l.contains("/etc/sulam/control"))
+        );
+        assert!(
+            !k.iter()
+                .any(|l| l.starts_with("ReadOnlyPaths=") && l.contains("eravon.pass"))
+        );
+        // Only the control server gets it.
+        assert!(!node().contains("eravon.pass"));
     }
 
     #[test]
