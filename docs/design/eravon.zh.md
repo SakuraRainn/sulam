@@ -1,0 +1,54 @@
+# Sulam 如何使用 Eravon
+
+[English](eravon.md) | 中文
+
+本文件是 [DESIGN.zh.md](../../DESIGN.zh.md) 的一部分。
+
+Sulam 通过 Eravon 托管收款。每个运营者用自己的 Eravon 卖家密钥销售。[控制服务器](control.zh.md)以子进程方式调用 `eravon` 命令行来操作卖家席位，并解析其 JSON 回答；它从不重新实现 Eravon 的检查或合约调用（[AGENTS.md](../../AGENTS.md)，“Do”）。[sulam-node](node.zh.md) 从不与 Eravon 通信。收款地址是 [sulam-split](split.zh.md)。
+
+## 组成
+
+```
+买家 ──（用 Eravon 支付：eravon://launch?e=…&back=…）──► Eravon 应用 ──► Eravon 订单（链上）
+  ▲                                                                         │
+  │（带回执返回）                                                            │ 监视
+  │                                                                         ▼
+  └──────────────────────────────► 控制服务器 ──（eravon 命令行）──► 卖家席位
+                                         │
+                                         ├──（双向 TLS）──► sulam-node × N（Xray、Hysteria）
+                                         └──（订阅链接）──► 买家的代理应用
+
+订单放款 ──► 收款地址 = sulam-split ──► 贡献者 + 3% 上游捐赠
+```
+
+## 一笔订单
+
+| 步骤 | Eravon 命令（卖家席位） |
+|---|---|
+| 发布套餐（如 “100 GB / 30 天 / 5 USDC”；交付期限 1 小时，确认期限 3 天，退款等级） | `seller-product-new`、`seller-product-publish --send true` |
+| “付款即开启”关闭，每笔订单先经筛查 | `seller-payways-set` |
+| 买家在 Eravon 应用中付款，带回执返回（Eravon 手册 §5.13） | `seller-receipt-paste` |
+| 筛查通过；订单到账后开启 | `seller-watch --id … --send true` |
+| 交付订阅链接；只有清单哈希上链 | `seller-claim --manifest-dir …` |
+| 买家在 3 天内申请退款 | `seller-refund` |
+| 买家按下“保留并解锁”；服务器代为提交签好的确认 | `seller-confirm-bysig` |
+| 期限结束且无退款：放款给分账合约。或错过交付期限：退款给买家。同一调用也处理判官沉默（期满失效）的情形；此时 Sulam 把订单交给运营者。不带 `--send` 时只检查是否到期；结果由 Sulam 从订单状态读出 | `seller-advance --case … --seat …`（seat = `seller-order-show` 中的 `status.seats - 1`） |
+| 每笔订单的状态 | `seller-order-list`、`seller-order-show` |
+
+3 天内订阅上限为套餐流量的 10%。链上显示订单已放款，或买家的确认已上链后，上限解除（[套餐、交付与退款（G5）](../proposal/mechanisms.zh.md#套餐交付与退款g5)）。
+
+## 运行命令行
+
+- 非交互，作为 systemd 服务以 `sulam` 用户运行，服务器上没有桌面。
+- 每个命令都带 `--data <目录> --now <unix 时间>`。口令来自 `--passcode-file`，只有属主可读，经 systemd `LoadCredential=` 交给服务。
+- 运营者打开发送之后才发送（`--send true`）。重试是安全的，因为重复发送会先核对上一次（Eravon `CLI-SCHEMA.md` §12）。
+- 服务器程序是静态编译的（musl），支持 x86_64 和 aarch64。安装程序按固定值核对每个下载文件的 SHA-256（[安装流程](installer.zh.md#安装流程)）。在 Eravon 的服务器构建出来之前，`eravon` 取自其 x86_64 `.deb`（同一节）。
+
+## Sulam 需要 Eravon 提供的
+
+已于 2026-12-13 向 Eravon 维护者提出。
+
+1. 供 Linux 服务器使用的独立 `eravon` 命令行：x86_64 和 aarch64 的静态构建，附校验和。0.1.4 只提供与桌面应用打包在一起的 glibc x86_64 `.deb` 和 AppImage；命令行只是链接了桌面库，不依赖它们也能构建。Eravon 作者已同意；构建正在进行。
+2. 找到已付款但买家没有返回的订单。没有回执，卖家就不知道订单的预算地址，而 `seller-watch --scan` 只能找到它已经知道的订单。钱不会丢（订单期满退回买家），但该买家得不到服务。解决办法只能来自买家一侧（例如留下卖家能找到的通知）；这由 Eravon 设计决定。
+3. 为订单付款的地址，使筛查核对真正的付款人（[制裁筛查](../proposal/operator-duties.zh.md#制裁筛查)）。尚待答复。
+4. 在 `seller-order-list` 的每一行加上 `termsHash`，以便把订单对应到套餐。尚待答复。

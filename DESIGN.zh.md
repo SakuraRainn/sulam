@@ -56,6 +56,7 @@ sulam/
 - [控制服务器（`server/control`）](docs/design/control.zh.md)
 - [sulam-node（`server/node`）](docs/design/node.zh.md)
 - [控制服务器 ↔ 节点协议](docs/design/protocol.zh.md)
+- [Sulam 如何使用 Eravon](docs/design/eravon.zh.md)
 - [安装程序（`server/installer`）](docs/design/installer.zh.md)
 - [sulam-split（`contracts/split`）](docs/design/split.zh.md)
 - [核心库（`packages/core`）](docs/design/core.zh.md)

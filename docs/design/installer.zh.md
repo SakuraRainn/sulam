@@ -21,7 +21,7 @@ sulam install --role control                    # 或只装控制服务器
 每一步都会把进度记录在 `/var/lib/sulam/install-state.json`；失败后，`sulam install --resume` 从该步继续。所有问题也都可以在配置文件中回答（`--config sulam.toml`）。
 
 0. **预检：** x86_64 或 aarch64 架构、使用 systemd、内核 5.10 或更新的 Linux，root 权限、公网 IP，以及 443/tcp、443/udp、80/tcp、8443/tcp 端口空闲。预检会显示发行版名称，若该发行版尚未测试过则给出警告。程序是静态编译的（musl），不需要安装发行版软件包。`sulam preflight [--role …]` 单独运行同样的检查，不做任何改动。找不到公网地址只给出警告：预检不向外部服务查询，而服务器也可能位于 1:1 NAT 之后；能否从外部访问由第 3 步和第 10 步确认。被 Sulam 自己的 systemd 单元（一律命名为 `sulam-*.service`）占用的端口视为空闲，所以 `--resume` 时预检仍能通过。预检还会读取已加载的防火墙规则（`nft list ruleset`），若其会拒绝该角色所需的端口则给出警告；内存低于 512 MiB 或 `/var` 下可用空间低于 2 GiB 时也会警告。这些下限在实测之前只是暂定值。
-1. **下载并核验：** 按发布版本固定的版本下载 Sulam、Eravon 命令行、Xray 和 Hysteria；每个文件的哈希都与发布记录核对（版本记录进 Zikaron 之后，与 Zikaron 核对）。
+1. **下载并核验：** 按发布版本固定的版本下载 Sulam、Eravon 命令行、Xray 和 Hysteria；每个文件的哈希都与发布记录核对（版本记录进 Zikaron 之后，与 Zikaron 核对）。在 Eravon 发布无界面的静态构建之前，`eravon` 命令行取自 Eravon 0.1.4 的 x86_64 `.deb`：安装程序核对软件包的 SHA-256，只解出 `usr/bin/eravon`，再核对它自己的 SHA-256 后安装。需要 glibc 2.31 或更新版本。aarch64 上暂不支持控制角色（[Sulam 如何使用 Eravon](eravon.zh.md)）。
 2. **系统：** 一个 `sulam` 系统用户、systemd 服务和 nftables 防火墙规则（若 ufw 或 firewalld 正在运行，预检会给出警告）：开放 443/tcp 与 443/udp，封锁对外 25 端口，不做入站转发（[网络层默认限制（内置于 sulam-node）](../proposal/operator-duties.zh.md#网络层默认限制内置于-sulam-node)）。Sulam 添加自己的 nftables 表，绝不清空已有规则：有些服务商需要保留自己的规则（例如 Oracle 的 `InstanceServices` 链保护启动卷和元数据服务）。
 3. **域名与 TLS：** 运营者自己的域名，或用于测试的免费 `<ip>.sslip.io` 名称。为控制面板申请 Let's Encrypt 证书。域名是必需的：Eravon 只会把买家送回带域名的 `https://` 地址。
 4. **卖家密钥：** 在服务器上创建 Eravon 卖家身份（`eravon seller-vault-init`）。它的 12 个恢复词只显示**一次**，由运营者抄下，不做保存。保险库密码保存在只有 root 能读取的文件中。
