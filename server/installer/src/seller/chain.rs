@@ -165,6 +165,31 @@ mod tests {
         assert_eq!(r.code("0x00").unwrap_err(), "no Sepolia node to ask");
     }
 
+    /// Opt-in, read-only: reads Circle's USDC on Sepolia through real nodes.
+    /// `SULAM_TEST_SEPOLIA_RPC` holds one or more node URLs, separated by
+    /// spaces. Sends no transaction.
+    #[test]
+    #[ignore = "needs SULAM_TEST_SEPOLIA_RPC and the network"]
+    fn reads_usdc_on_sepolia() {
+        let Ok(urls) = std::env::var("SULAM_TEST_SEPOLIA_RPC") else {
+            panic!("set SULAM_TEST_SEPOLIA_RPC");
+        };
+        let urls: Vec<String> = urls.split_whitespace().map(String::from).collect();
+        let r = Rpc::new(urls, 11_155_111);
+        let usdc = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238";
+        assert!(!r.code(usdc).unwrap().is_empty(), "USDC has code");
+        // decimals() -> 6
+        let d = r.call(usdc, &[0x31, 0x3c, 0xe5, 0x67]).unwrap();
+        assert_eq!(d.len(), 32);
+        assert_eq!(d[31], 6);
+        assert!(d[..31].iter().all(|b| *b == 0));
+        // An address with no code reads as empty, which step 6 treats as a mismatch.
+        let none = r
+            .code("0x000000000000000000000000000000000000dEaD")
+            .unwrap();
+        assert!(none.is_empty());
+    }
+
     #[test]
     fn an_unreachable_endpoint_is_not_named() {
         // Port 9 on loopback: refused at once, nothing leaves the machine.
