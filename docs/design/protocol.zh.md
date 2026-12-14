@@ -24,12 +24,12 @@
 
 **`--role all`。** 安装程序在内部签发令牌，并通过 `127.0.0.1` 加入。管理监听只绑定回环地址，防火墙中该端口保持关闭。在这样的主机上第一次运行 `sulam node add` 时，会询问是否对外监听，然后重新绑定，并在 Sulam 的 nftables 表中开放该端口。
 
-**文件。** 目录 `0700`，文件 `0600`，属主均为 `sulam` 用户。
+**文件。** 目录 `0700`，文件 `0600`，属主均为 `sulam` 用户。控制服务器的 PKI 放在 `/var/lib/sulam/control/pki`，因为 `/etc` 对该服务是只读的。
 
 | 主机 | 路径 | 内容 |
 |---|---|---|
-| 控制 | `/etc/sulam/control/mgmt-ca.{key,crt}` | 管理 CA（安装时生成，有效期 10 年） |
-| 控制 | `/etc/sulam/control/mgmt-server.{key,crt}` | 监听证书，由该 CA 签发，SAN 为令牌中的地址 |
+| 控制 | `/var/lib/sulam/control/pki/mgmt-ca.{key,crt}` | 管理 CA（安装时生成，有效期 10 年） |
+| 控制 | `/var/lib/sulam/control/pki/mgmt-server.{key,crt}` | 监听证书，由该 CA 签发，SAN 为令牌中的地址 |
 | 节点 | `/etc/sulam/node/node.{key,crt}`、`ca.crt`、`control.toml` | 节点密钥和证书、固定的 CA、控制服务器地址 |
 | 节点 | `/var/lib/sulam/node/state.json` | 当前凭证（含密钥）和最后应用的版本号 |
 | 节点 | `/var/lib/sulam/node/counters.json` | 计数周期和每个凭证的总量 |
