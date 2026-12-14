@@ -72,7 +72,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     r.run_ok("systemctl", &["restart", units::FIREWALL])?;
     r.run_ok(nft, &["list", "table", "inet", "sulam"])?;
     println!(
-        "  firewall: table {} loaded (ports for role {}, outbound port 25 blocked, no forwarding).",
+        "  firewall: table {} loaded (ports for role {}, outbound port 25 blocked, no port forwarding).",
         nft::TABLE,
         role.name()
     );

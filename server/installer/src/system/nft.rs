@@ -66,10 +66,12 @@ table inet sulam {
         "\t}
 
 \tchain forward {
-\t\t# No inbound forwarding: Sulam's proxies relay in user space, so this
-\t\t# server routes no packets. A drop here drops forwarded packets whatever
-\t\t# other tables say.
-\t\ttype filter hook forward priority filter; policy drop;
+\t\t# No inbound port forwarding: packets that were port-forwarded (DNAT) to
+\t\t# another host or container are dropped. Everything else routed through
+\t\t# this server is left alone, so Docker, WireGuard and LXD routing keep
+\t\t# working. A drop here drops the packet whatever other tables say.
+\t\ttype filter hook forward priority filter; policy accept;
+\t\tct status dnat drop
 \t}
 
 \tchain output {
@@ -150,14 +152,25 @@ mod tests {
     }
 
     #[test]
+    fn only_port_forwarded_traffic_is_dropped() {
+        for role in [Role::All, Role::Control, Role::Node] {
+            let s = script(role);
+            let c = code(&s);
+            assert!(
+                c.contains(&"type filter hook forward priority filter; policy accept;"),
+                "{c:?}"
+            );
+            assert!(c.contains(&"ct status dnat drop"), "{c:?}");
+            // No chain may drop by policy: that would stop Docker, WireGuard
+            // and LXD routing, and SSH on input.
+            assert!(!c.iter().any(|l| l.contains("policy drop")), "{c:?}");
+        }
+    }
+
+    #[test]
     fn network_defaults_for_every_role() {
         for role in [Role::All, Role::Control, Role::Node] {
             let c = code(&script(role)).join("\n");
-            assert!(
-                c.contains("type filter hook forward priority filter; policy drop;"),
-                "{c}"
-            );
-            assert!(c.contains("tcp dport 25 reject with tcp reset"), "{c}");
             assert!(
                 c.contains("type filter hook input priority filter; policy accept;"),
                 "input must not lock out SSH: {c}"

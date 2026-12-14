@@ -128,7 +128,7 @@ pub fn node() -> String {
         "\
 # Written by `sulam install` (step 2). sulam-node (docs/design/node.md);
 # it starts Xray and Hysteria from {bin} as its own child processes.
-# It needs Sulam's firewall (port 25 blocked, no forwarding) to be loaded.
+# It needs Sulam's firewall (port 25 blocked, no port forwarding) to be loaded.
 [Unit]
 Description=Sulam node (Xray and Hysteria)
 After=network-online.target {FIREWALL}
