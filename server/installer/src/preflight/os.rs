@@ -145,6 +145,86 @@ pub fn check_firewall(active: &[&str]) -> Check {
     }
 }
 
+/// Oldest glibc the eravon command line runs on (`../eravon/README.en.md`,
+/// "Download": "Linux (x86_64, glibc 2.31 or later)").
+const MIN_GLIBC: (u32, u32) = (2, 31);
+
+/// The eravon command line, which the control server runs, comes out of
+/// Eravon's desktop .deb for now (`server/installer/release-pins.toml`): it
+/// is built for x86_64 and links the system's glibc. So a server with a
+/// control role must be x86_64 with glibc 2.31 or later. Temporary: Eravon's
+/// headless static build will lift both limits. Only asked for roles that
+/// install eravon; a node runs on musl distros and on aarch64.
+///
+/// `getconf` is the output of `getconf GNU_LIBC_VERSION` and `ldd` that of
+/// `ldd --version` (`None` when the command failed or is missing). The
+/// installer is a static musl program, so `gnu_get_libc_version()` would not
+/// describe this system's libc; it must ask the system. getconf is glibc's
+/// own answer to exactly this question ("glibc 2.36"); ldd is the fallback.
+/// On musl both fail or name musl, which counts as no glibc.
+pub fn check_eravon_platform(arch: &str, getconf: Option<&str>, ldd: Option<&str>) -> Check {
+    let name = "Eravon";
+    let (min_major, min_minor) = MIN_GLIBC;
+    if arch != "x86_64" {
+        return Check::new(
+            name,
+            Status::Fail,
+            format!(
+                "the eravon command line has no {arch} server build yet; run the control \
+                 server (--role control or all) on x86_64. --role node works on {arch}"
+            ),
+        );
+    }
+    match glibc_version(getconf, ldd) {
+        None => Check::new(
+            name,
+            Status::Fail,
+            format!(
+                "no glibc found (musl distros such as Alpine are not supported for the \
+                 control server yet); the eravon command line needs glibc \
+                 {min_major}.{min_minor} or later"
+            ),
+        ),
+        Some(v) if v < MIN_GLIBC => Check::new(
+            name,
+            Status::Fail,
+            format!(
+                "glibc {}.{} is too old; the eravon command line needs {min_major}.{min_minor} or later",
+                v.0, v.1
+            ),
+        ),
+        Some(v) => Check::new(name, Status::Ok, format!("x86_64, glibc {}.{}", v.0, v.1)),
+    }
+}
+
+/// glibc's version from `getconf GNU_LIBC_VERSION` ("glibc 2.36"), else from
+/// the first line of `ldd --version` ("ldd (Debian GLIBC 2.36-9) 2.36").
+pub fn glibc_version(getconf: Option<&str>, ldd: Option<&str>) -> Option<(u32, u32)> {
+    let from_getconf = getconf
+        .and_then(|t| t.trim().strip_prefix("glibc "))
+        .and_then(major_minor);
+    from_getconf.or_else(|| {
+        let line = ldd?.lines().next()?;
+        let upper = line.to_ascii_uppercase();
+        if !(upper.contains("GLIBC") || upper.contains("GNU LIBC")) {
+            return None;
+        }
+        major_minor(line.split_whitespace().last()?)
+    })
+}
+
+fn major_minor(v: &str) -> Option<(u32, u32)> {
+    let mut parts = v.trim().split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts
+        .next()?
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()?;
+    Some((major, minor))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,5 +324,64 @@ ID_LIKE=debian
         let c = check_firewall(&["ufw.service"]);
         assert_eq!(c.status, Status::Warn);
         assert!(c.detail.starts_with("ufw.service is active"));
+    }
+
+    #[test]
+    fn glibc_versions() {
+        assert_eq!(glibc_version(Some("glibc 2.36\n"), None), Some((2, 36)));
+        assert_eq!(
+            glibc_version(
+                None,
+                Some("ldd (Ubuntu GLIBC 2.35-0ubuntu3.8) 2.35\nCopyright\n")
+            ),
+            Some((2, 35))
+        );
+        assert_eq!(
+            glibc_version(None, Some("ldd (GNU libc) 2.28\n")),
+            Some((2, 28))
+        );
+        // getconf wins over ldd.
+        assert_eq!(
+            glibc_version(Some("glibc 2.31"), Some("ldd (GNU libc) 2.28")),
+            Some((2, 31))
+        );
+        // musl: getconf has no GNU_LIBC_VERSION, ldd names musl.
+        assert_eq!(
+            glibc_version(None, Some("musl libc (x86_64)\nVersion 1.2.5\n")),
+            None
+        );
+        assert_eq!(glibc_version(Some("junk"), None), None);
+        assert_eq!(glibc_version(None, None), None);
+    }
+
+    #[test]
+    fn eravon_platform() {
+        let ok = check_eravon_platform("x86_64", Some("glibc 2.31"), None);
+        assert_eq!(
+            (ok.status, ok.detail.as_str()),
+            (Status::Ok, "x86_64, glibc 2.31")
+        );
+        let old = check_eravon_platform("x86_64", Some("glibc 2.28"), None);
+        assert_eq!(old.status, Status::Fail);
+        assert!(
+            old.detail.contains("glibc 2.28 is too old"),
+            "{}",
+            old.detail
+        );
+        let musl = check_eravon_platform("x86_64", None, Some("musl libc (x86_64)"));
+        assert_eq!(musl.status, Status::Fail);
+        assert!(musl.detail.contains("no glibc found"), "{}", musl.detail);
+        let arm = check_eravon_platform("aarch64", Some("glibc 2.39"), None);
+        assert_eq!(arm.status, Status::Fail);
+        assert!(
+            arm.detail.contains("no aarch64 server build"),
+            "{}",
+            arm.detail
+        );
+        assert!(
+            arm.detail.contains("--role node works on aarch64"),
+            "{}",
+            arm.detail
+        );
     }
 }

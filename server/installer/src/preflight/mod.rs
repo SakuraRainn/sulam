@@ -47,6 +47,11 @@ impl Role {
         }
     }
 
+    /// True if the role runs a control server, which runs the eravon command line.
+    pub fn needs_eravon(self) -> bool {
+        matches!(self, Role::All | Role::Control)
+    }
+
     /// Ports the role needs free (docs/design/installer.md, "Setup flow", "Ports").
     pub fn ports(self) -> Vec<Port> {
         let node = [Port::new(443, Proto::Tcp), Port::new(443, Proto::Udp)];
@@ -145,6 +150,18 @@ pub fn run(role: Role) -> Report {
         &role.ports(),
         &rule_loaders(),
     ));
+    if role.needs_eravon() {
+        let getconf = output("getconf", &["GNU_LIBC_VERSION"]);
+        let ldd = match os::glibc_version(getconf.as_deref(), None) {
+            Some(_) => None,
+            None => output("ldd", &["--version"]),
+        };
+        checks.push(os::check_eravon_platform(
+            std::env::consts::ARCH,
+            getconf.as_deref(),
+            ldd.as_deref(),
+        ));
+    }
     checks.push(resources::check_memory(&read("/proc/meminfo")));
     checks.push(resources::check_disk(
         &output("df", &["-Pk", "/var"]).unwrap_or_default(),
@@ -217,6 +234,14 @@ mod tests {
         );
         assert_eq!(names(Role::Control), ["80/tcp", "8443/tcp"]);
         assert_eq!(names(Role::Node), ["443/tcp", "443/udp"]);
+    }
+
+    #[test]
+    fn only_control_roles_check_for_eravon() {
+        // A node does not install eravon, so musl and aarch64 are fine for it.
+        assert!(!Role::Node.needs_eravon());
+        assert!(Role::Control.needs_eravon());
+        assert!(Role::All.needs_eravon());
     }
 
     #[test]
