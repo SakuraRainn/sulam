@@ -1,0 +1,181 @@
+//! Two chain reads for checking a split the operator deployed themselves
+//! (step 6, the Sepolia stopgap): the code at an address (`eth_getCode`) and
+//! a view call (`eth_call`), over plain JSON-RPC.
+//!
+//! Why not through Eravon: the `eravon` command line has no verb that reads
+//! an address's code or makes an arbitrary call (../eravon/CLI-SCHEMA.md,
+//! "Verbs"). The peer programs that do (`erc call`, `era read --what code`,
+//! ../eravon/CLI-SCHEMA-PEERS.md, "`erc`" and "`era`") are not installed:
+//! the 0.1.4 `.deb` ships `eravon` and `eravon-app`, the static tarballs
+//! only `eravon` (../eravon/dist), and step 1 installs only `eravon`. And
+//! `era read --what code` compares the code with Eravon's own standard
+//! contract, not with a code hash we give it
+//! (../eravon/crates/eravon-standard/src/bin/era/read.rs).
+//!
+//! The endpoints are Eravon's own: the nodes `seller-chain-list` answers for
+//! the chain (CLI-SCHEMA.md, `<seat>-chain-list`), else `split.rpc_url`.
+//! Like Eravon (CLI-SCHEMA-PEERS.md, "Common rules" 14), every endpoint is
+//! asked, each must serve the expected chain, and the answers must agree.
+//! An endpoint URL may carry an access key, so it is never printed: errors
+//! name an endpoint by its place in the list.
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use ureq::Agent;
+
+/// Makes the reader for a list of endpoints, given the step's context.
+pub type MakeReader<'a> = dyn Fn(&crate::install::Ctx, Vec<String>) -> Box<dyn ChainRead> + 'a;
+
+/// What step 6 reads from the chain. Tests answer it without a network.
+pub trait ChainRead {
+    /// The runtime code at `address` (`eth_getCode`, latest block).
+    fn code(&self, address: &str) -> Result<Vec<u8>, String>;
+    /// The return data of a view call (`eth_call`, latest block).
+    fn call(&self, to: &str, data: &[u8]) -> Result<Vec<u8>, String>;
+}
+
+/// JSON-RPC to every endpoint in `endpoints`.
+pub struct Rpc {
+    agent: Agent,
+    endpoints: Vec<String>,
+    chain_id: u64,
+}
+
+/// The largest answer read from a node; a split's code is 2453 bytes.
+const MAX_ANSWER: u64 = 1 << 20;
+
+impl Rpc {
+    pub fn new(endpoints: Vec<String>, chain_id: u64) -> Rpc {
+        let agent = Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(30)))
+            .user_agent("sulam-installer")
+            .build()
+            .into();
+        Rpc {
+            agent,
+            endpoints,
+            chain_id,
+        }
+    }
+
+    /// One request to one endpoint; the `result` member.
+    fn post(&self, url: &str, method: &str, params: &Value) -> Result<Value, String> {
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        let resp = self
+            .agent
+            .post(url)
+            .header("Content-Type", "application/json")
+            .send(body.to_string())
+            .map_err(|e| transport(&e))?;
+        let status = resp.status().as_u16();
+        if status != 200 {
+            return Err(format!("HTTP {status}"));
+        }
+        let text = resp
+            .into_body()
+            .into_with_config()
+            .limit(MAX_ANSWER)
+            .read_to_string()
+            .map_err(|e| transport(&e))?;
+        let v: Value = serde_json::from_str(&text).map_err(|_| "not JSON-RPC")?;
+        if let Some(e) = v.get("error") {
+            let msg = e.get("message").and_then(Value::as_str).unwrap_or("");
+            let msg: String = msg.chars().take(120).collect();
+            return Err(format!("{method}: node error {msg:?}"));
+        }
+        v.get("result")
+            .cloned()
+            .ok_or_else(|| format!("{method}: no result"))
+    }
+
+    /// `method` on one endpoint, after checking that it serves the chain.
+    fn ask_one(&self, url: &str, method: &str, params: &Value) -> Result<Vec<u8>, String> {
+        let id = self.post(url, "eth_chainId", &json!([]))?;
+        let id = id
+            .as_str()
+            .and_then(|s| s.strip_prefix("0x"))
+            .and_then(|s| u64::from_str_radix(s, 16).ok())
+            .ok_or("eth_chainId: not a number")?;
+        if id != self.chain_id {
+            return Err(format!("serves chain {id}, not {}", self.chain_id));
+        }
+        let r = self.post(url, method, params)?;
+        r.as_str()
+            .and_then(super::split::unhex)
+            .ok_or_else(|| format!("{method}: the result is not hex"))
+    }
+
+    /// `method` on every endpoint; the answers that came must agree.
+    fn ask(&self, method: &str, params: Value) -> Result<Vec<u8>, String> {
+        if self.endpoints.is_empty() {
+            return Err("no Sepolia node to ask".into());
+        }
+        let mut got: Option<Vec<u8>> = None;
+        let mut failed = Vec::new();
+        for (i, url) in self.endpoints.iter().enumerate() {
+            match self.ask_one(url, method, &params) {
+                Ok(v) => match &got {
+                    Some(g) if *g != v => {
+                        return Err(format!(
+                            "the nodes disagree on {method}: node {} differs from an earlier one",
+                            i + 1
+                        ));
+                    }
+                    _ => got = Some(v),
+                },
+                Err(e) => failed.push(format!("node {}: {e}", i + 1)),
+            }
+        }
+        got.ok_or_else(|| format!("no node answered {method} ({})", failed.join("; ")))
+    }
+}
+
+/// A transport error, without the URL (it may carry an access key).
+fn transport(e: &ureq::Error) -> String {
+    match e {
+        ureq::Error::Timeout(_) => "timed out".into(),
+        ureq::Error::HostNotFound => "host not found".into(),
+        ureq::Error::Io(_) | ureq::Error::ConnectionFailed => "connection failed".into(),
+        ureq::Error::Tls(_) => "TLS failed".into(),
+        ureq::Error::BodyExceedsLimit(_) => "answer too large".into(),
+        _ => "request failed".into(),
+    }
+}
+
+impl ChainRead for Rpc {
+    fn code(&self, address: &str) -> Result<Vec<u8>, String> {
+        self.ask("eth_getCode", json!([address, "latest"]))
+    }
+
+    fn call(&self, to: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+        let input = super::split::hex(data);
+        self.ask("eth_call", json!([{"to": to, "data": input}, "latest"]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_no_endpoint_nothing_is_asked() {
+        let r = Rpc::new(vec![], 11_155_111);
+        assert_eq!(r.code("0x00").unwrap_err(), "no Sepolia node to ask");
+    }
+
+    #[test]
+    fn an_unreachable_endpoint_is_not_named() {
+        // Port 9 on loopback: refused at once, nothing leaves the machine.
+        let url = "http://127.0.0.1:9/secret-key";
+        let e = Rpc::new(vec![url.into()], 11_155_111)
+            .code("0x00")
+            .unwrap_err();
+        assert!(
+            e.starts_with("no node answered eth_getCode (node 1:"),
+            "{e}"
+        );
+        assert!(!e.contains("secret-key") && !e.contains("127.0.0.1"), "{e}");
+    }
+}
