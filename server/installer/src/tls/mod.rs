@@ -369,6 +369,8 @@ mod tests {
         let mut said_yes = || acme::agree(None, true, |_| Some("y\n".into()));
         run(state, &root, &mut getent_me(), |step, ctx| match step {
             Step::Tls => ensure_cert(ctx, DOMAIN, DIR, NOW, &[], &mut said_yes, fake_obtain),
+            // Steps 4–11 come after step 3; they are not this test's.
+            s if s.number() > Step::Tls.number() => Ok(()),
             _ => panic!("{step} ran again"),
         })
         .unwrap();

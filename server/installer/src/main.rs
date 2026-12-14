@@ -2,13 +2,18 @@
 
 mod config;
 mod download;
+mod eravon;
 mod fsutil;
 mod install;
 mod paths;
 mod preflight;
 mod runner;
+mod secret;
+mod seller;
+mod service;
 mod state;
 mod system;
+mod term;
 mod tls;
 
 use std::path::PathBuf;
@@ -190,10 +195,12 @@ fn install(start: &Start) -> Result<(), String> {
         &mut dry
     };
     install::run(state, &root, runner, install::step)?;
-    Err(format!(
-        "steps 1–3 are done; steps 4–11 on {} are not implemented yet.",
+    println!(
+        "Install for role {} on {}: all steps done.",
+        role.name(),
         network.name()
-    ))
+    );
+    Ok(())
 }
 
 #[cfg(test)]

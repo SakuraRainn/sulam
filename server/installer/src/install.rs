@@ -14,8 +14,11 @@ use crate::download;
 use crate::paths::{self, Root};
 use crate::preflight::Role;
 use crate::runner::Runner;
+use crate::seller;
+use crate::service;
 use crate::state::{State, Step};
 use crate::system;
+use crate::term::{Term, Tty};
 use crate::tls;
 
 /// How the install was started.
@@ -36,6 +39,11 @@ pub struct Ctx<'a> {
     pub config: Config,
     pub state: State,
     state_path: PathBuf,
+    /// The operator's terminal.
+    pub term: Box<dyn Term>,
+    /// The `eravon` program; `None` is the one step 1 installed. Tests
+    /// point it at `tests/fake-eravon`.
+    pub eravon_bin: Option<PathBuf>,
 }
 
 impl<'a> Ctx<'a> {
@@ -47,6 +55,8 @@ impl<'a> Ctx<'a> {
             config: Config::default(),
             state,
             state_path: root.path(paths::STATE),
+            term: Box::new(crate::term::Scripted::none()),
+            eravon_bin: None,
         }
     }
 
@@ -114,6 +124,8 @@ pub fn run(
         config,
         state,
         state_path: root.path(paths::STATE),
+        term: Box::new(Tty),
+        eravon_bin: None,
     };
     ctx.save()?;
     for &step in Step::for_role(ctx.state.role()) {
@@ -138,6 +150,14 @@ pub fn step(step: Step, ctx: &mut Ctx) -> Result<(), String> {
         Step::Download => download::run(ctx),
         Step::System => system::run(ctx),
         Step::Tls => tls::run(ctx),
+        Step::SellerKey => seller::key::run(ctx),
+        Step::Funding => seller::funding::run(ctx),
+        Step::Split => seller::split::run(ctx),
+        Step::Opening => seller::opening::run(ctx),
+        Step::Judges => seller::judges::run(ctx),
+        Step::Plan => seller::plan::run(ctx),
+        Step::Start => service::start(ctx),
+        Step::Done => service::done(ctx),
     }
 }
 
@@ -193,7 +213,9 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        assert_eq!(ran, [Step::System, Step::Tls]);
+        assert_eq!(ran[..2], [Step::System, Step::Tls]);
+        assert_eq!(ran.len(), 10);
+        assert_eq!(ran.last(), Some(&Step::Done));
 
         // Once everything is done, running again does nothing.
         let state = prepare(&fresh(Role::All), &root).unwrap();
