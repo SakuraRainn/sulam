@@ -1,0 +1,429 @@
+//! Hysteria 2 on 443/udp: its config, its traffic stats API on `127.0.0.1`,
+//! and the HTTP auth endpoint sulam-node serves for it on `127.0.0.1`.
+//!
+//! Checked against Hysteria app/v2.14.0 (the proposed pin):
+//! - HTTP auth posts `{addr, auth, tx}` and expects `{ok, id}` with status
+//!   200 (extras/auth/http.go). [`AuthRequest`] has no `addr` field, so the
+//!   client's address is dropped while parsing.
+//! - `GET /traffic?clear=1` returns `{id: {tx, rx}}` and clears it;
+//!   `POST /kick` takes a JSON array of IDs; both need the `Authorization`
+//!   header to equal the secret (extras/trafficlogger/http.go). `tx` is what
+//!   the server sent to the destination (the buyer's upload), `rx` what it got
+//!   back (the download) (core/server/config.go, `TrafficLogger`).
+//! - A kick closes the user's next connection that moves bytes, one per kick
+//!   (extras/trafficlogger/http.go `LogTraffic`, core/server/server.go).
+//! - Hysteria has no access log, but at `info` it logs every client connect
+//!   and disconnect with the client's address, and at `warn` every failed
+//!   TCP request with the address and destination (app/cmd/server.go,
+//!   `serverLogger`). So it runs at `error` (`--log-level error`).
+//! - It checks for updates on start unless `--disable-update-check` is given
+//!   (app/cmd/root.go, server.go): sulam-node passes it (no phoning home).
+//! - ACL rules that name `geoip:` make it download a database; the rules
+//!   here use CIDRs only.
+//!
+//! **TLS.** Hysteria uses a self-signed certificate made at join
+//! ([`crate::keys::hy2_cert`]) and clients pin its SHA-256 (`pinSHA256`,
+//! with `insecure=1`: app/cmd/client.go checks the pin in
+//! `VerifyPeerCertificate`). Not the Let's Encrypt certificate of installer
+//! step 3, because a `--role node` server runs only steps 0–2 and may have no
+//! domain; the node then needs no port 80, no renewal and no access to the
+//! dashboard's key in `/etc/sulam/tls`; and no Certificate Transparency log
+//! lists the node's name. This needs a `pin_sha256` field in the `hy2`
+//! endpoint (packages/core; not changed here).
+
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use http_body_util::{BodyExt as _, Full, Limited};
+use hyper::body::{Bytes, Incoming};
+use hyper::service::service_fn;
+use hyper::{Request, Response, StatusCode};
+use hyper_util::rt::TokioIo;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+
+use crate::core::Delta;
+use crate::http;
+use crate::settings::NodeSettings;
+
+/// Arguments for `hysteria`: server mode, log level `error`, no update check.
+pub fn args(config_path: &str) -> Vec<String> {
+    [
+        "server",
+        "--config",
+        config_path,
+        "--log-level",
+        "error",
+        "--disable-update-check",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
+/// Environment for `hysteria`; the same choices again, in case a flag is
+/// ever ignored (app/cmd/root.go reads both).
+pub fn env() -> Vec<(String, String)> {
+    vec![
+        ("HYSTERIA_LOG_LEVEL".into(), "error".into()),
+        ("HYSTERIA_DISABLE_UPDATE_CHECK".into(), "1".into()),
+    ]
+}
+
+/// Destinations the proxy never reaches: this host, private networks, link
+/// local (cloud metadata), CGNAT, multicast and reserved ranges. Hysteria
+/// resolves names before the ACL (app/cmd/server.go `wrapResolver`), so a
+/// name pointing here is refused too.
+pub const BLOCKED_CIDRS: &[&str] = &[
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.0.0.0/24",
+    "192.168.0.0/16",
+    "198.18.0.0/15",
+    "224.0.0.0/4",
+    "240.0.0.0/4",
+    "::/128",
+    "::1/128",
+    "fc00::/7",
+    "fe80::/10",
+    "ff00::/8",
+];
+
+/// Extra settings only tests use.
+#[derive(Debug, Clone, Default)]
+pub struct TestHooks {
+    /// Allow 127.0.0.1 as a destination. Never set outside tests.
+    pub allow_loopback: bool,
+}
+
+pub fn config(
+    s: &NodeSettings,
+    cert_path: &str,
+    key_path: &str,
+    stats_secret: &str,
+    hooks: &TestHooks,
+) -> Value {
+    let mut acl: Vec<String> = Vec::new();
+    if hooks.allow_loopback {
+        acl.push("direct(127.0.0.1)".into());
+    }
+    acl.push("reject(all, tcp/25)".into());
+    for c in BLOCKED_CIDRS {
+        acl.push(format!("reject({c})"));
+    }
+    acl.push("direct(all)".into());
+    let listen = match &s.listen {
+        Some(l) if l.contains(':') => format!("[{l}]:{}", s.hy2_port),
+        Some(l) => format!("{l}:{}", s.hy2_port),
+        None => format!(":{}", s.hy2_port),
+    };
+    json!({
+        "listen": listen,
+        "tls": {"cert": cert_path, "key": key_path},
+        "auth": {
+            "type": "http",
+            "http": {"url": format!("http://127.0.0.1:{}/auth", s.auth_port)},
+        },
+        "trafficStats": {
+            "listen": format!("127.0.0.1:{}", s.hysteria_stats_port),
+            "secret": stats_secret,
+        },
+        "acl": {"inline": acl},
+        "speedTest": false,
+    })
+}
+
+#[derive(Deserialize)]
+struct Traffic {
+    #[serde(default)]
+    tx: u64,
+    #[serde(default)]
+    rx: u64,
+}
+
+/// Parses `GET /traffic` into deltas: `tx` is upload, `rx` download.
+pub fn parse_traffic(body: &[u8]) -> Result<Vec<Delta>, String> {
+    let m: HashMap<String, Traffic> =
+        serde_json::from_slice(body).map_err(|e| format!("traffic answer: {e}"))?;
+    let mut v: Vec<Delta> = m
+        .into_iter()
+        .map(|(id, t)| Delta {
+            id,
+            up: t.tx,
+            down: t.rx,
+        })
+        .collect();
+    v.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(v)
+}
+
+/// Hysteria's traffic stats API on `127.0.0.1:<port>`. sulam-node never calls
+/// `/online` or `/dump/streams` (the second lists destinations).
+#[derive(Clone)]
+pub struct StatsApi {
+    pub port: u16,
+    pub secret: String,
+}
+
+impl std::fmt::Debug for StatsApi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StatsApi")
+            .field("port", &self.port)
+            .finish()
+    }
+}
+
+const STATS_TIMEOUT: Duration = Duration::from_secs(10);
+
+impl StatsApi {
+    /// Per-user traffic since the last read; Hysteria clears it.
+    pub async fn read_and_clear(&self) -> Result<Vec<Delta>, String> {
+        let r = http::local_request(
+            self.port,
+            "GET",
+            "/traffic?clear=1",
+            &[("authorization", &self.secret)],
+            None,
+            STATS_TIMEOUT,
+        )
+        .await?;
+        if r.status != 200 {
+            return Err(format!("traffic stats answered {}", r.status));
+        }
+        parse_traffic(&r.body)
+    }
+
+    pub async fn kick(&self, ids: &[String]) -> Result<(), String> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let body = serde_json::to_vec(ids).expect("strings serialize");
+        let r = http::local_request(
+            self.port,
+            "POST",
+            "/kick",
+            &[("authorization", &self.secret)],
+            Some(body),
+            STATS_TIMEOUT,
+        )
+        .await?;
+        if r.status != 200 {
+            return Err(format!("kick answered {}", r.status));
+        }
+        Ok(())
+    }
+}
+
+/// The part of Hysteria's auth request sulam-node reads. Hysteria also sends
+/// `addr` (the client's address) and `tx`; they are not fields here, so
+/// serde skips them while parsing and they are never stored or logged.
+#[derive(Deserialize, Serialize)]
+pub struct AuthRequest {
+    pub auth: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub struct AuthResponse {
+    pub ok: bool,
+    pub id: String,
+}
+
+/// Passwords of the credentials that may be used now → credential id.
+pub type AuthTable = Arc<RwLock<HashMap<String, String>>>;
+
+pub fn decide(table: &AuthTable, body: &[u8]) -> Option<AuthResponse> {
+    let req: AuthRequest = serde_json::from_slice(body).ok()?;
+    let id = table.read().unwrap().get(&req.auth).cloned();
+    Some(match id {
+        Some(id) => AuthResponse { ok: true, id },
+        None => AuthResponse {
+            ok: false,
+            id: String::new(),
+        },
+    })
+}
+
+/// Largest auth request read; Hysteria's are a few hundred bytes.
+const MAX_AUTH_BODY: usize = 4096;
+
+async fn handle(
+    table: AuthTable,
+    req: Request<Incoming>,
+) -> Result<Response<Full<Bytes>>, Infallible> {
+    let reply = |status: StatusCode, body: Vec<u8>| {
+        let mut r = Response::new(Full::new(Bytes::from(body)));
+        *r.status_mut() = status;
+        r.headers_mut()
+            .insert("content-type", "application/json".parse().unwrap());
+        Ok(r)
+    };
+    if req.method() != hyper::Method::POST || req.uri().path() != "/auth" {
+        return reply(StatusCode::NOT_FOUND, Vec::new());
+    }
+    let body = match Limited::new(req.into_body(), MAX_AUTH_BODY).collect().await {
+        Ok(b) => b.to_bytes(),
+        Err(_) => return reply(StatusCode::BAD_REQUEST, Vec::new()),
+    };
+    match decide(&table, &body) {
+        Some(resp) => reply(
+            StatusCode::OK,
+            serde_json::to_vec(&resp).expect("serializes"),
+        ),
+        None => reply(StatusCode::BAD_REQUEST, Vec::new()),
+    }
+}
+
+/// Binds the auth endpoint on `127.0.0.1:<port>` (0: any free port).
+pub async fn bind_auth(port: u16) -> std::io::Result<TcpListener> {
+    TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await
+}
+
+/// Serves the auth endpoint until the task is dropped. The peer address of
+/// each connection (always 127.0.0.1, Hysteria itself) is not kept.
+pub async fn serve_auth(listener: TcpListener, table: AuthTable) {
+    loop {
+        let Ok((stream, _)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            continue;
+        };
+        let table = table.clone();
+        tokio::spawn(async move {
+            let svc = service_fn(move |req| handle(table.clone(), req));
+            let _ = hyper::server::conn::http1::Builder::new()
+                .serve_connection(TokioIo::new(stream), svc)
+                .await;
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::tests::sample;
+
+    #[test]
+    fn config_keeps_apis_on_loopback_with_a_secret() {
+        let c = config(
+            &sample(),
+            "/c.crt",
+            "/c.key",
+            "SECRET",
+            &TestHooks::default(),
+        );
+        assert_eq!(c["trafficStats"]["listen"], "127.0.0.1:62790");
+        assert_eq!(c["trafficStats"]["secret"], "SECRET");
+        assert_eq!(c["auth"]["type"], "http");
+        assert_eq!(c["auth"]["http"]["url"], "http://127.0.0.1:62791/auth");
+        assert_eq!(c["listen"], ":443");
+        assert_eq!(c["tls"]["cert"], "/c.crt");
+        // No masquerade proxy, no speed test, no geo databases (no downloads).
+        assert!(c.get("masquerade").is_none());
+        assert_eq!(c["speedTest"], false);
+        let text = c.to_string();
+        assert!(!text.contains("geoip") && !text.contains("geosite"));
+        let acl: Vec<&str> = c["acl"]["inline"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert!(acl.contains(&"reject(all, tcp/25)"));
+        assert!(acl.contains(&"reject(127.0.0.0/8)"));
+        assert!(acl.contains(&"reject(169.254.0.0/16)"));
+        assert_eq!(acl.last(), Some(&"direct(all)"));
+        assert!(!acl.iter().any(|r| r.starts_with("direct(127")));
+        let a = args("/x.json");
+        assert!(a.windows(2).any(|w| w == ["--log-level", "error"]));
+        assert!(a.contains(&"--disable-update-check".to_string()));
+    }
+
+    #[test]
+    fn parses_traffic_as_up_and_down() {
+        let d = parse_traffic(br#"{"c1":{"tx":10,"rx":2000},"c0":{"tx":1,"rx":0}}"#).unwrap();
+        assert_eq!(
+            d,
+            [
+                Delta {
+                    id: "c0".into(),
+                    up: 1,
+                    down: 0
+                },
+                Delta {
+                    id: "c1".into(),
+                    up: 10,
+                    down: 2000
+                },
+            ]
+        );
+        assert_eq!(parse_traffic(b"{}").unwrap(), []);
+        assert!(parse_traffic(b"[").is_err());
+    }
+
+    /// The client's address is dropped while parsing: the parsed request,
+    /// written back, does not hold it.
+    #[test]
+    fn auth_request_drops_the_address() {
+        let raw = br#"{"addr":"203.0.113.9:51234","auth":"pw","tx":123}"#;
+        let req: AuthRequest = serde_json::from_slice(raw).unwrap();
+        let back = serde_json::to_string(&req).unwrap();
+        assert_eq!(back, r#"{"auth":"pw"}"#);
+        assert!(!back.contains("203.0.113.9"));
+    }
+
+    #[tokio::test]
+    async fn auth_endpoint_answers_hysteria() {
+        let table: AuthTable = Default::default();
+        table
+            .write()
+            .unwrap()
+            .insert("good-pw".into(), "cred-1".into());
+        let listener = bind_auth(0).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(serve_auth(listener, table.clone()));
+        let ask = |auth: &str| {
+            let body = format!(r#"{{"addr":"203.0.113.9:51234","auth":"{auth}","tx":0}}"#);
+            async move {
+                http::local_request(
+                    port,
+                    "POST",
+                    "/auth",
+                    &[],
+                    Some(body.into_bytes()),
+                    Duration::from_secs(5),
+                )
+                .await
+                .unwrap()
+            }
+        };
+        let r = ask("good-pw").await;
+        assert_eq!(r.status, 200);
+        let a: AuthResponse = serde_json::from_slice(&r.body).unwrap();
+        assert_eq!(
+            a,
+            AuthResponse {
+                ok: true,
+                id: "cred-1".into()
+            }
+        );
+        let r = ask("bad-pw").await;
+        let a: AuthResponse = serde_json::from_slice(&r.body).unwrap();
+        assert!(!a.ok);
+        // Turned off: refused.
+        table.write().unwrap().clear();
+        let a: AuthResponse = serde_json::from_slice(&ask("good-pw").await.body).unwrap();
+        assert!(!a.ok);
+        let r = http::local_request(port, "GET", "/auth", &[], None, Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(r.status, 404);
+        server.abort();
+    }
+}
