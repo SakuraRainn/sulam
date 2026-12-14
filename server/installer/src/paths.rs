@@ -26,6 +26,22 @@ pub const VAR_CONTROL: &str = "/var/lib/sulam/control";
 /// The Eravon vault passcode (root:root, 0600), created by step 4 and handed
 /// to sulam-control with systemd's LoadCredential=.
 pub const ERAVON_PASS: &str = "/etc/sulam/control/eravon.pass";
+/// The control server's config folder (0755: its files guard themselves).
+pub const ETC_CONTROL: &str = "/etc/sulam/control";
+/// The control server's config (`sulam-control --config`), written by step 10.
+pub const CONTROL_CONFIG: &str = "/etc/sulam/control/control.json";
+/// The Eravon data root of the seller seat (`eravon --data`), inside the
+/// control server's state directory so the service can write it.
+pub const ERAVON_DATA: &str = "/var/lib/sulam/control/eravon";
+/// The control server's management CA and listener certificate. In its
+/// state directory: the server checks the folder's mode and renews the
+/// listener certificate there, and /etc is read-only to it.
+pub const CONTROL_PKI: &str = "/var/lib/sulam/control/pki";
+/// The control server's admin socket (`sulam-control node add`, `send on`).
+pub const CONTROL_ADMIN_SOCKET: &str = "/var/lib/sulam/control/admin/control.sock";
+/// Short-lived secret files for `eravon` (passcode, recovery words): on
+/// /run, which is memory, and deleted as soon as each step is done.
+pub const SECRETS: &str = "/run/sulam-install";
 /// The nftables script for Sulam's own table.
 pub const FIREWALL_SCRIPT: &str = "/etc/sulam/firewall.nft";
 /// The dashboard certificate, its key and the ACME account.

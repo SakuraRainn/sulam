@@ -27,6 +27,22 @@ pub enum Step {
     System,
     /// 3. Domain and TLS.
     Tls,
+    /// 4. Seller key.
+    SellerKey,
+    /// 5. Funding.
+    Funding,
+    /// 6. Split.
+    Split,
+    /// 7. Vault and opening.
+    Opening,
+    /// 8. Judges.
+    Judges,
+    /// 9. First plan.
+    Plan,
+    /// 10. Start and check.
+    Start,
+    /// 11. Done.
+    Done,
 }
 
 impl Step {
@@ -35,6 +51,14 @@ impl Step {
             Step::Download => 1,
             Step::System => 2,
             Step::Tls => 3,
+            Step::SellerKey => 4,
+            Step::Funding => 5,
+            Step::Split => 6,
+            Step::Opening => 7,
+            Step::Judges => 8,
+            Step::Plan => 9,
+            Step::Start => 10,
+            Step::Done => 11,
         }
     }
 
@@ -43,6 +67,14 @@ impl Step {
             Step::Download => "Download and verify",
             Step::System => "System",
             Step::Tls => "Domain and TLS",
+            Step::SellerKey => "Seller key",
+            Step::Funding => "Funding",
+            Step::Split => "Split",
+            Step::Opening => "Vault and opening",
+            Step::Judges => "Judges",
+            Step::Plan => "First plan",
+            Step::Start => "Start and check",
+            Step::Done => "Done",
         }
     }
 
@@ -50,7 +82,19 @@ impl Step {
     /// a node stops after step 2 and registers with its control server.
     pub fn for_role(role: Role) -> &'static [Step] {
         match role {
-            Role::All | Role::Control => &[Step::Download, Step::System, Step::Tls],
+            Role::All | Role::Control => &[
+                Step::Download,
+                Step::System,
+                Step::Tls,
+                Step::SellerKey,
+                Step::Funding,
+                Step::Split,
+                Step::Opening,
+                Step::Judges,
+                Step::Plan,
+                Step::Start,
+                Step::Done,
+            ],
             Role::Node => &[Step::Download, Step::System],
         }
     }
@@ -82,6 +126,42 @@ pub struct Tls {
     pub not_after: i64,
 }
 
+/// What steps 4–10 made: public facts only, no secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Seller {
+    /// The seller key's address (step 4).
+    #[serde(default)]
+    pub address: Option<String>,
+    /// The split contract, the Eravon payout address (step 6).
+    #[serde(default)]
+    pub split: Option<String>,
+    /// The first plan's Eravon product id, saved but maybe not posted yet
+    /// (step 9).
+    #[serde(default)]
+    pub draft: Option<String>,
+    /// The first plan as published (step 9).
+    #[serde(default)]
+    pub plan: Option<Published>,
+    /// The control server's management CA fingerprint (step 10).
+    #[serde(default)]
+    pub control_ca: Option<String>,
+}
+
+/// A plan published as an Eravon product (step 9).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Published {
+    /// Eravon's local product id (`seller-product-new` answers it).
+    pub product: String,
+    /// The payment link, `eravon://open?e=…`; empty until posted.
+    #[serde(default)]
+    pub link: String,
+    /// The published terms' hash; empty until posted.
+    #[serde(default)]
+    pub terms_hash: String,
+}
+
 pub const SCHEMA: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +178,8 @@ pub struct State {
     pub components: BTreeMap<String, Installed>,
     #[serde(default)]
     pub tls: Option<Tls>,
+    #[serde(default)]
+    pub seller: Seller,
 }
 
 impl State {
@@ -110,6 +192,7 @@ impl State {
             done: Vec::new(),
             components: BTreeMap::new(),
             tls: None,
+            seller: Seller::default(),
         }
     }
 
@@ -184,12 +267,38 @@ mod tests {
 
     #[test]
     fn steps_by_role() {
-        assert_eq!(
-            Step::for_role(Role::All),
-            [Step::Download, Step::System, Step::Tls]
-        );
+        let all = Step::for_role(Role::All);
+        assert_eq!(all.len(), 11);
+        assert_eq!(Step::for_role(Role::Control), all);
+        for (i, s) in all.iter().enumerate() {
+            assert_eq!(usize::from(s.number()), i + 1, "{s}");
+        }
         assert_eq!(Step::for_role(Role::Node), [Step::Download, Step::System]);
         assert_eq!(Step::Tls.to_string(), "Step 3 (Domain and TLS)");
+        assert_eq!(Step::Start.to_string(), "Step 10 (Start and check)");
+    }
+
+    #[test]
+    fn an_older_state_file_without_seller_facts_still_reads() {
+        let t = TestDir::new("state-old");
+        let path = t.0.join("s.json");
+        fs::write(
+            &path,
+            r#"{"schema":1,"role":"all","network":"sepolia","config":null,"done":["download"]}"#,
+        )
+        .unwrap();
+        let s = State::load(&path).unwrap().unwrap();
+        assert_eq!(s.seller, Seller::default());
+    }
+
+    #[test]
+    fn the_state_holds_no_secret_fields() {
+        let mut s = State::new(Role::All, Network::Sepolia, None);
+        s.seller.address = Some("0x00000000000000000000000000000000000000a1".into());
+        let json = serde_json::to_string(&s).unwrap();
+        for word in ["pass", "phrase", "words", "token", "key\""] {
+            assert!(!json.contains(word), "{word} in {json}");
+        }
     }
 
     #[test]
@@ -202,6 +311,10 @@ mod tests {
         assert_eq!(s.next_step(), Some(Step::System));
         s.mark_done(Step::System);
         s.mark_done(Step::Tls);
+        assert_eq!(s.next_step(), Some(Step::SellerKey));
+        for &step in Step::for_role(Role::All) {
+            s.mark_done(step);
+        }
         assert_eq!(s.next_step(), None);
     }
 
