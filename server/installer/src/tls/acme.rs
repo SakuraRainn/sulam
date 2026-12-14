@@ -31,6 +31,55 @@ pub fn directory_url(setting: Option<&str>) -> Result<String, String> {
     }
 }
 
+/// Let's Encrypt's Subscriber Agreement, which the operator must agree to.
+pub const TERMS_URL: &str = "https://letsencrypt.org/repository/";
+
+/// Proof that the operator agreed to the ACME server's terms. Only [`agree`]
+/// makes one, and [`obtain`] needs one: termsOfServiceAgreed is never sent
+/// without the operator's yes.
+#[derive(Debug)]
+pub struct TermsAgreed(());
+
+/// The operator's answer to the Subscriber Agreement: `accept_terms` from
+/// sulam.toml if set; otherwise, on a terminal, the answer `ask` gets to the
+/// prompt (only "y" or "yes" agree); with neither, no.
+pub fn agree(
+    accept_terms: Option<bool>,
+    terminal: bool,
+    ask: impl FnOnce(&str) -> Option<String>,
+) -> Result<TermsAgreed, String> {
+    let resume = "then run `sulam install --resume`";
+    match accept_terms {
+        Some(true) => return Ok(TermsAgreed(())),
+        Some(false) => {
+            return Err(format!(
+                "acme.accept_terms = false: Let's Encrypt issues a certificate only to \
+                 those who agree to its Subscriber Agreement ({TERMS_URL}). Set it to true, \
+                 {resume}"
+            ));
+        }
+        None => {}
+    }
+    if !terminal {
+        return Err(format!(
+            "Let's Encrypt's Subscriber Agreement ({TERMS_URL}) needs your agreement, and \
+             there is no terminal to ask on. Set acme.accept_terms = true in sulam.toml \
+             (--config) or run on a terminal, {resume}"
+        ));
+    }
+    let answer = ask(&format!(
+        "Let's Encrypt's Subscriber Agreement: {TERMS_URL} — agree? [y/N] "
+    ))
+    .unwrap_or_default();
+    match answer.trim().to_ascii_lowercase().as_str() {
+        "y" | "yes" => Ok(TermsAgreed(())),
+        _ => Err(format!(
+            "you did not agree to Let's Encrypt's Subscriber Agreement, so no certificate \
+             was requested. To agree, {resume} and answer y, or set acme.accept_terms = true"
+        )),
+    }
+}
+
 /// The ACME account, stored so a later run (and the control server's
 /// renewals) reuse it. It holds the account's private key: owner-only.
 #[derive(Serialize, Deserialize)]
@@ -51,6 +100,7 @@ pub struct Issued {
 /// Requests a certificate for `domain`, answering the HTTP-01 challenge on
 /// `listen` (port 80 in an install).
 pub fn obtain(
+    agreed: TermsAgreed,
     domain: &str,
     directory: &str,
     stored: Option<StoredAccount>,
@@ -60,10 +110,11 @@ pub fn obtain(
         .enable_all()
         .build()
         .map_err(|e| format!("cannot start the async runtime: {e}"))?;
-    rt.block_on(obtain_async(domain, directory, stored, listen))
+    rt.block_on(obtain_async(agreed, domain, directory, stored, listen))
 }
 
 async fn obtain_async(
+    _agreed: TermsAgreed,
     domain: &str,
     directory: &str,
     stored: Option<StoredAccount>,
@@ -90,6 +141,7 @@ async fn obtain_async(
                 .create(
                     &NewAccount {
                         contact: &[],
+                        // Only reached with a TermsAgreed: the operator said yes.
                         terms_of_service_agreed: true,
                         only_return_existing: false,
                     },
@@ -234,6 +286,44 @@ mod tests {
         );
         assert!(directory_url(Some("http://insecure/dir")).is_err());
         assert!(directory_url(Some("prod")).is_err());
+    }
+
+    #[test]
+    fn terms_from_the_config() {
+        let never = |_: &str| -> Option<String> { panic!("asked although the config answers") };
+        assert!(agree(Some(true), false, never).is_ok());
+        assert!(agree(Some(true), true, never).is_ok());
+        let e = agree(Some(false), true, never).unwrap_err();
+        assert!(e.contains("acme.accept_terms = false"), "{e}");
+        assert!(e.contains("--resume"), "{e}");
+    }
+
+    #[test]
+    fn terms_on_a_terminal() {
+        let mut prompt = String::new();
+        let ok = agree(None, true, |p| {
+            prompt = p.to_string();
+            Some("y\n".into())
+        });
+        assert!(ok.is_ok());
+        assert_eq!(
+            prompt,
+            "Let's Encrypt's Subscriber Agreement: https://letsencrypt.org/repository/ — agree? [y/N] "
+        );
+        assert!(agree(None, true, |_| Some(" YES \n".into())).is_ok());
+        for no in ["\n", "n\n", "no", "sure", "yy"] {
+            let e = agree(None, true, |_| Some(no.into())).unwrap_err();
+            assert!(e.contains("did not agree"), "{no:?}: {e}");
+        }
+        // End of input counts as no.
+        assert!(agree(None, true, |_| None).is_err());
+    }
+
+    #[test]
+    fn terms_without_a_terminal_or_config_key() {
+        let e = agree(None, false, |_| panic!("no terminal to ask on")).unwrap_err();
+        assert!(e.contains("there is no terminal to ask on"), "{e}");
+        assert!(e.contains("acme.accept_terms = true"), "{e}");
     }
 
     #[test]

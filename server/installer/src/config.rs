@@ -8,6 +8,7 @@
 //!
 //! [acme]
 //! directory = "production"     # or "staging", or an ACME directory URL
+//! accept_terms = true          # agree to Let's Encrypt's Subscriber Agreement
 //!
 //! [limits]                     # denial-of-service limits in nftables; 0 = off
 //! syn_per_second = 50          # new TCP connections per second, per source
@@ -46,6 +47,10 @@ pub struct Server {
 pub struct Acme {
     /// `production` (default), `staging`, or an ACME directory URL.
     pub directory: Option<String>,
+    /// The operator agrees to Let's Encrypt's Subscriber Agreement
+    /// (https://letsencrypt.org/repository/). Without it, step 3 asks on a
+    /// terminal, and stops where there is none.
+    pub accept_terms: Option<bool>,
 }
 
 /// Denial-of-service limits in Sulam's nftables table. They keep no history:
@@ -131,6 +136,10 @@ mod tests {
         assert_eq!(c.server.domain.as_deref(), Some("vpn.example.com"));
         assert_eq!(c.server.public_ip, Some("203.0.113.7".parse().unwrap()));
         assert_eq!(c.acme.directory.as_deref(), Some("staging"));
+        assert_eq!(c.acme.accept_terms, None);
+        let c = Config::parse("[acme]\naccept_terms = true\n").unwrap();
+        assert_eq!(c.acme.accept_terms, Some(true));
+        assert!(Config::parse("[acme]\naccept_terms = \"yes\"\n").is_err());
     }
 
     #[test]

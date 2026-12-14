@@ -16,12 +16,18 @@
 //! to the dashboard over HTTPS, which needs a certificate browsers trust.
 //! `acme.directory = "staging"` is for testing the installer itself, where
 //! repeated installs would hit production's rate limits.
+//!
+//! A new certificate is requested only after the operator agrees to Let's
+//! Encrypt's Subscriber Agreement: `acme.accept_terms = true` in sulam.toml,
+//! or "y" at the prompt on a terminal. Without that yes the step stops,
+//! writes nothing and is not recorded as done, so `--resume` asks again.
 
 mod acme;
 mod cert;
 mod domain;
 
 use std::fs;
+use std::io::{self, IsTerminal, Write};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::os::unix::fs::chown;
 use std::path::Path;
@@ -54,14 +60,28 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_secs() as i64;
+    let accept_terms = ctx.config.acme.accept_terms;
+    let mut agree = || acme::agree(accept_terms, io::stdin().is_terminal(), ask_stdin);
     ensure_cert(
         ctx,
         &domain,
         &directory,
         now,
         &listen_addrs(80),
+        &mut agree,
         acme::obtain,
     )
+}
+
+/// Prints `prompt` and reads one line from stdin; `None` at end of input.
+fn ask_stdin(prompt: &str) -> Option<String> {
+    print!("  {prompt}");
+    io::stdout().flush().ok()?;
+    let mut line = String::new();
+    match io::stdin().read_line(&mut line) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => Some(line),
+    }
 }
 
 /// Port 80 on every address: IPv6 (which also takes IPv4 on Linux unless
@@ -73,16 +93,24 @@ fn listen_addrs(port: u16) -> Vec<SocketAddr> {
     ]
 }
 
-type Obtain =
-    fn(&str, &str, Option<acme::StoredAccount>, &[SocketAddr]) -> Result<acme::Issued, String>;
+type Obtain = fn(
+    acme::TermsAgreed,
+    &str,
+    &str,
+    Option<acme::StoredAccount>,
+    &[SocketAddr],
+) -> Result<acme::Issued, String>;
 
 /// Keeps a good certificate, or gets a new one with `obtain` and writes it.
+/// A new one is requested only after `agree` gives the operator's yes to the
+/// ACME server's terms; without it nothing is written or requested.
 fn ensure_cert(
     ctx: &mut Ctx,
     domain: &str,
     directory: &str,
     now: i64,
     listen: &[SocketAddr],
+    agree: &mut dyn FnMut() -> Result<acme::TermsAgreed, String>,
     obtain: Obtain,
 ) -> Result<(), String> {
     let dir = ctx.root.path(paths::TLS_DIR);
@@ -120,13 +148,14 @@ fn ensure_cert(
     let owner = system::lookup_user(ctx.runner)?
         .ok_or("the sulam user does not exist; step 2 creates it")?;
 
-    println!("  certificate: requesting one for {domain} from {directory} ({reason}).");
-    println!("  Let's Encrypt's Subscriber Agreement applies: https://letsencrypt.org/repository/");
+    println!("  certificate: needed for {domain} ({reason}).");
+    let agreed = agree()?;
+    println!("  certificate: requesting one from {directory}.");
     fsutil::ensure_dir(&dir, 0o700).map_err(|e| format!("{}: {e}", dir.display()))?;
     let stored = fs::read(&account_path)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok());
-    let issued = obtain(domain, directory, stored, listen)?;
+    let issued = obtain(agreed, domain, directory, stored, listen)?;
 
     if let Some(account) = &issued.new_account {
         let json = serde_json::to_vec_pretty(account).map_err(|e| e.to_string())?;
@@ -233,6 +262,7 @@ mod tests {
     }
 
     fn fake_obtain(
+        _agreed: acme::TermsAgreed,
         domain: &str,
         directory: &str,
         stored: Option<acme::StoredAccount>,
@@ -256,6 +286,7 @@ mod tests {
     }
 
     fn never(
+        _: acme::TermsAgreed,
         _: &str,
         _: &str,
         _: Option<acme::StoredAccount>,
@@ -267,13 +298,18 @@ mod tests {
     static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
     fn counting(
+        agreed: acme::TermsAgreed,
         domain: &str,
         directory: &str,
         stored: Option<acme::StoredAccount>,
         listen: &[SocketAddr],
     ) -> Result<acme::Issued, String> {
         ASKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        fake_obtain(domain, directory, stored, listen)
+        fake_obtain(agreed, domain, directory, stored, listen)
+    }
+
+    fn yes() -> Result<acme::TermsAgreed, String> {
+        acme::agree(Some(true), false, |_| None)
     }
 
     fn state() -> State {
@@ -287,8 +323,70 @@ mod tests {
         obtain: Obtain,
     ) -> Result<State, String> {
         let mut ctx = Ctx::for_test(root, state(), runner);
-        ensure_cert(&mut ctx, DOMAIN, DIR, now, &[], obtain)?;
+        ensure_cert(&mut ctx, DOMAIN, DIR, now, &[], &mut yes, obtain)?;
         Ok(ctx.state)
+    }
+
+    /// Step 3 without the operator's yes stops, writes nothing and stays not
+    /// done; after a yes, --resume finishes it.
+    #[test]
+    fn without_agreement_nothing_is_requested_and_resume_continues() {
+        use crate::install::{Start, prepare, run};
+        use crate::state::Step;
+        let t = TestDir::new("tls-terms");
+        let root = t.root();
+        let start = Start::Fresh {
+            role: Role::Control,
+            network: Network::Sepolia,
+            config: None,
+        };
+        let no_terminal = || acme::agree(None, false, |_| panic!("no terminal"));
+        let state = prepare(&start, &root).unwrap();
+        let e = run(state, &root, &mut getent_me(), |step, ctx| match step {
+            Step::Tls => ensure_cert(ctx, DOMAIN, DIR, NOW, &[], &mut { no_terminal }, never),
+            _ => Ok(()),
+        })
+        .unwrap_err();
+        assert!(e.contains("Step 3 (Domain and TLS) failed"), "{e}");
+        assert!(e.contains("acme.accept_terms = true"), "{e}");
+        assert!(!root.path(paths::TLS_DIR).exists());
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert_eq!(saved.done, [Step::Download, Step::System]);
+        assert!(saved.tls.is_none());
+
+        // The operator answers no on a terminal: still nothing.
+        let state = prepare(&Start::Resume, &root).unwrap();
+        let mut said_no = || acme::agree(None, true, |_| Some("n\n".into()));
+        run(state, &root, &mut getent_me(), |step, ctx| match step {
+            Step::Tls => ensure_cert(ctx, DOMAIN, DIR, NOW, &[], &mut said_no, never),
+            _ => panic!("{step} ran again"),
+        })
+        .unwrap_err();
+        assert!(!root.path(paths::TLS_DIR).exists());
+
+        // Then yes: --resume runs step 3 only, and it is done.
+        let state = prepare(&Start::Resume, &root).unwrap();
+        let mut said_yes = || acme::agree(None, true, |_| Some("y\n".into()));
+        run(state, &root, &mut getent_me(), |step, ctx| match step {
+            Step::Tls => ensure_cert(ctx, DOMAIN, DIR, NOW, &[], &mut said_yes, fake_obtain),
+            _ => panic!("{step} ran again"),
+        })
+        .unwrap();
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert!(saved.is_done(Step::Tls));
+        assert!(root.path(paths::TLS_DIR).join(KEY).exists());
+    }
+
+    /// A good certificate in place needs no new agreement.
+    #[test]
+    fn keeping_a_certificate_asks_nothing() {
+        let t = TestDir::new("tls-keep-noask");
+        let root = t.root();
+        ensure(&root, &mut getent_me(), NOW, fake_obtain).unwrap();
+        let mut dry = DryRun;
+        let mut ctx = Ctx::for_test(&root, state(), &mut dry);
+        let mut refuse = || -> Result<acme::TermsAgreed, String> { panic!("asked") };
+        ensure_cert(&mut ctx, DOMAIN, DIR, NOW + DAY, &[], &mut refuse, never).unwrap();
     }
 
     #[test]
