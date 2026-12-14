@@ -24,6 +24,7 @@
 //!   by this seller key and sends nothing (watch.rs `watch_scan`,
 //!   crates/eravon-watch/src/scan.rs `startup`).
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -101,6 +102,10 @@ pub struct Eravon {
     /// Whether sending verbs send (`--send true`). Starts from
     /// `eravon.send`; the admin socket's `send on|off` changes it.
     send: AtomicBool,
+    /// The passcode file handed to `--passcode-file`: systemd's credential
+    /// when there is one, else the configured path ([`passcode_path`]).
+    /// Only the path is passed; the file is never read, copied or logged.
+    passcode: Option<PathBuf>,
     /// An empty directory as the working directory, so no argument can
     /// name a file there.
     workdir: PathBuf,
@@ -171,10 +176,26 @@ pub struct Sent {
 
 impl Eravon {
     pub fn new(cfg: EravonConfig, state_dir: &Path, clock: Arc<Clock>) -> std::io::Result<Eravon> {
+        Eravon::with_credentials(
+            cfg,
+            state_dir,
+            clock,
+            std::env::var_os("CREDENTIALS_DIRECTORY"),
+        )
+    }
+
+    /// [`Eravon::new`] with systemd's `$CREDENTIALS_DIRECTORY` given, for tests.
+    pub fn with_credentials(
+        cfg: EravonConfig,
+        state_dir: &Path,
+        clock: Arc<Clock>,
+        credentials_dir: Option<OsString>,
+    ) -> std::io::Result<Eravon> {
         let workdir = state_dir.join("eravon-cwd");
         util::private_dir(&workdir)?;
         Ok(Eravon {
             send: AtomicBool::new(cfg.send),
+            passcode: passcode_path(credentials_dir, cfg.passcode_file.as_deref()),
             cfg,
             workdir,
             lock: tokio::sync::Mutex::new(()),
@@ -205,7 +226,7 @@ impl Eravon {
             "--now".into(),
             self.clock.now().to_string(),
         ];
-        if let Some(p) = &self.cfg.passcode_file {
+        if let Some(p) = &self.passcode {
             all.push("--passcode-file".into());
             all.push(p.display().to_string());
         }
@@ -530,9 +551,109 @@ impl ReceiptPeek {
     }
 }
 
+/// The systemd credential name of the passcode (`LoadCredential=eravon.pass`).
+pub const PASSCODE_CREDENTIAL: &str = "eravon.pass";
+
+/// Where the vault passcode is: `$CREDENTIALS_DIRECTORY/eravon.pass` when
+/// systemd set that variable (the unit's `LoadCredential=eravon.pass`),
+/// otherwise the configured `eravon.passcode_file` (tests, manual runs).
+pub fn passcode_path(
+    credentials_dir: Option<OsString>,
+    configured: Option<&Path>,
+) -> Option<PathBuf> {
+    match credentials_dir {
+        Some(d) if !d.is_empty() => Some(PathBuf::from(d).join(PASSCODE_CREDENTIAL)),
+        _ => configured.map(Path::to_path_buf),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An `eravon` stand-in that answers with its arguments and HOME.
+    fn echo_eravon(dir: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        let p = dir.join("echo-eravon");
+        std::fs::write(
+            &p,
+            "#!/bin/sh\nprintf '{\"ok\":true,\"args\":\"%s\",\"home\":\"%s\",\"homeSet\":\"%s\"}' \"$*\" \"$HOME\" \"${HOME+yes}\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700)).unwrap();
+        p
+    }
+
+    fn echo_cfg(dir: &Path, passcode: Option<PathBuf>) -> EravonConfig {
+        EravonConfig {
+            bin: echo_eravon(dir),
+            data: dir.join("data"),
+            passcode_file: passcode,
+            send: false,
+            timeout_secs: 10,
+        }
+    }
+
+    #[test]
+    fn passcode_from_systemd_credentials_else_config() {
+        let conf = Path::new("/etc/sulam/control/eravon.pass");
+        assert_eq!(
+            passcode_path(
+                Some("/run/credentials/sulam-control.service".into()),
+                Some(conf)
+            ),
+            Some(PathBuf::from(
+                "/run/credentials/sulam-control.service/eravon.pass"
+            ))
+        );
+        assert_eq!(
+            passcode_path(Some("/run/c".into()), None),
+            Some(PathBuf::from("/run/c/eravon.pass"))
+        );
+        assert_eq!(passcode_path(None, Some(conf)), Some(conf.to_path_buf()));
+        assert_eq!(
+            passcode_path(Some("".into()), Some(conf)),
+            Some(conf.to_path_buf())
+        );
+        assert_eq!(passcode_path(None, None), None);
+    }
+
+    #[tokio::test]
+    async fn passcode_file_reaches_eravon_by_path_only() {
+        let dir = crate::pki::tests::temp_dir("passcode");
+        let creds = dir.join("creds");
+        std::fs::create_dir_all(&creds).unwrap();
+        let conf = dir.join("configured.pass");
+        let clock = Arc::new(Clock::default());
+
+        // Under systemd: the credential, not the configured file.
+        let e = Eravon::with_credentials(
+            echo_cfg(&dir, Some(conf.clone())),
+            &dir,
+            clock.clone(),
+            Some(creds.clone().into_os_string()),
+        )
+        .unwrap();
+        let v = e.run("seller-contract", &[]).await.unwrap();
+        let args = v["args"].as_str().unwrap();
+        let want = format!("--passcode-file {}", creds.join("eravon.pass").display());
+        assert!(args.contains(&want), "{args}");
+        assert!(!args.contains("configured.pass"), "{args}");
+        assert!(
+            !creds.join("eravon.pass").exists(),
+            "nothing is written there"
+        );
+
+        // Without systemd (tests, manual runs): the configured file.
+        let e = Eravon::with_credentials(echo_cfg(&dir, Some(conf.clone())), &dir, clock, None)
+            .unwrap();
+        let v = e.run("seller-contract", &[]).await.unwrap();
+        let args = v["args"].as_str().unwrap();
+        assert!(
+            args.contains(&format!("--passcode-file {}", conf.display())),
+            "{args}"
+        );
+    }
 
     pub fn receipt(terms: &str, buyer: &str) -> String {
         let doc = serde_json::json!({
