@@ -31,6 +31,8 @@
 //! contributors = [             # co-owners; asked at a prompt when absent
 //!   { address = "0x…", bps = 9700, label = "operator" },
 //! ]
+//! address = "0x…"              # Sepolia only: a split you deployed yourself
+//! rpc_url = "https://…"        # Sepolia node for checking it, if Eravon has none
 //!
 //! [vault]
 //! allowance = "25"             # step 7: USDC Eravon may draw for deposits
@@ -184,6 +186,15 @@ pub struct Split {
     /// The co-owners. Asked at a prompt when absent.
     #[serde(default)]
     pub contributors: Vec<Share>,
+    /// A split the operator deployed themselves. Sepolia only, until Eravon
+    /// can deploy from the vault (docs/design/installer.md, "Setup flow",
+    /// step 6); checked on chain before it is used.
+    #[serde(default)]
+    pub address: Option<String>,
+    /// A Sepolia JSON-RPC endpoint for that check, used only when Eravon's
+    /// own node list for Sepolia cannot be read. Never printed.
+    #[serde(default)]
+    pub rpc_url: Option<String>,
 }
 
 /// Step 7: the vault.
@@ -452,6 +463,15 @@ impl Config {
                 return Err(format!("split: {}: bps must be 1 to 10000", s.address));
             }
         }
+        if let Some(a) = &c.split.address {
+            check_address(a).map_err(|e| format!("split.address: {e}"))?;
+        }
+        if let Some(u) = &c.split.rpc_url
+            && !(u.starts_with("https://") || u.starts_with("http://"))
+        {
+            // The URL may carry an access key: it is not repeated.
+            return Err("split.rpc_url: not an http:// or https:// URL".into());
+        }
         for j in &c.judges {
             j.candidate()?;
         }
@@ -537,6 +557,8 @@ confirm_transactions = false
 [split]
 donations = [{ address = "0x00000000000000000000000000000000000000d1", bps = 300 }]
 contributors = [{ address = "0x00000000000000000000000000000000000000c1", bps = 9700, label = "me" }]
+address = "0x00000000000000000000000000000000000000e1"
+rpc_url = "https://sepolia.example/key"
 [[judges]]
 address = "0x00000000000000000000000000000000000000a1"
 label = "J"
@@ -550,6 +572,14 @@ price = "7.5"
         .unwrap();
         assert!(!c.install.confirm_transactions);
         assert_eq!(c.split.donations[0].bps, 300);
+        assert_eq!(
+            c.split.address.as_deref(),
+            Some("0x00000000000000000000000000000000000000e1")
+        );
+        assert_eq!(
+            c.split.rpc_url.as_deref(),
+            Some("https://sepolia.example/key")
+        );
         assert_eq!(c.judges[0].candidate().unwrap().1, "judge");
         assert_eq!(c.judges[1].candidate().unwrap().1, "guild");
         assert_eq!(
@@ -562,6 +592,8 @@ price = "7.5"
             "[[judges]]\nlabel = \"x\"\n",
             "[[judges]]\naddress = \"0x1\"\nlabel = \"x\"\n",
             "[split]\ndonations = [{ address = \"0xzz\", bps = 1 }]\n",
+            "[split]\naddress = \"0x12\"\n",
+            "[split]\nrpc_url = \"sepolia.example\"\n",
             "[plan]\nprice = \"0\"\n",
             // G5: the confirmation window is not a setting.
             "[plan]\nconfirmation_days = 1\n",
