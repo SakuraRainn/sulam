@@ -81,7 +81,7 @@ struct Asset {
     archive: Option<Kind>,
     /// The program's path inside the archive.
     member: Option<String>,
-    /// SHA-256 of the program itself; required for `deb`.
+    /// SHA-256 of the program itself; required for `deb` and `tar.gz`.
     member_sha256: Option<String>,
 }
 
@@ -92,6 +92,10 @@ pub enum Kind {
     Zip,
     /// A Debian package; only its `data.tar.gz` is read (see `deb.rs`).
     Deb,
+    /// A gzip-compressed tar file, such as Eravon's server archive
+    /// `eravon-<ver>-linux-<arch>-musl.tar.gz` (see `tar.rs`).
+    #[serde(rename = "tar.gz")]
+    TarGz,
 }
 
 /// Where the program is inside a downloaded archive.
@@ -179,10 +183,12 @@ impl Pins {
         let sha256 = check_sha256("sha256", &asset.sha256)?;
         let archive = match (asset.archive, &asset.member, &asset.member_sha256) {
             (None, None, None) => None,
-            (None, _, _) => return Err("member needs archive = \"zip\" or \"deb\"".into()),
+            (None, _, _) => {
+                return Err("member needs archive = \"zip\", \"deb\" or \"tar.gz\"".into());
+            }
             (Some(kind), None, _) => return Err(format!("archive = {kind:?} needs member")),
-            (Some(Kind::Deb), Some(_), None) => {
-                return Err("archive = \"deb\" needs member_sha256".into());
+            (Some(kind @ (Kind::Deb | Kind::TarGz)), Some(_), None) => {
+                return Err(format!("archive = {kind:?} needs member_sha256"));
             }
             (Some(kind), Some(member), inner) => Some(Archive {
                 kind,
@@ -488,6 +494,34 @@ x86_64 = { url = "", sha256 = "" }
             assert!(deb(&format!(", member = \"{m}\""), &inner).is_err(), "{m}");
         }
         assert!(deb(", member = \"x\"", ", member_sha256 = \"abc\"").is_err());
+        // A plain .tar.gz: the member keeps its top folder; its hash is required.
+        let tgz = |member: &str, inner: &str| {
+            one(file(
+                "https://x/e.tar.gz",
+                &ok,
+                &format!(", archive = \"tar.gz\"{member}{inner}"),
+            ))
+        };
+        let m = ", member = \"eravon-0.2.0-linux-x86_64-musl/eravon\"";
+        assert_eq!(
+            tgz(m, &inner).unwrap().archive,
+            Some(Archive {
+                kind: Kind::TarGz,
+                member: "eravon-0.2.0-linux-x86_64-musl/eravon".into(),
+                sha256: Some(ok.clone()),
+            })
+        );
+        let e = tgz(m, "").unwrap_err();
+        assert!(e.contains("TarGz needs member_sha256"), "{e}");
+        assert!(tgz("", &inner).unwrap_err().contains("needs member"));
+        assert!(
+            Pins::parse(&file(
+                "https://x/e",
+                &ok,
+                ", archive = \"tgz\", member = \"x\""
+            ))
+            .is_err()
+        );
         assert!(one(file("https://x/e", &ok, ", member = \"x\"")).is_err());
         // An unknown archive kind does not even parse.
         assert!(

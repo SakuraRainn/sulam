@@ -4,7 +4,7 @@
 //! For each program the role needs: download it (continuing a partial
 //! download), check its SHA-256 against the pin, check it against the release
 //! record (Zikaron, once releases are recorded there), take the program out
-//! of its archive (zip, or a Debian package read without dpkg), check the
+//! of its archive (zip, .tar.gz, or a Debian package read without dpkg), check the
 //! program's own hash where it is pinned, check that it is an ELF program for
 //! this architecture, and
 //! install it into `/opt/sulam/bin` atomically. Nothing downloaded is run, and
@@ -13,6 +13,7 @@
 mod deb;
 mod fetch;
 mod pins;
+mod tar;
 
 use std::fs;
 use std::io::{Cursor, Read};
@@ -151,6 +152,7 @@ fn program_bytes(pin: &Pin, verified: &Path) -> Result<Vec<u8>, String> {
     let program = match archive.kind {
         Kind::Zip => unzip(data, member),
         Kind::Deb => deb::extract(&data, member, MAX_SIZE),
+        Kind::TarGz => tar::extract_gz(&data, member, MAX_SIZE),
     }
     .map_err(|e| format!("{} {}: {e}", pin.name, pin.version))?;
     if let Some(want) = &archive.sha256 {
@@ -609,7 +611,109 @@ mod tests {
             &ZikaronRecord,
         )
         .unwrap_err();
-        assert_eq!(e, "eravon 1.0: the package has no file usr/bin/eravon");
+        assert_eq!(e, "eravon 1.0: the archive has no file usr/bin/eravon");
+        assert!(!root.path("/opt/sulam/bin/eravon").exists());
+    }
+
+    /// Eravon's server archive layout: one top folder with the program and
+    /// its licences.
+    fn eravon_tgz(program: &[u8]) -> Vec<u8> {
+        let top = "eravon-0.2.0-linux-x86_64-musl";
+        tar::fixture::gz(&tar::fixture::tar_plain(
+            &[&format!("{top}/")],
+            &[
+                (&format!("{top}/eravon"), program),
+                (&format!("{top}/LICENSE"), b"license"),
+                (&format!("{top}/THIRD-PARTY-LICENSES.txt"), b"third party"),
+            ],
+        ))
+    }
+
+    /// A pin for `eravon` from a synthetic .tar.gz at `src`.
+    fn tgz_pin(src: &Path, tgz: &[u8], inner: &[u8]) -> Pin {
+        let mut p = pin("eravon", format!("file://{}", src.display()), tgz);
+        p.archive = Some(pins::Archive {
+            kind: Kind::TarGz,
+            member: "eravon-0.2.0-linux-x86_64-musl/eravon".into(),
+            sha256: Some(sha256(inner)),
+        });
+        p
+    }
+
+    #[test]
+    fn installs_only_the_program_from_a_tar_gz() {
+        let t = TestDir::new("dl-tgz");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let cli = elf(Arch::X86_64, b"eravon server");
+        let tgz = eravon_tgz(&cli);
+        let src = t.0.join("eravon-0.2.0-linux-x86_64-musl.tar.gz");
+        fs::write(&src, &tgz).unwrap();
+        let p = tgz_pin(&src, &tgz, &cli);
+        install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap();
+
+        let bin = root.path(paths::BIN_DIR);
+        assert_eq!(fs::read(bin.join("eravon")).unwrap(), cli);
+        assert_eq!(mode_of(&bin.join("eravon")).unwrap(), 0o755);
+        let installed: Vec<_> = fs::read_dir(&bin)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(installed, ["eravon"]);
+        let rec = &ctx.state.components["eravon"];
+        assert_eq!(
+            (rec.download_sha256.as_str(), rec.sha256.as_str()),
+            (sha256(&tgz).as_str(), sha256(&cli).as_str())
+        );
+    }
+
+    #[test]
+    fn a_tar_gz_whose_program_has_the_wrong_hash_is_refused() {
+        let t = TestDir::new("dl-tgz-inner");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let tgz = eravon_tgz(&elf(Arch::X86_64, b"a different build"));
+        let src = t.0.join("e.tar.gz");
+        fs::write(&src, &tgz).unwrap();
+        let p = tgz_pin(&src, &tgz, &elf(Arch::X86_64, b"the pinned build"));
+        let e = install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).unwrap_err();
+        assert!(
+            e.contains("SHA-256 of eravon-0.2.0-linux-x86_64-musl/eravon in"),
+            "{e}"
+        );
+        assert!(!root.path("/opt/sulam/bin/eravon").exists());
+        assert!(ctx.state.components.is_empty());
+    }
+
+    #[test]
+    fn a_tar_gz_without_the_program_is_refused() {
+        let t = TestDir::new("dl-tgz-missing");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let top = "eravon-0.2.0-linux-x86_64-musl";
+        let tgz = tar::fixture::gz(&tar::fixture::tar_plain(
+            &[&format!("{top}/")],
+            &[(&format!("{top}/LICENSE"), b"license")],
+        ));
+        let src = t.0.join("e.tar.gz");
+        fs::write(&src, &tgz).unwrap();
+        let e = install_all(
+            &mut ctx,
+            &[tgz_pin(&src, &tgz, b"x")],
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap_err();
+        assert_eq!(
+            e,
+            "eravon 1.0: the archive has no file eravon-0.2.0-linux-x86_64-musl/eravon"
+        );
         assert!(!root.path("/opt/sulam/bin/eravon").exists());
     }
 

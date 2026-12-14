@@ -5,9 +5,9 @@
 # One table per program, with the version and, per architecture, the URL and
 # the SHA-256 of the file at that URL. The installer refuses a download whose
 # SHA-256 differs, and never runs a file it has not checked.
-# `archive = "zip"` or `"deb"` means the URL is an archive and the program is
-# the file at `member` in it; `member_sha256` is that file's own SHA-256,
-# checked before it is installed (required for deb).
+# `archive = "zip"`, `"deb"` or `"tar.gz"` means the URL is an archive and the
+# program is the file at `member` in it; `member_sha256` is that file's own
+# SHA-256, checked before it is installed (required for deb and tar.gz).
 # `unavailable = { <arch> = "<reason>" }` says why an architecture has no build;
 # step 1 refuses with that reason.
 #
