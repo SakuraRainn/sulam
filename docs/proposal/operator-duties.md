@@ -32,9 +32,9 @@ Evidence in an abuse case is kept only as far as needed and only as the law requ
 
 ## Sanctions screening
 
-"Open on payment" is off by default. Before opening each paid order, the operator console:
-1. checks the paying address against sanctions lists (for example the OFAC SDN list) and blockchain risk data;
-2. blocks checkout from regions the operator's law forbids serving.
+"Open on payment" is off by default. Before opening each paid order, the operator console checks the paying address against sanctions lists (for example the OFAC SDN list) and blockchain risk data.
+
+There is no blocking by region: that would need buyers' IP addresses, which G6 forbids keeping. An operator whose law forbids serving a region must handle that another way, and should ask counsel how.
 
 An order that fails is never opened, and its delivery window lapses. **Open:** some sanctions regimes require a sanctioned payer's funds to be frozen and reported rather than returned. Each operator needs advice on how that works with escrow nobody controls.
 
