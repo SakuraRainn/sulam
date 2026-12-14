@@ -43,6 +43,7 @@ Every step records its progress in `/var/lib/sulam/install-state.json`; after a 
 | 443/udp | Hysteria 2 |
 | 8443/tcp | Dashboard, console and the Eravon return page (HTTPS) |
 | 80/tcp | Let's Encrypt only |
+| 9443/tcp | Node management (mutual TLS); control role, only when nodes run on other servers ([Control ↔ node protocol](protocol.md#transport)) |
 
 ## Testing on one server
 

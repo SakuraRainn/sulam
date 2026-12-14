@@ -11,4 +11,4 @@ One per proxy server.
 - Per-credential traffic counters; reports totals to the control server.
 - Enforces each credential's current traffic cap: 10% of the plan during the refund window, the full plan after.
 - Keeps no activity logs (G6). This covers Sulam's own software only; that nothing else on the server logs can be proven only at level 3.
-- Joins with a one-time token, which it exchanges for its own key; after that it talks to the control server over mutual TLS, on a management channel separate from user traffic.
+- Joins with a one-time token, which it exchanges for its own key; after that it talks to the control server over mutual TLS, on a management channel separate from user traffic ([Control ↔ node protocol](protocol.md)).
