@@ -20,6 +20,12 @@
 //! recorded in the install state (once Eravon can deploy) is taken through
 //! `seller-payout-set`.
 //!
+//! The stopgap (docs/design/installer.md, "Setup flow", step 6): on Sepolia
+//! only, the operator may deploy the split themselves and give its address
+//! (`split.address`). The installer checks it on chain (`split_check`),
+//! records it, and goes on as above. Without it, on Sepolia, the step prints
+//! how to deploy one.
+//!
 //! The bytecode is checked in: `assets/sulam-split.initcode.hex` and
 //! `assets/sulam-split.runtime.hex`, built from `contracts/split` with its
 //! pinned forge settings (`contracts/split/foundry.toml`). The installer
@@ -27,9 +33,13 @@
 //! [`RUNTIME_HASH`], the hash docs/design/split.md records, and that the
 //! creation code carries that runtime code.
 
+use sulam_core::Network;
+
 use crate::config::{Share, check_address};
 use crate::install::Ctx;
 
+use super::chain::MakeReader;
+use super::split_check;
 use super::{open, said, seller_address, usdc};
 
 /// Keccak-256 of the deployed (runtime) code of `SulamSplit`.
@@ -45,9 +55,20 @@ const TOTAL_BPS: u32 = 10_000;
 const MAX_RECIPIENTS: usize = 32;
 
 pub fn run(ctx: &mut Ctx) -> Result<(), String> {
+    run_on(ctx, &split_check::rpc)
+}
+
+/// [`run`], with the chain reader made by `reader` from the endpoints, so
+/// tests can answer without a network.
+pub fn run_on(ctx: &mut Ctx, reader: &MakeReader) -> Result<(), String> {
     let seller = seller_address(ctx)?;
     if let Some(split) = ctx.state.seller.split.clone() {
         return payout(ctx, &split);
+    }
+    let network = ctx.state.network();
+    let given = ctx.config.split.address.clone();
+    if given.is_some() && network != Network::Sepolia {
+        return Err(split_check::off_sepolia(network));
     }
 
     let donations = ctx.config.split.donations.clone();
@@ -59,13 +80,19 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
                 .into(),
         );
     }
-    let contributors = if ctx.config.split.contributors.is_empty() {
-        ask_contributors(ctx, &donations)?
-    } else {
+    let contributors = if !ctx.config.split.contributors.is_empty() {
         ctx.config.split.contributors.clone()
+    } else if given.is_some() {
+        return Err(
+            "split.address is set but sulam.toml lists no co-owners: add \
+             [[split.contributors]] (address, bps) as the split was deployed, so the \
+             installer can check its shares."
+                .into(),
+        );
+    } else {
+        ask_contributors(ctx, &donations)?
     };
     check_shares(&donations, &contributors)?;
-    let network = ctx.state.network();
     let token = usdc(network);
 
     println!(
@@ -75,6 +102,17 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     show("donation", &donations);
     show("co-owner", &contributors);
 
+    if let Some(split) = given {
+        println!("  Checking the split you deployed at {split} on Sepolia.");
+        let endpoints = split_check::endpoints(ctx)?;
+        let chain = reader(ctx, endpoints);
+        split_check::verify(&*chain, &split, token, &donations, &contributors)?;
+        println!("  The code hash, the token and the shares match.");
+        ctx.state.seller.split = Some(split.clone());
+        ctx.save()?;
+        return payout(ctx, &split);
+    }
+
     let (initcode, _) = artifact()?;
     let deploy = deployment(&initcode, token, &donations, &contributors)?;
     println!(
@@ -83,13 +121,22 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         hex(&keccak256(&deploy))
     );
     println!("  It would be sent from the seller key {seller}.");
-    Err(
+    let stopgap = if network == Network::Sepolia {
+        print!(
+            "{}",
+            split_check::instructions(token, &donations, &contributors)
+        );
+        " On Sepolia you may deploy it yourself and give its address as \
+         split.address in sulam.toml (see above)."
+    } else {
+        " Deploying it yourself (split.address) is accepted on Sepolia only."
+    };
+    Err(format!(
         "deploying the split is not available yet: Eravon has no command that signs a \
          contract deployment with the seller key in its vault, and the installer does \
          not take the key out of the vault. Nothing was sent. Steps 7–11 need the \
-         split as the payout address and wait for this."
-            .into(),
-    )
+         split as the payout address and wait for this.{stopgap}"
+    ))
 }
 
 /// Makes the split the seller's payout address. Local; sends nothing.
@@ -265,7 +312,7 @@ pub fn deployment(
     Ok(out)
 }
 
-fn unhex(s: &str) -> Option<Vec<u8>> {
+pub(super) fn unhex(s: &str) -> Option<Vec<u8>> {
     let s = s.trim();
     let s = s.strip_prefix("0x").unwrap_or(s);
     if !s.len().is_multiple_of(2) {
@@ -277,7 +324,7 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-fn hex(b: &[u8]) -> String {
+pub(super) fn hex(b: &[u8]) -> String {
     let mut s = String::with_capacity(2 + 2 * b.len());
     s.push_str("0x");
     for x in b {
@@ -477,7 +524,21 @@ mod tests {
         })
         .unwrap_err();
         assert!(e.contains("not available yet"), "{e}");
+        assert!(e.contains("On Sepolia you may deploy it yourself"), "{e}");
+        assert!(e.contains("split.address"), "{e}");
         assert!(w.fake.calls().is_empty());
+
+        let w = World::new("split-stop-op", true);
+        let root = w.t.root();
+        let mut r = runner();
+        let mut st = State::new(Role::All, Network::OpMainnet, None);
+        st.seller.address = Some(SELLER.into());
+        let mut ctx = Ctx::for_test(&root, st, &mut r);
+        ctx.config.split.donations = vec![share(A, 300)];
+        ctx.config.split.contributors = vec![share(B, 9700)];
+        let e = run(&mut ctx).unwrap_err();
+        assert!(e.contains("not available yet"), "{e}");
+        assert!(e.contains("Sepolia only"), "{e}");
     }
 
     #[test]
@@ -500,6 +561,197 @@ mod tests {
         let w = World::new("split-nodonation", true);
         let e = run_with(&w, |_| {}).unwrap_err();
         assert!(e.contains("split.donations"), "{e}");
+    }
+
+    use super::super::chain::ChainRead;
+    use super::super::split_check::testing::FakeChain;
+    use crate::preflight::Role;
+    use crate::state::State;
+    use std::cell::RefCell;
+    use sulam_core::Network;
+
+    const USDC: &str = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238";
+    const S: &str = "0x5555555555555555555555555555555555555555";
+    const CHAINS: &str = r#"{"ok":true,"chains":[{"chainId":1,"nodes":["https://m"]},{"chainId":11155111,"nodes":["https://n1","https://n2"]}]}"#;
+    const PAYOUT: &str = r#"{"ok":true,"key":"x","payout":"y","resignsPending":false}"#;
+
+    /// Step 6 with `split.address = S` and A 300 / B 9700 in sulam.toml
+    /// (`rpc_url` set if given), on a fake chain holding a matching split
+    /// changed by `tweak`. Gives the result, the endpoints the reader was
+    /// made with, and the split recorded in the state.
+    fn given(
+        w: &World,
+        state: State,
+        rpc_url: Option<&str>,
+        tweak: impl FnOnce(&mut FakeChain),
+    ) -> (Result<(), String>, Vec<String>, Option<String>) {
+        let donations = vec![share(A, 300)];
+        let contributors = vec![share(B, 9700)];
+        let mut chain = FakeChain::matching(USDC, &donations, &contributors);
+        tweak(&mut chain);
+        let chain = RefCell::new(Some(chain));
+        let seen = RefCell::new(Vec::new());
+        let reader = |_: &Ctx, e: Vec<String>| -> Box<dyn ChainRead> {
+            seen.borrow_mut().extend(e);
+            Box::new(chain.borrow_mut().take().expect("one reader per run"))
+        };
+        let root = w.t.root();
+        let mut r = runner();
+        let mut ctx = Ctx::for_test(&root, state, &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        ctx.config.split.donations = donations;
+        ctx.config.split.contributors = contributors;
+        ctx.config.split.address = Some(S.into());
+        ctx.config.split.rpc_url = rpc_url.map(str::to_string);
+        let res = run_on(&mut ctx, &reader);
+        let split = ctx.state.seller.split.clone();
+        (res, seen.into_inner(), split)
+    }
+
+    /// A given split that differs from sulam.toml: refused, nothing
+    /// recorded, nothing set.
+    fn mismatch(tag: &str, tweak: impl FnOnce(&mut FakeChain)) -> String {
+        let w = World::new(tag, true);
+        w.fake.answer("seller-chain-list", CHAINS, 0);
+        let (res, _, split) = given(&w, w.state(true), None, tweak);
+        let e = res.unwrap_err();
+        assert!(e.contains("does not match"), "{e}");
+        assert!(e.contains("expected") && e.contains("found"), "{e}");
+        assert_eq!(split, None, "nothing is recorded");
+        let calls = w.fake.calls();
+        assert!(
+            calls.iter().all(|c| !c.starts_with("seller-payout-set")),
+            "{calls:?}"
+        );
+        e
+    }
+
+    #[test]
+    fn a_given_split_is_refused_off_sepolia() {
+        let w = World::new("split-op", true);
+        let mut st = State::new(Role::All, Network::OpMainnet, None);
+        st.seller.address = Some(SELLER.into());
+        let (res, seen, split) = given(&w, st, None, |_| {});
+        let e = res.unwrap_err();
+        assert!(e.contains("Sepolia only"), "{e}");
+        assert!(
+            e.contains("request 5 in docs/design/eravon.md#what-sulam-needs-from-eravon"),
+            "{e}"
+        );
+        assert!(seen.is_empty() && split.is_none());
+        assert!(w.fake.calls().is_empty());
+    }
+
+    #[test]
+    fn a_given_split_with_other_code_is_refused() {
+        let e = mismatch("split-code", |c| c.code = vec![0x60, 0x00]);
+        assert!(e.contains(&format!("expected {RUNTIME_HASH}")), "{e}");
+        let e = mismatch("split-nocode", |c| c.code.clear());
+        assert!(e.contains("found no code"), "{e}");
+    }
+
+    #[test]
+    fn a_given_split_with_other_shares_is_refused() {
+        let e = mismatch("split-shares", |c| {
+            c.contributors = vec![(B.into(), 9600), (C.into(), 100)]
+        });
+        assert!(e.contains("co-owners"), "{e}");
+        assert!(e.contains(&format!("expected [{B} 9700 bps]")), "{e}");
+        assert!(
+            e.contains(&format!("found [{B} 9600 bps, {C} 100 bps]")),
+            "{e}"
+        );
+        let e = mismatch("split-dshares", |c| c.donations = vec![(A.into(), 200)]);
+        assert!(e.contains("donation recipients"), "{e}");
+        let e = mismatch("split-dbps", |c| c.donation_bps = 10_000);
+        assert!(e.contains("donationBps"), "{e}");
+    }
+
+    #[test]
+    fn a_given_split_for_another_token_is_refused() {
+        let e = mismatch("split-token", |c| c.token = C.into());
+        assert!(e.contains("token"), "{e}");
+        assert!(e.contains(&format!("expected {USDC}")), "{e}");
+        assert!(e.contains(&format!("found {C}")), "{e}");
+    }
+
+    #[test]
+    fn a_given_split_that_matches_becomes_the_payout_address() {
+        let w = World::new("split-given", true);
+        w.fake.answer("seller-chain-list", CHAINS, 0);
+        w.fake.answer("seller-payout-set", PAYOUT, 0);
+        let (res, seen, split) = given(&w, w.state(true), Some("https://mine"), |_| {});
+        res.unwrap();
+        assert_eq!(seen, ["https://n1", "https://n2"], "Eravon's Sepolia nodes");
+        assert_eq!(split.as_deref(), Some(S));
+        let calls = w.fake.calls();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert!(calls[0].starts_with("seller-chain-list"), "{calls:?}");
+        assert!(calls[1].starts_with("seller-payout-set"), "{calls:?}");
+        assert!(calls[1].contains(&format!("--address {S} --again {S}")));
+    }
+
+    #[test]
+    fn without_eravon_nodes_the_check_uses_rpc_url_or_stops() {
+        let w = World::new("split-norpc", true);
+        w.fake
+            .answer("seller-chain-list", r#"{"ok":true,"chains":[]}"#, 0);
+        let (res, seen, split) = given(&w, w.state(true), None, |_| {});
+        let e = res.unwrap_err();
+        assert!(e.contains("split.rpc_url"), "{e}");
+        assert!(seen.is_empty() && split.is_none());
+
+        let w = World::new("split-rpcurl", true);
+        w.fake
+            .answer("seller-chain-list", r#"{"ok":false,"reason":"E_X"}"#, 1);
+        w.fake.answer("seller-payout-set", PAYOUT, 0);
+        let (res, seen, _) = given(&w, w.state(true), Some("https://mine"), |_| {});
+        res.unwrap();
+        assert_eq!(seen, ["https://mine"]);
+    }
+
+    #[test]
+    fn a_given_split_needs_the_co_owners_in_sulam_toml() {
+        let w = World::new("split-givennoc", true);
+        let root = w.t.root();
+        let mut r = runner();
+        let mut ctx = Ctx::for_test(&root, w.state(true), &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        ctx.config.split.donations = vec![share(A, 300)];
+        ctx.config.split.address = Some(S.into());
+        ctx.term = Box::new(Scripted::new(&[B, ""]));
+        let e = run_on(&mut ctx, &|_, _| panic!("no chain read")).unwrap_err();
+        assert!(e.contains("split.contributors"), "{e}");
+        assert!(w.fake.calls().is_empty());
+    }
+
+    #[test]
+    fn a_checked_split_is_not_checked_again_on_resume() {
+        let w = World::new("split-resume", true);
+        w.fake.answer("seller-chain-list", CHAINS, 0);
+        // The check passes, then seller-payout-set fails the first time.
+        w.fake
+            .answer("seller-payout-set.1", r#"{"ok":false,"reason":"E_X"}"#, 4);
+        w.fake.answer("seller-payout-set.2", PAYOUT, 0);
+        let (res, _, split) = given(&w, w.state(true), None, |_| {});
+        assert!(res.unwrap_err().contains("seller-payout-set"));
+        assert_eq!(split.as_deref(), Some(S));
+
+        // `--resume`: the state as recorded on disk.
+        let root = w.t.root();
+        let st = State::load(&root.path(crate::paths::STATE))
+            .unwrap()
+            .unwrap();
+        assert_eq!(st.seller.split.as_deref(), Some(S));
+        let mut r = runner();
+        let mut ctx = Ctx::for_test(&root, st, &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        ctx.config.split.address = Some(S.into());
+        run_on(&mut ctx, &|_, _| panic!("checked again")).unwrap();
+        let calls = w.fake.calls();
+        let count = |v: &str| calls.iter().filter(|c| c.starts_with(v)).count();
+        assert_eq!(count("seller-chain-list"), 1, "{calls:?}");
+        assert_eq!(count("seller-payout-set"), 2, "{calls:?}");
     }
 
     #[test]

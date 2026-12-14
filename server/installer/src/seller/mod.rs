@@ -12,12 +12,14 @@
 //! send and asks yes or no (AGENTS.md, "Do" 7), unless
 //! `install.confirm_transactions = false`.
 
+pub mod chain;
 pub mod funding;
 pub mod judges;
 pub mod key;
 pub mod opening;
 pub mod plan;
 pub mod split;
+pub mod split_check;
 
 use std::path::Path;
 use std::time::Duration;
