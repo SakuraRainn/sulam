@@ -5,7 +5,11 @@
 # One table per program, with the version and, per architecture, the URL and
 # the SHA-256 of the file at that URL. The installer refuses a download whose
 # SHA-256 differs, and never runs a file it has not checked.
-# `zip_member` means the URL is a zip archive and the program is that file in it.
+# `archive = "zip"` or `"deb"` means the URL is an archive and the program is
+# the file at `member` in it; `member_sha256` is that file's own SHA-256,
+# checked before it is installed (required for deb).
+# `unavailable = { <arch> = "<reason>" }` says why an architecture has no build;
+# step 1 refuses with that reason.
 #
 # version = "UNPINNED" marks a placeholder: step 1 refuses to run while a
 # program the role needs is unpinned. The versions of Xray, Hysteria and the
@@ -22,15 +26,23 @@ version = "UNPINNED"
 x86_64 = { url = "", sha256 = "" }
 aarch64 = { url = "", sha256 = "" }
 
+# TODO(temporary): the eravon command line is taken out of Eravon's desktop
+# .deb, because Eravon publishes no headless server build yet. That binary is
+# x86_64 only and needs glibc 2.31 or later (preflight checks both for roles
+# with a control server). Replace this entry with Eravon's headless static
+# musl build once it is published (agreed with Eravon's author), and drop the
+# aarch64 and glibc limits in preflight with it.
+# .deb SHA-256 as in the release's SHA256SUMS.txt; member_sha256 is the hash
+# of ./usr/bin/eravon inside its data.tar.gz (both checked 2026-12-13).
 [eravon]
-version = "UNPINNED"
-x86_64 = { url = "", sha256 = "" }
-aarch64 = { url = "", sha256 = "" }
+version = "0.1.4"
+x86_64 = { url = "https://github.com/kaptonia/eravon/releases/download/v0.1.4/eravon-app_0.1.4_amd64.deb", sha256 = "2158f628895565e36ebb2d99475f7bd66409a7054afc7f97c5e946992b38d0f6", archive = "deb", member = "usr/bin/eravon", member_sha256 = "e5fbeb5018846e4be99c9a7171d7f45137c022f5578e3c330f9f87b77d74b84f" }
+unavailable = { aarch64 = "Eravon publishes no aarch64 server build yet" }
 
 [xray]
 version = "UNPINNED"
-x86_64 = { url = "", sha256 = "", zip_member = "xray" }
-aarch64 = { url = "", sha256 = "", zip_member = "xray" }
+x86_64 = { url = "", sha256 = "", archive = "zip", member = "xray" }
+aarch64 = { url = "", sha256 = "", archive = "zip", member = "xray" }
 
 [hysteria]
 version = "UNPINNED"

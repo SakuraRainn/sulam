@@ -68,6 +68,9 @@ struct Program {
     version: String,
     x86_64: Option<Asset>,
     aarch64: Option<Asset>,
+    /// Architectures with no build, and why: `{ aarch64 = "reason" }`.
+    #[serde(default)]
+    unavailable: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -75,7 +78,30 @@ struct Program {
 struct Asset {
     url: String,
     sha256: String,
-    zip_member: Option<String>,
+    archive: Option<Kind>,
+    /// The program's path inside the archive.
+    member: Option<String>,
+    /// SHA-256 of the program itself; required for `deb`.
+    member_sha256: Option<String>,
+}
+
+/// The kinds of archive a program can come in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Zip,
+    /// A Debian package; only its `data.tar.gz` is read (see `deb.rs`).
+    Deb,
+}
+
+/// Where the program is inside a downloaded archive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Archive {
+    pub kind: Kind,
+    /// Path inside the archive, without a leading `./` or `/`.
+    pub member: String,
+    /// SHA-256 of the program, lower-case hex, checked before installing.
+    pub sha256: Option<String>,
 }
 
 /// One program to download, for this server's architecture.
@@ -85,9 +111,10 @@ pub struct Pin {
     pub version: String,
     pub arch: Arch,
     pub url: String,
-    /// Lower-case hex.
+    /// SHA-256 of the downloaded file, lower-case hex.
     pub sha256: String,
-    pub zip_member: Option<String>,
+    /// Set when the download is an archive holding the program.
+    pub archive: Option<Archive>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,6 +157,18 @@ impl Pins {
                 "not pinned yet (version = \"{UNPINNED}\"); a release must pin its version, URL and SHA-256"
             ));
         }
+        if let Some(why) = program.unavailable.get(arch.name()) {
+            return Err(format!("not available on {arch}: {why}"));
+        }
+        if let Some(other) = program
+            .unavailable
+            .keys()
+            .find(|k| Arch::from_std(k).is_none())
+        {
+            return Err(format!(
+                "unavailable names an unknown architecture {other:?}"
+            ));
+        }
         let asset = match arch {
             Arch::X86_64 => &program.x86_64,
             Arch::Aarch64 => &program.aarch64,
@@ -137,23 +176,56 @@ impl Pins {
         .as_ref()
         .ok_or_else(|| format!("no build pinned for {arch}"))?;
         check_url(&asset.url)?;
-        let sha256 = asset.sha256.to_ascii_lowercase();
-        if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(format!("sha256 {:?} is not 64 hex digits", asset.sha256));
-        }
-        if let Some(m) = &asset.zip_member
-            && (m.is_empty() || m.contains('/') || m.contains(".."))
-        {
-            return Err(format!("zip_member {m:?} must be a plain file name"));
-        }
+        let sha256 = check_sha256("sha256", &asset.sha256)?;
+        let archive = match (asset.archive, &asset.member, &asset.member_sha256) {
+            (None, None, None) => None,
+            (None, _, _) => return Err("member needs archive = \"zip\" or \"deb\"".into()),
+            (Some(kind), None, _) => return Err(format!("archive = {kind:?} needs member")),
+            (Some(Kind::Deb), Some(_), None) => {
+                return Err("archive = \"deb\" needs member_sha256".into());
+            }
+            (Some(kind), Some(member), inner) => Some(Archive {
+                kind,
+                member: check_member(member)?,
+                sha256: inner
+                    .as_deref()
+                    .map(|h| check_sha256("member_sha256", h))
+                    .transpose()?,
+            }),
+        };
         Ok(Pin {
             name: name.into(),
             version: program.version.clone(),
             arch,
             url: asset.url.clone(),
             sha256,
-            zip_member: asset.zip_member.clone(),
+            archive,
         })
+    }
+}
+
+fn check_sha256(key: &str, hex: &str) -> Result<String, String> {
+    let h = hex.to_ascii_lowercase();
+    if h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(h)
+    } else {
+        Err(format!("{key} {hex:?} is not 64 hex digits"))
+    }
+}
+
+/// A relative path with no `..`; a leading `./` is dropped.
+fn check_member(m: &str) -> Result<String, String> {
+    let path = m.trim_start_matches("./");
+    let bad = path.is_empty()
+        || path.starts_with('/')
+        || path.ends_with('/')
+        || path
+            .split('/')
+            .any(|c| c.is_empty() || c == "." || c == "..");
+    if bad {
+        Err(format!("member {m:?} must be a relative path to a file"))
+    } else {
+        Ok(path.to_string())
     }
 }
 
@@ -222,7 +294,7 @@ aarch64 = { url = "https://example.org/sulam-node-aarch64", sha256 = "bb00000000
 
 [xray]
 version = "26.11.9"
-x86_64 = { url = "https://example.org/Xray-linux-64.zip", sha256 = "cc00000000000000000000000000000000000000000000000000000000000000", zip_member = "xray" }
+x86_64 = { url = "https://example.org/Xray-linux-64.zip", sha256 = "cc00000000000000000000000000000000000000000000000000000000000000", archive = "zip", member = "xray" }
 
 [hysteria]
 version = "UNPINNED"
@@ -237,9 +309,49 @@ x86_64 = { url = "", sha256 = "" }
                 .0
                 .get(*name)
                 .unwrap_or_else(|| panic!("{name} missing"));
-            assert!(p.x86_64.is_some() && p.aarch64.is_some(), "{name}");
+            // Each architecture has an entry or a stated reason why not.
+            for (arch, asset) in [("x86_64", &p.x86_64), ("aarch64", &p.aarch64)] {
+                assert!(
+                    asset.is_some() != p.unavailable.contains_key(arch),
+                    "{name} on {arch}"
+                );
+            }
         }
         assert_eq!(pins.0.len(), programs(Role::All).len());
+    }
+
+    #[test]
+    fn eravon_is_pinned_from_the_0_1_4_deb_on_x86_64_only() {
+        let pins = Pins::parse(RELEASE_PINS).unwrap();
+        let p = pins.resolve_one("eravon", Arch::X86_64).unwrap();
+        assert_eq!(p.version, "0.1.4");
+        assert_eq!(
+            p.url,
+            "https://github.com/kaptonia/eravon/releases/download/v0.1.4/eravon-app_0.1.4_amd64.deb"
+        );
+        assert_eq!(
+            p.sha256,
+            "2158f628895565e36ebb2d99475f7bd66409a7054afc7f97c5e946992b38d0f6"
+        );
+        assert_eq!(
+            p.archive,
+            Some(Archive {
+                kind: Kind::Deb,
+                member: "usr/bin/eravon".into(),
+                sha256: Some(
+                    "e5fbeb5018846e4be99c9a7171d7f45137c022f5578e3c330f9f87b77d74b84f".into()
+                ),
+            })
+        );
+        let e = pins.resolve_one("eravon", Arch::Aarch64).unwrap_err();
+        assert_eq!(
+            e,
+            "not available on aarch64: Eravon publishes no aarch64 server build yet"
+        );
+        // The control role still stops at its own unpinned program only.
+        let e = pins.resolve(Role::Control, Arch::X86_64).unwrap_err();
+        assert!(e.contains("sulam-control: not pinned yet"), "{e}");
+        assert!(!e.contains("eravon"), "{e}");
     }
 
     #[test]
@@ -263,9 +375,16 @@ x86_64 = { url = "", sha256 = "" }
         let p = pins.resolve_one("sulam-node", Arch::X86_64).unwrap();
         assert_eq!(p.version, "0.1.0");
         assert_eq!(p.sha256, format!("aa{}", "0".repeat(62)));
-        assert_eq!(p.zip_member, None);
+        assert_eq!(p.archive, None);
         let x = pins.resolve_one("xray", Arch::X86_64).unwrap();
-        assert_eq!(x.zip_member.as_deref(), Some("xray"));
+        assert_eq!(
+            x.archive,
+            Some(Archive {
+                kind: Kind::Zip,
+                member: "xray".into(),
+                sha256: None
+            })
+        );
     }
 
     #[test]
@@ -305,8 +424,39 @@ x86_64 = { url = "", sha256 = "" }
                 .contains("64 hex")
         );
         assert!(one(file("https://x/e", &"g".repeat(64), "")).is_err());
-        assert!(one(file("https://x/e", &ok, ", zip_member = \"../x\"")).is_err());
+        let deb = |member: &str, inner: &str| {
+            one(file(
+                "https://x/e.deb",
+                &ok,
+                &format!(", archive = \"deb\"{member}{inner}"),
+            ))
+        };
+        let inner = format!(", member_sha256 = \"{ok}\"");
+        let p = deb(", member = \"./usr/bin/eravon\"", &inner).unwrap();
+        assert_eq!(p.archive.unwrap().member, "usr/bin/eravon");
+        assert!(
+            deb(", member = \"usr/bin/eravon\"", "")
+                .unwrap_err()
+                .contains("member_sha256")
+        );
+        assert!(deb("", &inner).unwrap_err().contains("needs member"));
+        for m in ["../x", "/usr/bin/x", "usr/../x", "usr/bin/", ""] {
+            assert!(deb(&format!(", member = \"{m}\""), &inner).is_err(), "{m}");
+        }
+        assert!(deb(", member = \"x\"", ", member_sha256 = \"abc\"").is_err());
+        assert!(one(file("https://x/e", &ok, ", member = \"x\"")).is_err());
+        // An unknown archive kind does not even parse.
+        assert!(
+            Pins::parse(&file(
+                "https://x/e",
+                &ok,
+                ", archive = \"rpm\", member = \"x\""
+            ))
+            .is_err()
+        );
         assert!(Pins::parse("[eravon]\nversion = \"1\"\nriscv = {}\n").is_err());
+        let odd = Pins::parse("[eravon]\nversion = \"1\"\nunavailable = { riscv = \"no\" }\n");
+        assert!(odd.unwrap().resolve_one("eravon", Arch::X86_64).is_err());
     }
 
     #[test]

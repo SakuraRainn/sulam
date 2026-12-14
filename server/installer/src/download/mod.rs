@@ -4,10 +4,13 @@
 //! For each program the role needs: download it (continuing a partial
 //! download), check its SHA-256 against the pin, check it against the release
 //! record (Zikaron, once releases are recorded there), take the program out
-//! of its archive, check that it is an ELF program for this architecture, and
+//! of its archive (zip, or a Debian package read without dpkg), check the
+//! program's own hash where it is pinned, check that it is an ELF program for
+//! this architecture, and
 //! install it into `/opt/sulam/bin` atomically. Nothing downloaded is run, and
 //! nothing reaches `/opt/sulam/bin` before its hash has matched.
 
+mod deb;
 mod fetch;
 mod pins;
 
@@ -19,7 +22,7 @@ use ureq::Agent;
 
 pub use fetch::sha256_file;
 use fetch::{MAX_SIZE, sha256};
-use pins::{Arch, Pin, Pins, RELEASE_PINS, RecordCheck, ReleaseRecord, ZikaronRecord};
+use pins::{Arch, Kind, Pin, Pins, RELEASE_PINS, RecordCheck, ReleaseRecord, ZikaronRecord};
 
 use crate::fsutil;
 use crate::install::Ctx;
@@ -121,26 +124,45 @@ fn download_verified(agent: &Agent, pin: &Pin, downloads: &Path) -> Result<PathB
     Ok(verified)
 }
 
-/// The program: the verified file itself, or one file out of it if it is a
-/// zip archive. Only ever called on a file whose hash has matched.
+/// The program: the verified file itself, or one file out of it if it is an
+/// archive. Only ever called on a file whose hash has matched; the file taken
+/// out is checked against `member_sha256` when the pin has one.
 fn program_bytes(pin: &Pin, verified: &Path) -> Result<Vec<u8>, String> {
     let data = fs::read(verified).map_err(|e| format!("{}: {e}", verified.display()))?;
-    let Some(member) = &pin.zip_member else {
+    let Some(archive) = &pin.archive else {
         return Ok(data);
     };
-    let err = |e: &dyn std::fmt::Display| format!("{}: {e}", pin.url);
-    let mut zip = zip::ZipArchive::new(Cursor::new(data)).map_err(|e| err(&e))?;
+    let member = &archive.member;
+    let program = match archive.kind {
+        Kind::Zip => unzip(data, member),
+        Kind::Deb => deb::extract(&data, member, MAX_SIZE),
+    }
+    .map_err(|e| format!("{} {}: {e}", pin.name, pin.version))?;
+    if let Some(want) = &archive.sha256 {
+        let got = sha256(&program);
+        if &got != want {
+            return Err(format!(
+                "{} {}: SHA-256 of {member} in {} is {got}, but the release pins {want}; refusing it",
+                pin.name, pin.version, pin.url
+            ));
+        }
+    }
+    Ok(program)
+}
+
+fn unzip(data: Vec<u8>, member: &str) -> Result<Vec<u8>, String> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(data)).map_err(|e| e.to_string())?;
     let mut file = zip
         .by_name(member)
-        .map_err(|_| format!("{}: has no file {member:?}", pin.url))?;
+        .map_err(|_| format!("the archive has no file {member:?}"))?;
     if file.size() > MAX_SIZE {
-        return Err(err(&format!("{member} is too large")));
+        return Err(format!("{member} is too large"));
     }
     let mut out = Vec::with_capacity(file.size() as usize);
     (&mut file)
         .take(MAX_SIZE)
         .read_to_end(&mut out)
-        .map_err(|e| err(&e))?;
+        .map_err(|e| e.to_string())?;
     Ok(out)
 }
 
@@ -192,7 +214,7 @@ mod tests {
             arch: Arch::X86_64,
             url,
             sha256: sha256(data),
-            zip_member: None,
+            archive: None,
         }
     }
 
@@ -445,7 +467,14 @@ mod tests {
         fs::write(&src, &archive).unwrap();
 
         let mut p = pin("xray", format!("file://{}", src.display()), &archive);
-        p.zip_member = Some("geoip.dat".into());
+        let zip = |member: &str| {
+            Some(pins::Archive {
+                kind: Kind::Zip,
+                member: member.into(),
+                sha256: None,
+            })
+        };
+        p.archive = zip("geoip.dat");
         let e = install_all(
             &mut ctx,
             std::slice::from_ref(&p),
@@ -455,12 +484,145 @@ mod tests {
         .unwrap_err();
         assert!(e.contains("has no file \"geoip.dat\""), "{e}");
 
-        p.zip_member = Some("xray".into());
+        p.archive = zip("xray");
         install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).unwrap();
         assert_eq!(fs::read(root.path("/opt/sulam/bin/xray")).unwrap(), program);
         let rec = &ctx.state.components["xray"];
         assert_eq!(rec.download_sha256, sha256(&archive));
         assert_eq!(rec.sha256, sha256(&program));
+    }
+
+    /// A pin for `eravon` from a synthetic .deb at `src`.
+    fn deb_pin(src: &Path, deb: &[u8], inner: &[u8]) -> Pin {
+        let mut p = pin("eravon", format!("file://{}", src.display()), deb);
+        p.archive = Some(pins::Archive {
+            kind: Kind::Deb,
+            member: "usr/bin/eravon".into(),
+            sha256: Some(sha256(inner)),
+        });
+        p
+    }
+
+    #[test]
+    fn installs_only_the_pinned_file_from_a_deb() {
+        let t = TestDir::new("dl-deb");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let cli = elf(Arch::X86_64, b"eravon cli");
+        let deb = deb::fixture::deb(&[
+            ("./usr/bin/eravon-app", &elf(Arch::X86_64, b"gui")),
+            ("./usr/bin/eravon", &cli),
+        ]);
+        let src = t.0.join("eravon-app_0.1.4_amd64.deb");
+        fs::write(&src, &deb).unwrap();
+        let p = deb_pin(&src, &deb, &cli);
+        install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap();
+
+        let bin = root.path(paths::BIN_DIR);
+        assert_eq!(fs::read(bin.join("eravon")).unwrap(), cli);
+        assert_eq!(mode_of(&bin.join("eravon")).unwrap(), 0o755);
+        let installed: Vec<_> = fs::read_dir(&bin)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(installed, ["eravon"]);
+        let rec = &ctx.state.components["eravon"];
+        assert_eq!(
+            (rec.download_sha256.as_str(), rec.sha256.as_str()),
+            (p.sha256.as_str(), sha256(&cli).as_str())
+        );
+    }
+
+    #[test]
+    fn a_deb_with_the_wrong_outer_hash_is_not_opened() {
+        let t = TestDir::new("dl-deb-outer");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let cli = elf(Arch::X86_64, b"eravon cli");
+        let good = deb::fixture::deb(&[("./usr/bin/eravon", &cli)]);
+        // The file served differs from the pinned one, but holds the same program.
+        let served = deb::fixture::deb(&[("./usr/bin/eravon", &cli), ("./x", b"x")]);
+        let src = t.0.join("e.deb");
+        fs::write(&src, &served).unwrap();
+        let e = install_all(
+            &mut ctx,
+            &[deb_pin(&src, &good, &cli)],
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap_err();
+        assert!(e.contains("SHA-256 of file://"), "{e}");
+        assert!(!root.path("/opt/sulam/bin/eravon").exists());
+    }
+
+    #[test]
+    fn a_deb_whose_inner_file_has_the_wrong_hash_is_refused() {
+        let t = TestDir::new("dl-deb-inner");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let cli = elf(Arch::X86_64, b"a different build");
+        let deb = deb::fixture::deb(&[("./usr/bin/eravon", &cli)]);
+        let src = t.0.join("e.deb");
+        fs::write(&src, &deb).unwrap();
+        let p = deb_pin(&src, &deb, &elf(Arch::X86_64, b"the pinned build"));
+        let e = install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).unwrap_err();
+        assert!(e.contains("SHA-256 of usr/bin/eravon in"), "{e}");
+        assert!(e.contains("refusing"), "{e}");
+        assert!(!root.path("/opt/sulam/bin/eravon").exists());
+        assert!(ctx.state.components.is_empty());
+    }
+
+    #[test]
+    fn a_deb_without_the_inner_file_is_refused() {
+        let t = TestDir::new("dl-deb-missing");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let gui = elf(Arch::X86_64, b"gui");
+        let deb = deb::fixture::deb(&[("./usr/bin/eravon-app", &gui)]);
+        let src = t.0.join("e.deb");
+        fs::write(&src, &deb).unwrap();
+        let e = install_all(
+            &mut ctx,
+            &[deb_pin(&src, &deb, &gui)],
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap_err();
+        assert_eq!(e, "eravon 1.0: the package has no file usr/bin/eravon");
+        assert!(!root.path("/opt/sulam/bin/eravon").exists());
+    }
+
+    #[test]
+    fn a_deb_built_for_another_architecture_is_refused() {
+        let t = TestDir::new("dl-deb-arch");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let cli = elf(Arch::Aarch64, b"eravon cli");
+        let deb = deb::fixture::deb(&[("./usr/bin/eravon", &cli)]);
+        let src = t.0.join("e.deb");
+        fs::write(&src, &deb).unwrap();
+        // Both hashes match the pin; the program is still for the wrong machine.
+        let e = install_all(
+            &mut ctx,
+            &[deb_pin(&src, &deb, &cli)],
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap_err();
+        assert_eq!(e, "eravon: built for aarch64, but this server is x86_64");
+        assert!(!root.path("/opt/sulam/bin/eravon").exists());
+        // And on an aarch64 server step 1 refuses before downloading anything.
+        let e = Pins::parse(RELEASE_PINS)
+            .unwrap()
+            .resolve(crate::preflight::Role::Control, Arch::Aarch64)
+            .unwrap_err();
+        assert!(e.contains("eravon: not available on aarch64"), "{e}");
     }
 
     #[test]
