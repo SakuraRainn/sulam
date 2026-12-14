@@ -56,6 +56,7 @@ Each component has its own design file:
 - [Control server (`server/control`)](docs/design/control.md)
 - [sulam-node (`server/node`)](docs/design/node.md)
 - [Control ↔ node protocol](docs/design/protocol.md)
+- [How Sulam uses Eravon](docs/design/eravon.md)
 - [Installer (`server/installer`)](docs/design/installer.md)
 - [sulam-split (`contracts/split`)](docs/design/split.md)
 - [Core library (`packages/core`)](docs/design/core.md)
