@@ -21,6 +21,8 @@ pub const ETC: &str = "/etc/sulam";
 pub const ETC_NODE: &str = "/etc/sulam/node";
 /// sulam-node's state (`state.json`, `counters.json`); its unit's StateDirectory.
 pub const VAR_NODE: &str = "/var/lib/sulam/node";
+/// sulam-control's state directory (its unit's StateDirectory=) and HOME.
+pub const VAR_CONTROL: &str = "/var/lib/sulam/control";
 /// The Eravon vault passcode (root:root, 0600), created by step 4 and handed
 /// to sulam-control with systemd's LoadCredential=.
 pub const ERAVON_PASS: &str = "/etc/sulam/control/eravon.pass";

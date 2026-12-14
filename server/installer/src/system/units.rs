@@ -94,6 +94,7 @@ pub fn control() -> String {
     let bin = paths::BIN_DIR;
     let tls = paths::TLS_DIR;
     let pass = paths::ERAVON_PASS;
+    let var_control = paths::VAR_CONTROL;
     format!(
         "\
 # Written by `sulam install` (step 2). The control server
@@ -112,8 +113,11 @@ Restart=on-failure
 RestartSec=5s
 StateDirectory=sulam/control
 StateDirectoryMode=0700
-WorkingDirectory=/var/lib/sulam/control
-Environment=HOME=/var/lib/sulam/control
+WorkingDirectory={var_control}
+# The eravon command line keeps a per-machine mark under HOME and fails
+# with E_STORE_MACHINE if it cannot. HOME is the state directory: owned by
+# sulam and writable under ProtectSystem=strict.
+Environment=HOME={var_control}
 # Renews the dashboard certificate in place.
 ReadWritePaths={tls}
 # The Eravon vault passcode stays root:root 0600 on disk; systemd hands a
@@ -205,6 +209,29 @@ mod tests {
         }
         assert!(keys(&control()).contains(&"ExecStart=/opt/sulam/bin/sulam-control"));
         assert!(keys(&node()).contains(&"ExecStart=/opt/sulam/bin/sulam-node"));
+    }
+
+    #[test]
+    fn the_control_servers_home_is_its_writable_state_directory() {
+        let unit = control();
+        let k = keys(&unit);
+        assert!(
+            k.contains(&"Environment=HOME=/var/lib/sulam/control"),
+            "{unit}"
+        );
+        let state_dir = k
+            .iter()
+            .find_map(|l| l.strip_prefix("StateDirectory="))
+            .expect("StateDirectory");
+        // StateDirectory= is relative to /var/lib, created and owned by User=,
+        // and writable under ProtectSystem=strict.
+        assert_eq!(format!("/var/lib/{state_dir}"), paths::VAR_CONTROL);
+        assert!(k.contains(&"User=sulam") && k.contains(&"ProtectSystem=strict"));
+        assert!(
+            !k.iter()
+                .any(|l| l.starts_with("ProtectHome=") && l.contains("tmpfs"))
+        );
+        assert!(k.contains(&"WorkingDirectory=/var/lib/sulam/control"));
     }
 
     #[test]
