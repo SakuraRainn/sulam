@@ -2,4 +2,19 @@
 src = "src"
 test = "test"
 out = "out"
-libs = ["lib"]
+# forge-std is vendored (copied, pinned at 1.16.2), as in Galeed's base contracts.
+libs = ["vendor"]
+
+# Pinned so the deployed runtime bytecode is reproducible to an exact
+# code hash (recorded in Zikaron). Any change to the source or to these
+# settings changes the hash.
+solc = "0.8.28"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
+via_ir = true
+bytecode_hash = "none"
+cbor_metadata = false
+
+[fuzz]
+runs = 10000
