@@ -94,7 +94,7 @@
 
 - [ ] 任何消息或保存的记录都不含买家的来源 IP、连接历史、访问目标、DNS 查询、通信内容、按连接的记录或按连接的时间。
 - [ ] 计数按凭证汇总；两端都不保存按节点的时间序列。
-- [ ] Xray 关闭访问日志；Hysteria 没有访问日志。两个统计 API 都只监听 `127.0.0.1`；Hysteria 的设有密钥。
+- [ ] Xray 关闭访问日志；Hysteria 没有访问日志。Xray 的 API 位于 Unix 套接字上，所在目录只有 sulam-node 能打开；Hysteria 的统计 API 只监听 `127.0.0.1`，并设有密钥。两者都只记录 `error` 级别日志。
 - [ ] sulam-node 从不调用 Hysteria 的 `/online` 或 `/dump/streams`（后者会列出访问目标），也不调用 Xray 按连接或路由的 API。
 - [ ] Hysteria 使用 HTTP 认证，指向 `127.0.0.1` 上的 sulam-node。它的请求带有客户端的 `addr`；sulam-node 的请求类型没有这个字段，所以它在解析时就被丢弃，从不保存或记录。
 - [ ] Xray 和 Hysteria 的输出经过 sulam-node，任何含 IPv4 或 IPv6 地址的行都在写入日志（journal）之前被丢弃。Sulam 自己的日志从不打印买家的 IP、凭证密钥或令牌。
@@ -122,10 +122,10 @@
 - 控制服务器停止时的上限测试：节点在凭证达到上限时停用它。
 - G6 测试：从已知客户端地址经两种协议各跑一次会话，然后在 journal、`/var/lib/sulam`、控制服务器数据库和抓到的每条消息中搜索该地址以及任何 IPv4/IPv6 模式。有任何匹配即失败。
 
-## 所依赖的事实（未固定版本）
+## 所依赖的事实（Xray v26.11.9、Hysteria app/v2.14.0）
 
-- Xray：统计名称 `user>>>[email]>>>traffic>>>uplink|downlink`，只统计设置了 `email` 的用户（已核对：Xray 文档 “Statistics”）。通过 gRPC HandlerService 在运行时增删用户、通过 StatsService 读取并清零统计、关闭访问日志：**未核对**。
-- Hysteria 2：`trafficStats` 的 `listen` 和 `secret`；`GET /traffic?clear=1`、`POST /kick`、`/online`、`/dump/streams`；HTTP 认证发送 `{addr, auth, tx}`，期望返回 `{ok, id}`（已核对：Hysteria 2 文档 “Full Server Config” 和 “Traffic Stats API”）。`/traffic` 中 `tx`/`rx` 哪个是上行：**未核对**。Hysteria 不写访问日志，以及如何设置其日志级别：**未核对**。
+- Xray：统计名称 `user>>>[email]>>>traffic>>>uplink|downlink`，只统计设置了 `email` 的用户（Xray 文档 “Statistics”）。运行时通过 HandlerService `AlterInbound`（`AddUserOperation`、`RemoveUserOperation`）增删用户；删除用户不会断开其已有连接。StatsService `QueryStats{pattern, reset}` 读取并清零计数。`log.access: "none"` 关闭访问日志；`log` 块中不写 `access` 反而会打开它。`statsUserOnline` 保持关闭，因为它会记录用户 IP。（已核对：Xray-core 源码）
+- Hysteria 2：`trafficStats` 的 `listen` 和 `secret`；`GET /traffic?clear=1`、`POST /kick`、`/online`、`/dump/streams`；HTTP 认证发送 `{addr, auth, tx}`，期望返回 `{ok, id}`（Hysteria 2 文档）。`/traffic` 中 `tx` 是上传，`rx` 是下载。它没有访问日志，但 `info` 级别会记录每个客户端的地址，`warn` 级别会记录访问目标，所以以 `--log-level error` 运行。不加 `--disable-update-check` 会检查更新。一次 kick 只断开一个连接。（已核对：Hysteria 源码，并在 G6 测试中实测）
 
 ## 决定
 

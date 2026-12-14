@@ -94,7 +94,7 @@ Checklist for reviewers. Each line is a test ([Tests](#tests)):
 
 - [ ] No message or stored record holds a buyer's source IP, connection history, destination, DNS query, traffic content, a record per connection, or a time per connection.
 - [ ] Counters are per credential and summed; no per-node time series is kept on either side.
-- [ ] Xray runs with the access log off; Hysteria has no access log. Both stats APIs listen on `127.0.0.1` only; Hysteria's has a secret.
+- [ ] Xray runs with the access log off; Hysteria has no access log. Xray's API is on a Unix socket in a folder only sulam-node can open; Hysteria's stats API listens on `127.0.0.1` only and has a secret. Both log at `error` only.
 - [ ] sulam-node never calls Hysteria's `/online` or `/dump/streams` (the second lists destinations), nor Xray's per-connection or routing APIs.
 - [ ] Hysteria uses HTTP auth against sulam-node on `127.0.0.1`. Its request carries the client's `addr`; sulam-node's request type has no such field, so it is dropped while parsing, never stored or logged.
 - [ ] Xray's and Hysteria's output goes through sulam-node, which drops every line holding an IPv4 or IPv6 address before it reaches the journal. Sulam's own logs never print an IP of a buyer, a credential secret or a token.
@@ -122,10 +122,10 @@ Every retry is safe because every message is either a full desired state or a ru
 - Cap test with the control server stopped: the node disables a credential at its cap.
 - G6 test: run a session through both protocols from a known client address, then grep the journal, `/var/lib/sulam`, the control database and every captured message for that address and for any IPv4/IPv6 pattern. Any match fails.
 
-## Facts relied on (not version-pinned)
+## Facts relied on (Xray v26.11.9, Hysteria app/v2.14.0)
 
-- Xray: stats names `user>>>[email]>>>traffic>>>uplink|downlink`, counted only for users with an `email` (checked: Xray docs, "Statistics"). Adding and removing users at run time through the gRPC HandlerService, reading stats with reset through StatsService, and turning off the access log: **not checked**.
-- Hysteria 2: `trafficStats` with `listen` and `secret`; `GET /traffic?clear=1`, `POST /kick`, `/online`, `/dump/streams`; HTTP auth posts `{addr, auth, tx}` and expects `{ok, id}` (checked: Hysteria 2 docs, "Full Server Config" and "Traffic Stats API"). Which of `tx`/`rx` in `/traffic` is upload: **not checked**. That Hysteria writes no access log, and how to set its log level: **not checked**.
+- Xray: stats names `user>>>[email]>>>traffic>>>uplink|downlink`, counted only for users with an `email` (Xray docs, "Statistics"). Users are added and removed at run time with HandlerService `AlterInbound` (`AddUserOperation`, `RemoveUserOperation`); removing a user does not close its open connections. StatsService `QueryStats{pattern, reset}` returns and zeroes the counters. `log.access: "none"` turns the access log off; a `log` block without `access` turns it on. `statsUserOnline` stays off, since it keeps users' IPs. (checked: Xray-core source)
+- Hysteria 2: `trafficStats` with `listen` and `secret`; `GET /traffic?clear=1`, `POST /kick`, `/online`, `/dump/streams`; HTTP auth posts `{addr, auth, tx}` and expects `{ok, id}` (Hysteria 2 docs). In `/traffic`, `tx` is the upload and `rx` the download. It writes no access log, but at `info` it logs each client's address and at `warn` destinations, so it runs with `--log-level error`. It checks for updates unless started with `--disable-update-check`. A kick closes one connection. (checked: Hysteria source, and live in the G6 test)
 
 ## Decisions
 

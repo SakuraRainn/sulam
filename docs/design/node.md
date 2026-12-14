@@ -7,8 +7,12 @@ Part of [DESIGN.md](../../DESIGN.md).
 One per proxy server.
 
 - Configures and runs Xray (VLESS) and Hysteria 2.
-- Network defaults ([Network defaults (in sulam-node)](../proposal/operator-duties.md#network-defaults-in-sulam-node)): port 25 blocked, no inbound forwarding, connection caps, DoS protection.
+- Network defaults ([Network defaults (in sulam-node)](../proposal/operator-duties.md#network-defaults-in-sulam-node)): port 25 blocked, no inbound port forwarding, no access to private networks or cloud metadata. Per-source connection limits and a SYN rate limit are in the installer's nftables table ([Setup flow](installer.md#setup-flow)); neither Xray nor Hysteria can cap connections per credential.
 - Per-credential traffic counters; reports totals to the control server.
 - Enforces each credential's current traffic cap: 10% of the plan during the refund window, the full plan after.
+- VLESS uses Reality, imitating `www.microsoft.com:443` by default; the operator can change it.
+- Hysteria uses a self-signed certificate. Subscription configs pin its SHA-256, so a node needs no domain and no port 80.
+- Xray cannot close one user's open connections. A revoked user who is still connected causes an Xray restart, at most once a minute.
+- Xray and Hysteria log at `error` only: lower levels log client addresses or destinations. Their output passes through sulam-node, which drops any line that holds an address. Xray's management API is on a Unix socket in a folder only sulam-node can open.
 - Keeps no activity logs (G6). This covers Sulam's own software only; that nothing else on the server logs can be proven only at level 3.
 - Joins with a one-time token, which it exchanges for its own key; after that it talks to the control server over mutual TLS, on a management channel separate from user traffic ([Control ↔ node protocol](protocol.md)).
