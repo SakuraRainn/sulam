@@ -1,0 +1,253 @@
+//! Step 5: funding (docs/design/installer.md, "Setup flow").
+//!
+//! Shows the seller address and waits until it holds ETH for gas and USDC
+//! for judge fees and deposits. Reads, every `funding.poll_seconds`:
+//!
+//! - USDC: `seller-fund-check --token <USDC>` answers `balance`, the vault's
+//!   token balance in smallest units (CLI-SCHEMA.md §5; the vault's balance is
+//!   the ERC-20 balance of the fund address,
+//!   ../eravon/crates/eravon-goods/src/fund.rs `state`). The vault here is
+//!   the seller key itself: `seller-payways-set --fund-own true` first, a
+//!   local setting that sends nothing (its answer has no send members,
+//!   CLI-SCHEMA.md §5 `seller-payways-set`). Without it `seller-fund-check`
+//!   refuses with `E_GOODS_FUND_UNSET`
+//!   (../eravon/crates/eravon-cli/src/seller/fund.rs `fund_of`).
+//! - ETH: `seller-wallet-balance`, the key's balances on every home chain,
+//!   `chains` (each `chainId`, `native`) and a top-level `native`
+//!   (CLI-SCHEMA.md §5; ../eravon/crates/app/src/cli_local.rs `wallet_out`,
+//!   `BALANCE_CELLS`, `unread_chains`).
+//!
+//! Nothing is sent. Ctrl-C stops the wait; the step is not recorded as done,
+//! so `sulam install --resume` waits again.
+
+use std::time::Duration;
+
+use serde_json::Value;
+use sulam_core::Network;
+
+use crate::config::{USDC_DECIMALS, decimal};
+use crate::eravon::Fail;
+use crate::install::Ctx;
+
+use super::{Session, open, said, seller_address, usdc};
+
+pub fn run(ctx: &mut Ctx) -> Result<(), String> {
+    let address = seller_address(ctx)?;
+    let network = ctx.state.network();
+    let need_wei = ctx.config.funding.min_wei(network)?;
+    let need_usdc = ctx.config.funding.min_usdc_units(&ctx.config.vault)?;
+    let every = Duration::from_secs(ctx.config.funding.poll_seconds);
+    let s = open(ctx)?;
+    s.call("seller-payways-set", &[("--fund-own", "true")])
+        .map_err(|e| said("seller-payways-set", &e))?;
+
+    println!(
+        "  Send to the seller address {address} on {}:",
+        network.name()
+    );
+    println!(
+        "    at least {} ETH for gas, and {} USDC ({}) for judge fees and deposits.",
+        decimal(need_wei, 18),
+        decimal(need_usdc, USDC_DECIMALS),
+        usdc(network)
+    );
+    if network == Network::Sepolia {
+        println!("  Sepolia faucets (test coins, no value):");
+        println!("    ETH:  https://cloud.google.com/application/web3/faucet/ethereum/sepolia");
+        println!("    ETH:  https://www.alchemy.com/faucets/ethereum-sepolia");
+        println!("    USDC: https://faucet.circle.com/ (Ethereum Sepolia)");
+    }
+    println!("  Waiting for the funds. Ctrl-C stops; `sulam install --resume` waits again.");
+
+    let mut last = None;
+    loop {
+        match read(&s, network) {
+            Ok((wei, usdc_units)) => {
+                if wei >= need_wei && usdc_units >= need_usdc {
+                    println!(
+                        "  funded: {} ETH, {} USDC.",
+                        decimal(wei, 18),
+                        decimal(usdc_units, USDC_DECIMALS)
+                    );
+                    return Ok(());
+                }
+                if last != Some((wei, usdc_units)) {
+                    println!(
+                        "  holds {} ETH and {} USDC; waiting…",
+                        decimal(wei, 18),
+                        decimal(usdc_units, USDC_DECIMALS)
+                    );
+                    last = Some((wei, usdc_units));
+                }
+            }
+            Err(Retry(e)) => println!("  could not read the balances ({e}); trying again…"),
+            Err(Stop(e)) => return Err(e),
+        }
+        std::thread::sleep(every);
+    }
+}
+
+enum ReadError {
+    Retry(String),
+    Stop(String),
+}
+use ReadError::{Retry, Stop};
+
+fn sort(verb: &str, e: Fail) -> ReadError {
+    if matches!(e, Fail::Refused { exit: 4, .. }) {
+        Retry(said(verb, &e))
+    } else {
+        Stop(said(verb, &e))
+    }
+}
+
+/// The seller key's ETH (wei) and the vault's USDC (smallest units).
+fn read(s: &Session, network: Network) -> Result<(u128, u128), ReadError> {
+    let chain = network.chain_id();
+    let w = s
+        .call("seller-wallet-balance", &[])
+        .map_err(|e| sort("seller-wallet-balance", e))?;
+    let wei = native_of(&w, chain).ok_or_else(|| {
+        Stop(format!(
+            "seller-wallet-balance: no ETH balance for chain {chain} in its answer"
+        ))
+    })?;
+    let f = s
+        .call("seller-fund-check", &[("--token", usdc(network))])
+        .map_err(|e| sort("seller-fund-check", e))?;
+    let bal = amount(f.get("balance"))
+        .ok_or_else(|| Stop("seller-fund-check: no balance in its answer".into()))?;
+    Ok((wei, bal))
+}
+
+/// `native` of the chain's row, else the top-level `native`.
+fn native_of(v: &Value, chain: u64) -> Option<u128> {
+    let row = v.get("chains").and_then(Value::as_array).and_then(|rows| {
+        rows.iter()
+            .find(|r| r.get("chainId").and_then(Value::as_u64) == Some(chain))
+    });
+    row.and_then(|r| amount(r.get("native")))
+        .or_else(|| amount(v.get("native")))
+}
+
+/// An amount in smallest units: a decimal string or a number.
+fn amount(v: Option<&Value>) -> Option<u128> {
+    match v? {
+        Value::String(s) if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => {
+            s.parse().ok()
+        }
+        Value::Number(n) => n.as_u64().map(u128::from),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::{World, runner};
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reads_eth_by_chain_and_usdc_from_the_vault() {
+        let v = json!({"chains":[{"chainId":1,"native":"5"},{"chainId":11155111,"native":"70000000000000000"}],"native":"5"});
+        assert_eq!(native_of(&v, 11_155_111), Some(70_000_000_000_000_000));
+        assert_eq!(native_of(&json!({"native":"9"}), 10), Some(9));
+        assert_eq!(native_of(&json!({"native":{"x":1}}), 10), None);
+        assert_eq!(amount(Some(&json!("25000000"))), Some(25_000_000));
+        assert_eq!(amount(Some(&json!("1.5"))), None);
+    }
+
+    fn run_with(w: &World) -> Result<(), String> {
+        let root = w.t.root();
+        let mut r = runner();
+        let mut ctx = Ctx::for_test(&root, w.state(true), &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        ctx.config.funding.poll_seconds = 0;
+        run(&mut ctx)
+    }
+
+    #[test]
+    fn waits_until_both_are_there() {
+        let w = World::new("funding", true);
+        w.fake
+            .answer("seller-payways-set", r#"{"ok":true,"saved":{}}"#, 0);
+        // First read: nothing. Second: ETH only. Third: both.
+        w.fake.answer(
+            "seller-wallet-balance.1",
+            r#"{"ok":true,"chains":[{"chainId":11155111,"native":"0"}]}"#,
+            0,
+        );
+        w.fake.answer(
+            "seller-wallet-balance",
+            r#"{"ok":true,"chains":[{"chainId":11155111,"native":"50000000000000000"}]}"#,
+            0,
+        );
+        w.fake
+            .answer("seller-fund-check.1", r#"{"ok":true,"balance":"0"}"#, 0);
+        w.fake.answer(
+            "seller-fund-check.2",
+            r#"{"ok":true,"balance":"1000000"}"#,
+            0,
+        );
+        w.fake.answer(
+            "seller-fund-check",
+            r#"{"ok":true,"balance":"25000000"}"#,
+            0,
+        );
+        run_with(&w).unwrap();
+        let calls = w.fake.calls();
+        assert!(
+            calls[0].starts_with("seller-payways-set") && calls[0].ends_with("--fund-own true")
+        );
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|c| c.starts_with("seller-fund-check"))
+                .count(),
+            3
+        );
+        assert!(calls.iter().all(|c| !c.contains("--send")), "{calls:?}");
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.contains("--token 0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"))
+        );
+    }
+
+    #[test]
+    fn an_unreachable_chain_is_retried_and_a_denial_stops() {
+        let w = World::new("funding-retry", true);
+        w.fake.answer("seller-payways-set", r#"{"ok":true}"#, 0);
+        w.fake.answer(
+            "seller-wallet-balance.1",
+            r#"{"ok":false,"reason":"E_UNREACHABLE","detail":""}"#,
+            4,
+        );
+        w.fake.answer(
+            "seller-wallet-balance",
+            r#"{"ok":true,"native":"60000000000000000"}"#,
+            0,
+        );
+        w.fake.answer(
+            "seller-fund-check",
+            r#"{"ok":true,"balance":"30000000"}"#,
+            0,
+        );
+        run_with(&w).unwrap();
+
+        let w = World::new("funding-stop", true);
+        w.fake.answer("seller-payways-set", r#"{"ok":true}"#, 0);
+        w.fake.answer(
+            "seller-wallet-balance",
+            r#"{"ok":true,"native":"60000000000000000"}"#,
+            0,
+        );
+        w.fake.answer(
+            "seller-fund-check",
+            r#"{"ok":false,"reason":"E_V_DOWN","downToken":"E_GOODS_FUND_UNSET","detail":""}"#,
+            1,
+        );
+        let e = run_with(&w).unwrap_err();
+        assert!(e.contains("E_GOODS_FUND_UNSET"), "{e}");
+    }
+}
