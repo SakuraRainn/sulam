@@ -193,6 +193,9 @@ impl Eravon {
     ) -> std::io::Result<Eravon> {
         let workdir = state_dir.join("eravon-cwd");
         util::private_dir(&workdir)?;
+        if std::env::var_os("HOME").is_none_or(|h| h.is_empty()) {
+            crate::log::line("HOME is not set: eravon needs it for its machine mark");
+        }
         Ok(Eravon {
             send: AtomicBool::new(cfg.send),
             passcode: passcode_path(credentials_dir, cfg.passcode_file.as_deref()),
@@ -249,7 +252,7 @@ impl Eravon {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        for k in ["PATH", "HOME"] {
+        for k in CHILD_ENV {
             if let Some(v) = std::env::var_os(k) {
                 cmd.env(k, v);
             }
@@ -551,6 +554,13 @@ impl ReceiptPeek {
     }
 }
 
+/// The only variables the `eravon` child gets from our environment (plus
+/// `LC_ALL=C`). HOME is required: Eravon keeps its per-machine mark under
+/// it and fails with E_STORE_MACHINE without one (../eravon
+/// crates/eravon-vault/src/home.rs `machine_fresh`, `Unread::NoHome`). The
+/// unit sets `HOME=/var/lib/sulam/control`.
+pub const CHILD_ENV: [&str; 2] = ["PATH", "HOME"];
+
 /// The systemd credential name of the passcode (`LoadCredential=eravon.pass`).
 pub const PASSCODE_CREDENTIAL: &str = "eravon.pass";
 
@@ -592,6 +602,20 @@ mod tests {
             send: false,
             timeout_secs: 10,
         }
+    }
+
+    #[tokio::test]
+    async fn eravon_child_gets_home() {
+        let dir = crate::pki::tests::temp_dir("home");
+        let e =
+            Eravon::with_credentials(echo_cfg(&dir, None), &dir, Arc::new(Clock::default()), None)
+                .unwrap();
+        let v = e.run("seller-contract", &[]).await.unwrap();
+        let home = std::env::var("HOME").expect("tests run with HOME set");
+        assert!(!home.is_empty());
+        assert_eq!(v["homeSet"], "yes");
+        assert_eq!(v["home"], home.as_str());
+        assert!(CHILD_ENV.contains(&"HOME"));
     }
 
     #[test]
