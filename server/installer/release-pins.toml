@@ -39,12 +39,17 @@ version = "0.1.4"
 x86_64 = { url = "https://github.com/kaptonia/eravon/releases/download/v0.1.4/eravon-app_0.1.4_amd64.deb", sha256 = "2158f628895565e36ebb2d99475f7bd66409a7054afc7f97c5e946992b38d0f6", archive = "deb", member = "usr/bin/eravon", member_sha256 = "e5fbeb5018846e4be99c9a7171d7f45137c022f5578e3c330f9f87b77d74b84f" }
 unavailable = { aarch64 = "Eravon publishes no aarch64 server build yet" }
 
+# Xray and Hysteria: approved by the user 2026-12-13. Each archive's or
+# binary's SHA-256 matches the release's own checksum file (.dgst for Xray,
+# hashes.txt for Hysteria); neither project signs its releases, so these are
+# only as trustworthy as the GitHub release. member_sha256 is the hash of the
+# `xray` program inside each zip.
 [xray]
-version = "UNPINNED"
-x86_64 = { url = "", sha256 = "", archive = "zip", member = "xray" }
-aarch64 = { url = "", sha256 = "", archive = "zip", member = "xray" }
+version = "v26.11.9"
+x86_64 = { url = "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip", sha256 = "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82", archive = "zip", member = "xray", member_sha256 = "e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a66d" }
+aarch64 = { url = "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-arm64-v8a.zip", sha256 = "64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be", archive = "zip", member = "xray", member_sha256 = "c2d1e66a130556d32089adcf38202fcb6f9027e41fb456cc2cda9a5fabdc093a" }
 
 [hysteria]
-version = "UNPINNED"
-x86_64 = { url = "", sha256 = "" }
-aarch64 = { url = "", sha256 = "" }
+version = "app/v2.14.0"
+x86_64 = { url = "https://github.com/apernet/hysteria/releases/download/app%2Fv2.14.0/hysteria-linux-amd64", sha256 = "fc25edff9948708cb00a4ff01f3bccde677660aca050133bb1ad46c6860362d2" }
+aarch64 = { url = "https://github.com/apernet/hysteria/releases/download/app%2Fv2.14.0/hysteria-linux-arm64", sha256 = "e7c52241299fe85aba11e9d36e85d8d88ddbb5799ac0e33d272219d20e313bab" }

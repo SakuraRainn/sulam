@@ -150,7 +150,7 @@ impl Pins {
         }
     }
 
-    fn resolve_one(&self, name: &str, arch: Arch) -> Result<Pin, String> {
+    pub(super) fn resolve_one(&self, name: &str, arch: Arch) -> Result<Pin, String> {
         let program = self.0.get(name).ok_or("missing from the file")?;
         if program.version == UNPINNED || program.version.is_empty() {
             return Err(format!(
@@ -355,17 +355,61 @@ x86_64 = { url = "", sha256 = "" }
     }
 
     #[test]
-    fn unpinned_programs_are_refused_with_a_clear_message() {
-        // Until the user approves versions, every shipped entry is a placeholder.
+    fn only_sulams_own_programs_are_unpinned() {
+        // Xray, Hysteria and eravon (x86_64) are pinned; Sulam's own programs
+        // are pinned when a release is built; eravon has no aarch64 build.
         let pins = Pins::parse(RELEASE_PINS).unwrap();
-        let e = pins.resolve(Role::Node, Arch::X86_64).unwrap_err();
-        assert!(e.contains("role node on x86_64"), "{e}");
-        for name in programs(Role::Node) {
-            assert!(e.contains(&format!("{name}: not pinned yet")), "{e}");
+        for arch in [Arch::X86_64, Arch::Aarch64] {
+            let e = pins.resolve(Role::All, arch).unwrap_err();
+            assert!(e.contains(&format!("role all on {arch}")), "{e}");
+            let problems: Vec<&str> = e.lines().skip(1).map(str::trim).collect();
+            let mut want = vec![
+                "sulam-control: not pinned yet",
+                "sulam-node: not pinned yet",
+            ];
+            if arch == Arch::Aarch64 {
+                want.push("eravon: not available on aarch64");
+            }
+            assert_eq!(problems.len(), want.len(), "{e}");
+            for w in want {
+                assert!(
+                    problems.iter().any(|p| p.starts_with(w)),
+                    "{w} missing: {e}"
+                );
+            }
+            for name in ["xray", "hysteria"] {
+                let p = pins.resolve_one(name, arch).unwrap();
+                assert!(p.url.starts_with("https://github.com/"), "{name}");
+            }
         }
-        assert!(
-            !e.contains("eravon"),
-            "control programs are not needed: {e}"
+    }
+
+    #[test]
+    fn xray_and_hysteria_pins_as_approved() {
+        let pins = Pins::parse(RELEASE_PINS).unwrap();
+        let x = pins.resolve_one("xray", Arch::X86_64).unwrap();
+        assert_eq!(x.version, "v26.11.9");
+        assert_eq!(
+            x.sha256,
+            "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82"
+        );
+        let a = x.archive.unwrap();
+        assert_eq!((a.kind, a.member.as_str()), (Kind::Zip, "xray"));
+        assert_eq!(
+            a.sha256.as_deref(),
+            Some("e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a66d")
+        );
+        let x = pins.resolve_one("xray", Arch::Aarch64).unwrap();
+        assert_eq!(
+            x.archive.unwrap().sha256.as_deref(),
+            Some("c2d1e66a130556d32089adcf38202fcb6f9027e41fb456cc2cda9a5fabdc093a")
+        );
+        let h = pins.resolve_one("hysteria", Arch::Aarch64).unwrap();
+        assert_eq!(h.version, "app/v2.14.0");
+        assert_eq!(h.archive, None);
+        assert_eq!(
+            h.sha256,
+            "e7c52241299fe85aba11e9d36e85d8d88ddbb5799ac0e33d272219d20e313bab"
         );
     }
 

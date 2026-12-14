@@ -108,7 +108,7 @@ fn download_verified(agent: &Agent, pin: &Pin, downloads: &Path) -> Result<PathB
     if sha256_file(&verified).is_ok_and(|h| h == pin.sha256) {
         return Ok(verified);
     }
-    let part = downloads.join(format!("{}-{}-{}.part", pin.name, pin.version, pin.arch));
+    let part = downloads.join(part_name(pin));
     println!("  {} {}: downloading {}", pin.name, pin.version, pin.url);
     fetch::fetch(agent, &pin.url, &part)?;
     let got = sha256_file(&part).map_err(|e| format!("{}: {e}", part.display()))?;
@@ -122,6 +122,21 @@ fn download_verified(agent: &Agent, pin: &Pin, downloads: &Path) -> Result<PathB
     }
     fsutil::rename_durable(&part, &verified).map_err(|e| format!("{}: {e}", verified.display()))?;
     Ok(verified)
+}
+
+/// The partial download's file name. Versions may hold a `/` (Hysteria's
+/// `app/v2.14.0`), so anything but letters, digits, `.`, `-` and `_` becomes `_`.
+fn part_name(pin: &Pin) -> String {
+    let name = format!("{}-{}-{}.part", pin.name, pin.version, pin.arch);
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 /// The program: the verified file itself, or one file out of it if it is an
@@ -623,6 +638,81 @@ mod tests {
             .resolve(crate::preflight::Role::Control, Arch::Aarch64)
             .unwrap_err();
         assert!(e.contains("eravon: not available on aarch64"), "{e}");
+    }
+
+    /// Opt-in: installs the real Xray v26.11.9 and Hysteria app/v2.14.0
+    /// through step 1, from local copies of the release files, with the pins
+    /// shipped in release-pins.toml (only the URLs point at the copies).
+    /// `SULAM_RELEASE_DIR` holds Xray-linux-64.zip, Xray-linux-arm64-v8a.zip,
+    /// hysteria-linux-amd64 and hysteria-linux-arm64. The build for this
+    /// server's architecture installs; the other one, run through step 1 as
+    /// if pinned for this server, is refused by the ELF check after its
+    /// hashes matched.
+    #[test]
+    fn real_xray_and_hysteria_from_local_copies() {
+        let Some(dir) = std::env::var_os("SULAM_RELEASE_DIR") else {
+            return;
+        };
+        let dir = PathBuf::from(dir);
+        let here = Arch::from_std(std::env::consts::ARCH).unwrap();
+        let pins = Pins::parse(RELEASE_PINS).unwrap();
+        for arch in [Arch::X86_64, Arch::Aarch64] {
+            for name in ["xray", "hysteria"] {
+                let mut p = pins.resolve_one(name, arch).unwrap();
+                let file = p.url.rsplit('/').next().unwrap().to_string();
+                p.url = format!("file://{}", dir.join(&file).display());
+                // Step 1 only ever resolves pins for this server's
+                // architecture. The other build goes through the same path
+                // as if it had been pinned here by mistake: its hashes match,
+                // and the ELF check must refuse it.
+                p.arch = here;
+                let t = TestDir::new("dl-real");
+                let root = t.root();
+                let mut ctx = ctx(&root);
+                let r = install_all(
+                    &mut ctx,
+                    std::slice::from_ref(&p),
+                    &fetch::agent(),
+                    &ZikaronRecord,
+                );
+                let dest = root.path(paths::BIN_DIR).join(name);
+                if arch == here {
+                    r.unwrap();
+                    let want = p
+                        .archive
+                        .as_ref()
+                        .and_then(|a| a.sha256.clone())
+                        .unwrap_or(p.sha256.clone());
+                    assert_eq!(sha256_file(&dest).unwrap(), want, "{name} {arch}");
+                    assert_eq!(mode_of(&dest).unwrap(), 0o755);
+                } else {
+                    let e = r.unwrap_err();
+                    assert_eq!(
+                        e,
+                        format!("{name}: built for {arch}, but this server is {here}")
+                    );
+                    assert!(!dest.exists());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_version_with_a_slash_downloads_into_one_file() {
+        let t = TestDir::new("dl-slash");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let data = elf(Arch::X86_64, b"hysteria");
+        let src = t.0.join("hysteria-linux-amd64");
+        fs::write(&src, &data).unwrap();
+        let mut p = pin("hysteria", format!("file://{}", src.display()), &data);
+        p.version = "app/v2.14.0".into();
+        assert_eq!(part_name(&p), "hysteria-app_v2.14.0-x86_64.part");
+        install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).unwrap();
+        assert_eq!(
+            fs::read(root.path("/opt/sulam/bin/hysteria")).unwrap(),
+            data
+        );
     }
 
     #[test]
