@@ -1,7 +1,13 @@
 import { withBase } from './paths';
 
 export type Lang = 'en' | 'zh';
-export type PageSlug = 'index' | 'vision' | 'features' | 'conformance' | 'limits';
+export type PageSlug =
+  | 'index'
+  | 'vision'
+  | 'features'
+  | 'conformance'
+  | 'operators'
+  | 'limits';
 
 export interface WikiPageMeta {
   slug: PageSlug;
@@ -56,6 +62,16 @@ export const WIKI_PAGES: WikiPageMeta[] = [
     summary: {
       en: 'On-chain checks, guild audits, hardware attestation, and deviations',
       zh: '链上核验、行会审核、硬件证明与偏离裁定',
+    },
+  },
+  {
+    slug: 'operators',
+    group: 'reference',
+    title: { en: 'Operator duties', zh: '运营者的责任' },
+    navLabel: { en: 'Operator duties', zh: '运营者的责任' },
+    summary: {
+      en: 'Use policy, network defaults, data retention, sanctions, and abuse',
+      zh: '使用政策、网络默认限制、数据保留、制裁筛查与滥用处理',
     },
   },
   {

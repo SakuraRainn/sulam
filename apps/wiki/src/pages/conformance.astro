@@ -1,5 +1,6 @@
 ---
 import WikiLayout from '../layouts/WikiLayout.astro';
+import { pageHref } from '../lib/wiki';
 ---
 
 <WikiLayout
@@ -9,6 +10,7 @@ import WikiLayout from '../layouts/WikiLayout.astro';
   toc={[
     { id: 'levels', label: 'Three conformance levels' },
     { id: 'nologs', label: 'Claimed vs. attested no-logs' },
+    { id: 'stored', label: 'What Sulam’s software keeps' },
     { id: 'deviations', label: 'When a deviation is found' },
   ]}
 >
@@ -100,6 +102,71 @@ import WikiLayout from '../layouts/WikiLayout.astro';
     logs, while someone outside the VM—such as the cloud provider, or the
     operator through their cloud account—can still observe which destinations
     the server connects to. Traffic content remains encrypted.
+  </p>
+
+  <h2 id="stored">What Sulam’s software keeps</h2>
+  <p>
+    This describes Sulam’s published code. Below level 3 it stays{' '}
+    <strong>claimed</strong>: an operator could run other software on the same
+    server.
+  </p>
+  <dl>
+    <div>
+      <dt>Kept, on the operator’s control server</dt>
+      <dd>
+        <ul>
+          <li>
+            Per subscription: its credential, traffic cap, expiry, and the
+            running total of traffic used. Each report from a node overwrites
+            the last one; there is no history.
+          </li>
+          <li>
+            Per server: its label, certificate, last health status, and the time
+            of its last report.
+          </li>
+          <li>
+            The subscription link, until the subscription expires, in case of a
+            quality dispute. It is deleted on a refund.
+          </li>
+          <li>The refund address, only until screening is done.</li>
+        </ul>
+      </dd>
+    </div>
+    <div>
+      <dt>Never kept or sent between servers</dt>
+      <dd>
+        Your source IP, connection history, destinations, DNS queries, traffic
+        content, or any record or time per connection.
+      </dd>
+    </div>
+    <div>
+      <dt>How the code enforces it</dt>
+      <dd>
+        <ul>
+          <li>
+            Xray’s access log is off, and Hysteria has none. Both log errors
+            only.
+          </li>
+          <li>
+            Every line of their output that holds an IP address is dropped
+            before it reaches the system log.
+          </li>
+          <li>
+            Hysteria’s login check passes the client’s address, and{' '}
+            <code>sulam-node</code> discards it unread.
+          </li>
+          <li>
+            <code>sulam-node</code> never calls the APIs that list connections
+            or destinations.
+          </li>
+        </ul>
+        Each of these points has a test in the code.
+      </dd>
+    </div>
+  </dl>
+  <p>
+    Your payments are still public on chain: see{' '}
+    <a href={`${pageHref('en', 'limits')}#limits`}>Limits and status</a>.
   </p>
 
   <h2 id="deviations">When a deviation is found</h2>
