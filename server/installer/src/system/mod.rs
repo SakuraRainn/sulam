@@ -8,14 +8,15 @@
 //!
 //! For a node, step 2 also creates `/etc/sulam/node` (0700, owned by `sulam`),
 //! which the node unit needs to exist for its `ReadWritePaths=`. Joining is a
-//! later step: as root it runs
+//! later step: it runs, as the `sulam` user (sulam-node does not change the
+//! owner of what it writes),
 //! `/opt/sulam/bin/sulam-node join --host <public host> [--name …]
 //! [--reality-target …] [--reality-server-name …] [--vless-port …]
 //! [--hy2-port …] -` with the join token on stdin (never on the command line,
 //! where `ps` would show it), then enables and starts `sulam-node.service`.
 
 mod nft;
-mod units;
+pub mod units;
 
 use crate::fsutil;
 use crate::install::Ctx;
@@ -162,6 +163,20 @@ fn write(root: &Root, abs: &str, text: &str) -> Result<(), String> {
 
 fn write_unit(root: &Root, name: &str, text: &str) -> Result<(), String> {
     write(root, &format!("{}/{name}", paths::UNIT_DIR), text)
+}
+
+/// Writes the role's service units again and reloads systemd, so a unit
+/// changed by a newer installer is in force before step 10 starts it.
+pub fn refresh_units(ctx: &mut Ctx) -> Result<(), String> {
+    let role = ctx.state.role();
+    if matches!(role, Role::All | Role::Control) {
+        write_unit(ctx.root, units::CONTROL, &units::control())?;
+    }
+    if matches!(role, Role::All | Role::Node) {
+        write_unit(ctx.root, units::NODE, &units::node())?;
+    }
+    ctx.runner.run_ok("systemctl", &["daemon-reload"])?;
+    Ok(())
 }
 
 #[cfg(test)]
