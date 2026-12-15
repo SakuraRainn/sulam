@@ -152,9 +152,13 @@ pub fn instructions(token: &str, donations: &[Share], contributors: &[Share]) ->
          \x20   1. In a checkout of the Sulam repository at this installer's release:\n\
          \x20        nix develop\n\
          \x20        cd contracts/split\n\
-         \x20   2. Deploy (forge asks for the private key; it is not put on the command line):\n\
+         \x20   2. Deploy (forge asks for the private key; it is not put on the command line). \
+         It uses about 5.5 million gas on Sepolia; the key needs about 0.01 Sepolia ETH. \
+         The gas price is given, since forge's own estimate can ask for more ETH than the \
+         key holds (\"insufficient funds\"):\n\
          \x20        forge create src/SulamSplit.sol:SulamSplit --rpc-url <a Sepolia RPC URL> \\\n\
          \x20          --interactive --broadcast \\\n\
+         \x20          --gas-price \"$(cast gas-price --rpc-url <a Sepolia RPC URL>)\" \\\n\
          \x20          --constructor-args {token} {} {} {} {}\n\
          \x20   3. Optional check: `cast codehash <split address> --rpc-url <a Sepolia RPC URL>` \
          gives {RUNTIME_HASH}.\n\
@@ -394,6 +398,13 @@ mod tests {
             "{t}"
         );
         assert!(t.contains("--interactive --broadcast"), "{t}");
+        // Found on Sepolia: forge's own fee estimate asked for more ETH than
+        // the key held; the gas price is given, and the cost is said.
+        assert!(
+            t.contains("--gas-price \"$(cast gas-price --rpc-url"),
+            "{t}"
+        );
+        assert!(t.contains("5.5 million gas"), "{t}");
         assert!(t.contains(RUNTIME_HASH), "{t}");
     }
 }
