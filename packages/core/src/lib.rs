@@ -11,6 +11,15 @@ pub mod protocol;
 /// (../eravon crates/eravon-payways/src/ways.rs `OPEN_WINDOW_DEFAULT`).
 pub const ERAVON_OPEN_WINDOW_SECS: u64 = 2 * 86_400;
 
+/// The system user every Sulam service runs as. The installer creates it
+/// (step 2); `sulam-control` switches to it when root runs an admin command
+/// (docs/design/control.md).
+pub const SERVICE_USER: &str = "sulam";
+
+/// The control server's config, written by the installer (step 10) and read
+/// by `sulam-control` when `--config` is not given.
+pub const CONTROL_CONFIG: &str = "/etc/sulam/control/control.json";
+
 /// Networks a Sulam service can run on (PROPOSAL G4, docs/design/installer.md, "Setup flow").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Network {

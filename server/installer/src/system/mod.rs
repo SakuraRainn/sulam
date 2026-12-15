@@ -1,7 +1,8 @@
 //! Step 2 of the setup flow: system (docs/design/installer.md, "Setup flow").
 //!
 //! Creates the `sulam` system user, writes Sulam's nftables script and
-//! systemd units, and loads Sulam's own firewall table through
+//! systemd units, links the operator's commands into `/usr/local/bin`
+//! ([`links`]), and loads Sulam's own firewall table through
 //! `sulam-firewall.service`. Each part checks what is already there, so the
 //! step can run again after a failure. The other services are only written
 //! here; step 10 starts them.
@@ -15,6 +16,7 @@
 //! [--hy2-port …] -` with the join token on stdin (never on the command line,
 //! where `ps` would show it), then enables and starts `sulam-node.service`.
 
+mod links;
 pub(crate) mod nft;
 mod reapply;
 pub mod units;
@@ -28,7 +30,7 @@ use crate::preflight::{NFT_PATHS, Role};
 use crate::runner::Runner;
 
 /// The system user every Sulam service runs as.
-pub const USER: &str = "sulam";
+pub const USER: &str = sulam_core::SERVICE_USER;
 
 /// Where distros put `nologin`.
 const NOLOGIN_PATHS: &[&str] = &["/usr/sbin/nologin", "/sbin/nologin", "/usr/bin/nologin"];
@@ -63,6 +65,11 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         written.push(name);
     }
     println!("  units: {}", written.join(", "));
+    links::ensure(root, role)?;
+    let linked = links::commands(role);
+    if !linked.is_empty() {
+        println!("  commands: {} in {}.", linked.join(", "), paths::LINK_DIR);
+    }
 
     let r = &mut *ctx.runner;
     r.run_ok("systemctl", &["daemon-reload"])?;
@@ -480,6 +487,57 @@ mod tests {
         let e = run_step(&t, Role::Node, &mut r).unwrap_err();
         assert!(e.contains("getent group sulam-node"), "{e}");
         assert!(!r.calls.iter().any(|c| c.contains("nft")));
+    }
+
+    #[test]
+    fn the_operators_commands_are_linked_for_the_role() {
+        let answer = |cmd: &str| match cmd {
+            "getent passwd sulam" => Output::code(0, &me_passwd()),
+            _ => Output::code(0, ""),
+        };
+        for (role, linked) in [
+            (Role::All, true),
+            (Role::Control, true),
+            (Role::Node, false),
+        ] {
+            let t = TestDir::new("system-links");
+            fake_nft(&t);
+            run_step(&t, role, &mut Script::new(answer)).unwrap();
+            let at = t.root().path("/usr/local/bin/sulam-control");
+            if linked {
+                assert_eq!(
+                    fs::read_link(&at).unwrap(),
+                    std::path::Path::new("/opt/sulam/bin/sulam-control"),
+                    "{role:?}"
+                );
+            } else {
+                assert!(fs::symlink_metadata(&at).is_err(), "{role:?}");
+            }
+            for name in ["sulam-node", "sulam", "eravon", "xray", "hysteria"] {
+                let p = t.root().path(&format!("/usr/local/bin/{name}"));
+                assert!(fs::symlink_metadata(&p).is_err(), "{role:?} {name}");
+            }
+            // Running again keeps the link.
+            run_step(&t, role, &mut Script::new(answer)).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_file_of_the_operators_at_a_link_stops_the_step() {
+        let t = TestDir::new("system-links-foreign");
+        fake_nft(&t);
+        let at = t.root().path("/usr/local/bin/sulam-control");
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        fs::write(&at, b"mine").unwrap();
+        let mut r = Script::new(|cmd| match cmd {
+            "getent passwd sulam" => Output::code(0, &me_passwd()),
+            _ => Output::code(0, ""),
+        });
+        let e = run_step(&t, Role::Control, &mut r).unwrap_err();
+        assert!(e.contains("is not Sulam's link"), "{e}");
+        assert_eq!(fs::read(&at).unwrap(), b"mine");
+        // Stopped before the firewall was loaded.
+        assert!(!r.calls.iter().any(|c| c.starts_with("systemctl")));
     }
 
     #[test]
