@@ -18,13 +18,12 @@
 //!
 //! Logs (G6, AGENTS.md): an endpoint is named by its host only, as the URL
 //! may carry an access key (as Eravon's CLI-SCHEMA.md rule 9 does), and no
-//! address is ever logged.
-
-use std::time::Duration;
+//! address is ever logged. The JSON-RPC client is [`crate::rpc`].
 
 use serde_json::{Value, json};
 
 use crate::config::Config;
+use crate::rpc::{Fail, Rpc, Why, hex_u64, host_of};
 
 /// `keccak256("Transfer(address,address,uint256)")`.
 pub const TRANSFER_TOPIC: &str =
@@ -35,10 +34,6 @@ pub const LOOKBACK_SECS: i64 = 7 * 86_400;
 pub const CHUNK: u64 = 10_000;
 /// The smallest chunk tried before an endpoint counts as not answering.
 pub const CHUNK_MIN: u64 = 100;
-/// Seconds one JSON-RPC request may take.
-const TIMEOUT_SECS: u64 = 20;
-/// Largest answer read.
-const BODY_LIMIT: u64 = 16 * 1024 * 1024;
 
 /// The lowercase senders of USDC to `budget` (each once), from the first
 /// endpoint that answers. `Err` when none does, or none shows a payment.
@@ -71,94 +66,7 @@ pub async fn senders(cfg: &Config, budget: &str, seen_at: i64) -> Result<Vec<Str
     .map_err(|_| ())?
 }
 
-/// The host (and port) of `url`, without scheme, user info, path or query.
-pub fn host_of(url: &str) -> String {
-    let rest = url.split_once("://").map_or(url, |(_, r)| r);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    if host.is_empty() {
-        "(no host)".into()
-    } else {
-        host.to_string()
-    }
-}
-
-/// Why an endpoint gave no usable answer. Fixed words: never the URL, the
-/// server's message or an address.
-type Why = String;
-
-struct Rpc<'a> {
-    url: &'a str,
-    agent: ureq::Agent,
-}
-
-enum Fail {
-    /// The request did not get an answer at all.
-    Net(Why),
-    /// A JSON-RPC error: the endpoint answered but refused.
-    Refused(i64),
-}
-
-impl From<Fail> for Why {
-    fn from(f: Fail) -> Why {
-        match f {
-            Fail::Net(w) => w,
-            Fail::Refused(c) => format!("rpc error {c}"),
-        }
-    }
-}
-
-impl<'a> Rpc<'a> {
-    fn new(url: &'a str) -> Rpc<'a> {
-        use ureq::tls::{RootCerts, TlsConfig};
-        let tls = TlsConfig::builder().root_certs(RootCerts::WebPki).build();
-        let agent = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(TIMEOUT_SECS)))
-            .user_agent("sulam-control")
-            .build()
-            .into();
-        Rpc { url, agent }
-    }
-
-    fn call(&self, method: &str, params: Value) -> Result<Value, Fail> {
-        let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-        let mut resp = self
-            .agent
-            .post(self.url)
-            .header("content-type", "application/json")
-            .send(body.to_string())
-            .map_err(|e| Fail::Net(net_word(&e).into()))?;
-        let status = resp.status().as_u16();
-        let raw = resp
-            .body_mut()
-            .with_config()
-            .limit(BODY_LIMIT)
-            .read_to_vec()
-            .map_err(|_| Fail::Net("answer cut off".into()))?;
-        let v: Value = match serde_json::from_slice(&raw) {
-            Ok(v) => v,
-            Err(_) => return Err(Fail::Net(format!("HTTP {status}, not JSON"))),
-        };
-        if let Some(e) = v.get("error").filter(|e| !e.is_null()) {
-            return Err(Fail::Refused(
-                e.get("code").and_then(Value::as_i64).unwrap_or(0),
-            ));
-        }
-        if !(200..300).contains(&status) {
-            return Err(Fail::Net(format!("HTTP {status}")));
-        }
-        v.get("result")
-            .cloned()
-            .ok_or_else(|| Fail::Net("no result".into()))
-    }
-
-    fn quantity(&self, method: &str, params: Value) -> Result<u64, Why> {
-        let v = self.call(method, params)?;
-        hex_u64(&v).ok_or_else(|| format!("{method}: not a number"))
-    }
-
+impl Rpc<'_> {
     fn block_time(&self, n: u64) -> Result<i64, Why> {
         let v = self.call("eth_getBlockByNumber", json!([format!("0x{n:x}"), false]))?;
         v.get("timestamp")
@@ -188,10 +96,7 @@ impl<'a> Rpc<'a> {
         budget: &str,
         since: i64,
     ) -> Result<Vec<String>, Why> {
-        let id = self.quantity("eth_chainId", json!([]))?;
-        if id != chain {
-            return Err("on another chain".into());
-        }
+        self.on_chain(chain)?;
         let latest = self.quantity("eth_blockNumber", json!([]))?;
         let from = self.first_block_at(since, latest)?;
         let to_topic = format!("0x{:0>64}", budget.trim_start_matches("0x"));
@@ -268,38 +173,9 @@ fn topic_address(t: &str) -> Option<String> {
     Some(format!("0x{}", &h[24..]))
 }
 
-fn hex_u64(v: &Value) -> Option<u64> {
-    u64::from_str_radix(v.as_str()?.strip_prefix("0x")?, 16).ok()
-}
-
-/// A fixed word for a transport failure (ureq's own text may hold the URL).
-fn net_word(e: &ureq::Error) -> &'static str {
-    match e {
-        ureq::Error::Timeout(_) => "timed out",
-        ureq::Error::Io(_) => "connection failed",
-        ureq::Error::HostNotFound => "host not found",
-        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => "TLS failed",
-        _ => "request failed",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn host_only() {
-        assert_eq!(
-            host_of("https://eth-sepolia.example/v2/SECRETKEY?x=1"),
-            "eth-sepolia.example"
-        );
-        assert_eq!(
-            host_of("https://user:pass@rpc.example:8545/k"),
-            "rpc.example:8545"
-        );
-        assert_eq!(host_of("http://rpc.example?key=1"), "rpc.example");
-        assert_eq!(host_of("https://"), "(no host)");
-    }
 
     #[test]
     fn topics_hold_addresses() {
@@ -307,7 +183,5 @@ mod tests {
         assert_eq!(topic_address(&t), Some(format!("0x{}", "ab".repeat(20))));
         assert_eq!(topic_address(&format!("0x1{}", &t[3..])), None);
         assert_eq!(topic_address("0x12"), None);
-        assert_eq!(hex_u64(&json!("0x10")), Some(16));
-        assert_eq!(hex_u64(&json!(16)), None);
     }
 }
