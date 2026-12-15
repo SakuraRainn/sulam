@@ -769,6 +769,75 @@ async fn pasted_receipt_and_restart_survive() {
     );
 }
 
+/// A receipt is public once the case opens on chain. A second checkout that
+/// pastes it (or returns with it) is refused and gets no access to the
+/// order; the first keeps working, and its return page can be reloaded.
+#[tokio::test]
+async fn receipt_of_another_checkout_is_refused() {
+    let env = Env::new("receipt-owner", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c1 = checkout(&app).await;
+    let back = paid_url(&c1, &receipt(TERMS, BUYER), INSTANCE, "11155111");
+    let (s, _, _) = call(&app, "GET", &back, &Value::Null).await;
+    assert_eq!(s, 303);
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+
+    let c2 = checkout(&app).await;
+    let (s, v, _) = call(
+        &app,
+        "POST",
+        "/api/receipt",
+        &json!({"checkout": c2, "receipt": receipt(TERMS, BUYER)}),
+    )
+    .await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (409, Some("order_has_another_checkout"))
+    );
+    let (s, _, t) = call(
+        &app,
+        "GET",
+        &paid_url(&c2, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 409);
+    assert!(t.contains("order_has_another_checkout"), "{t}");
+
+    // Nothing moved: the order stays with the first checkout.
+    let h1 = sulam_control::util::sha256_hex(c1.as_bytes());
+    let h2 = sulam_control::util::sha256_hex(c2.as_bytes());
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].checkout.clone()).await,
+        Some(h1)
+    );
+    assert_eq!(app.read(|d| d.checkouts[&h2].order_id.clone()).await, None);
+
+    // The second checkout sees no order and cannot refund it.
+    let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c2}"), &Value::Null).await;
+    assert_eq!(v["status"], "awaiting_return", "{v}");
+    assert!(v["subscription_url"].is_null(), "{v}");
+    let (s, _, _) = call(
+        &app,
+        "POST",
+        &format!("/api/orders/{c2}/refund"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 404);
+    assert!(!env.calls().lines().any(|l| l.starts_with("seller-refund")));
+    assert!(app.read(|d| d.credentials.len() == 1).await);
+
+    // The first checkout still works, and its return page reloads.
+    let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c1}"), &Value::Null).await;
+    assert_eq!(v["status"], "opened", "{v}");
+    assert!(v["subscription_url"].is_string(), "{v}");
+    let r = web::handle(app.clone(), Req::new("GET", &back, b"")).await;
+    assert_eq!(r.status, 303);
+    assert_eq!(app.read(|d| d.orders.len()).await, 1);
+}
+
 #[tokio::test]
 async fn order_found_without_receipt_waits_for_a_plan() {
     let env = Env::new("found", true);
@@ -1369,4 +1438,195 @@ async fn paid_page_without_a_receipt_goes_to_the_order() {
     // A malformed checkout is still refused, not redirected.
     let r = web::handle(app.clone(), Req::new("GET", "/paid?c=short", b"")).await;
     assert_eq!(r.status, 400);
+}
+
+/// Delivered, with the chain waiting for confirmation. Returns the checkout.
+async fn delivered_order(env: &Env, app: &std::sync::Arc<App>) -> String {
+    let c = opened_order(env, app, (sent_answer("claimDelivery", "0xc1"), 0)).await;
+    env.show("awaitConfirm", T0 + 3 * 86400);
+    orders::tick_all(app).await;
+    assert_eq!(status(app).await, OrderStatus::Delivered);
+    c
+}
+
+fn refund_calls(env: &Env) -> usize {
+    env.calls()
+        .lines()
+        .filter(|l| l.starts_with("seller-refund"))
+        .count()
+}
+
+/// Asks for a refund on the API; answers (status, error code).
+async fn ask_refund(app: &std::sync::Arc<App>, c: &str) -> (u16, Option<String>) {
+    let (s, v, _) = call(
+        app,
+        "POST",
+        &format!("/api/orders/{c}/refund"),
+        &Value::Null,
+    )
+    .await;
+    (s, v["error"].as_str().map(String::from))
+}
+
+/// The buyer confirmed in Eravon a moment before asking here (the server
+/// had not read it yet): a seller refund cannot succeed, so the request is
+/// refused and the credential kept. The next pass unlocks the plan.
+#[tokio::test]
+async fn refund_after_a_confirm_on_chain_is_refused_up_front() {
+    let env = Env::new("refund-completed", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = delivered_order(&env, &app).await;
+    env.show_with("completed", 0, json!([{"name": "Confirmed", "tx": "0xcf"}]));
+    assert_eq!(
+        ask_refund(&app, &c).await,
+        (409, Some("not_refundable".into()))
+    );
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    assert!(
+        app.read(|d| d.credentials.len() == 1 && d.tombstones.is_empty())
+            .await
+    );
+    assert!(app.delivery_dir(ORDER_ID).join("subscription.txt").exists());
+    assert_eq!(refund_calls(&env), 0);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Unlocked);
+    assert_eq!(cap(&app).await, Some(PLAN_BYTES));
+}
+
+/// A dispute opened in Eravon that the server had not read yet: refused as
+/// in dispute, the credential kept.
+#[tokio::test]
+async fn refund_after_a_dispute_on_chain_is_refused_up_front() {
+    let env = Env::new("refund-disputed", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = delivered_order(&env, &app).await;
+    env.show("disputed", T0 + 4 * 86400);
+    assert_eq!(ask_refund(&app, &c).await, (409, Some("in_dispute".into())));
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    assert!(
+        app.read(|d| d.credentials.len() == 1 && d.tombstones.is_empty())
+            .await
+    );
+    assert_eq!(refund_calls(&env), 0);
+    let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
+    assert_eq!(v["in_dispute"], true, "{v}");
+    assert!(v["subscription_url"].is_string(), "service continues: {v}");
+}
+
+/// A refund asked for while the chain allowed it; `seller-refund` is
+/// refused (a dispute got there first). Returns the checkout.
+async fn refund_overtaken(env: &Env, app: &std::sync::Arc<App>) -> String {
+    let c = delivered_order(env, app).await;
+    env.answer(
+        &format!("seller-refund@{INSTANCE}"),
+        &json!({"ok": false, "reason": "E_REVERT", "detail": "WrongPhase"}),
+        1,
+    );
+    assert_eq!(ask_refund(app, &c).await, (200, None));
+    assert_eq!(status(app).await, OrderStatus::RefundRequested);
+    assert!(app.read(|d| d.credentials.is_empty()).await);
+    assert_eq!(refund_calls(env), 1);
+    c
+}
+
+/// Refund asked for, then the case was ruled with the seller paid nothing:
+/// the ruling ends the order as refunded, without more `seller-refund`.
+#[tokio::test]
+async fn refund_requested_then_ruled_for_the_buyer_ends_refunded() {
+    let _one = DISPUTES.lock().await;
+    let env = Env::new("refund-ruled-buyer", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = refund_overtaken(&env, &app).await;
+
+    env.show("disputed", T0 + 4 * 86400);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::RefundRequested);
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].note.clone()).await,
+        "refund_waits_dispute:disputed"
+    );
+    assert_eq!(refund_calls(&env), 1, "no refund sent during a dispute");
+
+    env.show_fee("ruled", 0, ruled_record(), fee(Some("0")));
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].dispute_tx.clone())
+            .await
+            .as_deref(),
+        Some("0xd2")
+    );
+    assert!(app.read(|d| d.orders[ORDER_ID].buyer_key.is_none()).await);
+    assert!(app.read(|d| d.credentials.is_empty()).await);
+    orders::tick_all(&app).await;
+    assert_eq!(refund_calls(&env), 1);
+    let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
+    assert_eq!(v["status"], "refunded", "{v}");
+}
+
+/// Refund asked for (credential revoked), then a ruling paid the seller a
+/// share. Access is not given back by itself: the order waits for the
+/// operator, and nothing more is sent.
+#[tokio::test]
+async fn refund_requested_then_ruled_with_a_seller_share_waits_for_the_operator() {
+    let _one = DISPUTES.lock().await;
+    let env = Env::new("refund-ruled-share", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    refund_overtaken(&env, &app).await;
+    let operator_lines = || {
+        let b = dispute_log().lock().unwrap().clone();
+        String::from_utf8_lossy(&b)
+            .lines()
+            .filter(|l| l.contains(orders::RULING_AFTER_REFUND))
+            .count()
+    };
+    let before = operator_lines();
+
+    env.show_fee("ruled", 0, ruled_record(), fee(Some("3000000")));
+    for _ in 0..3 {
+        orders::tick_all(&app).await;
+    }
+    assert_eq!(status(&app).await, OrderStatus::RefundRequested);
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].note.clone()).await,
+        orders::RULING_AFTER_REFUND
+    );
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].dispute_tx.clone())
+            .await
+            .as_deref(),
+        Some("0xd2")
+    );
+    assert!(app.read(|d| d.credentials.is_empty()).await);
+    assert_eq!(refund_calls(&env), 1, "seller-refund not tried again");
+    assert_eq!(operator_lines(), before + 1, "logged once");
+}
+
+/// Refund asked for, then the chain reads `completed` (the buyer confirmed
+/// in Eravon just before): left to the operator, nothing more sent.
+#[tokio::test]
+async fn refund_requested_then_completed_waits_for_the_operator() {
+    let env = Env::new("refund-then-completed", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    refund_overtaken(&env, &app).await;
+    env.show_with("completed", 0, json!([{"name": "Confirmed", "tx": "0xcf"}]));
+    orders::tick_all(&app).await;
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::RefundRequested);
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].note.clone()).await,
+        orders::COMPLETED_AFTER_REFUND
+    );
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].confirm_tx.clone())
+            .await
+            .as_deref(),
+        Some("0xcf")
+    );
+    assert_eq!(refund_calls(&env), 1);
 }

@@ -14,6 +14,8 @@
 //!   → Delivered ── Keep and unlock (seller-confirm-bysig landed) ──→ Unlocked
 //!   → Delivered/Opened ── buyer asks within 3 days ──→ RefundRequested
 //!                  (credential revoked at once) ── seller-refund ──→ Refunded
+//!   → RefundRequested ── ruled/settled first: seller's share 0 ──→ Refunded;
+//!                  any other share, or `completed`: left to the operator
 //!   → Delivered/Opened ── dispute ruled or settled, case closed: seller's paid
 //!                  share of the price 0 ──→ Refunded; whole ──→ Unlocked: full plan;
 //!                  between ──→ Unlocked: cap at that share of the plan
@@ -110,6 +112,17 @@ pub async fn accept_receipt(
             && c.order_id.as_ref().is_some_and(|o| o != &id)
         {
             return Err(FlowError::Conflict("checkout_has_another_order"));
+        }
+        // An order belongs to one checkout. A receipt is public once the case
+        // opens on chain, so a second checkout pasting it must not reach the
+        // order (its link, Refund). The same checkout again is a reload.
+        if let Some(h) = &checkout
+            && d.orders
+                .get(&id)
+                .and_then(|o| o.checkout.as_ref())
+                .is_some_and(|other| other != h)
+        {
+            return Err(FlowError::Conflict("order_has_another_checkout"));
         }
         let o = d.orders.entry(id.clone()).or_insert_with(|| OrderRec {
             id: id.clone(),
@@ -408,8 +421,32 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
         OrderStatus::RefundRequested => {
             let row = app.eravon.order_show(&o.instance).await?;
             note_state(app, id, &row.state).await?;
-            if row.state == "refunded" {
-                return end(app, id, OrderStatus::Refunded, "refunded").await;
+            match row.state.as_str() {
+                "refunded" => return end(app, id, OrderStatus::Refunded, "refunded").await,
+                s if seller_can_refund(s) => {}
+                // A ruling wins over a pending refund (docs/design/control.md#disputes).
+                "ruled" | "settled" => return ruled_after_refund_request(app, id, &row).await,
+                // The buyer confirmed in Eravon a moment before asking here:
+                // the seller was paid and the credential is gone already.
+                "completed" => {
+                    let tx = row.event_tx("Confirmed");
+                    return for_operator(app, id, COMPLETED_AFTER_REFUND, |o| {
+                        if o.confirm_tx.is_none() {
+                            o.confirm_tx = tx;
+                        }
+                    })
+                    .await;
+                }
+                // The contract refuses `refund` during a dispute; the ruling
+                // decides. Wait for it without sending.
+                "disputed" | "awaitRedraw" => {
+                    let n = format!("refund_waits_dispute:{}", row.state);
+                    return update(app, id, |o| o.note = n).await;
+                }
+                other => {
+                    let n = format!("operator_check:{other}");
+                    return update(app, id, |o| o.note = n).await;
+                }
             }
             if !app.eravon.sends() {
                 return update(app, id, |o| o.note = "sending_off".into()).await;
@@ -437,6 +474,61 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
 pub const RELEASE_PENDING: &str = "release_pending";
 /// Console note: the T1 refund is due but sending is off (or it failed).
 pub const T1_PENDING: &str = "t1_refund_pending";
+/// Console note: the buyer asked for a refund (credential revoked), then a
+/// ruling or settlement paid the seller a share. Not applied by itself.
+pub const RULING_AFTER_REFUND: &str = "ruling_after_refund_request";
+/// Console note: the buyer asked for a refund (credential revoked), but had
+/// confirmed in Eravon just before: the seller was paid in full.
+pub const COMPLETED_AFTER_REFUND: &str = "completed_after_refund_request";
+
+/// Chain states in which `seller-refund` can succeed: the case is open and
+/// no dispute runs (../eravon base/eravon-standard/src/Eravon.sol `_refund`:
+/// `WrongPhase` once closed, and while disputed in the ruling window).
+fn seller_can_refund(state: &str) -> bool {
+    matches!(
+        state,
+        "awaitAccept" | "awaitDelivery" | "awaitConfirm" | "confirmHanded"
+    )
+}
+
+/// A refund was asked for (credential revoked), then the case was ruled or
+/// settled. A seller share of 0 ends it as refunded through `dispute_closed`;
+/// a split not read yet waits there too. Any other share would need access
+/// given back: that is left to the operator, never sent or guessed here.
+async fn ruled_after_refund_request(app: &App, id: &str, row: &OrderRow) -> Result<(), FlowError> {
+    match seller_paid(row) {
+        None | Some(0) => dispute_closed(app, id, row).await,
+        Some(_) => {
+            let tx = row.event_tx("Ruled").or_else(|| row.event_tx("Closed"));
+            for_operator(app, id, RULING_AFTER_REFUND, |o| {
+                if o.dispute_tx.is_none() {
+                    o.dispute_tx = tx;
+                }
+            })
+            .await
+        }
+    }
+}
+
+/// Marks an order for the operator with `note` (and `f`). Logs once, when
+/// the note is first set.
+async fn for_operator(
+    app: &App,
+    id: &str,
+    note: &'static str,
+    f: impl FnOnce(&mut OrderRec),
+) -> Result<(), FlowError> {
+    let first = app.read(|d| d.orders.get(id).map(|o| o.note != note)).await;
+    update(app, id, |o| {
+        f(o);
+        o.note = note.into();
+    })
+    .await?;
+    if first == Some(true) {
+        crate::log::line(&format!("order needs the operator: {note}"));
+    }
+    Ok(())
+}
 
 /// Sends `seller-advance` for the seat in play (`seats - 1`). With sending
 /// off, only notes `pending` for the console. The outcome is read from the
@@ -702,12 +794,11 @@ async fn completed(app: &App, id: &str, row: &OrderRow) -> Result<(), FlowError>
 /// reads again.
 async fn dispute_closed(app: &App, id: &str, row: &OrderRow) -> Result<(), FlowError> {
     let price = row.amount;
-    let (Some(seller), true, true) = (row.split_seller, row.has_event("Closed"), price > 0) else {
+    let Some(paid) = seller_paid(row) else {
         let n = format!("split_pending:{}", row.state);
         return update(app, id, |o| o.note = n).await;
     };
     let tx = row.event_tx("Ruled").or_else(|| row.event_tx("Closed"));
-    let paid = seller.min(price);
     if paid == 0 {
         let now = app.now();
         let why = row.state.clone();
@@ -732,6 +823,13 @@ async fn dispute_closed(app: &App, id: &str, row: &OrderRow) -> Result<(), FlowE
         ));
     }
     Ok(())
+}
+
+/// The seller's paid share of the price once a closed case carries its
+/// split (at most the price); `None` until then.
+fn seller_paid(row: &OrderRow) -> Option<u128> {
+    let seller = row.split_seller?;
+    (row.has_event("Closed") && row.amount > 0).then(|| seller.min(row.amount))
 }
 
 /// Lifts the cap to the full plan.
@@ -840,8 +938,9 @@ pub fn in_dispute(o: &OrderRec) -> bool {
 }
 
 /// The buyer asks for a refund (`Refund` in the dashboard). Allowed until
-/// 3 days after delivery, and before delivery. The credential is revoked at
-/// once; `seller-refund` follows in the flow.
+/// 3 days after delivery, and before delivery, while the chain still allows
+/// a seller refund. The credential is revoked at once; `seller-refund`
+/// follows in the flow.
 pub async fn request_refund(app: &App, checkout_hash: &str) -> Result<(), FlowError> {
     let id = {
         let _flow = app.flow.lock().await;
@@ -860,6 +959,21 @@ pub async fn request_refund(app: &App, checkout_hash: &str) -> Result<(), FlowEr
                 if o.delivered_at.is_some_and(|t| now < t + REFUND_WINDOW_SECS) => {}
             OrderStatus::Delivered | OrderStatus::Unlocked => {
                 return Err(FlowError::Conflict("refund_window_closed"));
+            }
+            _ => return Err(FlowError::Conflict("not_refundable")),
+        }
+        // The chain as it is now, not as last read: a buyer may have
+        // confirmed or opened a dispute in Eravon a moment ago. Revoke only
+        // when `seller-refund` can still succeed (or the chain already says
+        // refunded), so a refused refund never leaves the buyer with neither
+        // service nor money.
+        let row = app.eravon.order_show(&o.instance).await?;
+        note_state(app, &o.id, &row.state).await?;
+        match row.state.as_str() {
+            "refunded" => {}
+            s if seller_can_refund(s) => {}
+            "disputed" | "awaitRedraw" | "ruled" | "settled" => {
+                return Err(FlowError::Conflict("in_dispute"));
             }
             _ => return Err(FlowError::Conflict("not_refundable")),
         }
