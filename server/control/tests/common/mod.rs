@@ -145,12 +145,19 @@ impl Env {
     }
 
     pub fn show(&self, state: &str, deadline: i64) {
+        self.show_with(state, deadline, json!([]));
+    }
+
+    /// [`Env::show`] with the order's chain events (`detail.record`):
+    /// `[{"name": …, "tx": …}]`.
+    pub fn show_with(&self, state: &str, deadline: i64, record: Value) {
         self.answer(
             &format!("seller-order-show@{INSTANCE}"),
             &json!({"ok": true, "agreement": "single", "instance": INSTANCE,
                     "order": {"record": ORDER_ID, "instance": INSTANCE, "caseId": CASE, "state": state,
                               "deadline": deadline, "buyer": BUYER, "chainId": 11155111},
-                    "status": {"seats": "1"}, "history": [], "moments": 0, "fee": {}, "terms": "ok", "detail": {}}),
+                    "status": {"seats": "1"}, "history": [], "moments": 0, "fee": {}, "terms": "ok",
+                    "detail": {"record": record}}),
             0,
         );
     }
