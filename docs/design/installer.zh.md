@@ -29,7 +29,7 @@ sulam install --role control                    # 或只装控制服务器
 6. **分账：** 询问各共有人的地址和份额，显示捐赠份额，用卖家密钥部署 sulam-split，并将其设为 Eravon 收款地址（`seller-payout-set`）。分账合约没有所有者，因此由哪个密钥部署都无所谓。在 Eravon 能从保证金库部署之前（[Sulam 需要 Eravon 提供的](eravon.zh.md#sulam-需要-eravon-提供的)），仅限 Sepolia，运营者可以自己部署分账合约并提供其地址（`split.address`）；安装程序在使用前核对其代码哈希和份额。安装程序通过 JSON-RPC（`eth_getCode`、`eth_call`）读取链上数据来做这项核对，使用 Eravon 的 Sepolia 节点（`seller-chain-list`）或 `split.rpc_url`：`eravon` 没有读取合约代码的命令，而能做到的 Eravon 配套程序不在服务器上。
 7. **保证金库与开案：** 设置保证金库授权额度（`seller-fund-setup`），并关闭“付款即开案”，让每笔订单先经筛查（`seller-payways-set`）。
 8. **判官：** 把推荐的判官和行会加为候选（`seller-candidate-add`）。
-9. **第一个套餐：** 例如“100 GB / 30 天 / 5 USDC”，发布为 Eravon 商品，交付期限 1 小时，确认期限 3 天，退款档位为 0%、25%、50%、75% 和 100%（`seller-product-new`、`seller-product-publish --send true`）。若提供年付套餐，则发布为一组 12 期分期。
+9. **第一个套餐：** 例如“100 GB / 30 天 / 5 USDC”，发布为 Eravon 商品，交付期限 1 小时，确认期限 3 天，退款档位为 0%、25%、50%、75% 和 100%（`seller-product-new`、`seller-product-publish --send true`）。若提供年付套餐，则发布为一组 12 期分期。1 GB 为 1024³ 字节，即代理软件显示流量时所用的单位，因此 100 GB 的套餐在软件里显示为 100 GB；10% 试用上限也按此计算。
 10. **启动并检查：** 启动各项服务；检查 VLESS 和 Hysteria 能否连通、订阅 URL 能否使用、订单监视器能否读取链上数据。这些检查通过后才开启发送：此后控制服务器用卖家密钥签署开案、交付、退款和放款。在此之前，以及运营者关闭发送的任何时候，服务器只读取链上数据。
 11. **完成：** 打印商店页面，买家从这里开始（其“购买”按钮创建一个结账，付款链接会在付款后把买家带回来）；打印该套餐的 Eravon 链接，并注明经它付款的买家不会回到商店；打印该服务的 sulam-check 页面（第 1 级合规）、卖家地址，以及配置保存的位置。运营者自己的钱包只用于登录管理后台和作为分账收款人；安装程序从不要求它签署任何东西。
 
