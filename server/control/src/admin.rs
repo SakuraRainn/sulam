@@ -105,6 +105,7 @@ pub async fn run(app: &App, cmd: Cmd) -> Value {
                 "ok": true,
                 "send": app.eravon.sends(),
                 "sanctions_list": crate::sanctions::status(&app.cfg, now),
+                "payout": crate::payout::status(&app.cfg, now),
                 "orders": list,
             })
         }

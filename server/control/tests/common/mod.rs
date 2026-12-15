@@ -49,6 +49,229 @@ pub struct ChainState {
     pub down: bool,
     /// Methods asked, in order.
     pub asked: Vec<String>,
+    /// A SulamSplit and the payout key's account, for `sulam-control payout`.
+    pub split: Option<SplitSim>,
+}
+
+/// The fake chain's model of a SulamSplit (contracts/split/src/SulamSplit.sol)
+/// and of the one account that sends to it. Transactions are decoded from
+/// their RLP and take effect at once (mined in the block they are sent in).
+#[derive(Debug, Default)]
+pub struct SplitSim {
+    /// The split's address, lowercase.
+    pub address: String,
+    /// `(address lowercase, bps)`: the first is the donation recipient
+    /// (`donationRecipients()`), the others the contributors.
+    pub recipients: Vec<(String, u128)>,
+    /// USDC held by the split.
+    pub balance: u128,
+    /// `owed`, by recipient index.
+    pub owed: Vec<u128>,
+    /// A recipient whose transfer the token refuses (frozen).
+    pub frozen: Option<String>,
+    /// The sender's ETH, its nonce, and how many of its transactions are
+    /// pending (counted in the "pending" nonce, not mined).
+    pub eth: u128,
+    pub nonce: u64,
+    pub pending: u64,
+    pub base_fee: u128,
+    /// The chain has no base fee (legacy transactions only).
+    pub legacy: bool,
+    /// `eth_sendRawTransaction` number `n` (from 0) is refused.
+    pub refuse_send: Option<usize>,
+    /// Calls sent, in order: `distribute()` or `withdraw(0x…)`, and the
+    /// transaction type (2 or legacy 0).
+    pub sent: Vec<(String, u8)>,
+    /// Receipt status by transaction hash.
+    pub receipts: std::collections::HashMap<String, u8>,
+    pub sends: usize,
+}
+
+impl SplitSim {
+    pub fn total_owed(&self) -> u128 {
+        self.owed.iter().sum()
+    }
+
+    pub fn undistributed(&self) -> u128 {
+        self.balance.saturating_sub(self.total_owed())
+    }
+
+    fn index(&self, a: &str) -> Option<usize> {
+        self.recipients.iter().position(|(r, _)| r == a)
+    }
+
+    fn distribute(&mut self) -> bool {
+        let amount = self.undistributed();
+        if amount == 0 {
+            return false;
+        }
+        for i in 0..self.recipients.len() {
+            self.owed[i] += amount * self.recipients[i].1 / 10_000;
+        }
+        true
+    }
+
+    fn withdraw(&mut self, a: &str) -> bool {
+        let Some(i) = self.index(a) else { return false };
+        if self.owed[i] == 0 || self.frozen.as_deref() == Some(a) {
+            return false;
+        }
+        self.balance -= self.owed[i];
+        self.owed[i] = 0;
+        true
+    }
+
+    /// Whether the call would succeed now (what `eth_estimateGas` checks).
+    fn would(&self, data: &str) -> bool {
+        let d = data.trim_start_matches("0x");
+        match &d[..8.min(d.len())] {
+            "e4fc6b6d" => self.undistributed() > 0,
+            "51cff8d9" => {
+                let a = format!("0x{}", &d[32..]);
+                self.index(&a)
+                    .is_some_and(|i| self.owed[i] > 0 && self.frozen.as_deref() != Some(&a))
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Gas every fake transaction uses.
+pub const SIM_GAS: u64 = 60_000;
+
+/// An ABI word of `n`.
+fn word(n: u128) -> String {
+    format!("{n:064x}")
+}
+
+fn split_call(sim: &SplitSim, data: &str) -> Option<String> {
+    let d = data.trim_start_matches("0x");
+    let list = |rs: &[(String, u128)]| {
+        // (address[], uint256[])
+        let n = rs.len() as u128;
+        let mut s = word(0x40) + &word(0x40 + 32 * (n + 1));
+        s += &word(n);
+        for (a, _) in rs {
+            s += &format!("{:0>64}", a.trim_start_matches("0x"));
+        }
+        s += &word(n);
+        for (_, b) in rs {
+            s += &word(*b);
+        }
+        s
+    };
+    let out = match &d[..8.min(d.len())] {
+        "eb72c8d8" => word(sim.undistributed()),
+        "e7fa9f7d" => word(sim.total_owed()),
+        "df18e047" => {
+            let a = format!("0x{}", &d[32..]);
+            word(sim.index(&a).map_or(0, |i| sim.owed[i]))
+        }
+        "28763664" => list(&sim.recipients[..1]),
+        "6e7e3b2b" => list(&sim.recipients[1..]),
+        _ => return None,
+    };
+    Some(format!("0x{out}"))
+}
+
+/// Applies a raw transaction: answers its hash, or a JSON-RPC error.
+fn split_send(sim: &mut SplitSim, raw: &str) -> Result<String, String> {
+    use sulam_core::eth::{self, rlp};
+    let bytes = eth::unhex(raw).ok_or("not hex")?;
+    let n = sim.sends;
+    sim.sends += 1;
+    if sim.refuse_send == Some(n) {
+        return Err("refused".into());
+    }
+    let (kind, item) = if bytes.first() == Some(&2) {
+        (2u8, rlp::decode(&bytes[1..]).ok_or("bad rlp")?)
+    } else {
+        (0u8, rlp::decode(&bytes).ok_or("bad rlp")?)
+    };
+    let f = item.as_list().ok_or("not a list")?;
+    // Type 2: chainId, nonce, tip, maxFee, gas, to, value, data, …
+    // Legacy: nonce, gasPrice, gas, to, value, data, v, r, s.
+    let (nonce, price, to, data) = if kind == 2 {
+        (&f[1], &f[3], &f[5], &f[7])
+    } else {
+        (&f[0], &f[1], &f[3], &f[5])
+    };
+    if nonce.as_uint().unwrap_or(0) as u64 != sim.nonce {
+        return Err("nonce too low".into());
+    }
+    if eth::hex(to.as_bytes().unwrap_or(&[])) != sim.address {
+        return Err("not to the split".into());
+    }
+    let price = price.as_uint().unwrap_or(0).min(sim.base_fee * 2);
+    let cost = u128::from(SIM_GAS) * price;
+    if sim.eth < cost {
+        return Err("insufficient funds for gas".into());
+    }
+    sim.eth -= cost;
+    sim.nonce += 1;
+    let data = eth::hex(data.as_bytes().unwrap_or(&[]));
+    let d = &data[2..];
+    let ok = match &d[..8.min(d.len())] {
+        "e4fc6b6d" => {
+            sim.sent.push(("distribute()".into(), kind));
+            sim.distribute()
+        }
+        "51cff8d9" => {
+            let a = format!("0x{}", &d[32..]);
+            sim.sent.push((format!("withdraw({a})"), kind));
+            sim.withdraw(&a)
+        }
+        _ => false,
+    };
+    let hash = eth::hex(&eth::keccak256(&bytes));
+    sim.receipts.insert(hash.clone(), u8::from(ok));
+    Ok(hash)
+}
+
+fn split_answer(s: &mut ChainState, method: &str, req: &Value) -> Option<Value> {
+    let sim = s.split.as_mut()?;
+    let p = &req["params"];
+    let hex = |n: u128| json!(format!("0x{n:x}"));
+    let err = |code: i64, m: &str| json!({"error": {"code": code, "message": m}});
+    Some(match method {
+        "eth_call" => match split_call(sim, p[0]["data"].as_str().unwrap_or("")) {
+            Some(r) => json!({"result": r}),
+            None => err(3, "execution reverted"),
+        },
+        "eth_estimateGas" => {
+            if sim.would(p[0]["data"].as_str().unwrap_or("")) {
+                json!({"result": hex(SIM_GAS.into())})
+            } else {
+                err(3, "execution reverted")
+            }
+        }
+        "eth_getBalance" => json!({"result": hex(sim.eth)}),
+        "eth_getTransactionCount" => {
+            let n = sim.nonce + if p[1] == "pending" { sim.pending } else { 0 };
+            json!({"result": hex(n.into())})
+        }
+        "eth_getBlockByNumber" if p[0] == "latest" => {
+            let mut b = json!({"number": hex(LATEST.into()), "timestamp": hex(T0 as u128)});
+            if !sim.legacy {
+                b["baseFeePerGas"] = hex(sim.base_fee);
+            }
+            json!({"result": b})
+        }
+        "eth_maxPriorityFeePerGas" => json!({"result": hex(1_000_000_000)}),
+        "eth_gasPrice" => json!({"result": hex(sim.base_fee * 2)}),
+        "eth_sendRawTransaction" => match split_send(sim, p[0].as_str().unwrap_or("")) {
+            Ok(h) => json!({"result": h}),
+            Err(m) => err(-32000, &m),
+        },
+        "eth_getTransactionReceipt" => {
+            let h = p[0].as_str().unwrap_or("").to_ascii_lowercase();
+            match sim.receipts.get(&h) {
+                Some(st) => json!({"result": {"transactionHash": h, "status": hex((*st).into())}}),
+                None => json!({"result": null}),
+            }
+        }
+        _ => return None,
+    })
 }
 
 /// A JSON-RPC endpoint on localhost answering `eth_chainId`,
@@ -130,6 +353,11 @@ fn answer(s: &mut ChainState, req: &Value) -> (u16, String) {
         u64::from_str_radix(v.as_str().unwrap_or("").trim_start_matches("0x"), 16).unwrap_or(0)
     };
     let topic = |a: &str| format!("0x{:0>64}", a.trim_start_matches("0x"));
+    if let Some(mut v) = split_answer(s, &method, req) {
+        v["jsonrpc"] = json!("2.0");
+        v["id"] = json!(1);
+        return (200, v.to_string());
+    }
     let result = match method.as_str() {
         "eth_chainId" => json!(hex(s.chain_id)),
         "eth_blockNumber" => json!(hex(LATEST)),
@@ -231,6 +459,7 @@ impl Env {
             rpc_urls: vec![format!("{}/v3/{RPC_KEY}?key={RPC_KEY}", chain.url)],
             usdc: Some(USDC.into()),
             watch_interval_secs: 30,
+            payout: None,
         };
         let clock = Arc::new(Clock::default());
         clock.set(T0);

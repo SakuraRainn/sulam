@@ -6,8 +6,9 @@
 //! sulam-control node add [--name <label>]     print a join token
 //! sulam-control node tokens | revoke-token <handle> | remove <node_id> | list
 //! sulam-control queue                         orders waiting for a screening decision,
-//!                                             and the sanctions list's state
+//!                                             and the sanctions list's and payout's state
 //! sulam-control sanctions-fetch               fetch the OFAC SDN list (daily timer)
+//! sulam-control payout                        pay out the split (daily timer)
 //! sulam-control approve <order> [--plan <id>] | reject <order>
 //! sulam-control orders | suspend <order> | reinstate <order> | tick
 //! ```
@@ -25,7 +26,7 @@ const DEFAULT_CONFIG: &str = "/etc/sulam/control/control.json";
 
 fn usage() -> ! {
     eprintln!(
-        "usage: sulam-control [--config <path>] init | serve | node add [--name <label>] | node tokens | node revoke-token <handle> | node remove <node_id> | node list | queue | sanctions-fetch | approve <order> [--plan <id>] | reject <order> | orders | suspend <order> | reinstate <order> | tick | send [on|off]"
+        "usage: sulam-control [--config <path>] init | serve | node add [--name <label>] | node tokens | node revoke-token <handle> | node remove <node_id> | node list | queue | sanctions-fetch | payout | approve <order> [--plan <id>] | reject <order> | orders | suspend <order> | reinstate <order> | tick | send [on|off]"
     );
     std::process::exit(2)
 }
@@ -45,6 +46,7 @@ fn main() {
         ["init"] => init(cfg),
         ["serve"] => serve(cfg),
         ["sanctions-fetch"] => sanctions_fetch(&cfg),
+        ["payout"] => sulam_control::payout::run(&cfg, Clock::default().now()),
         _ => client(&cfg, args.clone()),
     };
     std::process::exit(code);

@@ -1,0 +1,353 @@
+//! The daily split payout (docs/design/split.md, "Payout") against the fake
+//! JSON-RPC chain, which models a SulamSplit and decodes the signed
+//! transactions it is sent.
+
+mod common;
+
+use std::os::unix::fs::PermissionsExt as _;
+use std::time::Duration;
+
+use common::*;
+use sulam_control::config::PayoutConfig;
+use sulam_control::payout::{self, Outcome, Report, Timing};
+use sulam_core::eth::{self, Key};
+
+const SPLIT: &str = "0x00000000000000000000000000000000000005b1";
+/// The donation recipient (300 bps), then two co-owners.
+const R: [&str; 3] = [
+    "0x00000000000000000000000000000000000000d1",
+    "0x00000000000000000000000000000000000000c1",
+    "0x00000000000000000000000000000000000000c2",
+];
+const SECRET: &str = "0x4646464646464646464646464646464646464646464646464646464646464646";
+/// The address of [`SECRET`] (EIP-155's example key).
+const KEY_ADDRESS: &str = "0x9d8A62f656a8d1615C1294fd71e9CFb3E4855A4F";
+const USDC_1: u128 = 1_000_000;
+const ETH_1: u128 = 1_000_000_000_000_000_000;
+
+fn setup(tag: &str, split_usdc: u128) -> Env {
+    let mut env = Env::new(tag, false);
+    let key = env.root.join("payout.key");
+    std::fs::write(&key, format!("{SECRET}\n")).unwrap();
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    env.cfg.payout = Some(PayoutConfig {
+        split: SPLIT.into(),
+        key_address: KEY_ADDRESS.into(),
+        key_file: Some(key),
+        threshold: 50 * USDC_1 as u64,
+    });
+    env.chain.state.lock().unwrap().split = Some(SplitSim {
+        address: SPLIT.into(),
+        recipients: vec![(R[0].into(), 300), (R[1].into(), 6700), (R[2].into(), 3000)],
+        balance: split_usdc,
+        owed: vec![0; 3],
+        eth: ETH_1 / 10,
+        base_fee: 10_000_000_000,
+        ..SplitSim::default()
+    });
+    env
+}
+
+fn timing() -> Timing {
+    Timing {
+        poll: Duration::from_millis(5),
+        wait: Duration::from_secs(2),
+    }
+}
+
+fn key(env: &Env) -> Key {
+    let p = env.cfg.payout.as_ref().unwrap();
+    payout::load_key(p.key_file.as_deref().unwrap(), false, &p.key_address).unwrap()
+}
+
+fn run(env: &Env) -> Report {
+    payout::run_with(&env.cfg, &key(env), T0, timing())
+}
+
+fn sim<T>(env: &Env, f: impl FnOnce(&mut SplitSim) -> T) -> T {
+    f(env.chain.state.lock().unwrap().split.as_mut().unwrap())
+}
+
+fn sent(env: &Env) -> Vec<String> {
+    sim(env, |s| s.sent.iter().map(|(c, _)| c.clone()).collect())
+}
+
+fn withdraw(i: usize) -> String {
+    format!("withdraw({})", R[i])
+}
+
+fn status(env: &Env) -> serde_json::Value {
+    payout::status(&env.cfg, T0)
+}
+
+#[test]
+fn below_the_threshold_nothing_is_sent() {
+    let env = setup("payout-below", 50 * USDC_1 - 1);
+    let r = run(&env);
+    assert_eq!(r.outcome, Outcome::Below);
+    assert_eq!(r.undistributed, Some(50 * USDC_1 - 1));
+    assert!(sent(&env).is_empty());
+    assert!(
+        !env.chain
+            .asked()
+            .iter()
+            .any(|m| m == "eth_sendRawTransaction")
+    );
+    let s = status(&env);
+    assert_eq!(s["outcome"], "below_threshold");
+    assert_eq!(s["warning"], serde_json::Value::Null);
+    assert_eq!(payout::exit_code(&r), 0);
+}
+
+#[test]
+fn at_the_threshold_it_distributes_then_withdraws_in_order() {
+    let env = setup("payout-paid", 100 * USDC_1);
+    let r = run(&env);
+    assert_eq!(r.outcome, Outcome::Paid, "{:?}", r.error);
+    assert_eq!(
+        sent(&env),
+        [
+            "distribute()".to_string(),
+            withdraw(0),
+            withdraw(1),
+            withdraw(2)
+        ]
+    );
+    // EIP-1559 transactions, one nonce each, everything paid out.
+    sim(&env, |s| {
+        assert!(s.sent.iter().all(|(_, kind)| *kind == 2));
+        assert_eq!(s.nonce, 4);
+        assert_eq!(s.owed, [0, 0, 0]);
+        assert_eq!(s.balance, 0);
+    });
+    let s = status(&env);
+    assert_eq!(s["outcome"], "paid");
+    assert_eq!(s["last_paid_at"], T0);
+    assert_eq!(s["pending_withdraws"], false);
+    let txs = s["txs"].as_array().unwrap();
+    assert_eq!(txs.len(), 4);
+    assert!(txs.iter().all(|t| t["status"] == 1));
+    assert_eq!(txs[0]["call"], "distribute()");
+    assert_eq!(txs[0]["amount"], "100000000");
+    assert_eq!(
+        txs[2]["recipient"],
+        eth::checksum(&eth::parse_address(R[1]).unwrap())
+    );
+    assert_eq!(txs[2]["amount"], "67000000");
+
+    // The next day: nothing left, nothing sent.
+    let r = run(&env);
+    assert_eq!(r.outcome, Outcome::Below);
+    assert_eq!(sent(&env).len(), 4);
+}
+
+#[test]
+fn without_enough_gas_it_warns_and_sends_nothing() {
+    let env = setup("payout-nogas", 100 * USDC_1);
+    sim(&env, |s| s.eth = 1_000);
+    let r = run(&env);
+    assert_eq!(r.outcome, Outcome::NoGas);
+    assert!(r.need_wei.unwrap() > 1_000);
+    assert!(sent(&env).is_empty());
+    assert_eq!(payout::exit_code(&r), 1);
+    let w = status(&env)["warning"].as_str().unwrap().to_string();
+    assert!(w.contains(KEY_ADDRESS) && w.contains("ETH"), "{w}");
+    assert!(w.contains("nothing was sent"), "{w}");
+}
+
+#[test]
+fn a_run_cut_off_after_distribute_sends_only_the_remaining_withdraws() {
+    let env = setup("payout-resume", 100 * USDC_1);
+    // The fourth transaction (the last withdraw) is refused.
+    sim(&env, |s| s.refuse_send = Some(3));
+    let r = run(&env);
+    assert_eq!(r.outcome, Outcome::Failed);
+    assert!(
+        r.error.as_deref().unwrap().contains("not sent"),
+        "{:?}",
+        r.error
+    );
+    assert_eq!(
+        sent(&env),
+        ["distribute()".to_string(), withdraw(0), withdraw(1)]
+    );
+    let s = status(&env);
+    assert_eq!(s["pending_withdraws"], true);
+    assert!(s["warning"].as_str().unwrap().contains("failed"));
+    // What is left (30 USDC) is below the threshold: the status file says
+    // the run was cut off, so the next one finishes it.
+    assert_eq!(sim(&env, |s| s.total_owed()), 30 * USDC_1);
+
+    let r = run(&env);
+    assert_eq!(r.outcome, Outcome::Paid, "{:?}", r.error);
+    assert_eq!(
+        sent(&env),
+        [
+            "distribute()".to_string(),
+            withdraw(0),
+            withdraw(1),
+            withdraw(2)
+        ],
+        "no second distribute(), no withdraw sent twice"
+    );
+    assert_eq!(sim(&env, |s| s.owed.clone()), [0, 0, 0]);
+    assert_eq!(status(&env)["pending_withdraws"], false);
+}
+
+#[test]
+fn a_pending_transaction_stops_the_run() {
+    let env = setup("payout-pending", 100 * USDC_1);
+    sim(&env, |s| s.pending = 1);
+    let r = run(&env);
+    assert_eq!(r.outcome, Outcome::Pending);
+    assert!(sent(&env).is_empty());
+    assert!(
+        status(&env)["warning"]
+            .as_str()
+            .unwrap()
+            .contains("pending")
+    );
+}
+
+#[test]
+fn a_second_run_at_the_same_time_sends_nothing() {
+    let env = setup("payout-lock", 100 * USDC_1);
+    std::fs::create_dir_all(&env.cfg.state_dir).unwrap();
+    let held = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(env.cfg.state_dir.join("payout.lock"))
+        .unwrap();
+    held.lock().unwrap();
+    let r = run(&env);
+    assert_eq!(r.outcome, Outcome::Pending);
+    assert!(env.chain.asked().is_empty());
+    drop(held);
+    assert_eq!(run(&env).outcome, Outcome::Paid);
+}
+
+#[test]
+fn a_frozen_recipient_is_skipped_and_blocks_no_one() {
+    let env = setup("payout-frozen", 100 * USDC_1);
+    sim(&env, |s| s.frozen = Some(R[1].into()));
+    let r = run(&env);
+    assert_eq!(r.outcome, Outcome::Paid, "{:?}", r.error);
+    assert_eq!(
+        sent(&env),
+        ["distribute()".to_string(), withdraw(0), withdraw(2)]
+    );
+    assert_eq!(r.skipped.len(), 1);
+    assert!(status(&env)["warning"].as_str().unwrap().contains("revert"));
+    // Its 67 USDC stay owed; the next run sends nothing for it.
+    let r = run(&env);
+    assert_eq!(r.skipped.len(), 1);
+    assert_eq!(sent(&env).len(), 3);
+}
+
+#[test]
+fn a_chain_without_a_base_fee_gets_legacy_transactions() {
+    let env = setup("payout-legacy", 60 * USDC_1);
+    sim(&env, |s| s.legacy = true);
+    let r = run(&env);
+    assert_eq!(r.outcome, Outcome::Paid, "{:?}", r.error);
+    sim(&env, |s| {
+        assert_eq!(s.sent.len(), 4);
+        assert!(s.sent.iter().all(|(_, kind)| *kind == 0));
+    });
+}
+
+#[tokio::test]
+async fn the_queue_shows_the_payout() {
+    let env = setup("payout-queue", 100 * USDC_1);
+    let app = env.open();
+    let q = sulam_control::admin::run(&app, sulam_control::admin::Cmd::Queue).await;
+    assert_eq!(q["payout"]["configured"], true);
+    assert!(
+        q["payout"]["warning"]
+            .as_str()
+            .unwrap()
+            .contains("not run yet")
+    );
+    run(&env);
+    let q = sulam_control::admin::run(&app, sulam_control::admin::Cmd::Queue).await;
+    let p = &q["payout"];
+    assert_eq!(p["outcome"], "paid");
+    assert_eq!(p["split"], SPLIT);
+    assert_eq!(p["threshold"], "50000000");
+    assert_eq!(p["warning"], serde_json::Value::Null);
+    // Two days later without a run, the console says so.
+    assert!(
+        payout::status(&env.cfg, T0 + 3 * 86_400)["warning"]
+            .as_str()
+            .unwrap()
+            .contains("has not run for 3 days")
+    );
+}
+
+#[test]
+fn the_logs_hold_amounts_and_hashes_never_the_key_or_the_url() {
+    let logs = sulam_control::log::capture();
+    let env = setup("payout-logs", 100 * USDC_1);
+    // An endpoint that does not answer (nothing listens on port 1) comes
+    // first: it is named by its host only.
+    let mut cfg = env.cfg.clone();
+    cfg.rpc_urls
+        .insert(0, format!("http://localhost:1/v3/{RPC_KEY}"));
+    let r = payout::run_with(&cfg, &key(&env), T0, timing());
+    assert_eq!(r.outcome, Outcome::Paid, "{:?}", r.error);
+    let text = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
+    assert!(
+        text.contains("payout: distribute() of 100 USDC mined, tx 0x"),
+        "{text}"
+    );
+    assert!(text.contains("withdraw 2 of 3 (67 USDC) mined"), "{text}");
+    assert!(
+        text.contains("endpoint localhost:1 gave no answer"),
+        "{text}"
+    );
+    assert!(!text.contains(RPC_KEY), "{text}");
+    assert!(!text.contains(&SECRET[2..]), "{text}");
+    let status = std::fs::read_to_string(payout::status_path(&env.cfg)).unwrap();
+    assert!(!status.contains(&SECRET[2..]) && !status.contains(RPC_KEY));
+}
+
+#[test]
+fn the_key_file_is_checked() {
+    let env = setup("payout-key", 0);
+    let p = env.cfg.payout.clone().unwrap();
+    let path = p.key_file.clone().unwrap();
+    assert_eq!(
+        eth::checksum(&key(&env).address()),
+        KEY_ADDRESS,
+        "the configured address is the key's"
+    );
+    // Another address in the config: refused.
+    let e = payout::load_key(&path, false, R[0]).unwrap_err();
+    assert!(e.contains("not payout.key_address"), "{e}");
+    assert!(!e.contains(&SECRET[2..]));
+    // Readable by others: refused, unless systemd handed it over.
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let e = payout::load_key(&path, false, KEY_ADDRESS).unwrap_err();
+    assert!(e.contains("readable by others"), "{e}");
+    assert!(payout::load_key(&path, true, KEY_ADDRESS).is_ok());
+    // systemd's credential wins over the configured file.
+    let dir = env.root.join("credentials");
+    std::fs::create_dir_all(&dir).unwrap();
+    assert_eq!(
+        payout::key_path(Some(dir.clone().into()), &p),
+        Some((dir.join("payout.key"), true))
+    );
+    // The command with no key at all records why.
+    let mut cfg = env.cfg.clone();
+    cfg.payout.as_mut().unwrap().key_file = Some(env.root.join("missing.key"));
+    assert_eq!(payout::run(&cfg, T0), 1);
+    let s = payout::status(&cfg, T0);
+    assert_eq!(s["outcome"], "failed");
+    assert!(
+        s["error"]
+            .as_str()
+            .unwrap()
+            .contains("cannot read the payout key")
+    );
+}
