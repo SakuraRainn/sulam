@@ -809,13 +809,6 @@ async fn signin_is_a_stub() {
 #[tokio::test]
 async fn unmined_refund_keeps_the_last_chain_state() {
     let env = Env::new("refund-unmined", true);
-
-/// A dispute open in Eravon: the page offers neither Refund nor Keep and
-/// unlock, and both requests are refused with the credential kept. The
-/// contract refuses a seller refund while the ruling window runs.
-#[tokio::test]
-async fn no_refund_or_keep_during_a_dispute() {
-    let env = Env::new("dispute", true);
     env.order_ready(BUYER);
     let app = env.open();
     let c = opened_order(&env, &app, (sent_answer("claimDelivery", "0xc1"), 0)).await;
@@ -825,14 +818,6 @@ async fn no_refund_or_keep_during_a_dispute() {
     let mut sent = sent_answer("refund", "0xref");
     sent["receipt"] = json!({"waited": false});
     env.answer(&format!("seller-refund@{INSTANCE}"), &sent, 0);
-
-    env.show("disputed", T0 + 4 * 86400);
-    orders::tick_all(&app).await;
-    let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
-    assert_eq!(v["in_dispute"], true, "{v}");
-    assert_eq!(v["can_refund"], false, "{v}");
-    assert_eq!(v["can_keep"], false, "{v}");
-    assert!(v["subscription_url"].is_string(), "service continues: {v}");
     let (s, v, _) = call(
         &app,
         "POST",
@@ -874,6 +859,7 @@ async fn confirm_in_eravon_records_the_confirm_tx() {
             .as_deref(),
         Some("0xc0f1")
     );
+}
 
 /// Before payment the order page and its API offer the pay link: the
 /// plan's Eravon link as `eravon://launch`, returning to `/paid` with this
@@ -932,7 +918,34 @@ async fn buy_button_opens_an_order_page_with_the_pay_link() {
     let r = web::handle(app.clone(), Req::new("POST", "/buy", b"plan=nope")).await;
     assert_eq!(r.status, 404);
     assert_eq!(app.read(|d| d.checkouts.len()).await, before + 1);
+}
 
+/// A dispute open in Eravon: the page offers neither Refund nor Keep and
+/// unlock, and both requests are refused with the credential kept. The
+/// contract refuses a seller refund while the ruling window runs.
+#[tokio::test]
+async fn no_refund_or_keep_during_a_dispute() {
+    let env = Env::new("dispute", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = opened_order(&env, &app, (sent_answer("claimDelivery", "0xc1"), 0)).await;
+    env.show("awaitConfirm", T0 + 3 * 86400);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    env.show("disputed", T0 + 4 * 86400);
+    orders::tick_all(&app).await;
+    let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
+    assert_eq!(v["in_dispute"], true, "{v}");
+    assert_eq!(v["can_refund"], false, "{v}");
+    assert_eq!(v["can_keep"], false, "{v}");
+    assert!(v["subscription_url"].is_string(), "service continues: {v}");
+    let (s, v, _) = call(
+        &app,
+        "POST",
+        &format!("/api/orders/{c}/refund"),
+        &Value::Null,
+    )
+    .await;
     assert_eq!((s, v["error"].as_str()), (409, Some("in_dispute")));
     let (s, v, _) = call(&app, "POST", &format!("/api/orders/{c}/keep"), &Value::Null).await;
     assert_eq!((s, v["error"].as_str()), (409, Some("in_dispute")));
