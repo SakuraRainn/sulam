@@ -12,6 +12,11 @@
 //! sulam-control approve <order> [--plan <id>] | reject <order>
 //! sulam-control orders | suspend <order> | reinstate <order> | tick
 //! ```
+//!
+//! `--config` defaults to `/etc/sulam/control/control.json`. Run as root
+//! (`sudo sulam-control queue`), every command but `serve` and `payout`
+//! starts itself again as the `sulam` user, which owns the admin socket and
+//! the state ([`runas`]).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,47 +24,130 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use sulam_control::app::App;
 use sulam_control::config::Config;
+use sulam_control::runas::{self, Action, Kind};
 use sulam_control::util::Clock;
 use sulam_control::{admin, http, log, mgmt, orders, web};
 
-const DEFAULT_CONFIG: &str = "/etc/sulam/control/control.json";
+/// Where the config is when `--config` is not given.
+const DEFAULT_CONFIG: &str = sulam_core::CONTROL_CONFIG;
+
+const USAGE: &str = "usage: sulam-control [--config <path>] init | serve | node add [--name <label>] | node tokens | node revoke-token <handle> | node remove <node_id> | node list | queue | sanctions-fetch | payout | approve <order> [--plan <id>] | reject <order> | orders | suspend <order> | reinstate <order> | tick | send [on|off]";
 
 fn usage() -> ! {
-    eprintln!(
-        "usage: sulam-control [--config <path>] init | serve | node add [--name <label>] | node tokens | node revoke-token <handle> | node remove <node_id> | node list | queue | sanctions-fetch | payout | approve <order> [--plan <id>] | reject <order> | orders | suspend <order> | reinstate <order> | tick | send [on|off]"
-    );
+    eprintln!("{USAGE}");
     std::process::exit(2)
 }
 
+/// A command line, understood.
+#[derive(Debug, PartialEq)]
+enum Cmd {
+    Init,
+    Serve,
+    SanctionsFetch,
+    Payout,
+    /// A request to the running server through its admin socket.
+    Admin(Value),
+}
+
+impl Cmd {
+    fn kind(&self) -> Kind {
+        match self {
+            Cmd::Serve => Kind::Serve,
+            Cmd::Payout => Kind::Payout,
+            Cmd::Init | Cmd::SanctionsFetch | Cmd::Admin(_) => Kind::AsSulam,
+        }
+    }
+}
+
 fn main() {
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let config = take_flag(&mut args, "--config").unwrap_or_else(|| DEFAULT_CONFIG.into());
-    let cfg = match Config::load(&PathBuf::from(&config)) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some((config, cmd)) = parse(args) else {
+        usage()
+    };
+    // Before the config is read: it is root:sulam 0640, and the admin
+    // socket answers `sulam` only (docs/design/control.md).
+    match runas::decide(
+        cmd.kind(),
+        runas::euid(),
+        runas::lookup(std::path::Path::new("/etc/passwd")).as_ref(),
+    ) {
+        Action::RunHere => {}
+        Action::Switch(a) => {
+            eprintln!(
+                "sulam-control: {}",
+                runas::switch(&a, std::env::args_os().skip(1))
+            );
+            std::process::exit(1);
+        }
+        Action::Refuse(line) => {
+            eprintln!("{line}");
+            std::process::exit(1);
+        }
+    }
+    let cfg = match Config::load(&config) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("sulam-control: {e}");
             std::process::exit(1);
         }
     };
-    let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    let code = match words.as_slice() {
-        ["init"] => init(cfg),
-        ["serve"] => serve(cfg),
-        ["sanctions-fetch"] => sanctions_fetch(&cfg),
-        ["payout"] => sulam_control::payout::run(&cfg, Clock::default().now()),
-        _ => client(&cfg, args.clone()),
+    let code = match cmd {
+        Cmd::Init => init(cfg),
+        Cmd::Serve => serve(cfg),
+        Cmd::SanctionsFetch => sanctions_fetch(&cfg),
+        Cmd::Payout => sulam_control::payout::run(&cfg, Clock::default().now()),
+        Cmd::Admin(v) => client(&cfg, &v),
     };
     std::process::exit(code);
 }
 
-fn take_flag(args: &mut Vec<String>, name: &str) -> Option<String> {
-    let i = args.iter().position(|a| a == name)?;
+/// The config path and the command, or `None` for a command line that is
+/// not one.
+fn parse(mut args: Vec<String>) -> Option<(PathBuf, Cmd)> {
+    let config = take_flag(&mut args, "--config")?.unwrap_or_else(|| DEFAULT_CONFIG.into());
+    let name = take_flag(&mut args, "--name")?.unwrap_or_default();
+    let plan = take_flag(&mut args, "--plan")?;
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let admin = |v: Value| Some(Cmd::Admin(v));
+    let cmd = match words.as_slice() {
+        ["init"] => Some(Cmd::Init),
+        ["serve"] => Some(Cmd::Serve),
+        ["sanctions-fetch"] => Some(Cmd::SanctionsFetch),
+        ["payout"] => Some(Cmd::Payout),
+        ["node", "add"] => admin(json!({"cmd": "node_add", "name": name})),
+        ["node", "tokens"] => admin(json!({"cmd": "node_tokens"})),
+        ["node", "revoke-token", h] => admin(json!({"cmd": "node_revoke_token", "handle": h})),
+        ["node", "remove", id] => admin(json!({"cmd": "node_remove", "node_id": id})),
+        ["node", "list"] => admin(json!({"cmd": "node_list"})),
+        ["queue"] => admin(json!({"cmd": "queue"})),
+        ["approve", o] => {
+            admin(json!({"cmd": "decide", "order": o, "approve": true, "plan": plan}))
+        }
+        ["reject", o] => admin(json!({"cmd": "decide", "order": o, "approve": false})),
+        ["orders"] => admin(json!({"cmd": "orders"})),
+        ["suspend", o] => admin(json!({"cmd": "suspend", "order": o, "on": true})),
+        ["reinstate", o] => admin(json!({"cmd": "suspend", "order": o, "on": false})),
+        ["tick"] => admin(json!({"cmd": "tick"})),
+        ["send"] => admin(json!({"cmd": "send"})),
+        ["send", "on"] => admin(json!({"cmd": "send", "on": true})),
+        ["send", "off"] => admin(json!({"cmd": "send", "on": false})),
+        _ => None,
+    }?;
+    Some((PathBuf::from(config), cmd))
+}
+
+/// Takes `name <value>` out of `args`: `Some(None)` if it is not there,
+/// `None` if it has no value.
+fn take_flag(args: &mut Vec<String>, name: &str) -> Option<Option<String>> {
+    let Some(i) = args.iter().position(|a| a == name) else {
+        return Some(None);
+    };
     if i + 1 >= args.len() {
-        usage();
+        return None;
     }
     let v = args.remove(i + 1);
     args.remove(i);
-    Some(v)
+    Some(Some(v))
 }
 
 fn init(cfg: Config) -> i32 {
@@ -101,29 +189,8 @@ fn sanctions_fetch(cfg: &Config) -> i32 {
     }
 }
 
-fn client(cfg: &Config, mut args: Vec<String>) -> i32 {
-    let name = take_flag(&mut args, "--name").unwrap_or_default();
-    let plan = take_flag(&mut args, "--plan");
-    let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    let cmd: Value = match words.as_slice() {
-        ["node", "add"] => json!({"cmd": "node_add", "name": name}),
-        ["node", "tokens"] => json!({"cmd": "node_tokens"}),
-        ["node", "revoke-token", h] => json!({"cmd": "node_revoke_token", "handle": h}),
-        ["node", "remove", id] => json!({"cmd": "node_remove", "node_id": id}),
-        ["node", "list"] => json!({"cmd": "node_list"}),
-        ["queue"] => json!({"cmd": "queue"}),
-        ["approve", o] => json!({"cmd": "decide", "order": o, "approve": true, "plan": plan}),
-        ["reject", o] => json!({"cmd": "decide", "order": o, "approve": false}),
-        ["orders"] => json!({"cmd": "orders"}),
-        ["suspend", o] => json!({"cmd": "suspend", "order": o, "on": true}),
-        ["reinstate", o] => json!({"cmd": "suspend", "order": o, "on": false}),
-        ["tick"] => json!({"cmd": "tick"}),
-        ["send"] => json!({"cmd": "send"}),
-        ["send", "on"] => json!({"cmd": "send", "on": true}),
-        ["send", "off"] => json!({"cmd": "send", "on": false}),
-        _ => usage(),
-    };
-    match admin::call(&cfg.admin_socket, &cmd) {
+fn client(cfg: &Config, cmd: &Value) -> i32 {
+    match admin::call(&cfg.admin_socket, cmd) {
         Ok(v) => {
             if let Some(t) = v.get("token").and_then(Value::as_str) {
                 println!("{t}");
@@ -235,4 +302,86 @@ async fn run(cfg: Config) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(s: &str) -> Vec<String> {
+        s.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn the_default_config_is_used_without_config() {
+        let (config, cmd) = parse(args("queue")).unwrap();
+        assert_eq!(config, PathBuf::from("/etc/sulam/control/control.json"));
+        assert_eq!(cmd, Cmd::Admin(json!({"cmd": "queue"})));
+        let (config, _) = parse(args("--config /tmp/c.json queue")).unwrap();
+        assert_eq!(config, PathBuf::from("/tmp/c.json"));
+        let (config, _) = parse(args("queue --config /tmp/c.json")).unwrap();
+        assert_eq!(config, PathBuf::from("/tmp/c.json"));
+    }
+
+    #[test]
+    fn commands_and_their_kind() {
+        let kind = |s: &str| parse(args(s)).unwrap().1.kind();
+        assert_eq!(kind("serve"), Kind::Serve);
+        assert_eq!(kind("--config /x serve"), Kind::Serve);
+        assert_eq!(kind("payout"), Kind::Payout);
+        for c in [
+            "init",
+            "sanctions-fetch",
+            "queue",
+            "orders",
+            "approve 0x1 --plan p1",
+            "reject 0x1",
+            "suspend 0x1",
+            "reinstate 0x1",
+            "tick",
+            "send",
+            "send on",
+            "send off",
+            "node add --name a",
+            "node tokens",
+            "node revoke-token h",
+            "node remove n",
+            "node list",
+        ] {
+            assert_eq!(kind(c), Kind::AsSulam, "{c}");
+        }
+    }
+
+    #[test]
+    fn serve_is_never_started_again_as_another_user() {
+        let sulam = runas::Account {
+            uid: 998,
+            gid: 997,
+            home: "/nonexistent".into(),
+        };
+        let (_, cmd) = parse(args("serve")).unwrap();
+        for euid in [0, 998, 1000] {
+            assert!(
+                !matches!(
+                    runas::decide(cmd.kind(), Some(euid), Some(&sulam)),
+                    Action::Switch(_)
+                ),
+                "euid {euid}"
+            );
+        }
+    }
+
+    #[test]
+    fn flags_and_bad_lines() {
+        let (_, cmd) = parse(args("approve 0xab --plan p1")).unwrap();
+        assert_eq!(
+            cmd,
+            Cmd::Admin(json!({"cmd": "decide", "order": "0xab", "approve": true, "plan": "p1"}))
+        );
+        let (_, cmd) = parse(args("node add")).unwrap();
+        assert_eq!(cmd, Cmd::Admin(json!({"cmd": "node_add", "name": ""})));
+        for bad in ["", "queue --config", "frobnicate", "send maybe", "approve"] {
+            assert!(parse(args(bad)).is_none(), "{bad}");
+        }
+    }
 }
