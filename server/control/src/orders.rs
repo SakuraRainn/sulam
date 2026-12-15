@@ -14,6 +14,9 @@
 //!   → Delivered ── Keep and unlock (seller-confirm-bysig landed) ──→ Unlocked
 //!   → Delivered/Opened ── buyer asks within 3 days ──→ RefundRequested
 //!                  (credential revoked at once) ── seller-refund ──→ Refunded
+//!   → Delivered/Opened ── dispute ruled or settled, case closed: seller's paid
+//!                  share of the price 0 ──→ Refunded; whole ──→ Unlocked: full plan;
+//!                  between ──→ Unlocked: cap at that share of the plan
 //!   → any live order ── credential expiry ──→ Expired (wallet link deleted)
 //! ```
 //!
@@ -24,7 +27,7 @@ use crate::app::App;
 use crate::config::{CHECKOUT_TTL_SECS, REFUND_WINDOW_SECS};
 use crate::eravon::{EravonError, OrderRow, ReceiptPeek};
 use crate::screening;
-use crate::store::{OrderRec, OrderStatus};
+use crate::store::{OrderRec, OrderStatus, share_cap};
 use crate::util;
 
 /// How long the dashboard link of an ended order (refunded, rejected…) still shows its outcome.
@@ -128,6 +131,7 @@ pub async fn accept_receipt(
             claim_tx: None,
             refund_tx: None,
             confirm_tx: None,
+            dispute_tx: None,
             checkout: None,
             eravon_state: String::new(),
             note: String::new(),
@@ -232,6 +236,7 @@ async fn enrol_unknown(app: &App, rows: Vec<crate::eravon::OrderRow>) {
                         claim_tx: None,
                         refund_tx: None,
                         confirm_tx: None,
+                        dispute_tx: None,
                         checkout: None,
                         eravon_state: r.state.clone(),
                         note: "found_without_receipt".into(),
@@ -357,6 +362,8 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 // Delivered already (a claim that landed before a crash).
                 "awaitConfirm" | "confirmHanded" => delivered(app, &o, now, None).await,
                 "completed" => completed(app, id, &row).await,
+                // A claim that landed before a crash, then a dispute.
+                "ruled" | "settled" => dispute_closed(app, id, &row).await,
                 "refunded" | "cancelled" | "expired" | "revoked" => {
                     end(app, id, OrderStatus::Refunded, &row.state).await
                 }
@@ -378,7 +385,8 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                     advance(app, &o, &row, RELEASE_PENDING).await
                 }
                 "refunded" => end(app, id, OrderStatus::Refunded, "refunded").await,
-                "disputed" | "ruled" | "settled" | "lapsed" => {
+                "ruled" | "settled" => dispute_closed(app, id, &row).await,
+                "disputed" | "lapsed" => {
                     let n = format!("operator_check:{}", row.state);
                     update(app, id, |o| o.note = n).await
                 }
@@ -683,22 +691,91 @@ async fn completed(app: &App, id: &str, row: &OrderRow) -> Result<(), FlowError>
     unlock(app, id).await
 }
 
+/// A ruling or a settlement the buyer signed closed the case
+/// (docs/design/control.md#disputes). The credential follows the seller's
+/// paid share of the price (`detail.fee.split.seller` of `amount`; more than
+/// the price, with the fee deposit back, counts as the whole price):
+/// 0 ends the order as refunded, the whole price unlocks the full plan, and
+/// anything between sets the cap to that share of the plan's traffic. The
+/// order leaves Delivered/Opened, so this is applied once. Until the answer
+/// carries the split and a `Closed` event, nothing changes; the next pass
+/// reads again.
+async fn dispute_closed(app: &App, id: &str, row: &OrderRow) -> Result<(), FlowError> {
+    let price = row.amount;
+    let (Some(seller), true, true) = (row.split_seller, row.has_event("Closed"), price > 0) else {
+        let n = format!("split_pending:{}", row.state);
+        return update(app, id, |o| o.note = n).await;
+    };
+    let tx = row.event_tx("Ruled").or_else(|| row.event_tx("Closed"));
+    let paid = seller.min(price);
+    if paid == 0 {
+        let now = app.now();
+        let why = row.state.clone();
+        app.write(|d| {
+            close(d, id, OrderStatus::Refunded, &why, now);
+            if let Some(o) = d.orders.get_mut(id) {
+                o.dispute_tx = tx;
+            }
+        })
+        .await?;
+        forget_delivery(app, id);
+        crate::log::line("dispute closed; buyer refunded in full");
+        return Ok(());
+    }
+    lift(app, id, Some((paid, price)), tx).await?;
+    if paid == price {
+        crate::log::line("dispute closed; cap lifted to the full plan");
+    } else {
+        crate::log::line(&format!(
+            "dispute closed; cap set to {}% of the plan",
+            paid * 100 / price
+        ));
+    }
+    Ok(())
+}
+
 /// Lifts the cap to the full plan.
 async fn unlock(app: &App, id: &str) -> Result<(), FlowError> {
+    lift(app, id, None, None).await?;
+    crate::log::line("order released or confirmed; cap lifted to the full plan");
+    Ok(())
+}
+
+/// Ends the refund window for good (Unlocked): the cap becomes the full
+/// plan, or `share` = (paid, price) of it after a dispute, rounded down;
+/// the expiry stays. `dispute_tx`: the transaction that closed a dispute.
+async fn lift(
+    app: &App,
+    id: &str,
+    share: Option<(u128, u128)>,
+    dispute_tx: Option<String>,
+) -> Result<(), FlowError> {
     let now = app.now();
     app.write(|d| {
         let cred = d.orders.get(id).and_then(|o| o.credential_id.clone());
         if let Some(c) = cred {
-            d.unlock_credential(&c);
+            match share {
+                None => {
+                    d.unlock_credential(&c);
+                }
+                Some((paid, price)) => {
+                    let plan = d.credentials.get(&c).map(|c| c.plan_bytes);
+                    if let Some(plan) = plan {
+                        d.update_credential(&c, Some(share_cap(plan, paid, price)), None);
+                    }
+                }
+            }
         }
         if let Some(o) = d.orders.get_mut(id) {
             o.status = OrderStatus::Unlocked;
+            if dispute_tx.is_some() {
+                o.dispute_tx = dispute_tx;
+            }
             o.note.clear();
             o.updated_at = now;
         }
     })
     .await?;
-    crate::log::line("order released or confirmed; cap lifted to the full plan");
     Ok(())
 }
 
@@ -750,8 +827,16 @@ fn close(d: &mut crate::store::Data, id: &str, status: OrderStatus, why: &str, n
 /// base/eravon-standard/src/Eravon.sol `_refund`, `WrongPhase`), and the
 /// judge decides. Refusing here keeps the credential: revoking it first
 /// would cut the buyer off before a refund that cannot be sent.
+///
+/// A case already ruled or settled whose outcome is not applied yet (the
+/// split not read yet: the order is still Delivered or Opened) counts too:
+/// the case is closed on chain, and `dispute_closed` sets the credential.
 pub fn in_dispute(o: &OrderRec) -> bool {
-    matches!(o.eravon_state.as_str(), "disputed" | "awaitRedraw")
+    match o.eravon_state.as_str() {
+        "disputed" | "awaitRedraw" => true,
+        "ruled" | "settled" => matches!(o.status, OrderStatus::Delivered | OrderStatus::Opened),
+        _ => false,
+    }
 }
 
 /// The buyer asks for a refund (`Refund` in the dashboard). Allowed until

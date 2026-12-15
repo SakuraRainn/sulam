@@ -163,14 +163,17 @@ pub enum OrderStatus {
     DeliveryLapsed,
     /// Link delivered (`claimDelivery`); in the 3-day refund window.
     Delivered,
-    /// Released on chain or the buyer's confirmation landed: cap lifted to the full plan.
+    /// Released on chain or the buyer's confirmation landed: cap lifted to
+    /// the full plan. After a dispute (`dispute_tx` set) the cap is the
+    /// seller's paid share of the plan, which can be less than the full
+    /// plan. Either way the refund window is over.
     Unlocked,
     /// The buyer asked for a refund; `seller-refund` to be sent.
     RefundRequested,
     Refunded,
     /// The subscription expired.
     Expired,
-    /// Ended on chain in another way (cancelled, lapsed, ruled…); see `note`.
+    /// Ended on chain in another way (cancelled, expired, revoked…); see `note`.
     Ended,
 }
 
@@ -234,6 +237,11 @@ pub struct OrderRec {
     pub refund_tx: Option<String>,
     #[serde(default)]
     pub confirm_tx: Option<String>,
+    /// The transaction that closed a dispute (`Ruled`, else `Closed`). Set
+    /// once the ruling or settlement was applied to the credential
+    /// (docs/design/control.md#disputes).
+    #[serde(default)]
+    pub dispute_tx: Option<String>,
     /// SHA-256 of the checkout secret this order came back to, if any.
     #[serde(default)]
     pub checkout: Option<String>,
@@ -309,6 +317,26 @@ impl Store {
 /// The cap during the refund window: 10% of the plan (G5).
 pub fn trial_cap(plan_bytes: u64) -> u64 {
     plan_bytes / 100 * TRIAL_CAP_PERCENT + plan_bytes % 100 * TRIAL_CAP_PERCENT / 100
+}
+
+/// The cap after a dispute: the seller's paid share of the price, as the
+/// same share of the plan's traffic, rounded down to whole bytes
+/// (docs/design/control.md#disputes). `paid` above `price` counts as the
+/// whole price. Integer arithmetic only.
+pub fn share_cap(plan_bytes: u64, paid: u128, price: u128) -> u64 {
+    if price == 0 || paid >= price {
+        return plan_bytes;
+    }
+    let plan = u128::from(plan_bytes);
+    // plan × paid must fit in u128. Amounts that large (beyond 2^90 base
+    // units) lose their low bits first; p ≤ q stays true, so the cap never
+    // exceeds the plan, and q stays above 0.
+    let (mut p, mut q) = (paid, price);
+    while p.checked_mul(plan).is_none() {
+        p >>= 1;
+        q >>= 1;
+    }
+    u64::try_from(plan * p / q.max(1)).unwrap_or(plan_bytes)
 }
 
 impl Data {
@@ -728,6 +756,20 @@ mod tests {
         assert_eq!(trial_cap(100_000_000_000), 10_000_000_000);
         assert_eq!(trial_cap(1005), 100);
         assert_eq!(trial_cap(u64::MAX), u64::MAX / 10);
+    }
+
+    #[test]
+    fn share_cap_follows_the_paid_share() {
+        let plan = 100_000_000_000;
+        assert_eq!(share_cap(plan, 3_000_000, 5_000_000), 60_000_000_000);
+        assert_eq!(share_cap(plan, 0, 5_000_000), 0);
+        assert_eq!(share_cap(plan, 5_000_000, 5_000_000), plan);
+        assert_eq!(share_cap(plan, 5_010_500, 5_000_000), plan, "deposit back");
+        assert_eq!(share_cap(plan, 1, 0), plan);
+        assert_eq!(share_cap(1000, 1, 3), 333, "rounded down");
+        // Too large to multiply: no overflow, still about half.
+        let half = share_cap(u64::MAX, u128::MAX / 2, u128::MAX);
+        assert!(half.abs_diff(u64::MAX / 2) < 4, "{half}");
     }
 
     #[test]
