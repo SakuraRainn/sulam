@@ -977,6 +977,298 @@ async fn no_refund_or_keep_during_a_dispute() {
     assert!(!env.calls().lines().any(|l| l.starts_with("seller-refund")));
 }
 
+/// Dispute tests run one at a time, so the log lines each one checks are
+/// its own (the log capture is shared by the whole test binary).
+static DISPUTES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn dispute_log() -> &'static std::sync::Arc<std::sync::Mutex<Vec<u8>>> {
+    static LOG: std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<Vec<u8>>>> =
+        std::sync::OnceLock::new();
+    LOG.get_or_init(sulam_control::log::capture)
+}
+
+/// Log lines about closed disputes written so far.
+fn dispute_lines() -> Vec<String> {
+    let b = dispute_log().lock().unwrap().clone();
+    String::from_utf8_lossy(&b)
+        .lines()
+        .filter(|l| l.contains("dispute closed"))
+        .map(String::from)
+        .collect()
+}
+
+/// Delivered, then disputed in Eravon. Returns the checkout.
+async fn disputed_order(env: &Env, app: &std::sync::Arc<App>) -> String {
+    let c = opened_order(env, app, (sent_answer("claimDelivery", "0xc1"), 0)).await;
+    env.show("awaitConfirm", T0 + 3 * 86400);
+    orders::tick_all(app).await;
+    assert_eq!(status(app).await, OrderStatus::Delivered);
+    env.show("disputed", T0 + 4 * 86400);
+    orders::tick_all(app).await;
+    assert_eq!(cap(app).await, Some(PLAN_BYTES / 10));
+    c
+}
+
+/// `detail.record` of a case the judge ruled and closed (fake hashes).
+fn ruled_record() -> Value {
+    json!([{"name": "Opened", "tx": "0xd0"},
+           {"name": "DeliveryClaimed", "tx": "0xc1"},
+           {"name": "Disputed", "tx": "0xd1"},
+           {"name": "Ruled", "tx": "0xd2"},
+           {"name": "Closed", "tx": "0xd2"}])
+}
+
+/// A second pass after the outcome changes nothing and logs nothing.
+async fn second_pass_changes_nothing(env: &Env, app: &std::sync::Arc<App>) {
+    let before = app.read(|d| serde_json::to_string(d).unwrap()).await;
+    let lines = dispute_lines().len();
+    let shows = env.calls().matches("seller-order-show").count();
+    orders::tick_all(app).await;
+    orders::tick_all(app).await;
+    assert_eq!(
+        app.read(|d| serde_json::to_string(d).unwrap()).await,
+        before
+    );
+    assert_eq!(dispute_lines().len(), lines, "{:?}", dispute_lines());
+    assert_eq!(
+        env.calls().matches("seller-order-show").count(),
+        shows,
+        "a closed outcome is not read again"
+    );
+}
+
+/// The judge gave the buyer everything (seller 0): the credential is
+/// revoked and the order ends as refunded, as after a seller refund.
+#[tokio::test]
+async fn dispute_ruled_for_the_buyer_refunds() {
+    let _one = DISPUTES.lock().await;
+    let env = Env::new("dispute-buyer", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = disputed_order(&env, &app).await;
+    let file = app.delivery_dir(ORDER_ID).join("subscription.txt");
+    assert!(file.exists());
+    let lines = dispute_lines().len();
+
+    env.show_fee("ruled", 0, ruled_record(), fee(Some("0")));
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+    assert!(
+        app.read(|d| d.credentials.is_empty() && d.tombstones.len() == 1)
+            .await
+    );
+    assert!(!file.exists(), "link file deleted");
+    assert!(!app.delivery_dir(ORDER_ID).exists());
+    assert!(app.read(|d| d.orders[ORDER_ID].buyer_key.is_none()).await);
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].dispute_tx.clone())
+            .await
+            .as_deref(),
+        Some("0xd2")
+    );
+    assert!(!env.calls().lines().any(|l| l.starts_with("seller-refund")));
+    assert_eq!(
+        dispute_lines()[lines..],
+        ["sulam-control: dispute closed; buyer refunded in full"]
+    );
+
+    let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
+    assert_eq!(v["status"], "refunded", "{v}");
+    assert_eq!(v["can_refund"], false, "{v}");
+    assert_eq!(v["can_keep"], false, "{v}");
+    assert_eq!(v["in_dispute"], false, "{v}");
+    assert!(v["subscription_url"].is_null(), "{v}");
+    let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert!(page.contains("Status: refunded"), "{page}");
+    assert!(!page.contains("<button>Refund</button>"), "{page}");
+    assert!(!page.contains("Keep and unlock"), "{page}");
+    assert!(!page.contains("A dispute is open"), "{page}");
+
+    second_pass_changes_nothing(&env, &app).await;
+}
+
+/// The seller was paid the whole price (more, with the fee deposit back):
+/// the cap lifts to the full plan, as after Keep and unlock.
+#[tokio::test]
+async fn dispute_ruled_for_the_seller_unlocks() {
+    let _one = DISPUTES.lock().await;
+    let env = Env::new("dispute-seller", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = disputed_order(&env, &app).await;
+    let lines = dispute_lines().len();
+
+    env.show_fee("ruled", 0, ruled_record(), fee(Some("5010500")));
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Unlocked);
+    assert_eq!(cap(&app).await, Some(PLAN_BYTES));
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].dispute_tx.clone())
+            .await
+            .as_deref(),
+        Some("0xd2")
+    );
+    assert!(app.delivery_dir(ORDER_ID).join("subscription.txt").exists());
+    assert_eq!(
+        dispute_lines()[lines..],
+        ["sulam-control: dispute closed; cap lifted to the full plan"]
+    );
+    let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
+    assert_eq!(v["status"], "unlocked", "{v}");
+    assert_eq!(v["can_refund"], false, "{v}");
+    assert_eq!(v["can_keep"], false, "{v}");
+    assert!(v["subscription_url"].is_string(), "{v}");
+    let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert!(!page.contains("The dispute was settled"), "{page}");
+    assert!(!page.contains("A dispute is open"), "{page}");
+
+    second_pass_changes_nothing(&env, &app).await;
+}
+
+/// The seller was paid 3 of 5 USDC: the buyer keeps 60% of the plan's
+/// traffic until the subscription expires, and can no longer refund.
+#[tokio::test]
+async fn dispute_ruled_in_part_sets_a_share_of_the_plan() {
+    let _one = DISPUTES.lock().await;
+    let env = Env::new("dispute-part", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = disputed_order(&env, &app).await;
+    let expires = app
+        .read(|d| {
+            let id = d.orders[ORDER_ID].credential_id.clone().unwrap();
+            d.credentials[&id].expires_at
+        })
+        .await;
+    let lines = dispute_lines().len();
+
+    env.show_fee("ruled", 0, ruled_record(), fee(Some("3000000")));
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Unlocked);
+    assert_eq!(cap(&app).await, Some(PLAN_BYTES / 100 * 60));
+    assert_eq!(
+        app.read(|d| {
+            let id = d.orders[ORDER_ID].credential_id.clone().unwrap();
+            d.credentials[&id].expires_at
+        })
+        .await,
+        expires,
+        "expiry unchanged"
+    );
+    assert_eq!(
+        dispute_lines()[lines..],
+        ["sulam-control: dispute closed; cap set to 60% of the plan"]
+    );
+    let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
+    assert_eq!(v["status"], "unlocked", "{v}");
+    assert_eq!(v["dispute_closed"], true, "{v}");
+    assert_eq!(v["cap_bytes"], 60_000_000_000_u64, "{v}");
+    assert_eq!(v["can_refund"], false, "{v}");
+    assert_eq!(v["can_keep"], false, "{v}");
+    let (s, v, _) = call(
+        &app,
+        "POST",
+        &format!("/api/orders/{c}/refund"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (409, Some("refund_window_closed"))
+    );
+    let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert!(
+        page.contains("<p>The dispute was settled: your plan now has 60 GB.</p>"),
+        "{page}"
+    );
+    assert!(!page.contains("<button>Refund</button>"), "{page}");
+    assert!(!page.contains("Keep and unlock"), "{page}");
+
+    second_pass_changes_nothing(&env, &app).await;
+}
+
+/// A settlement the buyer signed is handled as a ruling.
+#[tokio::test]
+async fn dispute_settled_is_handled_as_a_ruling() {
+    let _one = DISPUTES.lock().await;
+    let env = Env::new("dispute-settled", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    disputed_order(&env, &app).await;
+    env.show_fee(
+        "settled",
+        0,
+        json!([{"name": "Disputed", "tx": "0xd1"}, {"name": "Closed", "tx": "0xd3"}]),
+        fee(Some("1000000")),
+    );
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Unlocked);
+    assert_eq!(cap(&app).await, Some(PLAN_BYTES / 5));
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].dispute_tx.clone())
+            .await
+            .as_deref(),
+        Some("0xd3"),
+        "no Ruled event: the Closed transaction"
+    );
+    second_pass_changes_nothing(&env, &app).await;
+}
+
+/// Ruled, but the answer has no split yet, or no `Closed` event: nothing
+/// changes, the buttons stay hidden, and the next pass reads again.
+#[tokio::test]
+async fn dispute_ruled_without_split_or_close_waits() {
+    let _one = DISPUTES.lock().await;
+    let env = Env::new("dispute-wait", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = disputed_order(&env, &app).await;
+    let lines = dispute_lines().len();
+    let rev = app.read(|d| d.rev).await;
+
+    env.show_fee("ruled", 0, ruled_record(), fee(None));
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    assert_eq!(cap(&app).await, Some(PLAN_BYTES / 10));
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].note.clone()).await,
+        "split_pending:ruled"
+    );
+
+    let mut no_close = ruled_record();
+    no_close.as_array_mut().unwrap().pop();
+    env.show_fee("ruled", 0, no_close, fee(Some("0")));
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    assert_eq!(cap(&app).await, Some(PLAN_BYTES / 10));
+    assert!(app.read(|d| d.credentials.len() == 1).await);
+    assert!(app.read(|d| d.orders[ORDER_ID].dispute_tx.is_none()).await);
+    assert_eq!(
+        app.read(|d| d.rev).await,
+        rev,
+        "the credential is untouched"
+    );
+    assert_eq!(dispute_lines().len(), lines);
+
+    let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
+    assert_eq!(v["can_refund"], false, "{v}");
+    assert_eq!(v["can_keep"], false, "{v}");
+    let (s, _, _) = call(
+        &app,
+        "POST",
+        &format!("/api/orders/{c}/refund"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 409);
+    assert!(app.read(|d| d.credentials.len() == 1).await);
+
+    // Once the answer is complete, the outcome is applied.
+    env.show_fee("ruled", 0, ruled_record(), fee(Some("0")));
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+}
+
 /// The order page's Refund button asks first, then refunds and returns to
 /// the order; Keep and unlock says to confirm in the Eravon app.
 #[tokio::test]

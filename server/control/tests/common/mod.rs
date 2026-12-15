@@ -151,16 +151,36 @@ impl Env {
     /// [`Env::show`] with the order's chain events (`detail.record`):
     /// `[{"name": …, "tx": …}]`.
     pub fn show_with(&self, state: &str, deadline: i64, record: Value) {
+        self.show_fee(state, deadline, record, json!({}));
+    }
+
+    /// [`Env::show_with`] with `detail.fee` (price, and the split once the
+    /// case is closed; see [`fee`]).
+    pub fn show_fee(&self, state: &str, deadline: i64, record: Value, fee: Value) {
         self.answer(
             &format!("seller-order-show@{INSTANCE}"),
             &json!({"ok": true, "agreement": "single", "instance": INSTANCE,
                     "order": {"record": ORDER_ID, "instance": INSTANCE, "caseId": CASE, "state": state,
                               "deadline": deadline, "buyer": BUYER, "chainId": 11155111},
                     "status": {"seats": "1"}, "history": [], "moments": 0, "fee": {}, "terms": "ok",
-                    "detail": {"record": record}}),
+                    "detail": {"record": record, "fee": fee}}),
             0,
         );
     }
+}
+
+/// The price of the test plan in base units (5 USDC, 6 decimals).
+pub const PRICE: &str = "5000000";
+
+/// `detail.fee` of `seller-order-show`: the price, and `split` with the
+/// seller's share when given (absent until the case is closed).
+pub fn fee(seller: Option<&str>) -> Value {
+    let mut f = json!({"amount": PRICE, "amountWord": "5 USDC", "deposit": "0", "judgeFee": "10500",
+                       "lf": "10500", "lfHeld": "0"});
+    if let Some(s) = seller {
+        f["split"] = json!({"bondToBuyer": "0", "buyer": "0", "judge": "10500", "seller": s});
+    }
+    f
 }
 
 pub fn watch_answer(state: &str, sent: &str) -> Value {
