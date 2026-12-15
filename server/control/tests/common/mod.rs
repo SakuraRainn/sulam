@@ -483,6 +483,7 @@ impl Env {
                 price: "5 USDC".into(),
                 link: "eravon://open?e=AAAA".into(),
                 terms_hashes: vec![TERMS.into()],
+                for_sale: true,
             }],
             eravon: EravonConfig {
                 bin: fake_bin(),

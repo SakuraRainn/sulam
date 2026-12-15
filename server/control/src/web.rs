@@ -76,7 +76,7 @@ fn page(title: &str, body: &str) -> String {
 
 fn home(app: &App) -> Resp {
     let mut b = String::from("<h1>Plans</h1><ul>");
-    for p in &app.cfg.plans {
+    for p in app.cfg.plans_for_sale() {
         b.push_str(&format!(
             "<li>{} — {} <form method=\"post\" action=\"/buy\" style=\"display:inline\">\
              <input type=\"hidden\" name=\"plan\" value=\"{}\"><button>Buy</button></form></li>",
@@ -92,8 +92,7 @@ fn home(app: &App) -> Resp {
 fn plans(app: &App) -> Resp {
     let list: Vec<_> = app
         .cfg
-        .plans
-        .iter()
+        .plans_for_sale()
         .map(|p| {
             json!({
                 "id": p.id, "title": p.title, "bytes": p.bytes, "days": p.days,
@@ -118,7 +117,7 @@ async fn checkout(app: &App, body: &[u8]) -> Resp {
     let Ok(b) = serde_json::from_slice::<CheckoutBody>(body) else {
         return Resp::error(400, "bad_request");
     };
-    let Some(plan) = app.cfg.plan(&b.plan) else {
+    let Some(plan) = app.cfg.plan_for_sale(&b.plan) else {
         return Resp::error(404, "unknown_plan");
     };
     let Some(secret) = new_checkout(app, &plan.id).await else {
@@ -163,7 +162,7 @@ async fn buy(app: &App, body: &[u8]) -> Resp {
     let plan = form
         .split('&')
         .find_map(|kv| kv.strip_prefix("plan="))
-        .and_then(|id| app.cfg.plan(id));
+        .and_then(|id| app.cfg.plan_for_sale(id));
     let Some(plan) = plan else {
         return Resp::error(404, "unknown_plan");
     };
