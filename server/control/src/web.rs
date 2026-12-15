@@ -268,6 +268,7 @@ fn view(app: &App, d: &Data, o: &OrderRec) -> serde_json::Value {
         "can_refund": can_refund,
         "can_keep": o.status == OrderStatus::Delivered && !in_dispute,
         "in_dispute": in_dispute,
+        "dispute_closed": o.dispute_tx.is_some(),
         "suspended": cred.is_some_and(|c| c.suspended),
     })
 }
@@ -351,6 +352,17 @@ async fn order_page(app: &App, req: &Req) -> Resp {
     if v["in_dispute"].as_bool() == Some(true) {
         b.push_str("<p>A dispute is open in Eravon. The judge decides; until then the subscription keeps working under its cap.</p>");
     }
+    // A dispute that left the buyer part of the plan (docs/design/control.md#disputes).
+    if v["dispute_closed"].as_bool() == Some(true)
+        && v["status"] == "unlocked"
+        && let (Some(cap), Some(plan)) = (v["cap_bytes"].as_u64(), v["plan"]["bytes"].as_u64())
+        && cap < plan
+    {
+        b.push_str(&format!(
+            "<p>The dispute was settled: your plan now has {}.</p>",
+            gigabytes(cap)
+        ));
+    }
     if v["can_refund"].as_bool() == Some(true) {
         let when = match v["refund_until"].as_i64() {
             Some(t) => format!(
@@ -369,6 +381,19 @@ async fn order_page(app: &App, req: &Req) -> Resp {
         b.push_str("<h2>Keep and unlock</h2><p>To keep the plan and lift the cap, open this order in the Eravon app and confirm it. Confirming gives up the refund. The cap lifts once the confirmation is on chain.</p>");
     }
     Resp::text(200, "text/html; charset=utf-8", page("Order", &b))
+}
+
+/// Bytes as decimal gigabytes (10^9, as plan titles count them), at most
+/// two decimals, rounded down: "60 GB", "33.33 GB".
+fn gigabytes(bytes: u64) -> String {
+    const GB: u64 = 1_000_000_000;
+    let whole = bytes / GB;
+    let cents = bytes % GB / (GB / 100);
+    match cents {
+        0 => format!("{whole} GB"),
+        c if c % 10 == 0 => format!("{whole}.{} GB", c / 10),
+        c => format!("{whole}.{c:02} GB"),
+    }
 }
 
 fn back_link(c: &str) -> String {
@@ -516,5 +541,20 @@ async fn sub(app: &App, token: &str, req: &Req) -> Resp {
             .header("profile-update-interval", "12")
             .header("content-disposition", PROFILE_DISPOSITION),
         None => Resp::error(404, "not_found"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gigabytes;
+
+    #[test]
+    fn gigabytes_round_down_to_two_decimals() {
+        assert_eq!(gigabytes(60_000_000_000), "60 GB");
+        assert_eq!(gigabytes(33_333_333_333), "33.33 GB");
+        assert_eq!(gigabytes(2_500_000_000), "2.5 GB");
+        assert_eq!(gigabytes(1_050_000_000), "1.05 GB");
+        assert_eq!(gigabytes(999_999_999), "0.99 GB");
+        assert_eq!(gigabytes(0), "0 GB");
     }
 }
