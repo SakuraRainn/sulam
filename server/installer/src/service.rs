@@ -329,29 +329,47 @@ fn write_config(ctx: &mut Ctx, domain: &str) -> Result<(), String> {
 
 /// Step 11: where everything is.
 pub fn done(ctx: &mut Ctx) -> Result<(), String> {
-    let domain = ctx.state.tls.as_ref().map(|t| t.domain.clone());
     println!();
-    println!("Sulam is installed on {}.", ctx.state.network().name());
+    for line in summary(&ctx.state) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// The lines step 11 prints. Buyers start from the shop page: it makes a
+/// checkout whose pay link brings them back to Sulam after paying. The
+/// plan's own Eravon link does not, so it is labelled for listings only.
+fn summary(state: &crate::state::State) -> Vec<String> {
+    let mut out = vec![format!("Sulam is installed on {}.", state.network().name())];
+    let domain = state.tls.as_ref().map(|t| t.domain.clone());
     if let Some(d) = &domain {
-        println!("  Dashboard:     https://{d}:{WEB_PORT}/");
+        out.push(format!(
+            "  Shop:          https://{d}:{WEB_PORT}/ (send buyers here)"
+        ));
     }
-    if let Some(p) = &ctx.state.seller.plan {
-        println!("  Payment link:  {}", p.link);
+    if let Some(p) = &state.seller.plan {
+        out.push(format!(
+            "  Eravon link:   {} (the plan in Eravon; buyers who pay through it do not come back to the shop)",
+            p.link
+        ));
     }
-    println!("  sulam-check:   not available yet (the public check page is not built).");
-    if let Some(a) = &ctx.state.seller.address {
-        println!("  Seller:        {a} (its key is in Eravon's vault on this server)");
+    out.push("  sulam-check:   not available yet (the public check page is not built).".into());
+    if let Some(a) = &state.seller.address {
+        out.push(format!(
+            "  Seller:        {a} (its key is in Eravon's vault on this server)"
+        ));
     }
-    println!("  Control:       {}", paths::CONTROL_CONFIG);
-    if let Some(c) = &ctx.state.config {
-        println!("  Settings:      {}", c.display());
+    out.push(format!("  Control:       {}", paths::CONTROL_CONFIG));
+    if let Some(c) = &state.config {
+        out.push(format!("  Settings:      {}", c.display()));
     }
-    println!("  Install state: {}", paths::STATE);
-    println!(
+    out.push(format!("  Install state: {}", paths::STATE));
+    out.push(
         "  The recovery words you wrote down are the only copy of the seller key outside \
          this server."
+            .into(),
     );
-    Ok(())
+    out
 }
 
 #[cfg(test)]
@@ -392,6 +410,25 @@ mod tests {
             terms_hash: "0x12".into(),
         });
         s
+    }
+
+    #[test]
+    fn summary_sends_buyers_to_the_shop() {
+        let lines = summary(&state(Role::All));
+        let text = lines.join("\n");
+        assert!(
+            text.contains("Shop:          https://vpn.example.org:8443/"),
+            "{text}"
+        );
+        let eravon = lines
+            .iter()
+            .find(|l| l.contains("eravon://open?e=abc"))
+            .unwrap();
+        assert!(
+            eravon.contains("Eravon link:") && eravon.contains("do not come back"),
+            "{eravon}"
+        );
+        assert!(!text.contains("Payment link"), "{text}");
     }
 
     const TOKEN: &str = "sulam-join-token-secret";

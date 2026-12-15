@@ -32,6 +32,7 @@ pub async fn handle(app: Arc<App>, req: Req) -> Resp {
         ("GET", [""]) => home(&app),
         ("GET", ["api", "plans"]) => plans(&app),
         ("POST", ["api", "checkout"]) => checkout(&app, &req.body).await,
+        ("POST", ["buy"]) => buy(&app, &req.body).await,
         ("GET", ["paid"]) => paid(&app, &req).await,
         ("POST", ["api", "receipt"]) => receipt(&app, &req.body).await,
         ("GET", ["order"]) => order_page(&app, &req).await,
@@ -74,9 +75,11 @@ fn home(app: &App) -> Resp {
     let mut b = String::from("<h1>Plans</h1><ul>");
     for p in &app.cfg.plans {
         b.push_str(&format!(
-            "<li>{} — {}</li>",
+            "<li>{} — {} <form method=\"post\" action=\"/buy\" style=\"display:inline\">\
+             <input type=\"hidden\" name=\"plan\" value=\"{}\"><button>Buy</button></form></li>",
             html_escape(&p.title),
-            html_escape(&p.price)
+            html_escape(&p.price),
+            html_escape(&p.id)
         ));
     }
     b.push_str("</ul><p>No-logs: claimed.</p>");
@@ -115,25 +118,9 @@ async fn checkout(app: &App, body: &[u8]) -> Resp {
     let Some(plan) = app.cfg.plan(&b.plan) else {
         return Resp::error(404, "unknown_plan");
     };
-    let secret = util::random_token();
-    let now = app.now();
-    let plan_id = plan.id.clone();
-    if app
-        .write(|d| {
-            d.checkouts.insert(
-                util::sha256_hex(secret.as_bytes()),
-                CheckoutRec {
-                    plan_id,
-                    created_at: now,
-                    order_id: None,
-                },
-            )
-        })
-        .await
-        .is_err()
-    {
+    let Some(secret) = new_checkout(app, &plan.id).await else {
         return Resp::error(503, "try_again");
-    }
+    };
     let launch = launch_link(app, &plan.link, &secret);
     Resp::json(
         200,
@@ -143,6 +130,44 @@ async fn checkout(app: &App, body: &[u8]) -> Resp {
             "dashboard": format!("{}/order?c={secret}", app.cfg.public_base()),
         }),
     )
+}
+
+/// Makes a checkout for a plan; answers its secret.
+async fn new_checkout(app: &App, plan_id: &str) -> Option<String> {
+    let secret = util::random_token();
+    let now = app.now();
+    let plan_id = plan_id.to_string();
+    app.write(|d| {
+        d.checkouts.insert(
+            util::sha256_hex(secret.as_bytes()),
+            CheckoutRec {
+                plan_id,
+                created_at: now,
+                order_id: None,
+            },
+        )
+    })
+    .await
+    .ok()?;
+    Some(secret)
+}
+
+/// "Buy" on the home page (a form, `plan=<id>`): makes a checkout and opens
+/// its order page, which offers the pay link. A form and not a link, so
+/// following links makes no checkouts.
+async fn buy(app: &App, body: &[u8]) -> Resp {
+    let form = String::from_utf8_lossy(body);
+    let plan = form
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("plan="))
+        .and_then(|id| app.cfg.plan(id));
+    let Some(plan) = plan else {
+        return Resp::error(404, "unknown_plan");
+    };
+    match new_checkout(app, &plan.id).await {
+        Some(secret) => Resp::redirect(&format!("/order?c={secret}")),
+        None => Resp::error(503, "try_again"),
+    }
 }
 
 fn checkout_hash(c: &str) -> Option<String> {
