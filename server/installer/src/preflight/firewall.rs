@@ -182,6 +182,12 @@ fn input_chains(ruleset: &str) -> Vec<Chain> {
     let mut out = Vec::new();
     let mut current: Option<Chain> = None;
     let mut skip = 0; // depth inside set, map or other non-chain blocks
+    // Inside Sulam's own table (`table inet sulam`). Its chains are not
+    // judged: step 2 replaces the table, and its rate limits drop some
+    // traffic to 443 and 8443, which would read as blocked (seen on
+    // `--resume`).
+    let mut ours = false;
+    let own = format!("table {} {{", crate::system::nft::TABLE);
     for line in ruleset.lines() {
         let line = line.trim();
         if line.is_empty() {
@@ -191,11 +197,18 @@ fn input_chains(ruleset: &str) -> Vec<Chain> {
             if skip > 0 {
                 skip -= 1;
             } else if let Some(c) = current.take() {
-                out.push(c);
+                if !ours {
+                    out.push(c);
+                }
+            } else {
+                ours = false; // the table's own closing brace
             }
             continue;
         }
         if line.ends_with('{') {
+            if line.starts_with("table ") {
+                ours = line == own;
+            }
             if let Some(name) = line.strip_prefix("chain ") {
                 current = Some(Chain {
                     name: name.trim_end_matches('{').trim().to_string(),
@@ -225,6 +238,40 @@ fn input_chains(ruleset: &str) -> Vec<Chain> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sulam's own table, as loaded on the Sepolia test server: its rate
+    /// limits drop some traffic to 80, 443 and 8443. Not judged.
+    const SULAM_OWN: &str = "table inet sulam {
+	set syn_v4 {
+		type ipv4_addr
+		size 65536
+		flags dynamic,timeout
+		timeout 1m
+	}
+
+	chain input {
+		type filter hook input priority filter; policy accept;
+		tcp dport { 80, 443, 8443 } tcp flags syn / fin,syn,rst,ack add @syn_v4 { ip saddr limit rate over 50/second burst 200 packets } drop
+		tcp dport 443 ct state new add @conn_v4 { ip saddr ct count over 512 } drop
+		tcp dport { 80, 443, 8443 } accept
+		udp dport 443 accept
+	}
+}
+table ip filter {
+	chain INPUT {
+		type filter hook input priority filter; policy accept;
+		tcp dport 25 drop
+	}
+}";
+
+    #[test]
+    fn sulams_own_table_is_not_judged() {
+        let chains = input_chains(SULAM_OWN);
+        assert_eq!(chains.len(), 1, "only the other table's chain");
+        assert_eq!(chains[0].name, "INPUT");
+        let c = check_rules(Some(SULAM_OWN), &ports(&ALL), &[]);
+        assert_eq!(c.status, Status::Ok, "{}", c.detail);
+    }
 
     /// From an Oracle Cloud Ubuntu 24.04 image (iptables-nft, netfilter-persistent).
     const ORACLE: &str = "table ip filter {
