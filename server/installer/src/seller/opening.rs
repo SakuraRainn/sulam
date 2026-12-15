@@ -8,12 +8,16 @@
 //!    ../eravon/crates/eravon-cli/src/seller/fund.rs). No calls: already in
 //!    place. Otherwise they are shown, confirmed, and sent with
 //!    `--send true` (§8; a resend first reads back the earlier send, §12).
-//! 2. `seller-payways-set --auto-open false --fund-own true`: "Open on
-//!    payment" off, so every paid order waits for screening
-//!    (docs/proposal/operator-duties.md, "Sanctions screening"). Local; it
-//!    sends nothing.
+//! 2. `seller-payways-set --auto-open false --fund-own true --open-window
+//!    <secs>`: "Open on payment" off, so every paid order waits for
+//!    screening (docs/proposal/operator-duties.md, "Sanctions screening"),
+//!    and the open window set to [`ERAVON_OPEN_WINDOW_SECS`] (2 days), which
+//!    the control server's checkout lifetime counts on (CLI-SCHEMA.md §5;
+//!    ../eravon crates/eravon-cli/src/seller/desk.rs). Local; it sends
+//!    nothing, and setting the same values again is harmless.
 
 use serde_json::Value;
+use sulam_core::ERAVON_OPEN_WINDOW_SECS;
 
 use crate::config::{USDC_DECIMALS, decimal};
 use crate::install::Ctx;
@@ -72,12 +76,21 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         }
     }
 
+    let window = ERAVON_OPEN_WINDOW_SECS.to_string();
     s.call(
         "seller-payways-set",
-        &[("--auto-open", "false"), ("--fund-own", "true")],
+        &[
+            ("--auto-open", "false"),
+            ("--fund-own", "true"),
+            ("--open-window", window.as_str()),
+        ],
     )
     .map_err(|e| said("seller-payways-set", &e))?;
     println!("  \"Open on payment\" is off: paid orders wait for screening.");
+    println!(
+        "  Open window: {} days after the buyer signs.",
+        ERAVON_OPEN_WINDOW_SECS / 86_400
+    );
     Ok(())
 }
 
@@ -135,6 +148,30 @@ mod tests {
         assert!(calls[0].contains("--amount 25000000") && !calls[0].contains("--send"));
         assert!(calls[1].ends_with("--send true"));
         assert!(calls[2].contains("--auto-open false --fund-own true"));
+    }
+
+    /// The open window is set explicitly, to the value the control server's
+    /// checkout lifetime counts on, and set again on a rerun.
+    #[test]
+    fn sets_the_open_window_every_run() {
+        assert_eq!(ERAVON_OPEN_WINDOW_SECS, 172_800, "2 days");
+        let w = World::new("opening-window", true);
+        w.fake
+            .answer("seller-fund-setup", r#"{"ok":true,"calls":[]}"#, 0);
+        w.fake.answer("seller-payways-set", r#"{"ok":true}"#, 0);
+        run_with(&w, |_| {}).unwrap();
+        run_with(&w, |_| {}).unwrap();
+        let sets: Vec<_> = w
+            .fake
+            .calls()
+            .into_iter()
+            .filter(|c| c.contains("seller-payways-set"))
+            .collect();
+        assert_eq!(sets.len(), 2, "{sets:?}");
+        assert!(
+            sets.iter().all(|c| c.contains("--open-window 172800")),
+            "{sets:?}"
+        );
     }
 
     #[test]
