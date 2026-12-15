@@ -27,7 +27,7 @@ sulam install --role control                    # 或只装控制服务器
 4. **卖家密钥：** 在服务器上创建 Eravon 卖家身份（`eravon seller-vault-init`）。它的 12 个恢复词只显示**一次**，由运营者抄下，不做保存。保险库密码（8 位字母或数字）保存在 `/etc/sulam/control/eravon.pass`，只有 root 能读取；systemd 通过 `LoadCredential=` 把它交给控制服务器，因此它从不放在 `sulam` 用户能读取的文件里。
 5. **充值：** 显示卖家地址，等待其中有支付 gas 的 ETH 和支付仲裁费、保证金的 USDC（`seller-fund-check`）。在 Sepolia 上会给出水龙头链接。
 6. **分账：** 询问各共有人的地址和份额，显示捐赠份额，用卖家密钥部署 sulam-split，并将其设为 Eravon 收款地址（`seller-payout-set`）。分账合约没有所有者，因此由哪个密钥部署都无所谓。在 Eravon 能从保证金库部署之前（[Sulam 需要 Eravon 提供的](eravon.zh.md#sulam-需要-eravon-提供的)），仅限 Sepolia，运营者可以自己部署分账合约并提供其地址（`split.address`）；安装程序在使用前核对其代码哈希和份额。安装程序通过 JSON-RPC（`eth_getCode`、`eth_call`）读取链上数据来做这项核对，使用 Eravon 的 Sepolia 节点（`seller-chain-list`）或 `split.rpc_url`：`eravon` 没有读取合约代码的命令，而能做到的 Eravon 配套程序不在服务器上。它还创建提取密钥（[sulam-split](split.zh.md)），并显示其地址；该地址需要少量 ETH 支付 gas。
-7. **保证金库与开案：** 设置保证金库授权额度（`seller-fund-setup`），并关闭“付款即开案”，让每笔订单先经筛查（`seller-payways-set`）。
+7. **保证金库与开案：** 设置保证金库授权额度（`seller-fund-setup`），关闭“付款即开案”，让每笔订单先经筛查，并把开案期限设为 2 天（`seller-payways-set`）。控制服务器的结账保留时间依赖这个期限（[存储与访问](control.zh.md#存储与访问)）。
 8. **判官：** 把推荐的判官和行会加为候选（`seller-candidate-add`）。
 9. **第一个套餐：** 例如“100 GB / 30 天 / 5 USDC”，发布为 Eravon 商品，交付期限 1 小时，确认期限 3 天，退款档位为 0%、25%、50%、75% 和 100%（`seller-product-new`、`seller-product-publish --send true`）。若提供年付套餐，则发布为一组 12 期分期。1 GB 为 1024³ 字节，即代理软件显示流量时所用的单位，因此 100 GB 的套餐在软件里显示为 100 GB；10% 试用上限也按此计算。
 10. **启动并检查：** 启动各项服务；检查 VLESS 和 Hysteria 能否连通、订阅 URL 能否使用、订单监视器能否读取链上数据。这些检查通过后才开启发送：此后控制服务器用卖家密钥签署开案、交付、退款和放款。在此之前，以及运营者关闭发送的任何时候，服务器只读取链上数据。在此之前，它询问控制服务器读取付款所用的链上 RPC 端点，安装每日更新制裁名单的定时器并立即获取一次；若这次获取失败，此步骤会说明，已付款订单在名单就位前都等待运营者处理。分账合约和提取密钥都已存在时，它还开启每日提取定时器。
