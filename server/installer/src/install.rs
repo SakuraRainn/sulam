@@ -109,12 +109,14 @@ fn absolute(p: &Path) -> Result<PathBuf, String> {
         .map_err(|e| format!("cannot read {}: {e}", p.display()))
 }
 
-/// Runs the role's steps that are not done yet. `steps` runs one step; it is
-/// a parameter so tests can run the loop with stand-in steps.
+/// Runs the role's steps that are not done yet. `reapply` applies step 2's
+/// files again when step 2 is done ([`system::reapply`]); `steps` runs one
+/// step. Both are parameters so tests can run the loop with stand-ins.
 pub fn run(
     state: State,
     root: &Root,
     runner: &mut dyn Runner,
+    reapply: impl FnOnce(&mut Ctx) -> Result<(), String>,
     mut steps: impl FnMut(Step, &mut Ctx) -> Result<(), String>,
 ) -> Result<(), String> {
     let config = Config::load(state.config.as_deref())?;
@@ -133,6 +135,15 @@ pub fn run(
     }
     reopen_plans(&mut ctx.state, &ctx.config);
     ctx.save()?;
+    // After reopen_plans: it tells whether step 10 runs, which restarts
+    // the control server anyway.
+    reapply(&mut ctx).map_err(|e| {
+        format!(
+            "{} failed while applying it again: {e}\nFix the cause, then run \
+             `sulam install --resume`.",
+            Step::System
+        )
+    })?;
     for &step in Step::for_role(ctx.state.role()) {
         if ctx.state.is_done(step) {
             println!("{step}: done earlier.");
@@ -189,6 +200,10 @@ mod tests {
     use crate::fsutil::TestDir;
     use crate::runner::DryRun;
 
+    fn no_reapply(_: &mut Ctx) -> Result<(), String> {
+        Ok(())
+    }
+
     fn fresh(role: Role) -> Start {
         Start::Fresh {
             role,
@@ -212,7 +227,7 @@ mod tests {
         // First run: step 2 fails part-way.
         let mut ran = Vec::new();
         let state = prepare(&fresh(Role::All), &root).unwrap();
-        let e = run(state, &root, &mut DryRun, |s, _| {
+        let e = run(state, &root, &mut DryRun, no_reapply, |s, _| {
             ran.push(s);
             if s == Step::System {
                 Err("nft is missing".into())
@@ -230,7 +245,7 @@ mod tests {
         assert_eq!(state.done, [Step::Download]);
         assert_eq!(state.next_step(), Some(Step::System));
         let mut ran = Vec::new();
-        run(state, &root, &mut DryRun, |s, _| {
+        run(state, &root, &mut DryRun, no_reapply, |s, _| {
             ran.push(s);
             Ok(())
         })
@@ -244,7 +259,10 @@ mod tests {
         // steps 9 and 10 would have.)
         let mut state = prepare(&fresh(Role::All), &root).unwrap();
         published(&mut state, &["p100"]);
-        run(state, &root, &mut DryRun, |s, _| panic!("{s} ran again")).unwrap();
+        run(state, &root, &mut DryRun, no_reapply, |s, _| {
+            panic!("{s} ran again")
+        })
+        .unwrap();
     }
 
     /// Records `ids` as published (with the default plan's settings, which
@@ -283,7 +301,7 @@ mod tests {
         }
         setup(&mut state);
         let mut ran = Vec::new();
-        run(state, &root, &mut DryRun, |s, _| {
+        run(state, &root, &mut DryRun, no_reapply, |s, _| {
             ran.push(s);
             Ok(())
         })
@@ -334,7 +352,10 @@ mod tests {
         let mut state = prepare(&fresh(Role::Node), &root).unwrap();
         state.mark_done(Step::Download);
         state.mark_done(Step::System);
-        run(state, &root, &mut DryRun, |s, _| panic!("{s} ran again")).unwrap();
+        run(state, &root, &mut DryRun, no_reapply, |s, _| {
+            panic!("{s} ran again")
+        })
+        .unwrap();
     }
 
     #[test]
@@ -347,7 +368,7 @@ mod tests {
             link: "eravon://open?e=OLD".into(),
             terms_hash: "0xold".into(),
         });
-        run(state, &root, &mut DryRun, |_, ctx| {
+        run(state, &root, &mut DryRun, no_reapply, |_, ctx| {
             assert_eq!(ctx.state.seller.plans[0].id, "p100");
             Err("stop".into())
         })
@@ -362,7 +383,10 @@ mod tests {
         let t = TestDir::new("install-other");
         let root = t.root();
         let state = prepare(&fresh(Role::Node), &root).unwrap();
-        run(state, &root, &mut DryRun, |_, _| Err("stop".into())).unwrap_err();
+        run(state, &root, &mut DryRun, no_reapply, |_, _| {
+            Err("stop".into())
+        })
+        .unwrap_err();
         let e = prepare(&fresh(Role::All), &root).unwrap_err();
         assert!(
             e.contains("role node on sepolia is already recorded"),
@@ -386,7 +410,7 @@ mod tests {
             state.config.as_deref(),
             Some(cfg.canonicalize().unwrap().as_path())
         );
-        run(state, &root, &mut DryRun, |_, ctx| {
+        run(state, &root, &mut DryRun, no_reapply, |_, ctx| {
             assert_eq!(ctx.config.server.domain.as_deref(), Some("vpn.example.com"));
             Err("stop".into())
         })
@@ -395,7 +419,7 @@ mod tests {
         // A config file that has since gone is an error, not a silent default.
         std::fs::remove_file(&cfg).unwrap();
         let state = prepare(&Start::Resume, &root).unwrap();
-        let e = run(state, &root, &mut DryRun, |_, _| Ok(())).unwrap_err();
+        let e = run(state, &root, &mut DryRun, no_reapply, |_, _| Ok(())).unwrap_err();
         assert!(e.contains("cannot read"), "{e}");
     }
 }

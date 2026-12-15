@@ -16,7 +16,10 @@
 //! where `ps` would show it), then enables and starts `sulam-node.service`.
 
 pub(crate) mod nft;
+mod reapply;
 pub mod units;
+
+pub use reapply::reapply;
 
 use crate::fsutil;
 use crate::install::Ctx;
@@ -33,18 +36,12 @@ const NOLOGIN_PATHS: &[&str] = &["/usr/sbin/nologin", "/sbin/nologin", "/usr/bin
 pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     let role = ctx.state.role();
     let root = ctx.root;
-    let dry = ctx.runner.is_dry();
-    let nft = find(root, NFT_PATHS)
-        .or(dry.then_some(NFT_PATHS[0]))
-        .ok_or(
-            "nft not found; install the nftables package (e.g. `apt install nftables`), \
-             then run `sulam install --resume`",
-        )?;
+    let nft = nft_path(root, ctx.runner.is_dry())?;
 
-    ensure_user(ctx.runner, root)?;
+    ensure_user(ctx.runner, root, true)?;
     if matches!(role, Role::All | Role::Node) {
         // Before the script is checked: nft looks the group up by name.
-        ensure_node_group(ctx.runner)?;
+        ensure_node_group(ctx.runner, true)?;
     }
 
     let etc = root.path(paths::ETC);
@@ -60,21 +57,10 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     ctx.runner
         .run_ok(nft, &["-c", "-f", paths::FIREWALL_SCRIPT])?;
 
-    let mut written = vec![units::FIREWALL];
-    write_unit(root, units::FIREWALL, &units::firewall(nft))?;
-    if matches!(role, Role::All | Role::Control) {
-        write_control_units(root)?;
-        written.extend([
-            units::CONTROL,
-            units::SANCTIONS,
-            units::SANCTIONS_TIMER,
-            units::PAYOUT,
-            units::PAYOUT_TIMER,
-        ]);
-    }
-    if matches!(role, Role::All | Role::Node) {
-        write_unit(root, units::NODE, &units::node())?;
-        written.push(units::NODE);
+    let mut written = Vec::new();
+    for (name, text) in role_units(role, nft) {
+        write_unit(root, name, &text)?;
+        written.push(name);
     }
     println!("  units: {}", written.join(", "));
 
@@ -106,10 +92,42 @@ fn ensure_node_dir(r: &mut dyn Runner, root: &Root) -> Result<(), String> {
     Ok(())
 }
 
-/// Creates the `sulam` system user (no login shell, no home) unless it exists.
-fn ensure_user(r: &mut dyn Runner, root: &Root) -> Result<(), String> {
+/// Where nft is; in a dry run, where it usually is.
+fn nft_path(root: &Root, dry: bool) -> Result<&'static str, String> {
+    find(root, NFT_PATHS)
+        .or(dry.then_some(NFT_PATHS[0]))
+        .ok_or_else(|| {
+            "nft not found; install the nftables package (e.g. `apt install nftables`), \
+             then run `sulam install --resume`"
+                .to_string()
+        })
+}
+
+/// The units step 2 writes for `role`, by name, the firewall's first.
+fn role_units(role: Role, nft: &str) -> Vec<(&'static str, String)> {
+    let mut v = vec![(units::FIREWALL, units::firewall(nft))];
+    if matches!(role, Role::All | Role::Control) {
+        v.extend([
+            (units::CONTROL, units::control()),
+            (units::SANCTIONS, units::sanctions()),
+            (units::SANCTIONS_TIMER, units::sanctions_timer()),
+            (units::PAYOUT, units::payout()),
+            (units::PAYOUT_TIMER, units::payout_timer()),
+        ]);
+    }
+    if matches!(role, Role::All | Role::Node) {
+        v.push((units::NODE, units::node()));
+    }
+    v
+}
+
+/// Creates the `sulam` system user (no login shell, no home) unless it
+/// exists. It says when it creates it; `loud` also when it exists.
+fn ensure_user(r: &mut dyn Runner, root: &Root, loud: bool) -> Result<(), String> {
     if let Some((uid, _)) = lookup_user(r)? {
-        println!("  user {USER}: exists (uid {uid}).");
+        if loud {
+            println!("  user {USER}: exists (uid {uid}).");
+        }
         return Ok(());
     }
     let shell = find(root, NOLOGIN_PATHS).unwrap_or("/bin/false");
@@ -134,14 +152,17 @@ fn ensure_user(r: &mut dyn Runner, root: &Root) -> Result<(), String> {
 
 /// Creates the system group sulam-node.service runs as
 /// ([`nft::NODE_GROUP`]) unless it exists. It has no members: only the
-/// unit's `Group=` puts sulam-node, Xray and Hysteria in it.
-fn ensure_node_group(r: &mut dyn Runner) -> Result<(), String> {
+/// unit's `Group=` puts sulam-node, Xray and Hysteria in it. It says when it
+/// creates it; `loud` also when it exists.
+fn ensure_node_group(r: &mut dyn Runner, loud: bool) -> Result<(), String> {
     let group = nft::NODE_GROUP;
     if !r.is_dry() {
         let out = r.run("getent", &["group", group])?;
         match out.code {
             Some(0) => {
-                println!("  group {group}: exists.");
+                if loud {
+                    println!("  group {group}: exists.");
+                }
                 return Ok(());
             }
             // getent(1): 2 means the key was not found.
@@ -235,7 +256,7 @@ mod tests {
     use std::fs;
     use sulam_core::Network;
 
-    fn fake_nft(t: &TestDir) {
+    pub(super) fn fake_nft(t: &TestDir) {
         let p = t.root().path("/usr/sbin/nft");
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(&p, b"").unwrap();
@@ -245,7 +266,7 @@ mod tests {
 
     /// A passwd line for `sulam` with the uid and gid running the tests
     /// (`/proc/self` belongs to them), so chown works without root.
-    fn me_passwd() -> String {
+    pub(super) fn me_passwd() -> String {
         use std::os::unix::fs::MetadataExt;
         let m = fs::metadata("/proc/self").unwrap();
         format!(

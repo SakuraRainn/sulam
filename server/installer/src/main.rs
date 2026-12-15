@@ -194,7 +194,7 @@ fn install(start: &Start) -> Result<(), String> {
     } else {
         &mut dry
     };
-    install::run(state, &root, runner, install::step)?;
+    install::run(state, &root, runner, system::reapply, install::step)?;
     println!(
         "Install for role {} on {}: all steps done.",
         role.name(),
