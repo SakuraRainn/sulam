@@ -666,6 +666,11 @@ async fn forged_or_wrong_returns_are_refused() {
     .await;
     assert_eq!(s, 400);
     assert!(t.contains("order_mismatch"));
+    // The error page leads back to the order.
+    assert!(
+        t.contains(&format!("<a href=\"/order?c={c}\">Back to the order</a>")),
+        "{t}"
+    );
     // A path instead of a receipt never reaches eravon.
     let (s, _, _) = call(
         &app,
@@ -1052,4 +1057,24 @@ async fn order_page_refund_button_asks_then_refunds() {
     let (s, _, again) = call(&app, "GET", &format!("/order/refund?c={c}"), &Value::Null).await;
     assert_eq!(s, 409);
     assert!(again.contains("can no longer be refunded"), "{again}");
+}
+
+/// The return address opened again without Eravon's fields (a reload, or
+/// the plain back address) leads to the order page instead of an error.
+#[tokio::test]
+async fn paid_page_without_a_receipt_goes_to_the_order() {
+    let env = Env::new("paid-plain", true);
+    let app = env.open();
+    let c = checkout(&app).await;
+    let r = web::handle(app.clone(), Req::new("GET", &format!("/paid?c={c}"), b"")).await;
+    assert_eq!(r.status, 303);
+    assert!(
+        r.headers
+            .iter()
+            .any(|(k, v)| k == "location" && *v == format!("/order?c={c}"))
+    );
+    assert!(app.read(|d| d.orders.is_empty()).await, "nothing accepted");
+    // A malformed checkout is still refused, not redirected.
+    let r = web::handle(app.clone(), Req::new("GET", "/paid?c=short", b"")).await;
+    assert_eq!(r.status, 400);
 }

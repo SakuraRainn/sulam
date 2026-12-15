@@ -189,8 +189,11 @@ async fn paid(app: &App, req: &Req) -> Resp {
     let Some(h) = checkout_hash(c) else {
         return Resp::error(400, "bad_checkout");
     };
+    // Without Eravon's return fields (a reload, or the plain back address
+    // opened again) there is nothing to accept: go to the order page, which
+    // shows the order or offers the pay link.
     let Some(receipt) = req.q("eravon_receipt") else {
-        return Resp::error(400, "no_receipt");
+        return Resp::redirect(&format!("/order?c={c}"));
     };
     match orders::accept_receipt(
         app,
@@ -214,8 +217,9 @@ async fn paid(app: &App, req: &Req) -> Resp {
                 page(
                     "Payment not confirmed",
                     &format!(
-                        "<h1>Payment not confirmed yet</h1><p>Reason: {}</p><p>If you paid, paste the receipt from Eravon on your order page.</p>",
-                        html_escape(&code)
+                        "<h1>Payment not confirmed yet</h1><p>Reason: {}</p><p>If you paid, paste the receipt from Eravon on your order page.</p><p>{}</p>",
+                        html_escape(&code),
+                        back_link(c)
                     ),
                 ),
             )
