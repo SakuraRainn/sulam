@@ -76,11 +76,11 @@ import { pageHref } from '../../lib/wiki';
           Hysteria（apernet）的上游维护者，其余按固定份额分给各位贡献者。各收款方自行提取余额，Sulam
           作者从不是收款方。
         </p>
-        <div class="cmd">
-          <code>{`买家付款 -> Eravon 托管 -> （3 天过后）-> sulam-split 分账合约
+        <figure class="diagram">
+          <pre>{`买家付款 -> Eravon 托管 -> （3 天过后）-> sulam-split 分账合约
                                           |- 3%   -> VLESS / Hysteria 维护者
-                                          \\- 其余 -> 各贡献者（固定份额）`}</code>
-        </div>
+                                          \\- 其余 -> 各贡献者（固定份额）`}</pre>
+        </figure>
         <p>
           控制服务器每天检查一次：待分配金额达到 50 USDC（可设置）时，执行分配，并把每个收款方的份额提取给对方。这些交易由一个独立的提取密钥发送，该密钥只持有用于
           gas 的 ETH。合约只付给固定的收款方，所以这个密钥无法把收入转到别处。密钥 gas

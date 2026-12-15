@@ -29,16 +29,10 @@ const isEn = lang === 'en';
 const htmlLang = isEn ? 'en' : 'zh-Hans';
 const altLang: Lang = isEn ? 'zh' : 'en';
 const altLangCode = isEn ? 'zh-Hans' : 'en';
-const altLangLabel = isEn ? '中文' : 'English';
 
 const meta = getPageMeta(slug);
 const pageTitle = meta.title[lang];
-const fullTitle =
-  slug === 'index'
-    ? isEn
-      ? 'Sulam · Wiki'
-      : 'Sulam · Wiki'
-    : `${pageTitle} · Sulam Wiki`;
+const fullTitle = slug === 'index' ? 'Sulam · Wiki' : `${pageTitle} · Sulam Wiki`;
 
 const groupLabel = GROUP_LABELS[meta.group][lang];
 const kicker = `Wiki · ${groupLabel}`;
@@ -46,6 +40,13 @@ const kicker = `Wiki · ${groupLabel}`;
 const homeHref = pageHref(lang, 'index');
 const altHref = pageHref(altLang, slug);
 const faviconHref = withBase('favicon.svg');
+
+// Each language is named in its own script, so a reader who cannot read
+// the current page can still find theirs.
+const languages = [
+  { lang: 'en' as Lang, code: 'en', label: 'English', href: pageHref('en', slug) },
+  { lang: 'zh' as Lang, code: 'zh-Hans', label: '中文', href: pageHref('zh', slug) },
+];
 
 const sidebarGroups = getSidebarGroups(lang);
 const { prev, next } = getPrevNext(slug);
@@ -71,113 +72,87 @@ const footerLines = isEn
     <meta name="description" content={description} />
     <link rel="icon" type="image/svg+xml" href={faviconHref} />
     <link rel="alternate" hreflang={altLangCode} href={altHref} />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:ital,wght@0,400..700;1,400..700&family=JetBrains+Mono:wght@300;400;500;700&display=swap"
-    />
-    <script is:inline>
-      (() => {
-        try {
-          const saved = localStorage.getItem('sulam-wiki-theme');
-          if (saved === 'light' || saved === 'dark') {
-            document.documentElement.dataset.theme = saved;
-          }
-        } catch {
-          // Ignore storage errors.
-        }
-      })();
-    </script>
   </head>
   <body>
+    <a class="skip" href="#main">{isEn ? 'Skip to content' : '跳到正文'}</a>
+
     <header class="top">
-      <div class="frame-w">
-        <div class="dleft">
-          <a class="handle" href={homeHref}>sulam</a>
-          <div class="dtabs">
-            <a class="on" href={homeHref} aria-current={slug === 'index' ? 'page' : undefined}>
-              Wiki
+      <a class="brand" href={homeHref}>
+        <span class="brand-name">Sulam</span>
+        <span class="brand-sub">Wiki</span>
+      </a>
+      <nav class="langs" aria-label={isEn ? 'Language' : '语言'}>
+        {
+          languages.map((l) => (
+            <a
+              href={l.href}
+              lang={l.code}
+              hreflang={l.code}
+              aria-current={l.lang === lang ? 'page' : undefined}
+            >
+              {l.label}
             </a>
-          </div>
-        </div>
-        <nav class="nav" aria-label={isEn ? 'Utilities' : '页面切换'}>
-          <button
-            type="button"
-            class="pill"
-            id="theme-toggle"
-            aria-label={isEn ? 'Toggle light and dark theme' : '切换浅色与深色模式'}
-            data-to-dark={isEn ? 'Dark' : '深色'}
-            data-to-light={isEn ? 'Light' : '浅色'}
-          >
-            {isEn ? 'Dark' : '深色'}
-          </button>
-          <a class="pill" href={altHref} lang={altLangCode} hreflang={altLangCode}>
-            {altLangLabel}
-          </a>
-        </nav>
-      </div>
+          ))
+        }
+      </nav>
     </header>
 
-    <div class="dwrap">
-      <aside class="side" id="wiki-side" aria-label={isEn ? 'Wiki navigation' : 'Wiki 导航'}>
-        <button
-          class="side-t"
-          type="button"
-          aria-expanded="false"
-          aria-controls="wiki-side-panel"
-          id="side-toggle"
-        >
-          <span>{isEn ? 'Contents' : '目录'}</span>
-          <b>{pageTitle}</b>
-          <svg
-            class="cv"
-            width="14"
-            height="14"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.6"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M6 3.5 10.5 8 6 12.5"></path>
-          </svg>
-        </button>
-        <div class="side-in" id="wiki-side-panel">
-          <div class="side-ii">
-            {
-              sidebarGroups.map((group) => (
-                <div class="sg">
-                  <div class="g">{group.label}</div>
+    <div class="shell">
+      <!--
+        Open by default, so the navigation shows without JavaScript.
+        On narrow screens the script below folds it into the summary bar.
+      -->
+      <details class="side" id="wiki-side" open>
+        <summary>
+          <span class="side-k">{isEn ? 'Contents' : '目录'}</span>
+          <span class="side-cur">{pageTitle}</span>
+        </summary>
+        <nav class="side-nav" aria-label={isEn ? 'Wiki navigation' : 'Wiki 导航'}>
+          {
+            sidebarGroups.map((group) => (
+              <div class="sg">
+                <p class="g">{group.label}</p>
+                <ul>
                   {group.items.map((item) => {
                     const active = item.slug === slug;
                     return (
-                      <a
-                        href={pageHref(lang, item.slug)}
-                        class={active ? 'on' : undefined}
-                        aria-current={active ? 'page' : undefined}
-                      >
-                        {item.navLabel[lang]}
-                      </a>
+                      <li>
+                        <a
+                          href={pageHref(lang, item.slug)}
+                          aria-current={active ? 'page' : undefined}
+                        >
+                          {item.navLabel[lang]}
+                        </a>
+                      </li>
                     );
                   })}
-                </div>
-              ))
-            }
-          </div>
-        </div>
-      </aside>
+                </ul>
+              </div>
+            ))
+          }
+        </nav>
+      </details>
+      <script is:inline>
+        (() => {
+          const side = document.getElementById('wiki-side');
+          const narrow = window.matchMedia('(max-width: 60rem)');
+          if (!side) return;
+          const sync = () => {
+            side.open = !narrow.matches;
+          };
+          sync();
+          narrow.addEventListener('change', sync);
+        })();
+      </script>
 
-      <main class="art">
-        <div class="kick">{kicker}</div>
+      <main class="art" id="main">
+        <p class="kick">{kicker}</p>
         <slot />
 
         <nav class="pn" aria-label={isEn ? 'Pagination' : '翻页'}>
           {
             prev ? (
-              <a href={pageHref(lang, prev.slug)}>
+              <a href={pageHref(lang, prev.slug)} rel="prev">
                 <span>{isEn ? 'Previous' : '上一页'}</span>
                 {prev.title[lang]}
               </a>
@@ -187,78 +162,39 @@ const footerLines = isEn
           }
           {
             next && (
-              <a class="nx" href={pageHref(lang, next.slug)}>
+              <a class="nx" href={pageHref(lang, next.slug)} rel="next">
                 <span>{isEn ? 'Next' : '下一页'}</span>
                 {next.title[lang]}
               </a>
             )
           }
         </nav>
-
-        <footer class="colophon">
-          {footerLines.map((line) => <p>{line}</p>)}
-        </footer>
       </main>
 
       <nav class="toc" aria-label={isEn ? 'On this page' : '本页目录'} id="page-toc">
-        <div class="g">{isEn ? 'On this page' : '本页目录'}</div>
-        {toc.map((item) => <a href={`#${item.id}`}>{item.label}</a>)}
+        <p class="g">{isEn ? 'On this page' : '本页目录'}</p>
+        <ul>
+          {
+            toc.map((item) => (
+              <li>
+                <a href={`#${item.id}`}>{item.label}</a>
+              </li>
+            ))
+          }
+        </ul>
       </nav>
+
+      <footer class="colophon">
+        {footerLines.map((line) => <p>{line}</p>)}
+      </footer>
     </div>
 
     <script is:inline>
       (() => {
-        // Subtle header border on scroll
-        const top = document.querySelector('.top');
-        const onScrollTop = () => {
-          if (top) top.classList.toggle('scrolled', window.scrollY > 8);
-        };
-        onScrollTop();
-        window.addEventListener('scroll', onScrollTop, { passive: true });
-
-        // Theme toggle
-        const button = document.getElementById('theme-toggle');
-        if (button) {
-          const media = window.matchMedia('(prefers-color-scheme: dark)');
-          const effectiveTheme = () => {
-            const explicit = document.documentElement.dataset.theme;
-            if (explicit === 'light' || explicit === 'dark') return explicit;
-            return media.matches ? 'dark' : 'light';
-          };
-          const syncLabel = () => {
-            const current = effectiveTheme();
-            button.textContent =
-              current === 'dark'
-                ? button.dataset.toLight || 'Light'
-                : button.dataset.toDark || 'Dark';
-          };
-          syncLabel();
-          button.addEventListener('click', () => {
-            const next = effectiveTheme() === 'dark' ? 'light' : 'dark';
-            document.documentElement.dataset.theme = next;
-            try {
-              localStorage.setItem('sulam-wiki-theme', next);
-            } catch {
-              // Ignore storage errors.
-            }
-            syncLabel();
-          });
-          media.addEventListener('change', syncLabel);
-        }
-
-        // Mobile sidebar drawer
-        const side = document.getElementById('wiki-side');
-        const sideBtn = document.getElementById('side-toggle');
-        if (side && sideBtn) {
-          sideBtn.addEventListener('click', () => {
-            const open = side.classList.toggle('open');
-            sideBtn.setAttribute('aria-expanded', String(open));
-          });
-        }
-
-        // Right-hand TOC active section tracking
+        // Mark the section being read in the right-hand list.
         const headings = Array.from(document.querySelectorAll('.art h2[id]'));
         const tocLinks = Array.from(document.querySelectorAll('#page-toc a[href^="#"]'));
+        if (!headings.length || !tocLinks.length) return;
         let raf = 0;
         const syncToc = () => {
           raf = 0;
@@ -269,7 +205,9 @@ const footerLines = isEn
             }
           }
           tocLinks.forEach((a) => {
-            a.classList.toggle('on', activeId !== null && a.getAttribute('href') === '#' + activeId);
+            const on = activeId !== null && a.getAttribute('href') === '#' + activeId;
+            if (on) a.setAttribute('aria-current', 'location');
+            else a.removeAttribute('aria-current');
           });
         };
         const scheduleSync = () => {

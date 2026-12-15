@@ -88,11 +88,11 @@ import { pageHref } from '../lib/wiki';
           shares. Each recipient withdraws their own balance, and Sulam’s
           authors are never a recipient.
         </p>
-        <div class="cmd">
-          <code>{`Buyer pays -> Eravon escrow -> (3 days pass) -> sulam-split
+        <figure class="diagram">
+          <pre>{`Buyer pays -> Eravon escrow -> (3 days pass) -> sulam-split
                                                 |- 3%   -> VLESS / Hysteria maintainers
-                                                \\- rest -> contributors (fixed shares)`}</code>
-        </div>
+                                                \\- rest -> contributors (fixed shares)`}</pre>
+        </figure>
         <p>
           Once a day, when 50 USDC or more is waiting (a setting), the control
           server distributes it and withdraws each recipient’s share to them.
