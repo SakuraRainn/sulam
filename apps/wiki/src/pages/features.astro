@@ -42,7 +42,9 @@ import { pageHref } from '../lib/wiki';
         <strong>10% of the plan’s traffic</strong> by <code>sulam-node</code>.
         Pressing <strong>Keep and unlock</strong> signs{' '}
         <b class="zk">Eravon</b>’s confirmation (no gas), releases payment
-        early, and lifts the cap—giving up the refund.
+        early, and lifts the cap—giving up the refund. A GB is 1024³ bytes, the
+        unit proxy apps show, so a 100 GB plan shows as 100 GB there and its
+        cap during the window as 10 GB.
       </dd>
     </div>
 
@@ -90,6 +92,14 @@ import { pageHref } from '../lib/wiki';
                                                    |- 3%   -&gt; VLESS / Hysteria maintainers
                                                    \- rest -&gt; contributors (fixed shares)</code>
         </div>
+        <p>
+          Once a day, when 50 USDC or more is waiting (a setting), the control
+          server distributes it and withdraws each recipient’s share to them.
+          It sends these from a separate payout key that holds only ETH for gas.
+          The contract pays only its fixed recipients, so this key cannot move
+          revenue anywhere else. If the key runs out of gas, the operator is
+          warned and nothing is sent.
+        </p>
       </dd>
     </div>
   </dl>
@@ -119,6 +129,22 @@ import { pageHref } from '../lib/wiki';
         disputes the judge can send a <b class="zk">Galeed</b> verifier to test
         node reachability, handshakes, and speed and sign a report before
         ruling.
+      </dd>
+    </div>
+
+    <div>
+      <dt>Disputes and their outcome</dt>
+      <dd>
+        While an order waits for confirmation, the buyer can open a dispute in
+        the <b class="zk">Eravon</b> app. Meanwhile the subscription keeps
+        working under its cap. Evidence is optional. When the judge rules, or
+        the buyer signs a settlement, the control server reads the outcome from
+        the order contract, and the buyer keeps traffic in proportion to the
+        seller’s share of the price: if the seller gets nothing, the order is
+        refunded and access ends; if the seller gets the full price, the cap
+        lifts to the full plan; in between, the cap becomes the same share of
+        the plan’s traffic (a seller paid 60% leaves the buyer 60%). If a judge
+        does not rule in time, the operator is shown the case.
       </dd>
     </div>
   </dl>

@@ -40,6 +40,10 @@ import { pageHref } from '../lib/wiki';
     <li>outbound SMTP (port 25) is blocked;</li>
     <li>no inbound port forwarding;</li>
     <li>no access to private networks or the cloud’s metadata service;</li>
+    <li>
+      no access to NAT64 addresses, or to the node’s own address when the node
+      is set up with an IP address rather than a domain name;
+    </li>
     <li>the management channel between servers is separate from user traffic;</li>
     <li>per-source connection limits and a SYN rate limit;</li>
     <li>
@@ -56,7 +60,10 @@ import { pageHref } from '../lib/wiki';
       <dd>
         Order ID, payment transaction hash (already public on chain), the
         subscription’s credential and expiry, traffic remaining, suspension
-        status, overall server load.
+        status, overall server load. The buyer’s wallet address, until the
+        subscription ends. Eravon’s order archive on the server also keeps each
+        order’s receipt for good, with the buyer’s wallet and refund addresses;
+        both are public on chain once the order opens.
       </dd>
     </div>
     <div>
@@ -73,10 +80,24 @@ import { pageHref } from '../lib/wiki';
   <h2 id="sanctions">Sanctions screening</h2>
   <p>
     “Open on payment” is off by default. Before a paid order is opened, the
-    console checks the paying address against a local sanctions list file,
-    such as the OFAC SDN list. If the address matches, or no list is
-    installed, the order waits for the operator. An order that is never opened
-    lapses when its delivery window ends.
+    control server checks it against the US Treasury’s OFAC SDN list. Each
+    operator’s server fetches the list from the Treasury once a day; nothing
+    passes through Sulam’s authors. It keeps every Ethereum-style
+    (<code>0x</code>) address the list gives as a digital currency address.
+  </p>
+  <p>
+    Three kinds of address are checked: the buyer’s wallet and refund address
+    from the receipt, and every wallet that sent USDC to the order. The server
+    reads those payments from the chain itself, through its own RPC endpoints.
+    A refund always goes to the refund address, never to the wallet that paid,
+    so both sides are checked.
+  </p>
+  <p>
+    A match waits for the operator and is never opened: its delivery window
+    lapses and the escrow returns the money. If a fetch fails, the last good
+    list stays in use and the operator is warned. If the list is older than 7
+    days, if there is none, or if no RPC endpoint answers, every paid order
+    waits for the operator.
   </p>
   <p>
     There is no blocking by region: it would need buyers’ IP addresses, which
