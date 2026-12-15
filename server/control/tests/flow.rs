@@ -196,6 +196,21 @@ async fn paid_order_to_unlock_and_expiry() {
     )
     .await;
     assert!(y.contains("type: hysteria2"));
+    // The profile name: filename* first, a plain filename without quotes.
+    let r = web::handle(
+        app.clone(),
+        Req::new("GET", &format!("/sub/{sub_token}?format=clash"), b""),
+    )
+    .await;
+    let cd = r
+        .headers
+        .iter()
+        .find(|(k, _)| k == "content-disposition")
+        .map(|(_, v)| v.clone());
+    assert_eq!(
+        cd.as_deref(),
+        Some("attachment; filename*=UTF-8''sulam; filename=sulam")
+    );
     let (s, _, _) = call(
         &app,
         "GET",
