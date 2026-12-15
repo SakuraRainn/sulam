@@ -43,13 +43,30 @@
 //! guild = "galeed:guild:1:0x…" # a guild
 //! label = "…"
 //!
-//! [plan]                       # step 9: the first plan
-//! id = "p100"
-//! title = "100 GB / 30 days"
-//! gb = 100
-//! days = 30
+//! [[plans]]                    # step 9: the plans, each published once;
+//! id = "p100"                  # a-z, 0-9 and -, at most 32; unique. A
+//! title = "100 GB / 30 days"   # published plan cannot change: give a
+//! gb = 100                     # changed plan a new id. One taken out stays
+//! days = 30                    # known to the control server, not for sale.
 //! price = "5"                  # USDC
-//! delivery_hours = 1           # Eravon's delivery window
+//! delivery_hours = 1           # Eravon's delivery window; default 1
+//!
+//! [[plans]]                    # id, title, gb, days and price are needed
+//! id = "p1"                    # in each [[plans]]
+//! title = "1 GB / 30 days"
+//! gb = 1
+//! days = 30
+//! price = "1"
+//!
+//! # The older single plan, instead of [[plans]] (not both). Every key is
+//! # optional; these are the defaults, also used with no plan at all.
+//! # [plan]
+//! # id = "p100"
+//! # title = "100 GB / 30 days"
+//! # gb = 100
+//! # days = 30
+//! # price = "5"
+//! # delivery_hours = 1
 //!
 //! [control]                    # step 10
 //! rpc_urls = ["https://…"]     # the chain's JSON-RPC endpoints, for reading
@@ -82,8 +99,12 @@ pub struct Config {
     pub vault: Vault,
     #[serde(default)]
     pub judges: Vec<Judge>,
+    /// The older single plan; see [`Config::plans`].
     #[serde(default)]
-    pub plan: Plan,
+    pub plan: Option<Plan>,
+    /// `[[plans]]`; see [`Config::plans`].
+    #[serde(default, deserialize_with = "plan_list")]
+    pub plans: Option<Vec<Plan>>,
     #[serde(default)]
     pub control: Control,
 }
@@ -297,8 +318,8 @@ impl Judge {
 /// traffic, so a 100 GB plan shows as 100 GB there.
 pub const BYTES_PER_GB: u64 = 1024 * 1024 * 1024;
 
-/// Step 9: the first plan. The confirmation window (3 days) and the refund
-/// levels are G5 and not settings.
+/// Step 9: a plan. The confirmation window (3 days) and the refund levels
+/// are G5 and not settings.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Plan {
@@ -327,37 +348,94 @@ impl Default for Plan {
     }
 }
 
+/// One `[[plans]]` entry: like [`Plan`], but `id`, `title`, `gb`, `days`
+/// and `price` have no default, so a second plan cannot quietly take the
+/// first one's title or price.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanEntry {
+    id: String,
+    title: String,
+    gb: u64,
+    days: u32,
+    price: String,
+    #[serde(default = "default_delivery_hours")]
+    delivery_hours: u32,
+}
+
+fn default_delivery_hours() -> u32 {
+    Plan::default().delivery_hours
+}
+
+fn plan_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<Plan>>, D::Error> {
+    let list = Vec::<PlanEntry>::deserialize(d)?;
+    Ok(Some(
+        list.into_iter()
+            .map(|e| Plan {
+                id: e.id,
+                title: e.title,
+                gb: e.gb,
+                days: e.days,
+                price: e.price,
+                delivery_hours: e.delivery_hours,
+            })
+            .collect(),
+    ))
+}
+
+/// The longest plan id in `[[plans]]`.
+pub const PLAN_ID_MAX: usize = 32;
+
 impl Plan {
     /// The plan's traffic in bytes; `None` if it does not fit in a u64.
     pub fn bytes(&self) -> Option<u64> {
         self.gb.checked_mul(BYTES_PER_GB)
     }
 
-    fn check(&self) -> Result<(), String> {
-        if self.id.is_empty()
-            || !self
-                .id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        {
-            return Err("plan.id: letters, digits and - only".into());
-        }
+    /// Checks the settings; `at` names the plan in errors (`plan`,
+    /// `plans[1]`).
+    fn check(&self, at: &str) -> Result<(), String> {
         if self.title.trim().is_empty() || self.title.contains('\n') {
-            return Err("plan.title: one line, not empty".into());
+            return Err(format!("{at}.title: one line, not empty"));
         }
         if self.gb == 0 || self.days == 0 {
-            return Err("plan: gb and days must be above 0".into());
+            return Err(format!("{at}: gb and days must be above 0"));
         }
         if self.bytes().is_none() {
-            return Err(format!("plan.gb: at most {}", u64::MAX / BYTES_PER_GB));
+            return Err(format!("{at}.gb: at most {}", u64::MAX / BYTES_PER_GB));
         }
-        if units(&self.price, USDC_DECIMALS).map_err(|e| format!("plan.price: {e}"))? == 0 {
-            return Err("plan.price: must be above 0".into());
+        if units(&self.price, USDC_DECIMALS).map_err(|e| format!("{at}.price: {e}"))? == 0 {
+            return Err(format!("{at}.price: must be above 0"));
         }
         if self.delivery_hours == 0 || self.delivery_hours > 24 * 7 {
-            return Err("plan.delivery_hours: 1 to 168".into());
+            return Err(format!("{at}.delivery_hours: 1 to 168"));
         }
         Ok(())
+    }
+}
+
+/// `[plan].id`: letters, digits and `-`, as before `[[plans]]`, so an
+/// earlier sulam.toml still reads.
+fn check_legacy_id(id: &str) -> Result<(), String> {
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err("plan.id: letters, digits and - only".into());
+    }
+    Ok(())
+}
+
+/// A `[[plans]]` id: 1 to [`PLAN_ID_MAX`] of `a`–`z`, `0`–`9` and `-`. It
+/// goes into the control server's pages and forms, and names the plan in
+/// the install state for good.
+fn check_plan_id(id: &str) -> Result<(), String> {
+    let ok = !id.is_empty()
+        && id.len() <= PLAN_ID_MAX
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("{id:?}: 1 to {PLAN_ID_MAX} of a-z, 0-9 and - only"))
     }
 }
 
@@ -507,7 +585,7 @@ impl Config {
     pub fn parse(text: &str) -> Result<Config, String> {
         let c: Config = toml::from_str(text).map_err(|e| e.to_string())?;
         c.limits.check()?;
-        c.plan.check()?;
+        c.check_plans()?;
         c.vault.allowance_units()?;
         if let Some(t) = &c.funding.min_eth {
             units(t, 18).map_err(|e| format!("funding.min_eth: {e}"))?;
@@ -536,6 +614,44 @@ impl Config {
             check_rpc_url(u).map_err(|e| format!("control.rpc_urls: {e}"))?;
         }
         Ok(c)
+    }
+
+    /// The plans of step 9, in file order: `[[plans]]`, or else the single
+    /// `[plan]`, or else the default plan.
+    pub fn plans(&self) -> Vec<Plan> {
+        match &self.plans {
+            Some(list) => list.clone(),
+            None => vec![self.plan.clone().unwrap_or_default()],
+        }
+    }
+
+    fn check_plans(&self) -> Result<(), String> {
+        match (&self.plan, &self.plans) {
+            (Some(_), Some(_)) => Err(
+                "[plan] and [[plans]] are both set: keep one. [plan] is the older form \
+                 for a single plan; move it into [[plans]] with its id."
+                    .into(),
+            ),
+            (Some(p), None) => {
+                check_legacy_id(&p.id)?;
+                p.check("plan")
+            }
+            (None, Some(list)) => {
+                if list.is_empty() {
+                    return Err("plans: no plan listed".into());
+                }
+                let mut ids = std::collections::BTreeSet::new();
+                for (i, p) in list.iter().enumerate() {
+                    check_plan_id(&p.id).map_err(|e| format!("plans[{i}].id: {e}"))?;
+                    if !ids.insert(p.id.as_str()) {
+                        return Err(format!("plans[{i}].id: {:?} is used twice", p.id));
+                    }
+                    p.check(&format!("plans[{i}]"))?;
+                }
+                Ok(())
+            }
+            (None, None) => Ok(()),
+        }
     }
 
     /// Reads `path`, or gives the defaults when there is no config file.
@@ -598,7 +714,7 @@ mod tests {
     fn seller_sections_have_defaults() {
         let c = Config::parse("").unwrap();
         assert!(c.install.confirm_transactions);
-        assert_eq!(c.plan, Plan::default());
+        assert_eq!(c.plans(), [Plan::default()]);
         assert_eq!(c.vault.allowance_units(), Ok(25_000_000));
         assert_eq!(c.funding.min_usdc_units(&c.vault), Ok(25_000_000));
         assert_eq!(
@@ -646,8 +762,8 @@ price = "7.5"
             c.judges[1].cand_address().unwrap(),
             "0x00000000000000000000000000000000000000a2"
         );
-        assert_eq!(c.plan.price, "7.5");
-        assert_eq!(c.plan.title, "100 GB / 30 days");
+        assert_eq!(c.plans()[0].price, "7.5");
+        assert_eq!(c.plans()[0].title, "100 GB / 30 days");
         // docs/design/split.md, "Payout": 50 USDC unless set.
         assert_eq!(c.split.payout_threshold_units(), Ok(50_000_000));
         let p = Config::parse("[split]\npayout_threshold = \"12.5\"\n").unwrap();
@@ -708,11 +824,112 @@ price = "7.5"
     #[test]
     fn a_gb_is_1024_cubed_bytes() {
         let c = Config::parse("[plan]\ngb = 100\n").unwrap();
-        assert_eq!(c.plan.bytes(), Some(107_374_182_400));
+        assert_eq!(c.plans()[0].bytes(), Some(107_374_182_400));
         let max = u64::MAX / BYTES_PER_GB;
         assert!(Config::parse(&format!("[plan]\ngb = {max}\n")).is_ok());
         let err = Config::parse(&format!("[plan]\ngb = {}\n", max + 1)).unwrap_err();
         assert!(err.contains("plan.gb"), "{err}");
+    }
+
+    const TWO_PLANS: &str = r#"
+[[plans]]
+id = "p100"
+title = "100 GB / 30 days"
+gb = 100
+days = 30
+price = "5"
+delivery_hours = 1
+
+[[plans]]
+id = "p1"
+title = "1 GB / 30 days"
+gb = 1
+days = 30
+price = "5"
+"#;
+
+    #[test]
+    fn reads_several_plans_in_file_order() {
+        let c = Config::parse(TWO_PLANS).unwrap();
+        let plans = c.plans();
+        assert_eq!(plans.len(), 2);
+        assert_eq!(plans[0], Plan::default());
+        assert_eq!(
+            plans[1],
+            Plan {
+                id: "p1".into(),
+                title: "1 GB / 30 days".into(),
+                gb: 1,
+                days: 30,
+                price: "5".into(),
+                delivery_hours: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn plan_ids_are_unique_short_and_plain() {
+        let e = Config::parse(&TWO_PLANS.replace("\"p1\"", "\"p100\"")).unwrap_err();
+        assert!(e.contains("plans[1].id") && e.contains("used twice"), "{e}");
+        for bad in ["P1", "p_1", "p 1", "", "plan/1", &"a".repeat(33)] {
+            let e = Config::parse(&TWO_PLANS.replace("\"p1\"", &format!("{bad:?}"))).unwrap_err();
+            assert!(e.starts_with("plans[1].id"), "{bad}: {e}");
+        }
+        assert!(
+            Config::parse(&TWO_PLANS.replace("\"p1\"", &format!("{:?}", "a".repeat(32)))).is_ok()
+        );
+        // id, title, gb, days and price have no default in [[plans]];
+        // delivery_hours does (1).
+        let one = "[[plans]]\nid = \"p1\"\ntitle = \"t\"\ngb = 1\ndays = 30\nprice = \"1\"\n";
+        assert_eq!(Config::parse(one).unwrap().plans()[0].delivery_hours, 1);
+        for key in ["id", "title", "gb", "days", "price"] {
+            let text: String = one
+                .lines()
+                .filter(|l| !l.starts_with(&format!("{key} =")))
+                .map(|l| format!("{l}\n"))
+                .collect();
+            let e = Config::parse(&text).unwrap_err();
+            assert!(e.contains(&format!("`{key}`")), "{key}: {e}");
+        }
+        // The same checks as [plan].
+        let e = Config::parse(&TWO_PLANS.replace("gb = 1\n", "gb = 0\n")).unwrap_err();
+        assert!(e.starts_with("plans[1]"), "{e}");
+        for bad in [
+            one.replace("price = \"1\"", "price = \"0\""),
+            one.replace("title = \"t\"", "title = \" \""),
+            format!("{one}delivery_hours = 200\n"),
+            format!("{one}confirmation_days = 1\n"),
+        ] {
+            assert!(Config::parse(&bad).is_err(), "{bad}");
+        }
+        assert!(
+            Config::parse("plans = []\n")
+                .unwrap_err()
+                .contains("no plan")
+        );
+    }
+
+    #[test]
+    fn plan_and_plans_together_are_refused() {
+        let e = Config::parse(&format!("[plan]\nprice = \"7\"\n{TWO_PLANS}")).unwrap_err();
+        assert!(e.contains("[plan] and [[plans]] are both set"), "{e}");
+    }
+
+    #[test]
+    fn the_single_plan_still_reads() {
+        let c = Config::parse("[plan]\nid = \"P100\"\nprice = \"7\"\n").unwrap();
+        let plans = c.plans();
+        assert_eq!(plans.len(), 1);
+        assert_eq!(
+            (plans[0].id.as_str(), plans[0].price.as_str()),
+            ("P100", "7")
+        );
+        assert_eq!(plans[0].title, "100 GB / 30 days");
+        assert!(
+            Config::parse("[plan]\nid = \"p_1\"\n")
+                .unwrap_err()
+                .starts_with("plan.id")
+        );
     }
 
     #[test]

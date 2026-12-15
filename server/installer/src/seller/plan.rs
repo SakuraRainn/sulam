@@ -63,7 +63,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         }
     };
 
-    let p = &ctx.config.plan;
+    let p = &ctx.config.plans()[0];
     println!(
         "  The first plan (Eravon product {id}) on {}:",
         ctx.state.network().name()
@@ -113,7 +113,7 @@ fn save(ctx: &Ctx, s: &Session) -> Result<String, String> {
         return Err("no judge in the candidate table; step 8 adds them".into());
     }
     let domain = ctx.state.tls.as_ref().map(|t| t.domain.as_str());
-    let draft = draft(&ctx.config.plan, domain, &cands);
+    let draft = draft(&ctx.config.plans()[0], domain, &cands);
     let file = s.dir.write("draft.json", &draft.to_string())?;
     let path = file.path().to_string_lossy().into_owned();
     let out = s

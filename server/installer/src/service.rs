@@ -405,7 +405,7 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
     let Some(published) = ctx.state.seller.plan.clone() else {
         return Err("no plan published".into());
     };
-    let p = &ctx.config.plan;
+    let p = &ctx.config.plans()[0];
     units(&p.price, USDC_DECIMALS).map_err(|e| format!("plan.price: {e}"))?;
     let bytes = p.bytes().ok_or("plan.gb: too large")?;
     let (mgmt_listen, mgmt_addr) = match role {
