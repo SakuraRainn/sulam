@@ -111,6 +111,17 @@ pub async fn accept_receipt(
         {
             return Err(FlowError::Conflict("checkout_has_another_order"));
         }
+        // An order belongs to one checkout. A receipt is public once the case
+        // opens on chain, so a second checkout pasting it must not reach the
+        // order (its link, Refund). The same checkout again is a reload.
+        if let Some(h) = &checkout
+            && d.orders
+                .get(&id)
+                .and_then(|o| o.checkout.as_ref())
+                .is_some_and(|other| other != h)
+        {
+            return Err(FlowError::Conflict("order_has_another_checkout"));
+        }
         let o = d.orders.entry(id.clone()).or_insert_with(|| OrderRec {
             id: id.clone(),
             instance: pasted.instance.to_ascii_lowercase(),
