@@ -1,0 +1,295 @@
+---
+import WikiLayout from '../layouts/WikiLayout.astro';
+import { pageHref } from '../lib/wiki';
+---
+
+<WikiLayout
+  lang="en"
+  slug="buy"
+  description="How to buy a subscription from a Sulam service: pay in USDC through the Eravon app, keep the order page, add the link to a proxy app, get a refund within 3 days, or open a dispute."
+  toc={[
+    { id: 'need', label: 'What you need' },
+    { id: 'pay', label: 'Pick a plan and pay' },
+    { id: 'bookmark', label: 'Keep the order page' },
+    { id: 'wait', label: 'After you pay' },
+    { id: 'use', label: 'Add it to a proxy app' },
+    { id: 'refund', label: 'The 3-day refund window' },
+    { id: 'keep', label: 'Keep and unlock' },
+    { id: 'dispute', label: 'Disputes' },
+    { id: 'end', label: 'When the plan ends' },
+  ]}
+>
+  <h1>Buyer guide</h1>
+  <p class="lede">
+    How to buy from a Sulam service, use the subscription, and get your money
+    back if you want it.
+  </p>
+
+  <div class="call">
+    <p>
+      <strong>Early draft.</strong> Sulam is being tested on the Sepolia
+      testnet. Pages and buttons may still change. This guide describes what is
+      built today.
+    </p>
+  </div>
+
+  <h2 id="need">What you need</h2>
+  <ul>
+    <li>
+      <strong>The <b class="zk">Eravon</b> app</strong>, on a computer (macOS,
+      Linux or Windows) or an Android phone (Android 11 or later). There is no
+      iPhone app yet. Download it from <b class="zk">Eravon</b>’s release
+      page and check it against the release’s <code>SHA256SUMS.txt</code>.
+    </li>
+    <li>
+      <strong>A wallet in the app.</strong> On first start the app asks for a
+      passcode, makes your key and shows 12 recovery words. Write them on
+      paper. Choose <em>Buyer</em>. For a test service on Sepolia, turn on{' '}
+      <em>Test mode</em> at the <em>Network</em> step.
+    </li>
+    <li>
+      <strong>USDC</strong> on the chain the plan uses (OP Mainnet or Ethereum
+      mainnet), and a little ETH on the same chain to pay for gas. USDC is the
+      only way to pay.
+    </li>
+    <li>
+      <strong>The shop’s address</strong>, from the operator. It looks like{' '}
+      <code>https://&lt;shop-domain&gt;:8443/</code>.
+    </li>
+  </ul>
+  <p>
+    Every order is a contract on a public chain. Anyone can look it up on a
+    block explorer and see the paying address. Pay from a fresh wallet that is
+    not linked to your name.
+  </p>
+
+  <h2 id="pay">Pick a plan and pay</h2>
+  <ol>
+    <li>Open the shop page. It lists the plans and their prices.</li>
+    <li>Press <strong>Buy</strong> next to a plan. Your order page opens.</li>
+    <li>
+      <strong>Bookmark the order page now</strong> (see{' '}
+      <a href="#bookmark">Keep the order page</a>).
+    </li>
+    <li>
+      Press <strong>Pay in the Eravon app</strong>. <b class="zk">Eravon</b>{' '}
+      opens on the payment page and runs its own checks: the terms, the
+      seller’s registration, the judges, and that the offer is not revoked.
+      Each check should say <em>Passed</em>.
+    </li>
+    <li>
+      Read the refund tiers. Under <em>Judge</em>, pick one of the judges or
+      guilds the operator offers. The refund address is your own key unless
+      you change it.
+    </li>
+    <li>
+      Press <strong>Pay</strong>, check the confirmation card, and press{' '}
+      <strong>Pay</strong> again. The app checks that your key holds enough
+      USDC and ETH before it sends anything.
+    </li>
+    <li>
+      Once the money reaches the order, <b class="zk">Eravon</b> sends you back
+      to your order page in the browser. If the browser does not open, press{' '}
+      <strong>Return</strong> on the app’s result card.
+    </li>
+  </ol>
+  <p>An order page that is never paid is deleted after one day. Press Buy again to start over.</p>
+
+  <h2 id="bookmark">Keep the order page</h2>
+  <p>
+    The order page’s address holds a secret made for your order. It is the
+    only way back to your order. There is no account, email or sign-in, so the
+    shop cannot send it to you again.
+  </p>
+  <ul>
+    <li>Bookmark it, or copy the address somewhere safe.</li>
+    <li>
+      Keep it private. Anyone who has the address can see your subscription
+      link and press Refund.
+    </li>
+    <li>
+      The page stays while your subscription runs. After a refund or another
+      ending, it stays for a week so you can see the outcome.
+    </li>
+  </ul>
+
+  <h2 id="wait">After you pay</h2>
+  <p>
+    The operator’s server checks <b class="zk">Eravon</b>’s receipt and the
+    chain before it counts your order as paid. It then screens the order
+    against the US Treasury’s sanctions list. Most orders then open, and the
+    subscription link is delivered without anyone’s help.
+  </p>
+  <p>
+    Some orders wait for the operator to decide, for example when the
+    sanctions list is out of date. The order page shows the order’s status.
+    While an order is not opened:
+  </p>
+  <ul>
+    <li>
+      You can cancel it in the <b class="zk">Eravon</b> app (<em>Cancel order</em>)
+      and get back everything you paid. Cancelling is a transaction, so it needs
+      a little ETH.
+    </li>
+    <li>
+      If the operator does not open it in time, the app shows{' '}
+      <em>Not opened in time</em> and offers <em>Refund unopened order</em>,
+      which sends the money back to your refund address in that same
+      transaction.
+    </li>
+  </ul>
+
+  <h2 id="use">Add the subscription to a proxy app</h2>
+  <p>
+    Once your order is delivered, the order page shows the{' '}
+    <strong>subscription link</strong>. Keep it private: anyone with it can use
+    your traffic.
+  </p>
+  <ol>
+    <li>Copy the link.</li>
+    <li>
+      Add it as a subscription in your proxy app: Clash (mihomo), sing-box, or
+      v2rayN / v2rayNG.
+    </li>
+    <li>Update the subscription and pick a node.</li>
+  </ol>
+  <p>
+    The link gives each node as VLESS (with Reality) and as Hysteria 2. The
+    server picks the format from the app that asks. If your app gets the wrong
+    format, add <code>?format=clash</code>, <code>?format=sing-box</code> or{' '}
+    <code>?format=v2rayn</code> to the end of the link.
+  </p>
+
+  <h2 id="refund">The 3-day refund window</h2>
+  <ul>
+    <li>
+      The window starts when the link is delivered, not when you pay. It lasts{' '}
+      <strong>3 days</strong>. The order page shows when it ends, in UTC.
+    </li>
+    <li>
+      During the window, the subscription runs at full speed but is capped at{' '}
+      <strong>10% of the plan’s traffic</strong>. A GB is 1024³ bytes, the unit
+      proxy apps show, so a 100 GB plan has a 10 GB cap.
+    </li>
+    <li>
+      The cap lifts to the full plan when the 3 days pass with no refund, or
+      when you press <a href="#keep">Keep and unlock</a>.
+    </li>
+  </ul>
+  <p><strong>To get a refund:</strong></p>
+  <ol>
+    <li>Open your order page and press <strong>Refund</strong>.</li>
+    <li>
+      The next page says how much you get back. Press{' '}
+      <strong>Yes, refund</strong>.
+    </li>
+  </ol>
+  <p>
+    You get the full price back. No reason is asked. You pay no case fee. The
+    subscription link stops working at once, and the refund cannot be undone.
+    The money is sent to your refund address in the same transaction that
+    ends the order; you do not need to claim it.
+  </p>
+  <p>
+    If the shop does not refund, for example because its server is down,
+    request a refund in the <b class="zk">Eravon</b> app before the window ends
+    (see <a href="#dispute">Disputes</a>). The service’s terms tell the judge to
+    rule a 100% refund for any request made within the window.
+  </p>
+
+  <h2 id="keep">Keep and unlock</h2>
+  <p>
+    If you want the whole plan before the 3 days are over, you can keep the
+    order early. This gives up the refund.
+  </p>
+  <ol>
+    <li>Open the order in the <b class="zk">Eravon</b> app, under <em>Orders</em>.</li>
+    <li>Press <strong>Confirm receipt</strong>, then <strong>Release payment</strong>.</li>
+  </ol>
+  <p>
+    The payment goes to the service at once, and the refund window ends. This
+    is a transaction, so your key needs a little ETH. The cap lifts once the
+    confirmation is on chain. The order page explains this under{' '}
+    <em>Keep and unlock</em>.
+  </p>
+
+  <h2 id="dispute">Disputes</h2>
+  <p>
+    A dispute asks an independent <b class="zk">Galeed</b> judge to decide. You
+    can open one in the <b class="zk">Eravon</b> app while the order waits for
+    confirmation, which is during the 3-day window.
+  </p>
+  <ol>
+    <li>Open the order in the <b class="zk">Eravon</b> app.</li>
+    <li>
+      Press <strong>Request refund</strong>. The card shows the judge, the case
+      fee you pay now, the range the judge can rule in, and the last day to
+      apply.
+    </li>
+    <li>Press <strong>Prepay and apply</strong>.</li>
+  </ol>
+  <p>
+    Evidence is optional. You can add some with <em>Submit evidence</em>. Only
+    a hash of it goes on chain; you give the files to the judge yourself. The
+    operator may offer a settlement, which you can accept with{' '}
+    <em>Accept settlement</em>.
+  </p>
+  <p>
+    While the dispute is open, your subscription keeps working under its cap.
+    The order page says a dispute is open and offers neither Refund nor Keep
+    and unlock.
+  </p>
+  <p>
+    A ruling, or a settlement you accept, closes the case and pays out in the
+    same transaction. The terms put the case fee on the operator at every
+    refund level above 0%. Your traffic then follows the operator’s share of
+    the price:
+  </p>
+  <p>
+    Your part of the price is sent to your refund address in that same
+    transaction; you do not need to claim it.
+  </p>
+  <dl>
+    <div>
+      <dt>You get the whole price back</dt>
+      <dd>The link stops working and the order ends as refunded.</dd>
+    </div>
+    <div>
+      <dt>The operator gets the whole price</dt>
+      <dd>The cap lifts to the full plan, as after Keep and unlock.</dd>
+    </div>
+    <div>
+      <dt>Anything between</dt>
+      <dd>
+        The cap becomes the same share of the plan’s traffic, until the
+        subscription expires. If the operator is paid 60% of the price, you keep
+        60% of the traffic. The order page shows the new amount, for example
+        “your plan now has 60 GB”.
+      </dd>
+    </div>
+  </dl>
+  <p>
+    If the judge does not rule in time, the <b class="zk">Eravon</b> app shows
+    the level the case ends at. Someone has to send the closing transaction:
+    in the app, press <strong>Settle at deadline</strong>, and that transaction
+    pays out. Sulam does not change your subscription for this case yet; it
+    only tells the operator.
+  </p>
+  <p>
+    You need <em>Withdraw</em> in the app only if a payment to you could not be
+    sent, for example because the token refuses your refund address, or to
+    recover tokens sent to the order by mistake.
+  </p>
+
+  <h2 id="end">When the plan ends</h2>
+  <p>
+    The subscription stops when its traffic is used up or its time runs out.
+    Each month is its own order. To go on, buy again from the shop: the new
+    order has its own 3-day window and its own cap.
+  </p>
+  <p>
+    If an operator cuts off a subscription after the 3-day window, an appeal is
+    not yet enforceable. See{' '}
+    <a href={`${pageHref('en', 'limits')}#appeals`}>Termination appeals (goal)</a>.
+  </p>
+</WikiLayout>

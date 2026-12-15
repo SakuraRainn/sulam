@@ -2,8 +2,8 @@
 
 Static Astro site for the Sulam wiki (English and Chinese, [Wiki (`apps/wiki`)](../../docs/design/wiki.md)).
 
-- English: `/`, `/vision/`, `/features/`, `/conformance/`, `/limits/`
-- Chinese: `/zh/`, `/zh/vision/`, `/zh/features/`, `/zh/conformance/`, `/zh/limits/`
+- English: `/`, `/vision/`, `/buy/`, `/install/`, `/features/`, `/conformance/`, `/operators/`, `/limits/`
+- Chinese: `/zh/`, `/zh/vision/`, `/zh/buy/`, `/zh/install/`, `/zh/features/`, `/zh/conformance/`, `/zh/operators/`, `/zh/limits/`
 
 ## Development and build
 

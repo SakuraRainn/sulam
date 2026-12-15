@@ -128,7 +128,16 @@ import { pageHref } from '../lib/wiki';
             The subscription link, until the subscription expires, in case of a
             quality dispute. It is deleted on a refund.
           </li>
+          <li>
+            The buyer’s wallet address (the order key), until the subscription
+            expires.
+          </li>
           <li>The refund address, only until screening is done.</li>
+          <li>
+            Eravon’s own order archive on the server keeps each order’s receipt
+            for good, with the buyer’s wallet and refund addresses. Both are
+            public on chain once the order opens.
+          </li>
         </ul>
       </dd>
     </div>
@@ -148,8 +157,8 @@ import { pageHref } from '../lib/wiki';
             only.
           </li>
           <li>
-            Every line of their output that holds an IP address is dropped
-            before it reaches the system log.
+            Every line of their output that holds an IP address or a domain
+            name is dropped before it reaches the system log.
           </li>
           <li>
             Hysteria’s login check passes the client’s address, and{' '}
