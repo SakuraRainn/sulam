@@ -125,6 +125,11 @@ ReadWritePaths={tls}
 # copy to this service only, in its private credentials directory. Step 4
 # creates the file; the service is started (step 10) after that.
 LoadCredential={ERAVON_PASS_CREDENTIAL}:{pass}
+# Eravon takes a secret file only if no other account can read it, and the
+# credential above is root's with an ACL for sulam; the service copies it to
+# a 0600 file here, in memory, removed when the service stops.
+RuntimeDirectory=sulam-control
+RuntimeDirectoryMode=0700
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
@@ -241,6 +246,8 @@ mod tests {
     fn the_control_server_gets_the_passcode_as_a_credential() {
         let unit = control();
         let k = keys(&unit);
+        assert!(k.contains(&"RuntimeDirectory=sulam-control"), "{unit}");
+        assert!(k.contains(&"RuntimeDirectoryMode=0700"), "{unit}");
         assert!(
             k.contains(&"LoadCredential=eravon.pass:/etc/sulam/control/eravon.pass"),
             "{unit}"
