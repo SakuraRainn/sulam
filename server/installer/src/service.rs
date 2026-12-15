@@ -605,6 +605,7 @@ mod tests {
             link: "eravon://open?e=abc".into(),
             terms_hash: "0x12".into(),
             settings: PlanSettings::of(&crate::config::Plan::default()),
+            from_file: false,
         }];
         s
     }
@@ -997,6 +998,7 @@ price = "5"
                 price: "5".into(),
                 delivery_hours: 1,
             },
+            from_file: false,
         };
         ctx.state.seller.plans = vec![rec("p50", 50, 1), rec("p1", 1, 2), rec("p100", 100, 3)];
         ctx.config = crate::config::Config::parse(TWO_PLANS).unwrap();

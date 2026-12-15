@@ -36,7 +36,7 @@
 
 use serde_json::{Value, json};
 
-use crate::config::Plan;
+use crate::config::{Plan, USDC_DECIMALS, units};
 use crate::eravon::str_of;
 use crate::install::Ctx;
 use crate::state::{Draft, PlanSettings, PublishedPlan};
@@ -59,6 +59,12 @@ const LADDER: [(&str, &str); 5] = [
 
 pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     let plans = ctx.config.plans();
+    // A record migrated from a state before [[plans]] took its settings
+    // from sulam.toml: compare them with Eravon's product first.
+    if ctx.state.seller.plans.iter().any(|p| p.from_file) {
+        let s = open(ctx)?;
+        check_migrated(ctx, &s)?;
+    }
     // A published plan cannot change. Checked for every plan before
     // anything is drafted or sent.
     for p in &plans {
@@ -82,6 +88,71 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         publish(ctx, &s, p)?;
     }
     Ok(())
+}
+
+/// Compares each migrated record with its product as Eravon stored it
+/// when it was published (`seller-product-live --id`: reads the product's
+/// live draft from the seat's own store; sends nothing,
+/// ../eravon/CLI-SCHEMA.md §5). The title, price and delivery window are
+/// fields there; the GB and days are read from the description step 9
+/// writes (`draft`). A match clears the flag; a mismatch stops the step.
+fn check_migrated(ctx: &mut Ctx, s: &Session) -> Result<(), String> {
+    for i in 0..ctx.state.seller.plans.len() {
+        let rec = ctx.state.seller.plans[i].clone();
+        if !rec.from_file {
+            continue;
+        }
+        let live = s
+            .call("seller-product-live", &[("--id", &rec.product)])
+            .map_err(|e| said("seller-product-live", &e))?;
+        let p = rec.settings.plan(&rec.id);
+        if !live_matches(&live, &p) {
+            return Err(format!(
+                "plan {:?} was recorded by an earlier installer without its settings, and \
+                 sulam.toml's settings for it ({}) do not match Eravon's product {}: name \
+                 {}, price {} USDC, delivery window {} d {} h, description {}. Set plan {:?} \
+                 in sulam.toml to what was published, then run again; a change needs a new id.",
+                rec.id,
+                shown(&p),
+                rec.product,
+                live["name"],
+                str_of(&live, "price"),
+                str_of(&live, "t1"),
+                str_of(&live, "t1h"),
+                live["description"],
+                rec.id
+            ));
+        }
+        ctx.state.seller.plans[i].from_file = false;
+        ctx.save()?;
+    }
+    Ok(())
+}
+
+/// Whether Eravon's stored product (`seller-product-live`) has `p`'s
+/// settings, as `draft` writes them.
+fn live_matches(live: &Value, p: &Plan) -> bool {
+    let num = |k: &str| -> Option<u32> {
+        match str_of(live, k) {
+            "" => Some(0),
+            t => t.parse().ok(),
+        }
+    };
+    let amount = |t: &str| units(t, USDC_DECIMALS).ok();
+    let hours = match (num("t1"), num("t1h"), num("t1m")) {
+        (Some(d), Some(h), Some(0)) => d.checked_mul(24).and_then(|x| x.checked_add(h)),
+        _ => None,
+    };
+    let head = format!("Sulam: {} GB of traffic over {} days", p.gb, p.days);
+    let description = str_of(live, "description");
+    let sized = description
+        .strip_prefix(&head)
+        .is_some_and(|rest| rest.starts_with(' ') || rest.starts_with(','));
+    str_of(live, "name") == p.title
+        && amount(str_of(live, "price")).is_some()
+        && amount(str_of(live, "price")) == amount(&p.price)
+        && hours == Some(p.delivery_hours)
+        && sized
 }
 
 /// The step's error for a published plan whose settings changed.
@@ -169,6 +240,7 @@ fn publish(ctx: &mut Ctx, s: &Session, p: &Plan) -> Result<(), String> {
         link: link.into(),
         terms_hash: terms_hash.into(),
         settings,
+        from_file: false,
     });
     ctx.state.seller.drafts.remove(&p.id);
     ctx.save()
@@ -583,6 +655,12 @@ price = "5"
             "{json}"
         );
 
+        // Step 9 first compares the migrated record with Eravon's product.
+        w.fake.answer(
+            "seller-product-live",
+            &live("100 GB / 30 days", "5", 100, 30),
+            0,
+        );
         let (res, state, asked) = run_on(&w, old, TWO_PLANS, &["yes"]);
         res.unwrap();
         assert_eq!(asked.len(), 1);
@@ -597,6 +675,70 @@ price = "5"
         );
         let ids: Vec<_> = state.seller.plans.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, ["p100", "p1"]);
+        assert!(
+            w.fake
+                .calls()
+                .iter()
+                .any(|c| c.starts_with("seller-product-live") && c.contains("--id p1765700000"))
+        );
+        assert!(!state.seller.plans[0].from_file);
+        assert!(!saved(&w).seller.plans[0].from_file);
+    }
+
+    /// `seller-product-live`'s answer for a product step 9 drafted.
+    fn live(name: &str, price: &str, gb: u64, days: u32) -> String {
+        json!({"ok": true, "id": "p1765700000", "name": name, "price": price,
+            "t1": "0", "t1h": "1", "t1m": "", "t2": "3", "token": "USDC",
+            "description": format!("Sulam: {gb} GB of traffic over {days} days on vpn.example.org, through VLESS+Reality and Hysteria 2.")})
+        .to_string()
+    }
+
+    /// A migrated record whose file settings differ from Eravon's product
+    /// stops step 9 before anything is drafted or sent.
+    #[test]
+    fn a_migrated_plan_that_does_not_match_eravon_stops_the_step() {
+        let migrated = |w: &World| {
+            let mut s = w.state(true);
+            s.seller.plan = Some(Published {
+                product: "p1765700000".into(),
+                link: "eravon://open?e=OLD".into(),
+                terms_hash: "0xold".into(),
+            });
+            s.seller
+                .migrate_plans(&Config::parse(TWO_PLANS).unwrap())
+                .unwrap();
+            s
+        };
+        for (tag, answer) in [
+            ("plan-live-price", live("100 GB / 30 days", "7", 100, 30)),
+            ("plan-live-title", live("Big plan", "5", 100, 30)),
+            ("plan-live-gb", live("100 GB / 30 days", "5", 10, 30)),
+            ("plan-live-days", live("100 GB / 30 days", "5", 100, 31)),
+        ] {
+            let w = World::new(tag, true);
+            answers(&w);
+            w.fake.answer("seller-product-live", &answer, 0);
+            let (res, state, asked) = run_on(&w, migrated(&w), TWO_PLANS, &["yes"]);
+            let e = res.unwrap_err();
+            assert!(
+                e.contains("do not match Eravon's product p1765700000"),
+                "{tag}: {e}"
+            );
+            assert!(asked.is_empty(), "{tag}");
+            assert_eq!(count(&w, "seller-product-new"), 0, "{tag}");
+            assert!(state.seller.plans[0].from_file, "{tag}");
+        }
+        // "5.0" is the same price.
+        let w = World::new("plan-live-same", true);
+        answers(&w);
+        w.fake.answer(
+            "seller-product-live",
+            &live("100 GB / 30 days", "5.0", 100, 30),
+            0,
+        );
+        let (res, state, _) = run_on(&w, migrated(&w), TWO_PLANS, &["yes"]);
+        res.unwrap();
+        assert!(!state.seller.plans[0].from_file);
     }
 
     #[test]

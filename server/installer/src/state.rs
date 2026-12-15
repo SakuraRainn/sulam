@@ -252,6 +252,11 @@ pub struct PublishedPlan {
     pub terms_hash: String,
     /// The settings it was published with; a published plan cannot change.
     pub settings: PlanSettings,
+    /// The settings were taken from sulam.toml when a state from before
+    /// `[[plans]]` was migrated, and are not compared with Eravon's product
+    /// yet; step 9 does that first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_file: bool,
 }
 
 impl Seller {
@@ -291,8 +296,10 @@ impl Seller {
                     link: old.link.clone(),
                     terms_hash: old.terms_hash.clone(),
                     // Not recorded then: the file's settings stand for
-                    // what was published (see above).
+                    // what was published until step 9 has compared them
+                    // with Eravon's product.
                     settings: PlanSettings::of(p),
+                    from_file: true,
                 });
             }
             // The old draft id is the product just moved.
