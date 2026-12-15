@@ -915,6 +915,11 @@ async fn buy_button_opens_an_order_page_with_the_pay_link() {
     let (s, _, page) = call(&app, "GET", &loc, &Value::Null).await;
     assert_eq!(s, 200);
     assert!(page.contains("Pay in the Eravon app"), "{page}");
+    assert!(
+        page.contains("Save this page's address (bookmark it).")
+            && page.contains("the shop cannot send it again"),
+        "{page}"
+    );
     let r = web::handle(app.clone(), Req::new("POST", "/buy", b"plan=nope")).await;
     assert_eq!(r.status, 404);
     assert_eq!(app.read(|d| d.checkouts.len()).await, before + 1);
@@ -1001,6 +1006,7 @@ async fn order_page_refund_button_asks_then_refunds() {
         "{page}"
     );
     assert!(page.contains("<h2>Keep and unlock</h2>"), "{page}");
+    assert!(page.contains("Save this page's address"), "{page}");
     assert!(
         page.contains("open this order in the Eravon app and confirm it"),
         "{page}"

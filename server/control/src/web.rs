@@ -333,7 +333,7 @@ async fn order_page(app: &App, req: &Req) -> Resp {
     }
     let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap_or_default();
     let mut b = format!(
-        "<h1>Order</h1><p>Status: {}</p>",
+        "<h1>Order</h1><p><strong>Save this page's address (bookmark it).</strong> It is the only way back to your order: the shop cannot send it again.</p><p>Status: {}</p>",
         html_escape(v["status"].as_str().unwrap_or(""))
     );
     if let Some(u) = v["pay_url"].as_str() {
