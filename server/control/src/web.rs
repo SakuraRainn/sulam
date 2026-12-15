@@ -247,6 +247,13 @@ fn view(app: &App, d: &Data, o: &OrderRec) -> serde_json::Value {
     })
 }
 
+/// The profile name proxy apps show for the subscription. `filename*`
+/// (RFC 6266) comes first; the plain `filename` has no quotes, since an
+/// older Clash Verge Rev kept them and showed `\"sulam\"` (seen 2026-12-14).
+/// Current Clash Verge Rev reads either (crates/clash-verge-subscription
+/// `disposition_filename`).
+pub const PROFILE_DISPOSITION: &str = "attachment; filename*=UTF-8''sulam; filename=sulam";
+
 async fn order_json(app: &App, c: &str) -> Resp {
     let Some(h) = checkout_hash(c) else {
         return Resp::error(404, "not_found");
@@ -367,7 +374,7 @@ async fn sub(app: &App, token: &str, req: &Req) -> Resp {
         Some((ct, body, info)) => Resp::text(200, ct, body)
             .header("subscription-userinfo", &info)
             .header("profile-update-interval", "12")
-            .header("content-disposition", "attachment; filename=\"sulam\""),
+            .header("content-disposition", PROFILE_DISPOSITION),
         None => Resp::error(404, "not_found"),
     }
 }
