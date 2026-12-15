@@ -27,6 +27,10 @@ pub const CHECKOUT_TTL_SECS: i64 = 86_400;
 /// Tombstones of removed credentials are kept this long; a node asking from
 /// an older revision gets a full state.
 pub const TOMBSTONE_TTL_SECS: i64 = 30 * 86_400;
+/// docs/design/control.md#sanctions-list: a list fetched more than 7 days
+/// ago makes every paid order wait for the operator. The age is the fetch
+/// time, not OFAC's publish date: OFAC can go weeks without publishing.
+pub const SANCTIONS_MAX_AGE_SECS: i64 = 7 * 86_400;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -55,10 +59,22 @@ pub struct Config {
     #[serde(default)]
     pub plans: Vec<Plan>,
     pub eravon: EravonConfig,
-    /// A local sanctions list: one `0x…` address a line, `#` starts a comment.
-    /// Absent: every paid order waits for the operator.
+    /// The local sanctions list: one `0x…` address a line, `#` starts a
+    /// comment, written by `sulam-control sanctions-fetch`
+    /// (docs/design/control.md#sanctions-list). Absent, unreadable or older
+    /// than [`SANCTIONS_MAX_AGE_SECS`]: every paid order waits for the operator.
     #[serde(default)]
     pub sanctions_list: Option<PathBuf>,
+    /// JSON-RPC endpoints of the order's chain, tried in order, for reading
+    /// who paid an order (the token's `Transfer` logs). They may carry an
+    /// access key: only their host is ever logged. None: every paid order
+    /// waits for the operator (`payer_unread`).
+    #[serde(default)]
+    pub rpc_urls: Vec<String>,
+    /// The USDC token on `chain_id`, whose `Transfer` logs show the payers.
+    /// Written by the installer from Eravon's token table.
+    #[serde(default)]
+    pub usdc: Option<String>,
     /// Seconds between two passes of the order watcher.
     #[serde(default = "default_watch_interval")]
     pub watch_interval_secs: u64,
@@ -132,6 +148,19 @@ impl Config {
     pub fn check(&self) -> Result<(), String> {
         if !self.public_url.starts_with("https://") && !self.public_url.starts_with("http://") {
             return Err("public_url must start with https://".into());
+        }
+        for u in &self.rpc_urls {
+            if !(u.starts_with("https://") || u.starts_with("http://")) {
+                // The URL may carry an access key: it is not repeated.
+                return Err("rpc_urls: an entry is not an http:// or https:// URL".into());
+            }
+        }
+        if let Some(a) = &self.usdc
+            && !(a.len() == 42
+                && a.starts_with("0x")
+                && a[2..].bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err("usdc: not an address (0x and 40 hex digits)".into());
         }
         let mut ids = std::collections::BTreeSet::new();
         for p in &self.plans {

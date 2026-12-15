@@ -59,8 +59,8 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     let mut written = vec![units::FIREWALL];
     write_unit(root, units::FIREWALL, &units::firewall(nft))?;
     if matches!(role, Role::All | Role::Control) {
-        write_unit(root, units::CONTROL, &units::control())?;
-        written.push(units::CONTROL);
+        write_control_units(root)?;
+        written.extend([units::CONTROL, units::SANCTIONS, units::SANCTIONS_TIMER]);
     }
     if matches!(role, Role::All | Role::Node) {
         write_unit(root, units::NODE, &units::node())?;
@@ -165,12 +165,19 @@ fn write_unit(root: &Root, name: &str, text: &str) -> Result<(), String> {
     write(root, &format!("{}/{name}", paths::UNIT_DIR), text)
 }
 
+/// The control server and the daily sanctions-list fetch with its timer.
+fn write_control_units(root: &Root) -> Result<(), String> {
+    write_unit(root, units::CONTROL, &units::control())?;
+    write_unit(root, units::SANCTIONS, &units::sanctions())?;
+    write_unit(root, units::SANCTIONS_TIMER, &units::sanctions_timer())
+}
+
 /// Writes the role's service units again and reloads systemd, so a unit
 /// changed by a newer installer is in force before step 10 starts it.
 pub fn refresh_units(ctx: &mut Ctx) -> Result<(), String> {
     let role = ctx.state.role();
     if matches!(role, Role::All | Role::Control) {
-        write_unit(ctx.root, units::CONTROL, &units::control())?;
+        write_control_units(ctx.root)?;
     }
     if matches!(role, Role::All | Role::Node) {
         write_unit(ctx.root, units::NODE, &units::node())?;
@@ -251,8 +258,14 @@ mod tests {
         let root = t.root();
         let script = fs::read_to_string(root.path("/etc/sulam/firewall.nft")).unwrap();
         assert_eq!(script, nft::script(Role::All, &Default::default()));
-        for unit in ["sulam-firewall", "sulam-control", "sulam-node"] {
-            let p = root.path(&format!("/etc/systemd/system/{unit}.service"));
+        for unit in [
+            "sulam-firewall.service",
+            "sulam-control.service",
+            "sulam-node.service",
+            "sulam-sanctions.service",
+            "sulam-sanctions.timer",
+        ] {
+            let p = root.path(&format!("/etc/systemd/system/{unit}"));
             assert_eq!(mode_of(&p).unwrap(), 0o644, "{unit}");
         }
         // The distro's firewall config is left alone.
@@ -271,11 +284,9 @@ mod tests {
         assert!(!r.calls.iter().any(|c| c.starts_with("useradd")));
         let root = t.root();
         assert!(root.path("/etc/systemd/system/sulam-node.service").exists());
-        assert!(
-            !root
-                .path("/etc/systemd/system/sulam-control.service")
-                .exists()
-        );
+        for unit in ["sulam-control.service", "sulam-sanctions.timer"] {
+            assert!(!root.path(&format!("/etc/systemd/system/{unit}")).exists());
+        }
     }
 
     #[test]
@@ -310,10 +321,16 @@ mod tests {
         };
         run_step(&t, Role::All, &mut Script::new(answer)).unwrap();
         let root = t.root();
-        let before = fs::read(root.path("/etc/systemd/system/sulam-node.service")).unwrap();
+        let units = [
+            "sulam-node.service",
+            "sulam-sanctions.service",
+            "sulam-sanctions.timer",
+        ];
+        let read =
+            || units.map(|u| fs::read(root.path(&format!("/etc/systemd/system/{u}"))).unwrap());
+        let before = read();
         run_step(&t, Role::All, &mut Script::new(answer)).unwrap();
-        let after = fs::read(root.path("/etc/systemd/system/sulam-node.service")).unwrap();
-        assert_eq!(before, after);
+        assert_eq!(before, read());
     }
 
     #[test]

@@ -1,0 +1,177 @@
+//! Screening against the sanctions list (docs/design/control.md#sanctions-list):
+//! the list's age, and the payers read from the chain through a fake
+//! JSON-RPC endpoint.
+
+mod common;
+
+use common::*;
+use sulam_control::app::App;
+use sulam_control::orders;
+use sulam_control::store::OrderStatus;
+
+/// A wallet on the list that is neither the buyer's key nor its payout.
+const BAD_PAYER: &str = BAD_BUYER;
+const OTHER_PAYER: &str = "0x00000000000000000000000000000000000000b2";
+
+/// The receipt comes back from a clean buyer; the order is funded.
+async fn paid(env: &Env) -> std::sync::Arc<App> {
+    env.order_ready(BUYER);
+    let app = env.open();
+    orders::accept_receipt(&app, None, &receipt(TERMS, BUYER), None, None)
+        .await
+        .unwrap();
+    app
+}
+
+async fn outcome(app: &App) -> (OrderStatus, Option<String>) {
+    app.read(|d| {
+        let o = &d.orders[ORDER_ID];
+        (o.status, o.flag.clone())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_sanctioned_payer_flags_a_clean_buyer() {
+    let env = Env::new("payer-bad", true);
+    env.chain.pay(BAD_PAYER);
+    let app = paid(&env).await;
+    assert_eq!(
+        outcome(&app).await,
+        (OrderStatus::Flagged, Some("sanctions_list_match".into()))
+    );
+    assert!(!env.calls().contains("--send true"), "never opened");
+}
+
+#[tokio::test]
+async fn clean_payers_pass() {
+    let env = Env::new("payer-clean", true);
+    env.chain.pay(OTHER_PAYER);
+    let app = paid(&env).await;
+    let (status, flag) = outcome(&app).await;
+    assert_eq!(flag, None);
+    assert_eq!(status, OrderStatus::Opened);
+    // The range was read in chunks the endpoint takes.
+    let asked = env.chain.asked();
+    assert_eq!(asked[0], "eth_chainId");
+    assert!(asked.iter().filter(|m| *m == "eth_getLogs").count() >= 2);
+}
+
+#[tokio::test]
+async fn smaller_ranges_when_an_endpoint_refuses_large_ones() {
+    let env = Env::new("payer-range", true);
+    env.chain.state.lock().unwrap().max_range = 1_000;
+    env.chain.pay(BAD_PAYER);
+    let app = paid(&env).await;
+    assert_eq!(
+        outcome(&app).await,
+        (OrderStatus::Flagged, Some("sanctions_list_match".into()))
+    );
+}
+
+#[tokio::test]
+async fn no_endpoint_answering_flags_payer_unread_and_logs_no_key() {
+    let logs = sulam_control::log::capture();
+    let mut env = Env::new("payer-down", true);
+    env.chain.state.lock().unwrap().down = true;
+    let second = FakeChain::start();
+    second.state.lock().unwrap().chain_id = 1;
+    env.cfg.rpc_urls.push(format!("{}/{RPC_KEY}", second.url));
+    let app = paid(&env).await;
+    assert_eq!(
+        outcome(&app).await,
+        (OrderStatus::Flagged, Some("payer_unread".into()))
+    );
+    assert!(!env.calls().contains("--send true"));
+    // The second endpoint was tried, and refused for its chain.
+    assert_eq!(second.asked(), ["eth_chainId"]);
+
+    let text = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
+    let host = env.chain.url.trim_start_matches("http://");
+    assert!(
+        text.contains(&format!(
+            "endpoint {host} gave no answer (HTTP 503, not JSON)"
+        )),
+        "{text}"
+    );
+    assert!(text.contains("on another chain"), "{text}");
+    assert!(!text.contains(RPC_KEY), "{text}");
+    assert!(!text.contains("/v3/"), "{text}");
+    for a in [BUYER, BAD_BUYER, INSTANCE] {
+        assert!(!text.contains(&a[2..]), "an address was logged: {text}");
+    }
+}
+
+#[tokio::test]
+async fn the_next_endpoint_is_tried() {
+    let mut env = Env::new("payer-next", true);
+    env.chain.state.lock().unwrap().down = true;
+    let second = FakeChain::start();
+    second.pay(BAD_PAYER);
+    env.cfg.rpc_urls.push(second.url.clone());
+    let app = paid(&env).await;
+    assert_eq!(
+        outcome(&app).await,
+        (OrderStatus::Flagged, Some("sanctions_list_match".into()))
+    );
+}
+
+#[tokio::test]
+async fn no_transfer_found_is_not_a_clean_payer() {
+    let env = Env::new("payer-none", true);
+    env.chain.state.lock().unwrap().transfers.clear();
+    let app = paid(&env).await;
+    assert_eq!(
+        outcome(&app).await,
+        (OrderStatus::Flagged, Some("payer_unread".into()))
+    );
+}
+
+#[tokio::test]
+async fn no_endpoint_configured_flags_payer_unread() {
+    let mut env = Env::new("payer-noconf", true);
+    env.cfg.rpc_urls.clear();
+    let app = paid(&env).await;
+    assert_eq!(
+        outcome(&app).await,
+        (OrderStatus::Flagged, Some("payer_unread".into()))
+    );
+    let mut env = Env::new("payer-nousdc", true);
+    env.cfg.usdc = None;
+    let app = paid(&env).await;
+    assert_eq!(
+        outcome(&app).await,
+        (OrderStatus::Flagged, Some("payer_unread".into()))
+    );
+}
+
+#[tokio::test]
+async fn a_list_fetched_over_7_days_ago_makes_orders_wait() {
+    let env = Env::new("stale", true);
+    // The list was fetched at T0; the clock is 7 days and a second later.
+    env.clock.set(T0 + 7 * 86_400 + 1);
+    let app = paid(&env).await;
+    assert_eq!(
+        outcome(&app).await,
+        (OrderStatus::Flagged, Some("sanctions_list_stale".into()))
+    );
+    let q = sulam_control::admin::run(&app, sulam_control::admin::Cmd::Queue).await;
+    let s = &q["sanctions_list"];
+    assert_eq!(s["published"], "12/10/2026");
+    assert_eq!(s["fetched_at"], T0);
+    assert_eq!(s["age_hours"], 7 * 24);
+    assert!(
+        s["warning"].as_str().unwrap().contains("older than 7 days"),
+        "{q}"
+    );
+}
+
+#[tokio::test]
+async fn a_fresh_list_without_a_match_passes() {
+    let env = Env::new("fresh", true);
+    env.clock.set(T0 + 7 * 86_400);
+    let app = paid(&env).await;
+    assert_eq!(outcome(&app).await, (OrderStatus::Opened, None));
+    let q = sulam_control::admin::run(&app, sulam_control::admin::Cmd::Queue).await;
+    assert!(q["sanctions_list"]["warning"].is_null(), "{q}");
+}

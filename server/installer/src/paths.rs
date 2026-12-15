@@ -39,6 +39,11 @@ pub const ERAVON_DATA: &str = "/var/lib/sulam/control/eravon";
 pub const CONTROL_PKI: &str = "/var/lib/sulam/control/pki";
 /// The control server's admin socket (`sulam-control node add`, `send on`).
 pub const CONTROL_ADMIN_SOCKET: &str = "/var/lib/sulam/control/admin/control.sock";
+/// The sanctions list the daily fetch writes and screening reads
+/// (docs/design/control.md#sanctions-list), with `sanctions.txt.status`
+/// beside it. In the control server's state directory: both the fetch and
+/// the server run as `sulam`, and /etc is read-only to them.
+pub const SANCTIONS_LIST: &str = "/var/lib/sulam/control/sanctions.txt";
 /// Short-lived secret files for `eravon` (passcode, recovery words): on
 /// /run, which is memory, and deleted as soon as each step is done.
 pub const SECRETS: &str = "/run/sulam-install";

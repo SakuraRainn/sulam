@@ -101,7 +101,12 @@ pub async fn run(app: &App, cmd: Cmd) -> Value {
                         .collect::<Vec<_>>()
                 })
                 .await;
-            json!({"ok": true, "send": app.eravon.sends(), "orders": list})
+            json!({
+                "ok": true,
+                "send": app.eravon.sends(),
+                "sanctions_list": crate::sanctions::status(&app.cfg, now),
+                "orders": list,
+            })
         }
         Cmd::Decide {
             order,

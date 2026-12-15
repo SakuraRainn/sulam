@@ -185,13 +185,37 @@ pub fn query_get<'a>(q: &'a [(String, String)], key: &str) -> Option<&'a str> {
 /// Writes a file readable by its owner only, atomically: a temporary file,
 /// fsync, rename, then fsync of the directory.
 pub fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    write_private_via(path, data, "tmp")
+}
+
+/// [`write_private`] for a file more than one process may write at once
+/// (the sanctions list: the daily timer and the installer's first fetch).
+/// The temporary file's name holds the process id, so two writers never
+/// share it; the last complete file renamed into place wins. On a failure
+/// the temporary file is removed.
+pub fn write_private_shared(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    let tag = format!("{}.tmp", std::process::id());
+    let r = write_private_via(path, data, &tag);
+    if r.is_err() {
+        let _ = std::fs::remove_file(temp_name(path, &tag));
+    }
+    r
+}
+
+/// `.<name>.<tag>` next to `path`.
+fn temp_name(path: &std::path::Path, tag: &str) -> std::path::PathBuf {
+    let dir = path.parent().unwrap_or(std::path::Path::new("."));
+    dir.join(format!(
+        ".{}.{tag}",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("sulam")
+    ))
+}
+
+fn write_private_via(path: &std::path::Path, data: &[u8], tag: &str) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     let dir = path.parent().unwrap_or(std::path::Path::new("."));
-    let tmp = dir.join(format!(
-        ".{}.tmp",
-        path.file_name().and_then(|n| n.to_str()).unwrap_or("sulam")
-    ));
+    let tmp = temp_name(path, tag);
     {
         let mut f = std::fs::OpenOptions::new()
             .write(true)

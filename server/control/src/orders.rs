@@ -593,7 +593,7 @@ async fn screen(app: &App, o: &OrderRec, opened_tx: Option<String>) -> Result<()
             .into_iter()
             .flatten()
             .collect();
-        screening::screen(app.cfg.sanctions_list.as_deref(), &addrs)
+        screening::check(app, &addrs, &o.instance, o.created_at).await
     };
     match flag {
         Some(reason) => {

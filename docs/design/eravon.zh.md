@@ -50,6 +50,6 @@ Sulam 通过 Eravon 托管收款。每个运营者用自己的 Eravon 卖家密�
 
 1. 供 Linux 服务器使用的独立 `eravon` 命令行：x86_64 和 aarch64 的静态构建，附校验和。0.1.4 只提供与桌面应用打包在一起的 glibc x86_64 `.deb` 和 AppImage；命令行只是链接了桌面库，不依赖它们也能构建。Eravon 作者已同意；构建正在进行。
 2. 找到已付款但买家没有返回的订单。没有回执，卖家就不知道订单的预算地址，而 `seller-watch --scan` 只能找到它已经知道的订单。钱不会丢（订单期满退回买家），但该买家得不到服务。解决办法只能来自买家一侧（例如留下卖家能找到的通知）；这由 Eravon 设计决定。
-3. 为订单付款的地址，使筛查核对真正的付款人（[制裁筛查](../proposal/operator-duties.zh.md#制裁筛查)）。尚待答复。
+3. 为订单付款的地址，使筛查核对真正的付款人（[制裁筛查](../proposal/operator-duties.zh.md#制裁筛查)）。2026-12-15 已答复：没有命令报告这些地址，Eravon 只把资金当作余额读取。Sulam 自行读取转入预算地址的 USDC `Transfer` 日志（[制裁名单](control.zh.md#制裁名单)）。退款总是退到 `buyerPayout`。
 4. 在 `seller-order-list` 的每一行加上 `termsHash`，以便把订单对应到套餐。尚待答复。
 5. 一个用某个席位的密钥、从 initcode 文件部署合约的命令，与其他发送一样防止重复发送。安装程序要用卖家密钥部署 sulam-split（[安装流程](installer.zh.md#安装流程)）；目前没有命令能做到（`seller-wallet-send` 只发送代币）。2026-12-14 提出。尚待答复。

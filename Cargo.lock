@@ -1126,6 +1126,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-rustls",
+ "ureq",
  "x509-parser",
 ]
 

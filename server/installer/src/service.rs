@@ -3,14 +3,23 @@
 //!
 //! Step 10:
 //!
-//! 1. Writes the control server's config, `/etc/sulam/control/control.json`
-//!    (docs/design/control.md; the fields of `sulam_control::config::Config`),
-//!    with the plan step 9 published and Eravon's sending off.
+//! 1. Asks for the chain's JSON-RPC endpoints the control server reads
+//!    payers through (`[control] rpc_urls`; on a later run, the ones already
+//!    in the control config), then writes the control server's config,
+//!    `/etc/sulam/control/control.json` (docs/design/control.md; the fields
+//!    of `sulam_control::config::Config`), with the plan step 9 published,
+//!    Eravon's sending off, the endpoints, the network's USDC address and
+//!    the sanctions list's path. 0640 root:sulam: an endpoint URL may carry
+//!    an access key.
 //! 2. `sulam-control --config … init` as `sulam`: makes the management CA,
 //!    listener certificate and store; prints the CA fingerprint, which is
 //!    recorded.
 //! 3. Writes the service units again, then enables and starts
-//!    `sulam-firewall` and `sulam-control`.
+//!    `sulam-firewall` and `sulam-control`, and the daily sanctions-list
+//!    timer (`sulam-sanctions.timer`), and fetches the list once
+//!    (`sulam-control sanctions-fetch` as `sulam`). A failed fetch is said
+//!    plainly and the step goes on: paid orders wait for the operator until
+//!    a list is in place (docs/design/control.md#sanctions-list).
 //! 4. `--role all`: `sulam-control node add` prints a join token, which goes
 //!    on the stdin of `sulam-node join --host <domain> -` (both as `sulam`),
 //!    then `sulam-node` is enabled and started. Never on a command line, in
@@ -32,7 +41,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::config::{USDC_DECIMALS, units};
+use crate::config::{USDC_DECIMALS, check_rpc_url, units};
 use crate::fsutil;
 use crate::install::Ctx;
 use crate::paths;
@@ -96,7 +105,15 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
         return Err("no plan published; step 9 publishes it".into());
     }
 
-    write_config(ctx, &domain)?;
+    if ctx.config.control.sanctions_list.is_some() {
+        println!(
+            "  [control] sanctions_list in sulam.toml is no longer used: the list is fetched \
+             daily into {}.",
+            paths::SANCTIONS_LIST
+        );
+    }
+    let rpc_urls = rpc_urls(ctx)?;
+    write_config(ctx, &domain, &rpc_urls)?;
     let ca = as_sulam(
         ctx,
         &control_bin(),
@@ -120,6 +137,7 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
         )
         .is_ok()
     })?;
+    sanctions_list(ctx)?;
 
     if role == Role::All {
         join_node(ctx, &domain)?;
@@ -167,6 +185,81 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
         &["--config", paths::CONTROL_CONFIG, "send", "on"],
     )?;
     println!("  sending: on.");
+    Ok(())
+}
+
+/// The chain's JSON-RPC endpoints for payer screening: from sulam.toml,
+/// else those a former run wrote into the control config, else asked.
+/// None is allowed: every paid order then waits for the operator. The URLs
+/// are never printed: they may carry an access key.
+fn rpc_urls(ctx: &mut Ctx) -> Result<Vec<String>, String> {
+    if !ctx.config.control.rpc_urls.is_empty() {
+        return Ok(ctx.config.control.rpc_urls.clone());
+    }
+    let written: Vec<String> = std::fs::read(ctx.root.path(paths::CONTROL_CONFIG))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| serde_json::from_value(v["rpc_urls"].clone()).ok())
+        .unwrap_or_default();
+    if written.iter().all(|u| check_rpc_url(u).is_ok()) && !written.is_empty() {
+        println!(
+            "  RPC endpoints: {} kept from {}.",
+            written.len(),
+            paths::CONTROL_CONFIG
+        );
+        return Ok(written);
+    }
+    let network = ctx.state.network().name();
+    let mut urls = Vec::new();
+    if ctx.term.interactive() {
+        println!(
+            "  The control server reads who paid each order from the chain ({network}), \
+             to screen every payer against the sanctions list. Give one or more \
+             JSON-RPC endpoints for {network} (e.g. from your node provider); Eravon \
+             does not share its own."
+        );
+        while let Some(u) = ctx
+            .term
+            .ask("RPC endpoint (https://…), or Enter when done: ")
+            .filter(|u| !u.is_empty())
+        {
+            match check_rpc_url(&u) {
+                Ok(()) => urls.push(u),
+                Err(e) => println!("  That is {e}; try again."),
+            }
+        }
+    }
+    if urls.is_empty() {
+        println!(
+            "  No RPC endpoint: the payers of an order cannot be read, so every paid order \
+             will wait for you in `sulam-control queue` (payer_unread). Add [control] \
+             rpc_urls to sulam.toml, or rpc_urls to {}, and restart sulam-control.",
+            paths::CONTROL_CONFIG
+        );
+    }
+    Ok(urls)
+}
+
+/// Turns on the daily sanctions-list fetch and fetches the list once. A
+/// failed fetch does not stop the step: paid orders wait for the operator
+/// until a list is in place.
+fn sanctions_list(ctx: &mut Ctx) -> Result<(), String> {
+    ctx.runner
+        .run_ok("systemctl", &["enable", "--now", unit::SANCTIONS_TIMER])?;
+    println!("  sanctions list: fetched daily from the US Treasury (OFAC SDN).");
+    match as_sulam(
+        ctx,
+        &control_bin(),
+        &["--config", paths::CONTROL_CONFIG, "sanctions-fetch"],
+    ) {
+        Ok(_) => println!("  sanctions list: fetched into {}.", paths::SANCTIONS_LIST),
+        Err(e) => println!(
+            "  sanctions list: THE FIRST FETCH FAILED ({e}). Until a list is in place, \
+             every paid order waits for you in `sulam-control queue`. The timer tries \
+             again daily; to try now: systemctl start {}",
+            unit::SANCTIONS
+        ),
+    }
     Ok(())
 }
 
@@ -266,8 +359,9 @@ fn watcher_reads_the_chain(ctx: &mut Ctx) -> Result<(), String> {
 }
 
 /// The control server's config. Written whole each run, from the recorded
-/// state; 0644 (no secret in it: the passcode is a path).
-fn write_config(ctx: &mut Ctx, domain: &str) -> Result<(), String> {
+/// state. 0640 root:sulam: the passcode is only a path, but an RPC
+/// endpoint's URL may carry an access key.
+fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), String> {
     let role = ctx.state.role();
     let network = ctx.state.network();
     let Some(published) = ctx.state.seller.plan.clone() else {
@@ -315,15 +409,21 @@ fn write_config(ctx: &mut Ctx, domain: &str) -> Result<(), String> {
             "send": false,
             "timeout_secs": 300,
         },
-        "sanctions_list": ctx.config.control.sanctions_list,
+        "sanctions_list": paths::SANCTIONS_LIST,
+        "rpc_urls": rpc_urls,
+        "usdc": seller::usdc(network),
     });
     let dir = ctx.root.path(paths::ETC_CONTROL);
     fsutil::ensure_dir(&dir, 0o755).map_err(|e| format!("{}: {e}", dir.display()))?;
     let path = ctx.root.path(paths::CONTROL_CONFIG);
     let mut text = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
     text.push('\n');
-    fsutil::write_atomic(&path, text.as_bytes(), 0o644)
+    fsutil::write_atomic(&path, text.as_bytes(), 0o640)
         .map_err(|e| format!("{}: {e}", path.display()))?;
+    let (_, gid) = system::lookup_user(ctx.runner)?
+        .ok_or_else(|| format!("the {} user does not exist (step 2)", system::USER))?;
+    std::os::unix::fs::chown(&path, None, Some(gid))
+        .map_err(|e| format!("chown {}: {e}", path.display()))?;
     println!("  control config: {}", paths::CONTROL_CONFIG);
     Ok(())
 }
@@ -435,7 +535,11 @@ mod tests {
     const TOKEN: &str = "sulam-join-token-secret";
 
     fn runner() -> Script {
-        Script::new(|cmd| match cmd {
+        Script::new(runner_answer)
+    }
+
+    fn runner_answer(cmd: &str) -> Output {
+        match cmd {
             "getent passwd sulam" => Output::code(0, &me_passwd()),
             c if c.ends_with(" init") => Output::code(0, "AB:CD\n"),
             c if c.contains(" node add ") => Output::code(0, &format!("{TOKEN}\n")),
@@ -443,7 +547,7 @@ mod tests {
                 Output::code(0, "UNCONN 0 0 *:443 *:* users:((\"hysteria\"))\n")
             }
             _ => Output::code(0, ""),
-        })
+        }
     }
 
     fn run_with(
@@ -453,21 +557,149 @@ mod tests {
         order_list: &str,
     ) -> (Result<(), String>, Script, State, TestDir) {
         let t = TestDir::new(tag);
+        let (res, r, st) = run_in(&t, role, status, order_list, runner(), |_| {});
+        (res, r, st, t)
+    }
+
+    /// Step 10 in `t` (again, if it ran there before); `setup` changes the
+    /// context first.
+    fn run_in(
+        t: &TestDir,
+        role: Role,
+        status: u16,
+        order_list: &str,
+        mut r: Script,
+        setup: impl FnOnce(&mut Ctx),
+    ) -> (Result<(), String>, Script, State) {
         let root = t.root();
         let fake = Fake::new(&t.0);
         std::fs::create_dir_all(root.path(paths::UNIT_DIR)).unwrap();
         std::fs::create_dir_all(root.path(paths::ETC_CONTROL)).unwrap();
         std::fs::write(root.path(paths::ERAVON_PASS), "Ab3dE7gH").unwrap();
         fake.answer("seller-order-list", order_list, 0);
-        let mut r = runner();
         let (res, st) = {
             let mut ctx = Ctx::for_test(&root, state(role), &mut r);
             ctx.eravon_bin = Some(fake.seat.bin.clone());
+            setup(&mut ctx);
             let mut probe = Fixed { status, pauses: 0 };
             let res = start_with(&mut ctx, &mut probe);
             (res, ctx.state)
         };
-        (res, r, st, t)
+        (res, r, st)
+    }
+
+    fn control_config(t: &TestDir) -> Value {
+        serde_json::from_str(
+            &std::fs::read_to_string(t.root().path(paths::CONTROL_CONFIG)).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn turns_on_the_daily_sanctions_fetch_and_fetches_once_before_sending() {
+        let (res, r, _, t) = run_with("sanctions", Role::Control, 404, r#"{"ok":true}"#);
+        res.unwrap();
+        let calls = r.calls.join("\n");
+        let pos = |s: &str| {
+            calls
+                .find(s)
+                .unwrap_or_else(|| panic!("{s} not in {calls}"))
+        };
+        assert!(
+            pos("systemctl enable --now sulam-firewall.service sulam-control.service")
+                < pos("systemctl enable --now sulam-sanctions.timer")
+        );
+        assert!(
+            pos("systemctl enable --now sulam-sanctions.timer")
+                < pos(
+                    "runuser -u sulam -- /opt/sulam/bin/sulam-control --config /etc/sulam/control/control.json sanctions-fetch"
+                )
+        );
+        assert!(pos("sanctions-fetch") < pos("send on"));
+        for u in ["sulam-sanctions.service", "sulam-sanctions.timer"] {
+            assert!(
+                t.root().path(&format!("{}/{u}", paths::UNIT_DIR)).exists(),
+                "{u}"
+            );
+        }
+        let cfg = control_config(&t);
+        assert_eq!(cfg["sanctions_list"], paths::SANCTIONS_LIST);
+        // Sepolia USDC, from Eravon's token table (seller::usdc).
+        assert_eq!(cfg["usdc"], "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238");
+        // No terminal and none in sulam.toml: no endpoint; orders will wait.
+        assert_eq!(cfg["rpc_urls"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn a_failed_first_fetch_is_said_and_the_step_goes_on() {
+        let t = TestDir::new("sanctions-fail");
+        let r = Script::new(|cmd| match cmd {
+            c if c.ends_with(" sanctions-fetch") => Output {
+                code: Some(1),
+                stdout: String::new(),
+                stderr: "sulam-control: sanctions list: fetch failed".into(),
+            },
+            c => runner_answer(c),
+        });
+        let (res, r, _) = run_in(&t, Role::Control, 404, r#"{"ok":true}"#, r, |_| {});
+        res.unwrap();
+        assert!(r.calls.last().unwrap().ends_with("send on"));
+    }
+
+    #[test]
+    fn the_old_sanctions_list_key_is_ignored() {
+        let t = TestDir::new("old-list-key");
+        let (res, _, _) = run_in(&t, Role::Control, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.config =
+                crate::config::Config::parse("[control]\nsanctions_list = \"/etc/sulam/x.txt\"\n")
+                    .unwrap()
+        });
+        res.unwrap();
+        assert_eq!(
+            control_config(&t)["sanctions_list"],
+            "/var/lib/sulam/control/sanctions.txt"
+        );
+    }
+
+    #[test]
+    fn rpc_endpoints_are_asked_kept_and_readable_only_by_sulam() {
+        use crate::fsutil::mode_of;
+        use crate::term::Scripted;
+        const KEY: &str = "https://sepolia.example/v3/KEY";
+        let t = TestDir::new("rpc");
+        let term = Scripted::new(&["sepolia.example/nope", KEY, "http://127.0.0.1:8545", ""]);
+        let seen = term.seen.clone();
+        let (res, _, _) = run_in(&t, Role::Control, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.term = Box::new(term)
+        });
+        res.unwrap();
+        assert_eq!(seen.borrow().asked.len(), 4);
+        let path = t.root().path(paths::CONTROL_CONFIG);
+        assert_eq!(mode_of(&path).unwrap(), 0o640);
+        assert_eq!(
+            control_config(&t)["rpc_urls"],
+            serde_json::json!([KEY, "http://127.0.0.1:8545"])
+        );
+
+        // Run again (resume): the endpoints are kept, nothing is asked.
+        let term = Scripted::new(&[]);
+        let seen = term.seen.clone();
+        let (res, _, _) = run_in(&t, Role::Control, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.term = Box::new(term)
+        });
+        res.unwrap();
+        assert!(seen.borrow().asked.is_empty());
+        assert_eq!(control_config(&t)["rpc_urls"][0], KEY);
+
+        // sulam.toml's endpoints come first.
+        let (res, _, _) = run_in(&t, Role::Control, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.config.control.rpc_urls = vec!["https://other.example/".into()]
+        });
+        res.unwrap();
+        assert_eq!(
+            control_config(&t)["rpc_urls"],
+            serde_json::json!(["https://other.example/"])
+        );
     }
 
     #[test]

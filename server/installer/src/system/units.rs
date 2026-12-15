@@ -25,6 +25,10 @@ use crate::paths;
 pub const FIREWALL: &str = "sulam-firewall.service";
 pub const CONTROL: &str = "sulam-control.service";
 pub const NODE: &str = "sulam-node.service";
+/// `sulam-control sanctions-fetch`, once a day by [`SANCTIONS_TIMER`]
+/// (docs/design/control.md#sanctions-list).
+pub const SANCTIONS: &str = "sulam-sanctions.service";
+pub const SANCTIONS_TIMER: &str = "sulam-sanctions.timer";
 
 /// Hardening shared by the control server and the node.
 const HARDENING: &str = "\
@@ -136,6 +140,57 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 {HARDENING}
 [Install]
 WantedBy=multi-user.target
+"
+    )
+}
+
+/// The daily fetch of the OFAC SDN list into the control server's list
+/// file. It writes only there (the control server's state directory), and
+/// a failed fetch leaves the old list in place.
+pub fn sanctions() -> String {
+    let bin = paths::BIN_DIR;
+    let var_control = paths::VAR_CONTROL;
+    let config = paths::CONTROL_CONFIG;
+    format!(
+        "\
+# Written by `sulam install` (step 2). Fetches the OFAC SDN list from the
+# US Treasury for screening (docs/design/control.md#sanctions-list).
+[Unit]
+Description=Sulam sanctions list fetch (OFAC SDN)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=sulam
+Group=sulam
+ExecStart={bin}/sulam-control --config {config} sanctions-fetch
+TimeoutStartSec=15min
+StateDirectory=sulam/control
+StateDirectoryMode=0700
+WorkingDirectory={var_control}
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+{HARDENING}"
+    )
+}
+
+/// Runs [`SANCTIONS`] once a day, and at boot if a run was missed.
+pub fn sanctions_timer() -> String {
+    format!(
+        "\
+# Written by `sulam install` (step 2). Fetches the sanctions list daily.
+[Unit]
+Description=Daily fetch of Sulam's sanctions list
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+Unit={SANCTIONS}
+
+[Install]
+WantedBy=timers.target
 "
     )
 }
@@ -263,6 +318,35 @@ mod tests {
         );
         // Only the control server gets it.
         assert!(!node().contains("eravon.pass"));
+    }
+
+    #[test]
+    fn the_sanctions_list_is_fetched_daily_as_sulam() {
+        let unit = sanctions();
+        let k = keys(&unit);
+        for want in [
+            "Type=oneshot",
+            "User=sulam",
+            "ExecStart=/opt/sulam/bin/sulam-control --config /etc/sulam/control/control.json sanctions-fetch",
+            "StateDirectory=sulam/control",
+            "CapabilityBoundingSet=",
+            "NoNewPrivileges=yes",
+            "ProtectSystem=strict",
+        ] {
+            assert!(k.contains(&want), "missing {want} in\n{unit}");
+        }
+        assert!(!unit.contains("eravon.pass") && !unit.contains("[Install]"));
+        let timer = sanctions_timer();
+        let k = keys(&timer);
+        for want in [
+            "OnCalendar=daily",
+            "Persistent=true",
+            "Unit=sulam-sanctions.service",
+            "WantedBy=timers.target",
+        ] {
+            assert!(k.contains(&want), "missing {want} in\n{timer}");
+        }
+        assert!(SANCTIONS.starts_with("sulam-") && SANCTIONS.ends_with(".service"));
     }
 
     #[test]
