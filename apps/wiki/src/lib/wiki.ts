@@ -4,6 +4,8 @@ export type Lang = 'en' | 'zh';
 export type PageSlug =
   | 'index'
   | 'vision'
+  | 'buy'
+  | 'install'
   | 'features'
   | 'conformance'
   | 'operators'
@@ -11,7 +13,7 @@ export type PageSlug =
 
 export interface WikiPageMeta {
   slug: PageSlug;
-  group: 'start' | 'design' | 'reference';
+  group: 'start' | 'guides' | 'design' | 'reference';
   title: Record<Lang, string>;
   navLabel: Record<Lang, string>;
   summary: Record<Lang, string>;
@@ -19,6 +21,7 @@ export interface WikiPageMeta {
 
 export const GROUP_LABELS: Record<WikiPageMeta['group'], Record<Lang, string>> = {
   start: { en: 'Start', zh: '开始' },
+  guides: { en: 'Guides', zh: '指南' },
   design: { en: 'How it works', zh: '机制' },
   reference: { en: 'Reference', zh: '参考' },
 };
@@ -42,6 +45,26 @@ export const WIKI_PAGES: WikiPageMeta[] = [
     summary: {
       en: 'From blind trust to checkable defaults, and stated uses',
       zh: '从盲目信任到可核验的默认设置，以及适用用途',
+    },
+  },
+  {
+    slug: 'buy',
+    group: 'guides',
+    title: { en: 'Buyer guide', zh: '买家指南' },
+    navLabel: { en: 'Buyer guide', zh: '买家指南' },
+    summary: {
+      en: 'Pay in USDC through Eravon, use the subscription, get a refund or open a dispute',
+      zh: '通过 Eravon 用 USDC 付款、使用订阅、退款或发起争议',
+    },
+  },
+  {
+    slug: 'install',
+    group: 'guides',
+    title: { en: 'Install guide', zh: '安装指南' },
+    navLabel: { en: 'Install guide', zh: '安装指南' },
+    summary: {
+      en: 'Run a service: what you need, the installer step by step, and daily commands',
+      zh: '开设机场：需要准备什么、逐步运行安装程序，以及日常命令',
     },
   },
   {
@@ -110,7 +133,7 @@ export function getPrevNext(slug: PageSlug): {
 }
 
 export function getSidebarGroups(lang: Lang) {
-  const order: WikiPageMeta['group'][] = ['start', 'design', 'reference'];
+  const order: WikiPageMeta['group'][] = ['start', 'guides', 'design', 'reference'];
   return order.map((group) => ({
     key: group,
     label: GROUP_LABELS[group][lang],
