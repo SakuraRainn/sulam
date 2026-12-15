@@ -15,7 +15,9 @@
 //! 2. `sulam-control --config … init` as `sulam`: makes the management CA,
 //!    listener certificate and store; prints the CA fingerprint, which is
 //!    recorded.
-//! 3. Writes the service units again, then enables and starts
+//! 3. Writes the service units again; if the control config changed,
+//!    restarts a control server still running from a former run
+//!    (`systemctl try-restart`), so it loads the new one; then enables and starts
 //!    `sulam-firewall` and `sulam-control`, and the daily sanctions-list
 //!    timer (`sulam-sanctions.timer`), and fetches the list once
 //!    (`sulam-control sanctions-fetch` as `sulam`). A failed fetch is said
@@ -115,7 +117,7 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
         );
     }
     let rpc_urls = rpc_urls(ctx)?;
-    write_config(ctx, &domain, &rpc_urls)?;
+    let config_changed = write_config(ctx, &domain, &rpc_urls)?;
     let ca = as_sulam(
         ctx,
         &control_bin(),
@@ -127,6 +129,17 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     ctx.save()?;
 
     system::refresh_units(ctx)?;
+    if config_changed {
+        // A control server still running from a former run keeps the config
+        // it loaded: restart it, so the checks below see the new one.
+        // `try-restart` does nothing when it is not running; `enable --now`
+        // then starts it. A restart cuts off an Eravon run in progress (it
+        // is killed; Eravon may keep its per-order lock up to ten minutes):
+        // there is no way to wait for one yet.
+        ctx.runner
+            .run_ok("systemctl", &["try-restart", unit::CONTROL])?;
+        println!("  control server: restarted with the new config (if it was running).");
+    }
     ctx.runner.run_ok(
         "systemctl",
         &["enable", "--now", unit::FIREWALL, unit::CONTROL],
@@ -385,8 +398,9 @@ fn watcher_reads_the_chain(ctx: &mut Ctx) -> Result<(), String> {
 
 /// The control server's config. Written whole each run, from the recorded
 /// state. 0640 root:sulam: the passcode is only a path, but an RPC
-/// endpoint's URL may carry an access key.
-fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), String> {
+/// endpoint's URL may carry an access key. Answers whether its content
+/// changed (or it was not there).
+fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<bool, String> {
     let role = ctx.state.role();
     let network = ctx.state.network();
     let Some(published) = ctx.state.seller.plan.clone() else {
@@ -444,6 +458,7 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
     let path = ctx.root.path(paths::CONTROL_CONFIG);
     let mut text = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
     text.push('\n');
+    let changed = std::fs::read(&path).map_or(true, |old| old != text.as_bytes());
     fsutil::write_atomic(&path, text.as_bytes(), 0o640)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let (_, gid) = system::lookup_user(ctx.runner)?
@@ -451,7 +466,7 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
     std::os::unix::fs::chown(&path, None, Some(gid))
         .map_err(|e| format!("chown {}: {e}", path.display()))?;
     println!("  control config: {}", paths::CONTROL_CONFIG);
-    Ok(())
+    Ok(changed)
 }
 
 /// The daily payout's settings (docs/design/split.md, "Payout"): the split
@@ -843,6 +858,39 @@ mod tests {
         });
         res.unwrap();
         assert_eq!(control_config(&t)["payout"]["threshold"], 100_000_000u64);
+    }
+
+    #[test]
+    fn a_changed_config_restarts_the_running_control_server_before_the_checks() {
+        const RESTART: &str = "systemctl try-restart sulam-control.service";
+        let t = TestDir::new("restart");
+        let (res, _, _) = run_in(&t, Role::Control, 404, r#"{"ok":true}"#, runner(), |_| {});
+        res.unwrap();
+
+        // Run again (resume) with the same state: nothing changed, no restart.
+        let (res, r, _) = run_in(&t, Role::Control, 404, r#"{"ok":true}"#, runner(), |_| {});
+        res.unwrap();
+        assert!(!r.calls.iter().any(|c| c == RESTART), "{:?}", r.calls);
+
+        // Run again after step 6 recorded the payout: the config changes, so
+        // the running server is restarted before it is checked.
+        let (res, r, _) = run_in(&t, Role::Control, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.state.seller.split = Some("0x00000000000000000000000000000000000000d5".into());
+            ctx.state.seller.payout_key_address =
+                Some("0x00000000000000000000000000000000000000E7".into());
+        });
+        res.unwrap();
+        assert!(!control_config(&t)["payout"].is_null());
+        let calls = r.calls.join("\n");
+        let pos = |s: &str| {
+            calls
+                .find(s)
+                .unwrap_or_else(|| panic!("{s} not in {calls}"))
+        };
+        assert!(pos("systemctl daemon-reload") < pos(RESTART));
+        assert!(pos(RESTART) < pos("systemctl enable --now sulam-firewall.service"));
+        assert!(pos(RESTART) < pos(" send\n"));
+        assert!(pos(RESTART) < pos("send on"));
     }
 
     #[test]
