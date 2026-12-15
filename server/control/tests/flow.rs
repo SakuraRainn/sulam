@@ -978,6 +978,33 @@ async fn order_page_form_refuses_a_receipt_of_another_checkout() {
     assert_eq!(app.read(|d| d.checkouts[&h2].order_id.clone()).await, None);
 }
 
+/// "Payment not confirmed" says where Eravon gives the receipt and leads
+/// to the order page, which has the form to paste it.
+#[tokio::test]
+async fn payment_not_confirmed_says_where_the_receipt_is() {
+    let env = Env::new("not-confirmed", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = checkout(&app).await;
+    let (s, _, t) = call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "1"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 400);
+    assert!(t.contains("Payment not confirmed yet"), "{t}");
+    assert!(
+        t.contains("open <strong>Orders</strong>, click this order, and press <strong>Copy receipt</strong> on its <strong>Overview</strong>"),
+        "{t}"
+    );
+    assert!(
+        t.contains(&format!("<a href=\"/order?c={c}\">Back to the order</a>")),
+        "{t}"
+    );
+}
+
 #[tokio::test]
 async fn order_found_without_receipt_waits_for_a_plan() {
     let env = Env::new("found", true);

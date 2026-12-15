@@ -218,7 +218,7 @@ async fn paid(app: &App, req: &Req) -> Resp {
                 page(
                     "Payment not confirmed",
                     &format!(
-                        "<h1>Payment not confirmed yet</h1><p>Reason: {}</p><p>If you paid, paste the receipt from Eravon on your order page.</p><p>{}</p>",
+                        "<h1>Payment not confirmed yet</h1><p>Reason: {}</p><p>If you paid: {RECEIPT_WHERE} Then paste it on your order page.</p><p>{}</p>",
                         html_escape(&code),
                         back_link(c)
                     ),
