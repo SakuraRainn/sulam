@@ -780,3 +780,31 @@ async fn signin_is_a_stub() {
     assert_eq!(s, 200);
     assert_eq!(v["plans"][0]["trial_cap_bytes"], json!(PLAN_BYTES / 10));
 }
+
+/// Before payment the order page and its API offer the pay link: the
+/// plan's Eravon link as `eravon://launch`, returning to `/paid` with this
+/// checkout.
+#[tokio::test]
+async fn unpaid_order_page_offers_the_pay_link() {
+    use base64::Engine as _;
+    let env = Env::new("pay-link", true);
+    let app = env.open();
+    let c = checkout(&app).await;
+    let (s, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
+    assert_eq!(s, 200);
+    assert_eq!(v["status"], "awaiting_return");
+    let pay = v["pay_url"].as_str().unwrap().to_string();
+    assert!(pay.starts_with("eravon://launch?e="), "{pay}");
+    let back = pay.split("&back=").nth(1).unwrap();
+    let back = String::from_utf8(
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(back)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(back.ends_with(&format!("/paid?c={c}")), "{back}");
+    let (s, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert_eq!(s, 200);
+    assert!(page.contains("Pay in the Eravon app"), "{page}");
+    assert!(page.contains(&pay.replace('&', "&amp;")), "{page}");
+}
