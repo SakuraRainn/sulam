@@ -50,13 +50,14 @@
 //! price = "5"                  # USDC
 //! delivery_hours = 1           # Eravon's delivery window
 //!
-//! [control]
-//! sanctions_list = "/etc/sulam/control/sanctions.txt"  # absent: every order waits
+//! [control]                    # step 10
+//! rpc_urls = ["https://…"]     # the chain's JSON-RPC endpoints, for reading
+//!                              # who paid each order; asked when absent
 //! ```
 
 use std::fs;
 use std::net::IpAddr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::Deserialize;
 use sulam_core::Network;
@@ -343,11 +344,28 @@ impl Plan {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Control {
-    /// A local sanctions list, one `0x…` address a line
-    /// (docs/design/control.md). Absent: every paid order waits for the
-    /// operator in the console.
+    /// JSON-RPC endpoints of the install's network, tried in order. The
+    /// control server reads the USDC `Transfer` logs to each order's budget
+    /// address through them, to screen every payer
+    /// (docs/design/control.md#sanctions-list); Eravon does not share its
+    /// own. Asked at a prompt when absent. They may carry an access key:
+    /// never printed. None at all: every paid order waits for the operator.
     #[serde(default)]
-    pub sanctions_list: Option<PathBuf>,
+    pub rpc_urls: Vec<String>,
+}
+
+/// An `http://` or `https://` URL. The error never repeats the URL: it may
+/// carry an access key.
+pub fn check_rpc_url(u: &str) -> Result<(), String> {
+    let rest = u
+        .strip_prefix("https://")
+        .or_else(|| u.strip_prefix("http://"))
+        .ok_or("not an http:// or https:// URL")?;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.is_empty() || u.chars().any(char::is_whitespace) {
+        return Err("not a URL with a host".into());
+    }
+    Ok(())
 }
 
 /// An Ethereum address: `0x` and 40 hex digits.
@@ -487,6 +505,9 @@ impl Config {
         for j in &c.judges {
             j.candidate()?;
         }
+        for u in &c.control.rpc_urls {
+            check_rpc_url(u).map_err(|e| format!("control.rpc_urls: {e}"))?;
+        }
         Ok(c)
     }
 
@@ -613,6 +634,32 @@ price = "7.5"
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn rpc_urls_are_checked_and_never_repeated() {
+        let c = Config::parse(
+            "[control]\nrpc_urls = [\"https://sepolia.example/v3/KEY\", \"http://127.0.0.1:8545\"]\n",
+        )
+        .unwrap();
+        assert_eq!(c.control.rpc_urls.len(), 2);
+        assert!(Config::parse("").unwrap().control.rpc_urls.is_empty());
+        for bad in [
+            "[control]\nrpc_urls = [\"sepolia.example/KEY\"]\n",
+            "[control]\nrpc_urls = [\"https:///KEY\"]\n",
+            "[control]\nrpc_urls = [\"https://a b/KEY\"]\n",
+            "[control]\nrpc_urls = \"https://sepolia.example/KEY\"\n",
+        ] {
+            let e = Config::parse(bad).unwrap_err();
+            assert!(!e.contains("KEY") || e.contains("invalid type"), "{e}");
+        }
+        assert!(
+            Config::parse("[control]\nrpc_urls = [\"ftp://x/KEY\"]\n")
+                .unwrap_err()
+                .starts_with("control.rpc_urls")
+        );
+        // The list is fetched now; its path is not a setting.
+        assert!(Config::parse("[control]\nsanctions_list = \"/x\"\n").is_err());
     }
 
     #[test]
