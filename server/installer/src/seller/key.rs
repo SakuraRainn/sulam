@@ -307,13 +307,17 @@ mod tests {
             })
             .collect();
         // None of them is in the state, eravon's call log or its environment.
+        // The state is the one before the step plus the seller address, and
+        // nothing else. (A search for each word in it would also find its
+        // own keys and values: "address", "network" and "all" are BIP-39
+        // words.)
         let state = serde_json::to_string(&state).unwrap();
+        assert_eq!(state, serde_json::to_string(&w.state(true)).unwrap());
         let log = w.fake.calls().join(" ");
         let env = std::fs::read_to_string(w.fake.dir.join("env.log")).unwrap();
         let phrase = words.join(" ");
         assert!(!state.contains(&phrase) && !log.contains(&phrase) && !env.contains(&phrase));
         for word in words {
-            assert!(!state.contains(&format!("\"{word}\"")), "{word}");
             assert!(!log.split_whitespace().any(|t| t == word), "{word}");
         }
     }
