@@ -39,6 +39,27 @@ pub fn real_now() -> i64 {
         .unwrap_or(0)
 }
 
+/// Unix seconds as `YYYY-MM-DD HH:MM` in UTC, for pages. Civil date from
+/// days since 1970 (H. Hinnant's algorithm); no time zone data needed.
+pub fn utc_minute(t: i64) -> String {
+    let days = t.div_euclid(86_400);
+    let secs = t.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}",
+        secs / 3_600,
+        secs % 3_600 / 60
+    )
+}
+
 /// Fills `buf` from the system's secure random source (aws-lc-rs, through rustls).
 pub fn fill_random(buf: &mut [u8]) {
     rustls::crypto::aws_lc_rs::default_provider()
@@ -201,6 +222,15 @@ pub fn private_dir(path: &std::path::Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utc_minute_reads_as_a_calendar_date() {
+        assert_eq!(utc_minute(0), "1970-01-01 00:00");
+        assert_eq!(utc_minute(951_782_400), "2000-02-29 00:00");
+        // Order 4 of the Sepolia run: delivered 2026-12-15 06:03:04 UTC.
+        assert_eq!(utc_minute(1_797_314_584), "2026-12-15 06:03");
+        assert_eq!(utc_minute(1_797_314_584 + 3 * 86_400), "2026-12-18 06:03");
+    }
 
     #[test]
     fn uuid_shape() {
