@@ -28,7 +28,7 @@
 
 use crate::app::App;
 use crate::config::{CHECKOUT_TTL_SECS, REFUND_WINDOW_SECS};
-use crate::eravon::{EravonError, OrderRow, ReceiptPeek};
+use crate::eravon::{EravonError, OrderRow, ReceiptPeek, STOPPING};
 use crate::screening;
 use crate::store::{OrderRec, OrderStatus, share_cap};
 use crate::util;
@@ -43,6 +43,11 @@ pub enum FlowError {
     Conflict(&'static str),
     /// Eravon or the disk could not answer; try again.
     Unavailable(String),
+}
+
+/// The server is stopping: the request starts no Eravon work; try again.
+fn stopping() -> FlowError {
+    FlowError::Unavailable(STOPPING.into())
 }
 
 impl From<EravonError> for FlowError {
@@ -87,7 +92,9 @@ pub async fn accept_receipt(
             return Err(FlowError::NotFound);
         }
     }
-    let _flow = app.flow.lock().await;
+    let Some(_flow) = app.flow_step().await else {
+        return Err(stopping());
+    };
     let pasted = match app.eravon.receipt_paste(&peek).await {
         Ok(p) => p,
         Err(EravonError::Refused { exit: 1, .. }) => {
@@ -172,16 +179,39 @@ pub async fn accept_receipt(
     Ok(id)
 }
 
-/// One pass of the order watcher.
+/// The order watcher: a pass every `watch_interval_secs` until the server
+/// stops. A pass running then ends after its current step.
+pub async fn watcher(app: &App) {
+    let every = std::time::Duration::from_secs(app.cfg.watch_interval_secs.max(5));
+    let mut stop = app.stop_watch();
+    while !app.stopping() {
+        tick_all(app).await;
+        tokio::select! {
+            _ = tokio::time::sleep(every) => {}
+            _ = stop.wait_for(|s| *s) => {}
+        }
+    }
+}
+
+/// One pass of the order watcher. Once the server is stopping, no new step starts: the pass ends after
+/// the step running.
 pub async fn tick_all(app: &App) {
+    if app.stopping() {
+        return;
+    }
     housekeeping(app).await;
     {
-        let _flow = app.flow.lock().await;
-        if let Err(e) = app.eravon.watch_scan().await {
-            crate::log::line(&format!("order watcher: scan: {}", e.code()));
+        let Some(_flow) = app.flow_step().await else {
+            return;
+        };
+        match app.eravon.watch_scan().await {
+            Ok(_) => {}
+            Err(EravonError::Stopping) => return,
+            Err(e) => crate::log::line(&format!("order watcher: scan: {}", e.code())),
         }
         match app.eravon.order_list().await {
             Ok(rows) => enrol_unknown(app, rows).await,
+            Err(EravonError::Stopping) => return,
             Err(e) => crate::log::line(&format!("order watcher: list: {}", e.code())),
         }
     }
@@ -195,6 +225,9 @@ pub async fn tick_all(app: &App) {
         })
         .await;
     for id in ids {
+        if app.stopping() {
+            return;
+        }
         tick_order(app, &id).await;
     }
     expire(app).await;
@@ -269,11 +302,18 @@ async fn enrol_unknown(app: &App, rows: Vec<crate::eravon::OrderRow>) {
 /// Runs the flow for one order until it stops moving (at most a few steps).
 pub async fn tick_order(app: &App, id: &str) {
     for _ in 0..6 {
-        let _flow = app.flow.lock().await;
+        let Some(_flow) = app.flow_step().await else {
+            return;
+        };
         let Some(before) = app.read(|d| d.orders.get(id).map(|o| o.status)).await else {
             return;
         };
         if let Err(e) = step(app, id).await {
+            if e == stopping() {
+                // Cut short by the stop, between two `eravon` runs; the
+                // step runs again at the next start. Not an order problem.
+                return;
+            }
             let code = match &e {
                 FlowError::Unavailable(c) => c.clone(),
                 FlowError::BadRequest(c) | FlowError::Conflict(c) => (*c).to_string(),
@@ -636,7 +676,9 @@ pub async fn decide(
         return Err(FlowError::BadRequest("unknown_plan"));
     }
     {
-        let _flow = app.flow.lock().await;
+        let Some(_flow) = app.flow_step().await else {
+            return Err(stopping());
+        };
         let o = order(app, id).await?;
         if o.status != OrderStatus::Flagged {
             return Err(FlowError::Conflict("not_flagged"));
@@ -981,7 +1023,9 @@ pub fn in_dispute(o: &OrderRec) -> bool {
 /// follows in the flow.
 pub async fn request_refund(app: &App, checkout_hash: &str) -> Result<(), FlowError> {
     let id = {
-        let _flow = app.flow.lock().await;
+        let Some(_flow) = app.flow_step().await else {
+            return Err(stopping());
+        };
         let o = app
             .read(|d| d.order_by_checkout(checkout_hash).cloned())
             .await
@@ -1063,7 +1107,9 @@ pub async fn keep(app: &App, checkout_hash: &str, sig: Option<&str>) -> Result<b
     if !app.eravon.sends() {
         return Err(FlowError::Unavailable("sending_off".into()));
     }
-    let _flow = app.flow.lock().await;
+    let Some(_flow) = app.flow_step().await else {
+        return Err(stopping());
+    };
     let sent = match app.eravon.confirm_bysig(&o.instance, s).await {
         Ok(x) => x,
         Err(EravonError::Refused { exit: 1, .. }) => {

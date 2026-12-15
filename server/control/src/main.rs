@@ -154,7 +154,7 @@ fn serve(cfg: Config) -> i32 {
             return 1;
         }
     };
-    rt.block_on(async move {
+    let code = rt.block_on(async move {
         match run(cfg).await {
             Ok(()) => 0,
             Err(e) => {
@@ -162,7 +162,11 @@ fn serve(cfg: Config) -> i32 {
                 1
             }
         }
-    })
+    });
+    // What is left (listeners, long polls, a chain read in a blocking
+    // thread) holds no Eravon run: drop it without waiting long.
+    rt.shutdown_timeout(std::time::Duration::from_secs(2));
+    code
 }
 
 async fn run(cfg: Config) -> Result<(), String> {
@@ -205,13 +209,7 @@ async fn run(cfg: Config) -> Result<(), String> {
         }
     });
     let a = app.clone();
-    tokio::spawn(async move {
-        let every = std::time::Duration::from_secs(a.cfg.watch_interval_secs.max(5));
-        loop {
-            orders::tick_all(&a).await;
-            tokio::time::sleep(every).await;
-        }
-    });
+    let watcher = tokio::spawn(async move { orders::watcher(&a).await });
     log::line("started");
 
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
@@ -220,7 +218,21 @@ async fn run(cfg: Config) -> Result<(), String> {
         _ = tokio::signal::ctrl_c() => {}
         _ = term.recv() => {}
     }
-    log::line("stopping");
+    // Graceful stop (docs/design/control.md): no new order step and no new
+    // `eravon` run; the step running, and its `eravon` run, finish and are
+    // recorded. The unit's KillMode=mixed sends SIGTERM to this process
+    // only, so the run is not signalled itself.
+    log::line("stopping: waiting for the running order step");
+    let wait = app.cfg.stop_wait();
     let _ = std::fs::remove_file(&app.cfg.admin_socket);
+    if app.drain(wait).await {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), watcher).await;
+        log::line("stopped");
+    } else {
+        log::line(&format!(
+            "stopped: an order step still ran after {} s and was cut off; it runs again at the next start",
+            wait.as_secs()
+        ));
+    }
     Ok(())
 }

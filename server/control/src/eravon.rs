@@ -53,6 +53,9 @@ pub enum EravonError {
     },
     /// The answer did not read as CLI-SCHEMA.md says.
     BadAnswer(String),
+    /// The server is stopping: no new `eravon` run is started
+    /// ([`Eravon::stop`]). Nothing was run.
+    Stopping,
 }
 
 impl EravonError {
@@ -69,6 +72,7 @@ impl EravonError {
                 None => reason.clone(),
             },
             EravonError::BadAnswer(_) => "eravon_bad_answer".into(),
+            EravonError::Stopping => STOPPING.into(),
         }
     }
 
@@ -112,8 +116,14 @@ pub struct Eravon {
     /// One `eravon` at a time: the data root has one writer
     /// (CLI-SCHEMA.md §4, `E_STORE_LOCKED`).
     lock: tokio::sync::Mutex<()>,
+    /// Set when the server stops: runs already started finish, no new one
+    /// starts.
+    stopping: AtomicBool,
     clock: Arc<Clock>,
 }
+
+/// The code of a step or request refused because the server is stopping.
+pub const STOPPING: &str = "stopping";
 
 /// What `seller-receipt-paste` answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -236,6 +246,7 @@ impl Eravon {
             cfg,
             workdir,
             lock: tokio::sync::Mutex::new(()),
+            stopping: AtomicBool::new(false),
             clock,
         })
     }
@@ -246,6 +257,13 @@ impl Eravon {
 
     pub fn set_send(&self, on: bool) {
         self.send.store(on, Ordering::SeqCst);
+    }
+
+    /// No new `eravon` run starts after this; a run already started goes on
+    /// to its end (or its timeout). A run waiting for its turn is refused
+    /// with [`EravonError::Stopping`].
+    pub fn stop(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
     }
 
     fn send_flag(&self) -> (String, String) {
@@ -276,6 +294,9 @@ impl Eravon {
 
     async fn exec(&self, verb: &str, args: &[String]) -> Result<Value, EravonError> {
         let _one = self.lock.lock().await;
+        if self.stopping.load(Ordering::SeqCst) {
+            return Err(EravonError::Stopping);
+        }
         let mut cmd = tokio::process::Command::new(&self.cfg.bin);
         cmd.arg(verb)
             .args(args)
@@ -285,7 +306,11 @@ impl Eravon {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true);
+            .kill_on_drop(true)
+            // Its own process group: a Ctrl-C at a terminal running
+            // `sulam-control serve` reaches the server, which lets the run
+            // finish, and not the run itself.
+            .process_group(0);
         for k in CHILD_ENV {
             if let Some(v) = std::env::var_os(k) {
                 cmd.env(k, v);

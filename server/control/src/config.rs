@@ -178,7 +178,19 @@ fn default_eravon_timeout() -> u64 {
     180
 }
 
+/// Seconds the server waits, on stop, beyond one `eravon` run's own
+/// timeout, for the step running to record its result.
+pub const STOP_MARGIN_SECS: u64 = 15;
+
 impl Config {
+    /// How long `serve` waits on SIGTERM for the running order step
+    /// (docs/design/control.md): one `eravon` run at most, since no new run
+    /// starts once stopping, and [`STOP_MARGIN_SECS`] to record its result.
+    /// The unit's `TimeoutStopSec` is longer (docs/design/installer.md).
+    pub fn stop_wait(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.eravon.timeout_secs.saturating_add(STOP_MARGIN_SECS))
+    }
+
     pub fn load(path: &std::path::Path) -> Result<Config, String> {
         let bytes =
             std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;

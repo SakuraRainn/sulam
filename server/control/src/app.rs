@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, MutexGuard, watch};
 
 use crate::config::Config;
 use crate::eravon::Eravon;
@@ -20,7 +20,9 @@ pub struct App {
     rev_tx: watch::Sender<u64>,
     /// One order-flow step at a time (watcher and API), so no transaction
     /// is built twice for one order.
-    pub flow: Mutex<()>,
+    flow: Mutex<()>,
+    /// `true` once the server stops ([`App::drain`]).
+    stop_tx: watch::Sender<bool>,
 }
 
 impl App {
@@ -47,7 +49,36 @@ impl App {
             data: Mutex::new(data),
             rev_tx,
             flow: Mutex::new(()),
+            stop_tx: watch::channel(false).0,
         }))
+    }
+
+    /// The turn for one order-flow step (watcher and API), or `None` once
+    /// the server is stopping: no new step starts then.
+    pub async fn flow_step(&self) -> Option<MutexGuard<'_, ()>> {
+        let g = self.flow.lock().await;
+        (!self.stopping()).then_some(g)
+    }
+
+    pub fn stopping(&self) -> bool {
+        *self.stop_tx.borrow()
+    }
+
+    /// Wakes when the server starts stopping.
+    pub fn stop_watch(&self) -> watch::Receiver<bool> {
+        self.stop_tx.subscribe()
+    }
+
+    /// Stops starting work: no new order-flow step and no new `eravon`
+    /// run. Then waits, at most `wait`, for the step that is running to
+    /// end and record its result. `true` if it ended in time (or none was
+    /// running); then no step runs any more.
+    pub async fn drain(&self, wait: std::time::Duration) -> bool {
+        self.eravon.stop();
+        self.stop_tx.send_replace(true);
+        // Steps queued before this one take their turn, see `stopping` and
+        // return at once; the one running finishes first.
+        tokio::time::timeout(wait, self.flow.lock()).await.is_ok()
     }
 
     pub fn now(&self) -> i64 {
