@@ -1167,7 +1167,7 @@ async fn dispute_ruled_in_part_sets_a_share_of_the_plan() {
     let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
     assert_eq!(v["status"], "unlocked", "{v}");
     assert_eq!(v["dispute_closed"], true, "{v}");
-    assert_eq!(v["cap_bytes"], 60_000_000_000_u64, "{v}");
+    assert_eq!(v["cap_bytes"], PLAN_BYTES / 100 * 60, "{v}");
     assert_eq!(v["can_refund"], false, "{v}");
     assert_eq!(v["can_keep"], false, "{v}");
     let (s, v, _) = call(
