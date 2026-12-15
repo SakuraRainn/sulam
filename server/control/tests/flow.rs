@@ -838,6 +838,227 @@ async fn receipt_of_another_checkout_is_refused() {
     assert_eq!(app.read(|d| d.orders.len()).await, 1);
 }
 
+/// Posts the order page's receipt form.
+async fn receipt_form(app: &std::sync::Arc<App>, c: &str, receipt: &str) -> (u16, String, String) {
+    let body = format!(
+        "c={c}&receipt={}",
+        sulam_control::util::percent_encode(receipt)
+    );
+    let r = web::handle(
+        app.clone(),
+        Req::new("POST", "/order/receipt", body.as_bytes()),
+    )
+    .await;
+    let location = r
+        .headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("location"))
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default();
+    (r.status, location, r.body_str())
+}
+
+const FORM: &str = "action=\"/order/receipt\"";
+
+/// A buyer whom Eravon did not bring back pastes the receipt on the order
+/// page: it is checked as the return is, and the page then shows the order.
+#[tokio::test]
+async fn order_page_form_accepts_a_good_receipt() {
+    let env = Env::new("form-good", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = checkout(&app).await;
+    let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert!(page.contains(FORM), "{page}");
+    assert!(page.contains("Copy receipt"), "{page}");
+    assert!(
+        page.contains(&format!("<input type=\"hidden\" name=\"c\" value=\"{c}\">")),
+        "{page}"
+    );
+
+    let (s, location, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(
+        (s, location.as_str()),
+        (303, format!("/order?c={c}").as_str())
+    );
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+    let h = sulam_control::util::sha256_hex(c.as_bytes());
+    assert_eq!(
+        app.read(|d| d.checkouts[&h].order_id.clone())
+            .await
+            .as_deref(),
+        Some(ORDER_ID)
+    );
+
+    // Bound to a paid order: the page shows it, and no longer the form.
+    let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert!(page.contains("Status: opened"), "{page}");
+    assert!(page.contains("Subscription link"), "{page}");
+    assert!(!page.contains(FORM), "{page}");
+    // G1: the receipt's addresses are on no page.
+    assert!(!page.to_ascii_lowercase().contains(&BUYER[2..]), "{page}");
+}
+
+/// A pasted text that is no receipt, or one Eravon refuses, leaves the
+/// checkout unbound and shows a plain reason on the order page, which
+/// keeps the form and never shows the pasted text back.
+#[tokio::test]
+async fn order_page_form_refuses_a_bad_receipt() {
+    let env = Env::new("form-bad", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = checkout(&app).await;
+
+    let (s, _, page) = receipt_form(&app, &c, "eravon-receipt:not*base64").await;
+    assert_eq!(s, 400, "{page}");
+    assert!(page.contains("This is not an Eravon receipt."), "{page}");
+    assert!(page.contains(FORM), "{page}");
+    assert!(!page.contains("not*base64"), "{page}");
+    assert!(!env.calls().contains("seller-receipt-paste"));
+
+    env.answer(
+        "seller-receipt-paste",
+        &json!({"ok": false, "reason": "E_V_DOWN", "downToken": "E_WATCH_BIND", "detail": "x"}),
+        1,
+    );
+    let r = receipt(TERMS, BUYER);
+    let (s, _, page) = receipt_form(&app, &c, &r).await;
+    assert_eq!(s, 400, "{page}");
+    assert!(
+        page.contains("Eravon did not accept this receipt for this shop."),
+        "{page}"
+    );
+    assert!(page.contains(FORM), "{page}");
+    assert!(!page.contains(&r), "{page}");
+    assert!(!page.to_ascii_lowercase().contains(&BUYER[2..]), "{page}");
+
+    assert!(app.read(|d| d.orders.is_empty()).await);
+    let h = sulam_control::util::sha256_hex(c.as_bytes());
+    assert_eq!(app.read(|d| d.checkouts[&h].order_id.clone()).await, None);
+
+    // An unknown checkout gets no order page.
+    let (s, _, page) = receipt_form(&app, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", &r).await;
+    assert_eq!(s, 404);
+    assert!(page.contains("No such order."), "{page}");
+}
+
+/// The form refuses a receipt whose order is bound to another checkout, as
+/// `POST /api/receipt` does: the second page gets no access to the order.
+#[tokio::test]
+async fn order_page_form_refuses_a_receipt_of_another_checkout() {
+    let env = Env::new("form-owner", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c1 = checkout(&app).await;
+    let (s, _, _) = call(
+        &app,
+        "GET",
+        &paid_url(&c1, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 303);
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+
+    let c2 = checkout(&app).await;
+    let (s, _, page) = receipt_form(&app, &c2, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 409, "{page}");
+    assert!(
+        page.contains("This receipt belongs to another order page."),
+        "{page}"
+    );
+    assert!(!page.contains("Subscription link"), "{page}");
+    assert!(page.contains(FORM), "{page}");
+    let h1 = sulam_control::util::sha256_hex(c1.as_bytes());
+    let h2 = sulam_control::util::sha256_hex(c2.as_bytes());
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].checkout.clone()).await,
+        Some(h1)
+    );
+    assert_eq!(app.read(|d| d.checkouts[&h2].order_id.clone()).await, None);
+}
+
+/// "Payment not confirmed" says where Eravon gives the receipt and leads
+/// to the order page, which has the form to paste it.
+#[tokio::test]
+async fn payment_not_confirmed_says_where_the_receipt_is() {
+    let env = Env::new("not-confirmed", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = checkout(&app).await;
+    let (s, _, t) = call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "1"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 400);
+    assert!(t.contains("Payment not confirmed yet"), "{t}");
+    assert!(
+        t.contains("open <strong>Orders</strong>, click this order, and press <strong>Copy receipt</strong> on its <strong>Overview</strong>"),
+        "{t}"
+    );
+    assert!(
+        t.contains(&format!("<a href=\"/order?c={c}\">Back to the order</a>")),
+        "{t}"
+    );
+}
+
+/// An unbound checkout lives for Eravon's open window plus a day (3 days):
+/// until then housekeeping keeps it and a receipt is still accepted.
+#[tokio::test]
+async fn unbound_checkout_is_kept_for_the_open_window_plus_a_day() {
+    assert_eq!(
+        sulam_control::config::CHECKOUT_TTL_SECS,
+        sulam_core::ERAVON_OPEN_WINDOW_SECS as i64 + 86_400
+    );
+    let env = Env::new("ttl-kept", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = checkout(&app).await;
+    let h = sulam_control::util::sha256_hex(c.as_bytes());
+    env.clock.set(T0 + 3 * 86_400);
+    orders::tick_all(&app).await;
+    assert!(app.read(|d| d.checkouts.contains_key(&h)).await, "kept");
+    let (s, location, page) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(
+        (s, location.as_str()),
+        (303, format!("/order?c={c}").as_str()),
+        "{page}"
+    );
+    assert_eq!(
+        app.read(|d| d.checkouts[&h].order_id.clone())
+            .await
+            .as_deref(),
+        Some(ORDER_ID)
+    );
+}
+
+/// Past the open window plus a day, a receipt is refused and housekeeping
+/// deletes the unbound checkout.
+#[tokio::test]
+async fn unbound_checkout_is_deleted_after_the_open_window_plus_a_day() {
+    let env = Env::new("ttl-gone", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = checkout(&app).await;
+    let h = sulam_control::util::sha256_hex(c.as_bytes());
+    // Past the old one day, still kept.
+    env.clock.set(T0 + 2 * 86_400);
+    orders::tick_all(&app).await;
+    assert!(app.read(|d| d.checkouts.contains_key(&h)).await, "kept");
+    env.clock.set(T0 + 3 * 86_400 + 1);
+    let (s, _, page) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 404, "{page}");
+    assert!(page.contains("This order page has expired."), "{page}");
+    assert!(app.read(|d| d.orders.is_empty()).await);
+    orders::tick_all(&app).await;
+    assert!(!app.read(|d| d.checkouts.contains_key(&h)).await, "deleted");
+    let (s, _, _) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert_eq!(s, 404);
+}
+
 #[tokio::test]
 async fn order_found_without_receipt_waits_for_a_plan() {
     let env = Env::new("found", true);

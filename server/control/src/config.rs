@@ -22,8 +22,12 @@ pub const TOKEN_TTL_SECS: i64 = 3_600;
 pub const NODE_CERT_DAYS: i64 = 90;
 /// docs/design/protocol.md#messages: a long poll answers after 30 s without change.
 pub const LONG_POLL_SECS: u64 = 30;
-/// A checkout that never got a paid order is forgotten after a day.
-pub const CHECKOUT_TTL_SECS: i64 = 86_400;
+/// A checkout that never got a paid order is forgotten after Eravon's open
+/// window (set by the installer, step 7) plus a day: 3 days. A buyer who
+/// signs within a day of pressing Buy can still paste the receipt until
+/// their order can no longer be opened. The checkout holds only the
+/// secret's SHA-256, the plan and the time.
+pub const CHECKOUT_TTL_SECS: i64 = sulam_core::ERAVON_OPEN_WINDOW_SECS as i64 + 86_400;
 /// Tombstones of removed credentials are kept this long; a node asking from
 /// an older revision gets a full state.
 pub const TOMBSTONE_TTL_SECS: i64 = 30 * 86_400;

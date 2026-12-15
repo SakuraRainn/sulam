@@ -23,6 +23,8 @@
 - 以 `eravon <命令> --data … --now … --passcode-file …` 调用 Eravon（[Sulam 如何使用 Eravon](eravon.zh.md)）。口令经 systemd `LoadCredential=` 传入，从不出现在命令行上。`HOME` 设为 `/var/lib/sulam/control`，Eravon 在那里保存本机标记。
 - 发送（`--send true`）在安装程序第 10 步开启之前一直关闭（[安装流程](installer.zh.md#安装流程)）。运营者可以再关闭它；此时需要交易的订单在管理后台等待。
 - 买家凭返回地址中的结账密钥访问订单；只存其 SHA-256。钱包登录尚未实现。
+- Eravon 没有带回的买家，可以在订单页粘贴收据（在 Eravon 应用中：订单 → 该订单 → 概览上的「复制回执」）。表单提交到 `/order/receipt`，与返回页和 `POST /api/receipt` 做同样的检查；订单已属于另一个结账的收据会被拒绝。只有结账尚未绑定已付款订单时才显示这个表单。
+- 未绑定订单的结账保留 Eravon 的开案期限再加 1 天（3 天），然后删除。在此之前，为它粘贴的收据仍会被接受。它只存密钥的 SHA-256、套餐和时间。
 
 ## 争议
 

@@ -36,6 +36,7 @@ pub async fn handle(app: Arc<App>, req: Req) -> Resp {
         ("GET", ["paid"]) => paid(&app, &req).await,
         ("POST", ["api", "receipt"]) => receipt(&app, &req.body).await,
         ("GET", ["order"]) => order_page(&app, &req).await,
+        ("POST", ["order", "receipt"]) => receipt_form(&app, &req.body).await,
         ("GET", ["api", "orders", c]) => order_json(&app, c).await,
         ("GET", ["order", "refund"]) => refund_confirm_page(&app, &req).await,
         ("POST", ["order", "refund"]) => refund_form(&app, &req.body).await,
@@ -217,7 +218,7 @@ async fn paid(app: &App, req: &Req) -> Resp {
                 page(
                     "Payment not confirmed",
                     &format!(
-                        "<h1>Payment not confirmed yet</h1><p>Reason: {}</p><p>If you paid, paste the receipt from Eravon on your order page.</p><p>{}</p>",
+                        "<h1>Payment not confirmed yet</h1><p>Reason: {}</p><p>If you paid: {RECEIPT_WHERE} Then paste it on your order page.</p><p>{}</p>",
                         html_escape(&code),
                         back_link(c)
                     ),
@@ -233,18 +234,69 @@ struct ReceiptBody {
     receipt: String,
 }
 
+/// Where the Eravon app gives the receipt (../eravon docs/manual.en.md
+/// §6.2: the order's Overview, with the order file on that machine).
+const RECEIPT_WHERE: &str = "in the Eravon app, open <strong>Orders</strong>, click this order, and press <strong>Copy receipt</strong> on its <strong>Overview</strong>.";
+
 /// A buyer who did not come back pastes the receipt Eravon shows
 /// ("Copy receipt", manual §6.2).
 async fn receipt(app: &App, body: &[u8]) -> Resp {
     let Ok(b) = serde_json::from_slice::<ReceiptBody>(body) else {
         return Resp::error(400, "bad_request");
     };
-    let Some(h) = checkout_hash(&b.checkout) else {
-        return Resp::error(400, "bad_checkout");
-    };
-    match orders::accept_receipt(app, Some(&h), &b.receipt, None, None).await {
-        Ok(_) => order_json(app, &b.checkout).await,
+    match paste_receipt(app, &b.checkout, &b.receipt).await {
+        Ok(()) => order_json(app, &b.checkout).await,
         Err(e) => flow_resp(e),
+    }
+}
+
+/// A pasted receipt for checkout `c`, from the API or the order page's
+/// form: the same checks either way. Nothing here logs the receipt or `c`.
+async fn paste_receipt(app: &App, c: &str, receipt: &str) -> Result<(), FlowError> {
+    let h = checkout_hash(c).ok_or(FlowError::BadRequest("bad_checkout"))?;
+    orders::accept_receipt(app, Some(&h), receipt, None, None)
+        .await
+        .map(|_| ())
+}
+
+/// The order page's receipt form (`c`, `receipt`): back to the order, or
+/// the order page with a plain reason. Like the Refund form it needs the
+/// checkout secret, which a page on another site does not know.
+async fn receipt_form(app: &App, body: &[u8]) -> Resp {
+    let form = util::parse_query(&String::from_utf8_lossy(body));
+    let Some(c) = util::query_get(&form, "c").map(String::from) else {
+        return Resp::error(400, "bad_request");
+    };
+    if checkout_hash(&c).is_none() {
+        return no_order_page();
+    }
+    let receipt = util::query_get(&form, "receipt").unwrap_or("");
+    match paste_receipt(app, &c, receipt).await {
+        Ok(()) => Resp::redirect(&format!("/order?c={c}")),
+        Err(e) => {
+            let why = match &e {
+                FlowError::BadRequest("receipt_refused") => {
+                    "Eravon did not accept this receipt for this shop. Check that it is the receipt of this order."
+                }
+                FlowError::BadRequest(_) => {
+                    "This is not an Eravon receipt. Copy it again with Copy receipt and paste all of it."
+                }
+                FlowError::Conflict("order_has_another_checkout") => {
+                    "This receipt belongs to another order page. Open the order page where you started this purchase."
+                }
+                FlowError::Conflict(_) => "This order page already has another order.",
+                FlowError::NotFound => "This order page has expired.",
+                FlowError::Unavailable(_) => {
+                    "The receipt could not be checked now. Try again in a few minutes."
+                }
+            };
+            let status = flow_resp(e).status;
+            let mut r = order_page_for(app, &c, Some(why)).await;
+            if r.status == 200 {
+                r.status = status;
+            }
+            r
+        }
     }
 }
 
@@ -323,28 +375,52 @@ async fn order_json(app: &App, c: &str) -> Resp {
     }
 }
 
+fn no_order_page() -> Resp {
+    Resp::text(
+        404,
+        "text/html; charset=utf-8",
+        page("Order", "<p>No such order.</p>"),
+    )
+}
+
 /// A plain status page for the return (apps/web replaces it).
 async fn order_page(app: &App, req: &Req) -> Resp {
     let Some(c) = req.q("c") else {
         return Resp::error(404, "not_found");
     };
+    order_page_for(app, c, None).await
+}
+
+/// The order page of checkout `c`, with `error` (a fixed sentence, never
+/// the buyer's input) at the top when a form was refused.
+async fn order_page_for(app: &App, c: &str, error: Option<&str>) -> Resp {
     let r = order_json(app, c).await;
     if r.status != 200 {
-        return Resp::text(
-            404,
-            "text/html; charset=utf-8",
-            page("Order", "<p>No such order.</p>"),
-        );
+        return no_order_page();
     }
     let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap_or_default();
-    let mut b = format!(
-        "<h1>Order</h1><p><strong>Save this page's address (bookmark it).</strong> It is the only way back to your order: the shop cannot send it again.</p><p>Status: {}</p>",
+    let mut b = String::from("<h1>Order</h1>");
+    if let Some(e) = error {
+        b.push_str(&format!("<p><strong>{}</strong></p>", html_escape(e)));
+    }
+    b.push_str(&format!(
+        "<p><strong>Save this page's address (bookmark it).</strong> It is the only way back to your order: the shop cannot send it again.</p><p>Status: {}</p>",
         html_escape(v["status"].as_str().unwrap_or(""))
-    );
+    ));
     if let Some(u) = v["pay_url"].as_str() {
         b.push_str(&format!(
             "<p>Not paid yet. <a href=\"{}\">Pay in the Eravon app</a>. After paying, Eravon brings you back here.</p>",
             html_escape(u)
+        ));
+    }
+    // No paid order bound to this checkout yet: a buyer whom Eravon did not
+    // bring back pastes the receipt here, checked as the return is.
+    if v["status"] == "awaiting_return" {
+        b.push_str(&format!(
+            "<h2>Paid, but not brought back here?</h2><p>Paste your Eravon receipt: {RECEIPT_WHERE}</p>\
+             <form method=\"post\" action=\"/order/receipt\"><input type=\"hidden\" name=\"c\" value=\"{}\">\
+             <textarea name=\"receipt\" rows=\"4\" cols=\"60\" required></textarea><br><button>Check receipt</button></form>",
+            html_escape(c)
         ));
     }
     if let Some(u) = v["subscription_url"].as_str() {
