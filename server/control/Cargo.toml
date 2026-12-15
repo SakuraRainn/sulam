@@ -36,3 +36,7 @@ http-body-util = "=0.1.5"
 # installer already uses, so no new crate enters Cargo.lock; its rustls
 # uses aws-lc-rs, as the rest of this crate does.
 ureq = { version = "=3.6.0", default-features = false, features = ["rustls"] }
+# The QR code of the subscription link on the order page, drawn on the
+# server as inline SVG (docs/design/web.md): Nayuki's reference encoder,
+# pure Rust, no dependencies of its own.
+qrcodegen = "=1.8.0"
