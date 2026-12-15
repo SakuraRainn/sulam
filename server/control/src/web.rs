@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::app::App;
-use crate::config::{CHECKOUT_TTL_SECS, REFUND_WINDOW_SECS};
+use crate::config::{CHECKOUT_TTL_SECS, REFUND_WINDOW_SECS, TRIAL_CAP_PERCENT};
 use crate::http::{Req, Resp};
 use crate::orders::{self, FlowError};
 use crate::store::{CheckoutRec, Data, OrderRec, OrderStatus};
@@ -37,6 +37,8 @@ pub async fn handle(app: Arc<App>, req: Req) -> Resp {
         ("POST", ["api", "receipt"]) => receipt(&app, &req.body).await,
         ("GET", ["order"]) => order_page(&app, &req).await,
         ("GET", ["api", "orders", c]) => order_json(&app, c).await,
+        ("GET", ["order", "refund"]) => refund_confirm_page(&app, &req).await,
+        ("POST", ["order", "refund"]) => refund_form(&app, &req.body).await,
         ("POST", ["api", "orders", c, "refund"]) => refund(&app, c).await,
         ("POST", ["api", "orders", c, "keep"]) => keep(&app, c, &req.body).await,
         ("POST", ["api", "signin"]) => Resp::error(501, "wallet_signin_not_implemented"),
@@ -350,9 +352,95 @@ async fn order_page(app: &App, req: &Req) -> Resp {
         b.push_str("<p>A dispute is open in Eravon. The judge decides; until then the subscription keeps working under its cap.</p>");
     }
     if v["can_refund"].as_bool() == Some(true) {
-        b.push_str("<p>You can ask for a full refund until the refund window ends. Keep and unlock gives up the refund.</p>");
+        let when = match v["refund_until"].as_i64() {
+            Some(t) => format!(
+                "until {} UTC. Until then you can get a full refund. Traffic is capped at {TRIAL_CAP_PERCENT}% of the plan until you keep it.",
+                util::utc_minute(t)
+            ),
+            None => "you can get a full refund.".into(),
+        };
+        b.push_str(&format!(
+            "<h2>Refund window</h2><p>{when}</p>\
+             <form method=\"get\" action=\"/order/refund\"><input type=\"hidden\" name=\"c\" value=\"{}\"><button>Refund</button></form>",
+            html_escape(c)
+        ));
+    }
+    if v["can_keep"].as_bool() == Some(true) {
+        b.push_str("<h2>Keep and unlock</h2><p>To keep the plan and lift the cap, open this order in the Eravon app and confirm it. Confirming gives up the refund. The cap lifts once the confirmation is on chain.</p>");
     }
     Resp::text(200, "text/html; charset=utf-8", page("Order", &b))
+}
+
+fn back_link(c: &str) -> String {
+    format!(
+        "<a href=\"/order?c={}\">Back to the order</a>",
+        html_escape(c)
+    )
+}
+
+/// Asks before refunding; the refund itself is a POST.
+async fn refund_confirm_page(app: &App, req: &Req) -> Resp {
+    let Some(c) = req.q("c") else {
+        return Resp::error(404, "not_found");
+    };
+    let r = order_json(app, c).await;
+    if r.status != 200 {
+        return Resp::text(
+            404,
+            "text/html; charset=utf-8",
+            page("Order", "<p>No such order.</p>"),
+        );
+    }
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap_or_default();
+    if v["can_refund"].as_bool() != Some(true) {
+        let b = format!(
+            "<p>This order can no longer be refunded here.</p><p>{}</p>",
+            back_link(c)
+        );
+        return Resp::text(409, "text/html; charset=utf-8", page("Refund", &b));
+    }
+    let price = v["plan"]["id"]
+        .as_str()
+        .and_then(|p| app.cfg.plan(p))
+        .map(|p| p.price.clone())
+        .unwrap_or_else(|| "the full payment".into());
+    let b = format!(
+        "<h1>Refund this order?</h1><p>You get {} back. The subscription link stops working at once. This cannot be undone.</p>\
+         <form method=\"post\" action=\"/order/refund\"><input type=\"hidden\" name=\"c\" value=\"{}\"><button>Yes, refund</button></form> {}",
+        html_escape(&price),
+        html_escape(c),
+        back_link(c)
+    );
+    Resp::text(200, "text/html; charset=utf-8", page("Refund", &b))
+}
+
+/// The confirmed refund from the order page's form; back to the order.
+async fn refund_form(app: &App, body: &[u8]) -> Resp {
+    let form = util::parse_query(&String::from_utf8_lossy(body));
+    let Some(c) = util::query_get(&form, "c").map(String::from) else {
+        return Resp::error(400, "bad_request");
+    };
+    let Some(h) = checkout_hash(&c) else {
+        return Resp::error(404, "not_found");
+    };
+    match orders::request_refund(app, &h).await {
+        Ok(()) => Resp::redirect(&format!("/order?c={c}")),
+        Err(e) => {
+            let why = match &e {
+                FlowError::Conflict("in_dispute") => {
+                    "A dispute is open in Eravon. The judge decides.".to_string()
+                }
+                FlowError::NotFound => "No such order.".to_string(),
+                FlowError::Unavailable(_) => {
+                    "The refund did not go through. Try again in a few minutes.".to_string()
+                }
+                _ => "This order can no longer be refunded here.".to_string(),
+            };
+            let status = flow_resp(e).status;
+            let b = format!("<p>{}</p><p>{}</p>", html_escape(&why), back_link(&c));
+            Resp::text(status, "text/html; charset=utf-8", page("Refund", &b))
+        }
+    }
 }
 
 async fn refund(app: &App, c: &str) -> Resp {

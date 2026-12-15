@@ -957,4 +957,93 @@ async fn no_refund_or_keep_during_a_dispute() {
     assert!(!env.calls().lines().any(|l| l.starts_with("seller-refund")));
     let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
     assert!(page.contains("A dispute is open"), "{page}");
+    assert!(!page.contains("<button>Refund</button>"), "{page}");
+    assert!(!page.contains("Keep and unlock"), "{page}");
+    let r = web::handle(
+        app.clone(),
+        Req::new("POST", "/order/refund", format!("c={c}").as_bytes()),
+    )
+    .await;
+    assert_eq!(r.status, 409);
+    assert!(
+        String::from_utf8_lossy(&r.body)
+            .contains("A dispute is open in Eravon. The judge decides."),
+    );
+    assert!(!env.calls().lines().any(|l| l.starts_with("seller-refund")));
+}
+
+/// The order page's Refund button asks first, then refunds and returns to
+/// the order; Keep and unlock says to confirm in the Eravon app.
+#[tokio::test]
+async fn order_page_refund_button_asks_then_refunds() {
+    let env = Env::new("page-refund", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = opened_order(&env, &app, (sent_answer("claimDelivery", "0xc1"), 0)).await;
+    env.show("awaitConfirm", T0 + 3 * 86400);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    let until = app.read(|d| d.orders[ORDER_ID].delivered_at).await.unwrap() + 3 * 86400;
+
+    let (s, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert_eq!(s, 200);
+    assert!(page.contains("<h2>Refund window</h2>"), "{page}");
+    assert!(
+        page.contains(&format!(
+            "until {} UTC",
+            sulam_control::util::utc_minute(until)
+        )),
+        "{page}"
+    );
+    assert!(page.contains("capped at 10% of the plan"), "{page}");
+    assert!(
+        page.contains(r#"action="/order/refund""#) && page.contains("<button>Refund</button>"),
+        "{page}"
+    );
+    assert!(page.contains("<h2>Keep and unlock</h2>"), "{page}");
+    assert!(
+        page.contains("open this order in the Eravon app and confirm it"),
+        "{page}"
+    );
+
+    // The button only asks; nothing is sent yet.
+    let (s, _, ask) = call(&app, "GET", &format!("/order/refund?c={c}"), &Value::Null).await;
+    assert_eq!(s, 200);
+    assert!(ask.contains("Refund this order?"), "{ask}");
+    assert!(ask.contains("You get 5 USDC back."), "{ask}");
+    assert!(
+        ask.contains(r#"method="post""#) && ask.contains("Yes, refund"),
+        "{ask}"
+    );
+    assert!(ask.contains(&format!(r#"href="/order?c={c}""#)), "{ask}");
+    assert!(!env.calls().lines().any(|l| l.starts_with("seller-refund")));
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+
+    env.answer(
+        &format!("seller-refund@{INSTANCE}"),
+        &sent_answer("refund", "0xref"),
+        0,
+    );
+    let r = web::handle(
+        app.clone(),
+        Req::new("POST", "/order/refund", format!("c={c}").as_bytes()),
+    )
+    .await;
+    assert_eq!(r.status, 303);
+    assert!(
+        r.headers
+            .iter()
+            .any(|(k, v)| k == "location" && *v == format!("/order?c={c}"))
+    );
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+    assert!(app.read(|d| d.credentials.is_empty()).await);
+    let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert!(page.contains("Status: refunded"), "{page}");
+    assert!(!page.contains("<button>Refund</button>"), "{page}");
+    assert!(!page.contains("Keep and unlock"), "{page}");
+
+    // Asking again after the refund says so instead of offering it.
+    let (s, _, again) = call(&app, "GET", &format!("/order/refund?c={c}"), &Value::Null).await;
+    assert_eq!(s, 409);
+    assert!(again.contains("can no longer be refunded"), "{again}");
 }
