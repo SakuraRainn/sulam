@@ -319,24 +319,17 @@ pub fn trial_cap(plan_bytes: u64) -> u64 {
     plan_bytes / 100 * TRIAL_CAP_PERCENT + plan_bytes % 100 * TRIAL_CAP_PERCENT / 100
 }
 
-/// The cap after a dispute: the seller's paid share of the price, as the
-/// same share of the plan's traffic, rounded down to whole bytes
-/// (docs/design/control.md#disputes). `paid` above `price` counts as the
-/// whole price. Integer arithmetic only.
-pub fn share_cap(plan_bytes: u64, paid: u128, price: u128) -> u64 {
-    if price == 0 || paid >= price {
+/// The cap after a dispute: the seller's share of the price in basis points
+/// (10000 − the buyer's `buyerBps` from `stage()`), as the same share of the
+/// plan's traffic, rounded down to whole bytes
+/// (docs/design/control.md#disputes). 10000 or more is the whole plan.
+/// Integer arithmetic only: u64 × u16 always fits in u128.
+pub fn share_cap(plan_bytes: u64, seller_bps: u16) -> u64 {
+    if seller_bps >= 10_000 {
         return plan_bytes;
     }
-    let plan = u128::from(plan_bytes);
-    // plan × paid must fit in u128. Amounts that large (beyond 2^90 base
-    // units) lose their low bits first; p ≤ q stays true, so the cap never
-    // exceeds the plan, and q stays above 0.
-    let (mut p, mut q) = (paid, price);
-    while p.checked_mul(plan).is_none() {
-        p >>= 1;
-        q >>= 1;
-    }
-    u64::try_from(plan * p / q.max(1)).unwrap_or(plan_bytes)
+    let cap = u128::from(plan_bytes) * u128::from(seller_bps) / 10_000;
+    u64::try_from(cap).unwrap_or(plan_bytes)
 }
 
 impl Data {
@@ -761,15 +754,18 @@ mod tests {
     #[test]
     fn share_cap_follows_the_paid_share() {
         let plan = 100_000_000_000;
-        assert_eq!(share_cap(plan, 3_000_000, 5_000_000), 60_000_000_000);
-        assert_eq!(share_cap(plan, 0, 5_000_000), 0);
-        assert_eq!(share_cap(plan, 5_000_000, 5_000_000), plan);
-        assert_eq!(share_cap(plan, 5_010_500, 5_000_000), plan, "deposit back");
-        assert_eq!(share_cap(plan, 1, 0), plan);
-        assert_eq!(share_cap(1000, 1, 3), 333, "rounded down");
-        // Too large to multiply: no overflow, still about half.
-        let half = share_cap(u64::MAX, u128::MAX / 2, u128::MAX);
-        assert!(half.abs_diff(u64::MAX / 2) < 4, "{half}");
+        assert_eq!(share_cap(plan, 6_000), 60_000_000_000);
+        assert_eq!(share_cap(plan, 0), 0);
+        assert_eq!(share_cap(plan, 10_000), plan);
+        assert_eq!(share_cap(plan, u16::MAX), plan);
+        assert_eq!(share_cap(1000, 3_333), 333, "rounded down");
+        assert_eq!(share_cap(999, 1), 0, "rounded down");
+        // The largest plan: no overflow.
+        assert_eq!(share_cap(u64::MAX, 5_000), u64::MAX / 2);
+        assert_eq!(
+            share_cap(u64::MAX, 9_999),
+            (u128::from(u64::MAX) * 9_999 / 10_000) as u64
+        );
     }
 
     #[test]

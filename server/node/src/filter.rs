@@ -2,9 +2,12 @@
 //! sulam-node, which drops every line holding an IPv4 or IPv6 address before
 //! it reaches the journal (docs/design/protocol.md#what-crosses-and-what-is-stored-g6).
 //!
-//! It also drops lines holding `<domain>:<port>`, the form in which both
-//! programs print a destination. A false positive only loses a log line, so
-//! the checks lean towards dropping.
+//! It also drops lines holding a domain name, with or without a port
+//! (`example.com:443`, `lookup x.example.org: no such host`), since a
+//! destination may be printed either way. A false positive only loses a log
+//! line, so the checks lean towards dropping. The one exception is a path
+//! component naming one of Sulam's own files (`/etc/sulam/node/node.toml`),
+//! whose extensions are not top-level domains.
 //!
 //! This is the second line of defence. The first is the log level: Hysteria
 //! runs at `error` and Xray at `error` with `maskAddress: "full"` and the
@@ -13,10 +16,10 @@
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-/// True if `line` holds something that looks like an IP address or a
-/// `<domain>:<port>` destination.
+/// True if `line` holds something that looks like an IP address, a
+/// `<domain>:<port>` destination or a domain name.
 pub fn holds_address(line: &str) -> bool {
-    holds_ipv4(line) || holds_ipv6(line) || holds_host_port(line)
+    holds_ipv4(line) || holds_ipv6(line) || holds_host_port(line) || holds_domain(line)
 }
 
 /// Runs of `[0-9.]`, any four dot-separated groups in a row that parse as an
@@ -103,6 +106,53 @@ fn holds_host_port(line: &str) -> bool {
         {
             return true;
         }
+    }
+    false
+}
+
+/// Extensions of Sulam's own files ([`crate::paths`]). None is a top-level
+/// domain, so `/<dir>/<name>.<ext>` cannot be a destination.
+const FILE_EXTENSIONS: &[&str] = &["crt", "csr", "json", "key", "lock", "pem", "sock", "toml"];
+
+/// A domain-like token: labels of letters, digits, `-` or `_` separated by
+/// dots, the last an alphabetic label of two or more letters (any script) or
+/// an `xn--` label. `x.example.org`, `example.com.`, `пример.рф` match;
+/// `v2.14.0` and `e.g.` do not. A path component `/<name>.<ext>…` whose
+/// alphabetic labels are all in [`FILE_EXTENSIONS`] does not count.
+fn holds_domain(line: &str) -> bool {
+    let is_label_char = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
+    let is_tld = |l: &str| {
+        (l.chars().count() >= 2 && l.chars().all(char::is_alphabetic))
+            || (l.len() > 4
+                && l[..4].eq_ignore_ascii_case("xn--")
+                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+    };
+    let mut prev: Option<char> = None;
+    let mut rest = line;
+    while !rest.is_empty() {
+        let len = rest
+            .find(|c: char| !(is_label_char(c) || c == '.'))
+            .unwrap_or(rest.len());
+        if len == 0 {
+            let c = rest.chars().next().expect("not empty");
+            prev = Some(c);
+            rest = &rest[c.len_utf8()..];
+            continue;
+        }
+        let run = &rest[..len];
+        let labels: Vec<&str> = run.split('.').collect();
+        let hits: Vec<usize> = (1..labels.len())
+            .filter(|&i| !labels[i - 1].is_empty() && is_tld(labels[i]))
+            .collect();
+        if !hits.is_empty() {
+            let own_file =
+                prev == Some('/') && hits.iter().all(|&i| FILE_EXTENSIONS.contains(&labels[i]));
+            if !own_file {
+                return true;
+            }
+        }
+        prev = run.chars().last();
+        rest = &rest[len..];
     }
     false
 }
@@ -215,6 +265,41 @@ mod tests {
     }
 
     #[test]
+    fn drops_bare_domains() {
+        for l in [
+            "lookup x.example.org failed",
+            "lookup x.example.org: no such host",
+            "dial tcp sub.example.co.uk",
+            "example.com:443",
+            "to example.com.",
+            "resolve EXAMPLE.NET",
+            "dial https://evil.example.com/path",
+            "host xn--80ak6aa92e.xn--p1ai",
+            "host пример.рф",
+            "host foo_bar.example",
+            "file /tmp/x.example.com.json",
+            "github.com/apernet/hysteria failed",
+        ] {
+            assert!(holds_address(l), "{l}");
+        }
+    }
+
+    #[test]
+    fn keeps_sulam_file_paths() {
+        for l in [
+            "error: cannot read /etc/sulam/node/node.toml: denied",
+            "warning: /var/lib/sulam/node/state.json is not valid",
+            "cannot read /etc/sulam/node/hy2.key or /etc/sulam/node/ca.crt",
+            "/var/lib/sulam/node/run/xray-api.sock.lock held",
+            "wrote /etc/sulam/node/join.csr",
+        ] {
+            assert!(!holds_address(l), "{l}");
+        }
+        // Only as a path component: a bare `node.toml` still counts.
+        assert!(holds_address("read node.toml"));
+    }
+
+    #[test]
     fn keeps_ordinary_lines() {
         for l in [
             "2026/12/13 14:35:12 [Error] app/proxyman: something failed",
@@ -224,6 +309,9 @@ mod tests {
             "version v2.14.0",
             "loaded 3 users",
             "uuid 1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+            "Xray 26.11.9 (Xray, Penetrates Everything.) 5c3b6a8 (go1.25.5 linux/amd64)",
+            "sulam-node 0.1.0: joined the control server as node n-1",
+            "e.g. a single letter",
         ] {
             assert!(!holds_address(l), "{l}");
         }

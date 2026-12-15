@@ -7,7 +7,7 @@ Part of [DESIGN.md](../../DESIGN.md).
 One per proxy server.
 
 - Configures and runs Xray (VLESS) and Hysteria 2.
-- Network defaults ([Network defaults (in sulam-node)](../proposal/operator-duties.md#network-defaults-in-sulam-node)): port 25 blocked, no inbound port forwarding, no access to private networks or cloud metadata. Per-source connection limits and a SYN rate limit are in the installer's nftables table ([Setup flow](installer.md#setup-flow)); neither Xray nor Hysteria can cap connections per credential.
+- Network defaults ([Network defaults (in sulam-node)](../proposal/operator-duties.md#network-defaults-in-sulam-node)): port 25 blocked, no inbound port forwarding, no access to private networks or cloud metadata. Per-source connection limits and a SYN rate limit are in the installer's nftables table ([Setup flow](installer.md#setup-flow)); neither Xray nor Hysteria can cap connections per credential. The proxies also refuse NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`) and the node's own address when `host` or `listen` is an IP address; a host given as a DNS name is not covered. The output filter also drops lines holding a domain name.
 - Per-credential traffic counters; reports totals to the control server.
 - Enforces each credential's current traffic cap: 10% of the plan during the refund window, the full plan after.
 - VLESS uses Reality, imitating `www.microsoft.com:443` by default; the operator can change it.

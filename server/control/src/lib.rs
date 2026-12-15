@@ -13,6 +13,7 @@ pub mod orders;
 pub mod payers;
 pub mod payout;
 pub mod pki;
+pub mod rpc;
 pub mod sanctions;
 pub mod screening;
 pub mod store;

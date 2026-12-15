@@ -432,9 +432,14 @@ async fn g6_no_buyer_address_is_kept() {
     let _ = hclient.kill().await;
 
     // The search. Generated configs hold the APIs' loopback addresses by
-    // design; they are searched for the client addresses only.
+    // design; they are searched for the client addresses only. Reports hold
+    // the node's own host and Reality server name (its endpoints) by design;
+    // those are taken out first, as the search counts them as domains.
     let mut hits = Vec::new();
-    let reports = serde_json::to_string(&ctl.reports()).unwrap();
+    let mut reports = serde_json::to_string(&ctl.reports()).unwrap();
+    for own in [&args.host, &args.reality_server_name] {
+        reports = reports.replace(own.as_str(), "");
+    }
     let mut texts: Vec<(String, String)> = vec![("reports".into(), reports)];
     for p in files(&root.path(paths::VAR_NODE)) {
         let text = String::from_utf8_lossy(&std::fs::read(&p).unwrap()).into_owned();

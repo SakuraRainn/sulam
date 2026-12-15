@@ -46,7 +46,7 @@ use serde_json::{Value, json};
 use sulam_core::eth::{self, Fee, Key, Tx};
 
 use crate::config::{Config, PayoutConfig};
-use crate::payers::host_of;
+use crate::rpc::host_of;
 
 /// The systemd credential name of the key (`LoadCredential=payout.key`).
 pub const KEY_CREDENTIAL: &str = "payout.key";
