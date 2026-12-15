@@ -19,6 +19,10 @@
 //! sulam-node exits with code 0 when the control server answers
 //! `403 node_removed`, so its unit restarts it only on failure, never always.
 //!
+//! sulam-node runs with the group `sulam-node`, which only it (and so Xray and
+//! Hysteria) has; Sulam's firewall refuses new connections from that group
+//! to the server's own addresses (system/nft.rs).
+//!
 //! The services run as the `sulam` user with only CAP_NET_BIND_SERVICE (for
 //! ports 80, 443 and 8443) and a read-only view of the system. Step 10 starts
 //! and enables them; step 2 only writes them.
@@ -283,6 +287,7 @@ WantedBy=timers.target
 
 pub fn node() -> String {
     let bin = paths::BIN_DIR;
+    let group = super::nft::NODE_GROUP;
     let (etc_node, var_node) = (paths::ETC_NODE, paths::VAR_NODE);
     format!(
         "\
@@ -298,7 +303,9 @@ Requires={FIREWALL}
 [Service]
 Type=simple
 User=sulam
-Group=sulam
+# A group of its own, which Xray and Hysteria inherit: Sulam's firewall
+# refuses new connections from this group to the server's own addresses.
+Group={group}
 ExecStart={bin}/sulam-node run
 Restart=on-failure
 RestartSec=5s
@@ -492,6 +499,17 @@ mod tests {
             assert!(k.contains(&want), "missing {want} in\n{timer}");
         }
         assert!(PAYOUT.starts_with("sulam-") && PAYOUT.ends_with(".service"));
+    }
+
+    #[test]
+    fn only_the_node_runs_in_the_node_group() {
+        // The firewall matches this group (system/nft.rs); sulam-control and
+        // the daily runs must not be in it.
+        assert!(keys(&node()).contains(&"Group=sulam-node"), "{}", node());
+        for unit in [control(), sanctions(), payout()] {
+            assert!(keys(&unit).contains(&"Group=sulam"), "{unit}");
+            assert!(!keys(&unit).contains(&"Group=sulam-node"), "{unit}");
+        }
     }
 
     #[test]

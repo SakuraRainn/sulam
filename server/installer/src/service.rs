@@ -59,7 +59,7 @@ use crate::system::{self, units as unit};
 /// The web listener: dashboard, return page, subscriptions.
 const WEB_PORT: u16 = 8443;
 /// The management listener nodes connect to.
-const MGMT_PORT: u16 = 9443;
+pub(crate) const MGMT_PORT: u16 = 9443;
 /// How long to wait for a service to come up, in tries one second apart.
 const TRIES: u32 = 30;
 

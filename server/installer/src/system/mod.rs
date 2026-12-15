@@ -42,6 +42,10 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         )?;
 
     ensure_user(ctx.runner, root)?;
+    if matches!(role, Role::All | Role::Node) {
+        // Before the script is checked: nft looks the group up by name.
+        ensure_node_group(ctx.runner)?;
+    }
 
     let etc = root.path(paths::ETC);
     fsutil::ensure_dir(&etc, 0o755).map_err(|e| format!("{}: {e}", etc.display()))?;
@@ -125,6 +129,33 @@ fn ensure_user(r: &mut dyn Runner, root: &Root) -> Result<(), String> {
         ],
     )?;
     println!("  user {USER}: created.");
+    Ok(())
+}
+
+/// Creates the system group sulam-node.service runs as
+/// ([`nft::NODE_GROUP`]) unless it exists. It has no members: only the
+/// unit's `Group=` puts sulam-node, Xray and Hysteria in it.
+fn ensure_node_group(r: &mut dyn Runner) -> Result<(), String> {
+    let group = nft::NODE_GROUP;
+    if !r.is_dry() {
+        let out = r.run("getent", &["group", group])?;
+        match out.code {
+            Some(0) => {
+                println!("  group {group}: exists.");
+                return Ok(());
+            }
+            // getent(1): 2 means the key was not found.
+            Some(2) => {}
+            _ => {
+                return Err(format!(
+                    "`getent group {group}` failed: {}",
+                    out.stderr.trim()
+                ));
+            }
+        }
+    }
+    r.run_ok("groupadd", &["--system", group])?;
+    println!("  group {group}: created.");
     Ok(())
 }
 
@@ -239,6 +270,7 @@ mod tests {
         let mut r = Script::new(move |cmd| match cmd {
             "getent passwd sulam" if created => Output::code(0, &me_passwd()),
             "getent passwd sulam" => Output::code(2, ""),
+            "getent group sulam-node" => Output::code(2, ""),
             c => {
                 created |= c.starts_with("useradd");
                 Output::code(0, "")
@@ -251,6 +283,8 @@ mod tests {
                 "getent passwd sulam",
                 "useradd --system --user-group --no-create-home --home-dir /nonexistent \
                  --shell /usr/sbin/nologin --comment Sulam sulam",
+                "getent group sulam-node",
+                "groupadd --system sulam-node",
                 "getent passwd sulam",
                 "/usr/sbin/nft -c -f /etc/sulam/firewall.nft",
                 "systemctl daemon-reload",
@@ -378,6 +412,53 @@ mod tests {
         });
         run_step(&t, Role::Control, &mut r).unwrap();
         assert!(!t.root().path(paths::ETC_NODE).exists());
+    }
+
+    #[test]
+    fn the_node_group_is_made_once_and_only_for_a_node() {
+        // It exists: kept, and created before nft checks the script that
+        // names it.
+        for role in [Role::Node, Role::All] {
+            let t = TestDir::new("system-group");
+            fake_nft(&t);
+            let mut r = Script::new(|cmd| match cmd {
+                "getent passwd sulam" => Output::code(0, &me_passwd()),
+                _ => Output::code(0, ""),
+            });
+            run_step(&t, role, &mut r).unwrap();
+            assert!(
+                !r.calls.iter().any(|c| c.starts_with("groupadd")),
+                "{role:?}"
+            );
+            let pos = |s: &str| r.calls.iter().position(|c| c == s).unwrap();
+            assert!(
+                pos("getent group sulam-node") < pos("/usr/sbin/nft -c -f /etc/sulam/firewall.nft")
+            );
+        }
+        // A control server gets no such group.
+        let t = TestDir::new("system-group-control");
+        fake_nft(&t);
+        let mut r = Script::new(|cmd| match cmd {
+            "getent passwd sulam" => Output::code(0, &me_passwd()),
+            _ => Output::code(0, ""),
+        });
+        run_step(&t, Role::Control, &mut r).unwrap();
+        assert!(
+            !r.calls.iter().any(|c| c.contains("sulam-node")),
+            "{:?}",
+            r.calls
+        );
+        // getent failing for another reason stops the step.
+        let t = TestDir::new("system-group-err");
+        fake_nft(&t);
+        let mut r = Script::new(|cmd| match cmd {
+            "getent passwd sulam" => Output::code(0, &me_passwd()),
+            "getent group sulam-node" => Output::code(1, ""),
+            _ => Output::code(0, ""),
+        });
+        let e = run_step(&t, Role::Node, &mut r).unwrap_err();
+        assert!(e.contains("getent group sulam-node"), "{e}");
+        assert!(!r.calls.iter().any(|c| c.contains("nft")));
     }
 
     #[test]

@@ -18,11 +18,39 @@
 //! removed when its count drops to zero (the kernel does not allow a timeout
 //! on such sets). Both sets are capped in size, and loading the script again
 //! empties them.
+//!
+//! **Buyers' traffic does not reach this server.** Xray and Hysteria are
+//! child processes of sulam-node, in its unit's cgroup and with its user, so
+//! neither a cgroup nor the `sulam` user tells them from sulam-node; and a
+//! cgroupv2 match is resolved to the cgroup's id when the rule is loaded, so
+//! it would fail at boot (the firewall loads before sulam-node starts) and
+//! stop matching after sulam-node restarts. Instead sulam-node.service runs
+//! with a group of its own, [`NODE_GROUP`], which nothing else Sulam runs
+//! has (sulam-control, the payout and the sanctions fetch keep the `sulam`
+//! group). The output chain refuses new connections from that group to any
+//! address of this host (`fib daddr type local`: every interface's
+//! addresses and all of loopback), IPv4 and IPv6, whatever name or address
+//! the buyer gave. It lets through only what sulam-node and the proxies
+//! need on loopback: Hysteria's auth call to sulam-node and sulam-node's
+//! call to Hysteria's traffic stats (127.0.0.1), DNS to a local resolver
+//! (systemd-resolved's 127.0.0.53), and with `--role all` sulam-node's
+//! connection to the control server's management port on 127.0.0.1. The
+//! rules match only on the socket's group and the destination: no `log`, no
+//! `counter`, no set.
 
 use std::fmt::Write;
 
 use crate::config::Limits;
 use crate::preflight::{Proto, Role};
+use crate::service::MGMT_PORT;
+
+/// The group sulam-node.service, and so Xray and Hysteria, run as.
+pub const NODE_GROUP: &str = "sulam-node";
+/// sulam-node's defaults (server/node/src/settings.rs): Hysteria's traffic
+/// stats API and sulam-node's Hysteria auth endpoint, both on 127.0.0.1.
+/// The installer does not change them.
+const HYSTERIA_STATS_PORT: u16 = 62790;
+const HYSTERIA_AUTH_PORT: u16 = 62791;
 
 /// How long a source's SYN rate state is kept after its last new connection.
 const SYN_STATE_SECONDS: u32 = 60;
@@ -150,10 +178,57 @@ table inet sulam {
 \t\ttype filter hook output priority filter; policy accept;
 \t\t# Outbound SMTP is blocked.
 \t\ttcp dport 25 reject with tcp reset
-\t}
-}
 ",
     );
+    if matches!(role, Role::All | Role::Node) {
+        s.push_str(&no_self(role));
+    }
+    s.push_str("\t}\n}\n");
+    s
+}
+
+/// The output rules that keep the proxies' traffic off this host (see the
+/// module docs). Only new connections are matched: replies to connections
+/// made to sulam-node are left alone.
+fn no_self(role: Role) -> String {
+    let g = format!("meta skgid \"{NODE_GROUP}\" ct state new");
+    let mut loopback = Vec::new();
+    if role == Role::All {
+        loopback.push(MGMT_PORT);
+    }
+    loopback.extend([HYSTERIA_STATS_PORT, HYSTERIA_AUTH_PORT]);
+    let ports = loopback
+        .iter()
+        .map(u16::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "\t\t# Buyers' traffic leaves through Xray and Hysteria, which run in group
+\t\t# {NODE_GROUP} with sulam-node. New connections from that group to an
+\t\t# address of this server are refused, whatever name or address the buyer
+\t\t# gave; only these loopback ports are allowed: sulam-node and Hysteria
+\t\t# talking to each other, DNS to a local resolver{}.",
+        if role == Role::All {
+            ", and the control\n\t\t# server's management port"
+        } else {
+            ""
+        }
+    );
+    let _ = writeln!(
+        s,
+        "\t\t{g} ip daddr 127.0.0.1 tcp dport {{ {ports} }} accept"
+    );
+    let _ = writeln!(
+        s,
+        "\t\t{g} ip daddr 127.0.0.0/8 meta l4proto {{ tcp, udp }} th dport 53 accept"
+    );
+    let _ = writeln!(
+        s,
+        "\t\t{g} ip6 daddr ::1 meta l4proto {{ tcp, udp }} th dport 53 accept"
+    );
+    let _ = writeln!(s, "\t\t{g} fib daddr type local reject");
     s
 }
 
@@ -356,6 +431,103 @@ mod tests {
                 c.contains(&"tcp dport 25 reject with tcp reset"),
                 "{role:?}: {c:?}"
             );
+        }
+    }
+
+    /// The non-comment lines of the output chain.
+    fn output_chain(s: &str) -> Vec<&str> {
+        code(s.split("chain output {").nth(1).expect("output chain"))
+            .into_iter()
+            .filter(|l| *l != "}")
+            .collect()
+    }
+
+    #[test]
+    fn the_proxies_cannot_reach_this_server() {
+        let g = "meta skgid \"sulam-node\" ct state new";
+        for role in [Role::All, Role::Node] {
+            let s = script(role, &Limits::default());
+            let out = output_chain(&s);
+            // Any address of this host, IPv4 and IPv6, loopback included.
+            let last = format!("{g} fib daddr type local reject");
+            assert!(out.contains(&last.as_str()), "{role:?}: {out:?}");
+            // The refusal comes after the few allowed loopback ports and is
+            // the chain's last rule; port 25 stays first.
+            assert_eq!(out[out.len() - 1], last, "{role:?}");
+            assert_eq!(out[1], "tcp dport 25 reject with tcp reset");
+            for want in [
+                format!("{g} ip daddr 127.0.0.0/8 meta l4proto {{ tcp, udp }} th dport 53 accept"),
+                format!("{g} ip6 daddr ::1 meta l4proto {{ tcp, udp }} th dport 53 accept"),
+            ] {
+                assert!(out.contains(&want.as_str()), "{role:?}: {out:?}");
+            }
+        }
+        // sulam-node reaches the control server on 127.0.0.1:9443 only when
+        // both run on this server.
+        let all = script(Role::All, &Limits::default());
+        assert!(
+            output_chain(&all).contains(
+                &format!("{g} ip daddr 127.0.0.1 tcp dport {{ 9443, 62790, 62791 }} accept")
+                    .as_str()
+            ),
+            "{all}"
+        );
+        let node = script(Role::Node, &Limits::default());
+        assert!(
+            output_chain(&node).contains(
+                &format!("{g} ip daddr 127.0.0.1 tcp dport {{ 62790, 62791 }} accept").as_str()
+            ),
+            "{node}"
+        );
+        // A control server runs no proxy.
+        let control = script(Role::Control, &Limits::default());
+        assert!(
+            !control.contains("skgid") && !control.contains("fib"),
+            "{control}"
+        );
+    }
+
+    #[test]
+    fn only_the_node_group_is_matched() {
+        // Every rule that allows or refuses traffic to this host names the
+        // node's group and only new connections: sulam-control, the payout
+        // and the sanctions fetch (group sulam), replies to connections made
+        // to sulam-node, and other programs on the server are not touched.
+        for role in [Role::All, Role::Node] {
+            let s = script(role, &Limits::default());
+            for line in code(&s) {
+                if line.contains("daddr 127.")
+                    || line.contains("daddr ::1")
+                    || line.contains("fib ")
+                {
+                    assert!(
+                        line.starts_with("meta skgid \"sulam-node\" ct state new "),
+                        "{role:?}: {line}"
+                    );
+                }
+                assert!(!line.contains("skuid"), "{line}");
+                assert!(!line.contains("cgroup"), "{line}");
+            }
+            assert!(!s.contains("skgid \"sulam\""));
+        }
+    }
+
+    #[test]
+    fn the_loopback_ports_are_sulam_nodes_defaults() {
+        let node = include_str!("../../../node/src/settings.rs");
+        assert!(node.contains(&format!(
+            "DEFAULT_HYSTERIA_STATS_PORT: u16 = {HYSTERIA_STATS_PORT};"
+        )));
+        assert!(node.contains(&format!("DEFAULT_AUTH_PORT: u16 = {HYSTERIA_AUTH_PORT};")));
+    }
+
+    #[test]
+    fn the_script_is_the_same_each_time() {
+        for role in [Role::All, Role::Control, Role::Node] {
+            let a = script(role, &Limits::default());
+            assert_eq!(a, script(role, &Limits::default()));
+            // Braces balance, so the output chain and the table are closed.
+            assert_eq!(a.matches('{').count(), a.matches('}').count(), "{a}");
         }
     }
 
