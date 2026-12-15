@@ -1,5 +1,5 @@
 /*
- * Sulam wiki. Warm paper and ink, system fonts, no third-party requests.
+ * Sulam wiki. Paper and ink, system fonts, no third-party requests.
  *
  * Each rule answers a limit of the medium or of the reader:
  * - static pages that must work without JavaScript, in English and Chinese;
@@ -7,20 +7,25 @@
  * - a line length people can read (about 70 Latin characters, about 36
  *   Chinese characters);
  * - the reader's own light or dark setting.
+ *
+ * Colours are the buyer pages' (apps/web): the same paper, ink and lines,
+ * blue for links and focus, amber only for a caution. Amber means
+ * "waiting" on the buyer pages, so it is not used for links here.
  */
 
 /* ---------- Tokens ---------- */
 
 :root {
-  --paper: #fbfaf8;
-  --panel: #f2efe9;
-  --ink: #2e2a25; /* 13.7:1 on paper */
-  --ink-strong: #1c1915;
-  --ink2: #58524a; /* 7.4:1 */
-  --ink3: #6e675d; /* 5.4:1: labels, footer */
-  --line: #ddd7ce;
-  --rule: #b9b1a5;
-  --accent: #8f5427; /* 5.8:1: links, focus, attested */
+  --paper: #fbfaf7;
+  --panel: #f0eee8;
+  --ink: #1c1c1a; /* 16.4:1 on paper */
+  --ink-strong: #1c1c1a;
+  --ink2: #5f5d57; /* 6.3:1 */
+  --ink3: #6b6861; /* 5.3:1: labels, footer */
+  --line: #d9d5cc;
+  --rule: #b3aea4;
+  --accent: #1d5a86; /* 7.0:1: links, focus, attested */
+  --caution: #9a6400; /* callout edge */
   --hover: color-mix(in srgb, var(--panel) 70%, transparent);
 
   /* Named UI fonts first. A generic family (system-ui, sans-serif) maps to
@@ -49,15 +54,16 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #161514;
-    --panel: #201e1b;
-    --ink: #e8e2d9; /* 14.2:1 */
-    --ink-strong: #f6f1e9;
-    --ink2: #bcb4a8; /* 8.9:1 */
-    --ink3: #9d9589; /* 6.2:1 */
-    --line: #3a352f;
-    --rule: #5d564d;
-    --accent: #e2a86f; /* 8.7:1 */
+    --paper: #141413;
+    --panel: #1f1e1b;
+    --ink: #e8e5de; /* 14.7:1 */
+    --ink-strong: #f4f2ed;
+    --ink2: #a3a099; /* 7.1:1 */
+    --ink3: #96938b; /* 6.0:1 */
+    --line: #3a3833;
+    --rule: #5c5952;
+    --accent: #86b8de; /* 8.7:1 */
+    --caution: #e2ab45;
     color-scheme: dark;
   }
 }
@@ -533,7 +539,7 @@ em:lang(zh) {
 .call {
   margin-top: 1.4rem;
   padding: 0.875rem 1.125rem;
-  border-left: 3px solid var(--accent);
+  border-left: 3px solid var(--caution);
   background: var(--panel);
   border-radius: 0 8px 8px 0;
   font-size: 0.9375rem;
