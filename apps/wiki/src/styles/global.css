@@ -15,9 +15,13 @@
   --ink-soft: #6f665c;
   --lamp: #d59a4e;
   --accent: #b8835a;
-  --sans: "Hanken Grotesk", -apple-system, BlinkMacSystemFont, "PingFang SC",
-    "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* System fonts only: nothing is fetched from a third party. */
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans",
+    "Helvetica Neue", Arial, "PingFang SC", "Hiragino Sans GB",
+    "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", "Cascadia Mono",
+    "Segoe UI Mono", "JetBrains Mono", "DejaVu Sans Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --hover: color-mix(in srgb, var(--panel) 62%, transparent);
   --pad: 40px;
