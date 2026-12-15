@@ -36,7 +36,9 @@
 //! `withdraw()` move USDC only to the split's fixed recipients.
 //!
 //! Logs: amounts and transaction hashes (public, on chain, not buyers'
-//! data); an endpoint by its host only; never the key, never a URL.
+//! data); an endpoint by its host only; never the key, never a URL. The
+//! JSON-RPC client is the shared one (`crate::rpc`), whose errors carry
+//! fixed words and the JSON-RPC code, never the node's message.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -46,7 +48,7 @@ use serde_json::{Value, json};
 use sulam_core::eth::{self, Fee, Key, Tx};
 
 use crate::config::{Config, PayoutConfig};
-use crate::rpc::host_of;
+use crate::rpc::{Fail, Why, host_of};
 
 /// The systemd credential name of the key (`LoadCredential=payout.key`).
 pub const KEY_CREDENTIAL: &str = "payout.key";
@@ -60,10 +62,6 @@ const LOCK_FILE: &str = "payout.lock";
 pub const WITHDRAW_GAS: u64 = 150_000;
 /// The tip when the node does not answer `eth_maxPriorityFeePerGas`.
 const DEFAULT_TIP: u128 = 1_000_000_000;
-/// Seconds one JSON-RPC request may take.
-const TIMEOUT_SECS: u64 = 20;
-/// Largest answer read.
-const BODY_LIMIT: u64 = 1024 * 1024;
 /// The console warns when no run was recorded for this long.
 const LATE_SECS: i64 = 2 * 86_400;
 
@@ -440,7 +438,7 @@ pub fn decimal(amount: u128, decimals: u32) -> String {
 }
 
 /// The first endpoint that answers and is on the configured chain.
-fn pick(cfg: &Config) -> Result<Rpc, String> {
+fn pick(cfg: &Config) -> Result<Rpc<'_>, String> {
     if cfg.rpc_urls.is_empty() {
         return Err("no rpc_urls in the config".into());
     }
@@ -463,7 +461,7 @@ fn pick(cfg: &Config) -> Result<Rpc, String> {
 
 /// One run's work.
 struct Job<'a> {
-    rpc: &'a Rpc,
+    rpc: &'a Rpc<'a>,
     cfg: &'a Config,
     p: &'a PayoutConfig,
     key: &'a Key,
@@ -511,7 +509,7 @@ impl Job<'_> {
         let distribute_gas = if distribute {
             let g = rpc
                 .estimate(&me, &split, &distribute_data)
-                .map_err(|f| format!("distribute() would fail ({})", f.text()))?;
+                .map_err(|f| format!("distribute() would fail ({})", text(f)))?;
             limit(g)
         } else {
             0
@@ -560,7 +558,7 @@ impl Job<'_> {
             let data = eth::call_data("withdraw(address)", &[eth::address_word(r)]);
             let g = match rpc.estimate(&me, &split, &data) {
                 Ok(g) => limit(g),
-                Err(Fail::Refused(_, _)) => {
+                Err(Fail::Refused(_)) => {
                     // A revert: the token refused the transfer (a frozen
                     // recipient). Nothing is sent for it.
                     rep.skipped.push(eth::checksum(r));
@@ -570,7 +568,7 @@ impl Job<'_> {
                     ));
                     continue;
                 }
-                Err(f) => return Err(format!("eth_estimateGas: {}", f.text())),
+                Err(f) => return Err(format!("eth_estimateGas: {}", text(f))),
             };
             record(self.cfg, self.now, rep);
             let tx = self.send(
@@ -632,7 +630,7 @@ impl Job<'_> {
                 if let Some(last) = rep.txs.last_mut() {
                     last["status"] = json!("not sent");
                 }
-                return Err(format!("{call}: not sent ({})", f.text()));
+                return Err(format!("{call}: not sent ({})", text(f)));
             }
         };
         if !sent.as_str().is_some_and(|h| h.eq_ignore_ascii_case(&hash)) {
@@ -657,91 +655,32 @@ fn limit(estimate: u64) -> u64 {
     estimate.saturating_add(estimate / 4)
 }
 
-/// Why an endpoint gave no usable answer.
-#[derive(Debug)]
-enum Fail {
-    /// No answer at all; fixed words, never the URL.
-    Net(String),
-    /// A JSON-RPC error: the endpoint answered and refused (a revert for
-    /// `eth_estimateGas`). Its code and message.
-    Refused(i64, String),
+/// The shared JSON-RPC client ([`crate::rpc`]), with the reads and sends
+/// the payout needs. Its errors are fixed words and the JSON-RPC code,
+/// never the server's message or the URL.
+struct Rpc<'a> {
+    inner: crate::rpc::Rpc<'a>,
 }
 
-impl Fail {
-    fn text(&self) -> String {
-        match self {
-            Fail::Net(w) => w.clone(),
-            Fail::Refused(c, m) if m.is_empty() => format!("rpc error {c}"),
-            Fail::Refused(c, m) => format!("rpc error {c}: {m}"),
-        }
-    }
+fn text(f: Fail) -> String {
+    Why::from(f)
 }
 
-struct Rpc {
-    url: String,
-    agent: ureq::Agent,
-}
-
-impl Rpc {
-    fn new(url: &str) -> Rpc {
-        use ureq::tls::{RootCerts, TlsConfig};
-        let tls = TlsConfig::builder().root_certs(RootCerts::WebPki).build();
-        let agent = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(TIMEOUT_SECS)))
-            .user_agent("sulam-control")
-            .build()
-            .into();
+impl<'a> Rpc<'a> {
+    fn new(url: &'a str) -> Rpc<'a> {
         Rpc {
-            url: url.to_string(),
-            agent,
+            inner: crate::rpc::Rpc::new(url),
         }
     }
 
     fn call(&self, method: &str, params: Value) -> Result<Value, Fail> {
-        let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-        let mut resp = self
-            .agent
-            .post(&self.url)
-            .header("content-type", "application/json")
-            .send(body.to_string())
-            .map_err(|e| Fail::Net(net_word(&e).into()))?;
-        let status = resp.status().as_u16();
-        let raw = resp
-            .body_mut()
-            .with_config()
-            .limit(BODY_LIMIT)
-            .read_to_vec()
-            .map_err(|_| Fail::Net("answer cut off".into()))?;
-        let v: Value = serde_json::from_slice(&raw)
-            .map_err(|_| Fail::Net(format!("HTTP {status}, not JSON")))?;
-        if let Some(e) = v.get("error").filter(|e| !e.is_null()) {
-            let msg: String = e
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(160)
-                .collect();
-            return Err(Fail::Refused(
-                e.get("code").and_then(Value::as_i64).unwrap_or(0),
-                msg,
-            ));
-        }
-        if !(200..300).contains(&status) {
-            return Err(Fail::Net(format!("HTTP {status}")));
-        }
-        v.get("result")
-            .cloned()
-            .ok_or_else(|| Fail::Net("no result".into()))
+        self.inner.call(method, params)
     }
 
     fn quantity(&self, method: &str, params: Value) -> Result<u128, String> {
         let v = self
             .call(method, params)
-            .map_err(|f| format!("{method}: {}", f.text()))?;
+            .map_err(|f| format!("{method}: {}", text(f)))?;
         hex_u128(&v).ok_or_else(|| format!("{method}: not a number"))
     }
 
@@ -751,7 +690,7 @@ impl Rpc {
                 "eth_call",
                 json!([{"to": eth::hex(to), "data": eth::hex(data)}, "latest"]),
             )
-            .map_err(|f| format!("eth_call: {}", f.text()))?;
+            .map_err(|f| format!("eth_call: {}", text(f)))?;
         v.as_str()
             .and_then(eth::unhex)
             .ok_or_else(|| "eth_call: not hex".into())
@@ -790,7 +729,7 @@ impl Rpc {
     fn fee(&self) -> Result<Fee, String> {
         let block = self
             .call("eth_getBlockByNumber", json!(["latest", false]))
-            .map_err(|f| format!("eth_getBlockByNumber: {}", f.text()))?;
+            .map_err(|f| format!("eth_getBlockByNumber: {}", text(f)))?;
         match block.get("baseFeePerGas").and_then(hex_u128) {
             Some(base) => {
                 let tip = self
@@ -827,7 +766,7 @@ impl Rpc {
                 Ok(Value::Null) => {}
                 Ok(r) => return Ok(r.get("status").and_then(hex_u128) == Some(1)),
                 Err(Fail::Net(_)) => {}
-                Err(f) => return Err(format!("eth_getTransactionReceipt: {}", f.text())),
+                Err(f) => return Err(format!("eth_getTransactionReceipt: {}", text(f))),
             }
             if start.elapsed() >= t.wait {
                 return Err(format!(
@@ -876,17 +815,6 @@ fn address_array(b: &[u8], i: usize) -> Option<Vec<[u8; 20]>> {
             w[12..].try_into().ok()
         })
         .collect()
-}
-
-/// A fixed word for a transport failure (ureq's own text may hold the URL).
-fn net_word(e: &ureq::Error) -> &'static str {
-    match e {
-        ureq::Error::Timeout(_) => "timed out",
-        ureq::Error::Io(_) => "connection failed",
-        ureq::Error::HostNotFound => "host not found",
-        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => "TLS failed",
-        _ => "request failed",
-    }
 }
 
 #[cfg(test)]
