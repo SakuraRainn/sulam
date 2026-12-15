@@ -26,7 +26,7 @@ There is no deep packet inspection and no automated scanning of content.
 
 | Kept | Never kept |
 |---|---|
-| Order ID, payment transaction hash (already public on chain), service credential and expiry date, traffic remaining, suspension status, overall server load | Source IPs, connection history, destination history, DNS queries, traffic content |
+| Order ID, payment transaction hash (already public on chain), service credential and expiry date, traffic remaining, suspension status, overall server load. The buyer's wallet address (order key) until the subscription ends. Eravon's order archive on the server also keeps each order's receipt for good, which holds the buyer's wallet and refund addresses; both are public on chain once the order opens | Source IPs, connection history, destination history, DNS queries, traffic content |
 
 Evidence in an abuse case is kept only as far as needed and only as the law requires.
 
