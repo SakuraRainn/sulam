@@ -289,15 +289,20 @@ impl Eravon {
         let child = cmd
             .spawn()
             .map_err(|e| EravonError::Spawn(e.kind().to_string()))?;
-        let out = match tokio::time::timeout(
+        let mut cut = Cut { verb, done: false };
+        let waited = tokio::time::timeout(
             Duration::from_secs(self.cfg.timeout_secs),
             child.wait_with_output(),
         )
-        .await
-        {
+        .await;
+        cut.done = true;
+        let out = match waited {
             Ok(Ok(o)) => o,
             Ok(Err(e)) => return Err(EravonError::Spawn(e.kind().to_string())),
-            Err(_) => return Err(EravonError::Timeout),
+            Err(_) => {
+                crate::log::line(&format!("eravon {verb}: timed out and was stopped"));
+                return Err(EravonError::Timeout);
+            }
         };
         let code = out.status.code().unwrap_or(-1);
         if code == 2 {
@@ -637,6 +642,22 @@ pub fn passcode_path(
     match credentials_dir {
         Some(d) if !d.is_empty() => Some(PathBuf::from(d).join(PASSCODE_CREDENTIAL)),
         _ => configured.map(Path::to_path_buf),
+    }
+}
+
+/// Logs an Eravon run whose caller was dropped before it finished: the child
+/// is killed (`kill_on_drop`), and Eravon may leave its per-order lock
+/// behind for up to ten minutes. Only the verb is logged.
+struct Cut<'a> {
+    verb: &'a str,
+    done: bool,
+}
+
+impl Drop for Cut<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            crate::log::line(&format!("eravon {}: cut off before it finished", self.verb));
+        }
     }
 }
 

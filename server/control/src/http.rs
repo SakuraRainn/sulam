@@ -152,7 +152,13 @@ where
         let peer = peer.clone();
         async move {
             let resp = match to_req(req, body_limit).await {
-                Ok(r) => handler(peer, r).await,
+                // The handler runs in its own task, so a client that closes
+                // the connection does not cancel it halfway: a handler may be
+                // running Eravon, which can be sending a transaction and
+                // holds a per-order lock while it runs.
+                Ok(r) => tokio::spawn(handler(peer, r))
+                    .await
+                    .unwrap_or_else(|_| Resp::error(500, "internal")),
                 Err(r) => r,
             };
             Ok::<_, Infallible>(to_hyper(resp))
@@ -224,4 +230,40 @@ pub fn web_tls(cert: &std::path::Path, key: &std::path::Path) -> Result<TlsAccep
         .map_err(|e| format!("web certificate: {e}"))?;
     cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(TlsAcceptor::from(Arc::new(cfg)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::io::AsyncWriteExt as _;
+
+    /// A buyer who closes the page while the order step runs must not stop
+    /// it halfway: the handler finishes after the connection is gone.
+    #[tokio::test]
+    async fn closing_the_connection_does_not_cancel_the_handler() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let finished = Arc::new(AtomicBool::new(false));
+        let f = finished.clone();
+        tokio::spawn(serve(listener, None, 1024, move |_, _| {
+            let f = f.clone();
+            async move {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                f.store(true, Ordering::SeqCst);
+                Resp::error(200, "done")
+            }
+        }));
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        s.write_all(b"GET /paid HTTP/1.1\r\nHost: x\r\n\r\n")
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        drop(s);
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        assert!(
+            finished.load(Ordering::SeqCst),
+            "the handler was cancelled with the connection"
+        );
+    }
 }
