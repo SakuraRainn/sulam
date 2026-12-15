@@ -105,6 +105,13 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
         return Err("no plan published; step 9 publishes it".into());
     }
 
+    if ctx.config.control.sanctions_list.is_some() {
+        println!(
+            "  [control] sanctions_list in sulam.toml is no longer used: the list is fetched \
+             daily into {}.",
+            paths::SANCTIONS_LIST
+        );
+    }
     let rpc_urls = rpc_urls(ctx)?;
     write_config(ctx, &domain, &rpc_urls)?;
     let ca = as_sulam(
@@ -637,6 +644,21 @@ mod tests {
         let (res, r, _) = run_in(&t, Role::Control, 404, r#"{"ok":true}"#, r, |_| {});
         res.unwrap();
         assert!(r.calls.last().unwrap().ends_with("send on"));
+    }
+
+    #[test]
+    fn the_old_sanctions_list_key_is_ignored() {
+        let t = TestDir::new("old-list-key");
+        let (res, _, _) = run_in(&t, Role::Control, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.config =
+                crate::config::Config::parse("[control]\nsanctions_list = \"/etc/sulam/x.txt\"\n")
+                    .unwrap()
+        });
+        res.unwrap();
+        assert_eq!(
+            control_config(&t)["sanctions_list"],
+            "/var/lib/sulam/control/sanctions.txt"
+        );
     }
 
     #[test]

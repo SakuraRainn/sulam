@@ -57,7 +57,7 @@
 
 use std::fs;
 use std::net::IpAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use sulam_core::Network;
@@ -352,6 +352,11 @@ pub struct Control {
     /// never printed. None at all: every paid order waits for the operator.
     #[serde(default)]
     pub rpc_urls: Vec<String>,
+    /// No longer used: the list is fetched daily to a path the installer
+    /// sets itself (`paths::SANCTIONS_LIST`). Still read, so a sulam.toml
+    /// from an earlier install parses on a rerun; step 10 says it is ignored.
+    #[serde(default)]
+    pub sanctions_list: Option<PathBuf>,
 }
 
 /// An `http://` or `https://` URL. The error never repeats the URL: it may
@@ -658,8 +663,18 @@ price = "7.5"
                 .unwrap_err()
                 .starts_with("control.rpc_urls")
         );
-        // The list is fetched now; its path is not a setting.
-        assert!(Config::parse("[control]\nsanctions_list = \"/x\"\n").is_err());
+    }
+
+    #[test]
+    fn the_old_sanctions_list_key_still_parses() {
+        // A sulam.toml from an earlier install (AGENTS.md "Do" 6): read,
+        // then ignored by step 10.
+        let c = Config::parse("[control]\nsanctions_list = \"/etc/sulam/control/sanctions.txt\"\n")
+            .unwrap();
+        assert_eq!(
+            c.control.sanctions_list.as_deref(),
+            Some(Path::new("/etc/sulam/control/sanctions.txt"))
+        );
     }
 
     #[test]
