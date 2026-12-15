@@ -135,6 +135,16 @@ pub struct Plan {
     /// Terms hashes of the published versions of this product
     /// (`termsHash` of `seller-product-publish`); a receipt names one.
     pub terms_hashes: Vec<String>,
+    /// Listed on the shop page and open to new checkouts. A plan taken out
+    /// of `sulam.toml` stays here with `false`: orders for it keep working
+    /// until they end (docs/design/control.md#plans). Absent: `true`, so a
+    /// config written before this field still loads.
+    #[serde(default = "for_sale_default")]
+    pub for_sale: bool,
+}
+
+fn for_sale_default() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -225,11 +235,24 @@ impl Config {
         Ok(())
     }
 
+    /// The plan `id`, for sale or not. Orders use this: an order for a plan
+    /// no longer for sale is still served until it ends.
     pub fn plan(&self, id: &str) -> Option<&Plan> {
         self.plans.iter().find(|p| p.id == id)
     }
 
-    /// The plan whose published versions include `terms_hash`.
+    /// The plan `id` if it is for sale: what a new checkout may take.
+    pub fn plan_for_sale(&self, id: &str) -> Option<&Plan> {
+        self.plan(id).filter(|p| p.for_sale)
+    }
+
+    /// The plans for sale, in config order (the order of `sulam.toml`).
+    pub fn plans_for_sale(&self) -> impl Iterator<Item = &Plan> {
+        self.plans.iter().filter(|p| p.for_sale)
+    }
+
+    /// The plan whose published versions include `terms_hash`, for sale or
+    /// not.
     pub fn plan_by_terms(&self, terms_hash: &str) -> Option<&Plan> {
         self.plans.iter().find(|p| {
             p.terms_hashes
@@ -240,5 +263,27 @@ impl Config {
 
     pub fn public_base(&self) -> &str {
         self.public_url.trim_end_matches('/')
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plan_without_for_sale_is_for_sale() {
+        // A control.json written before plans could be retired.
+        let p: Plan = serde_json::from_str(
+            r#"{"id":"p100","title":"100 GB / 30 days","bytes":1,"days":30,
+                "price":"5 USDC","link":"eravon://open?e=A","terms_hashes":["0xaa"]}"#,
+        )
+        .unwrap();
+        assert!(p.for_sale);
+        let p: Plan = serde_json::from_str(
+            r#"{"id":"p1","title":"t","bytes":1,"days":30,"price":"5 USDC",
+                "link":"eravon://open?e=A","terms_hashes":[],"for_sale":false}"#,
+        )
+        .unwrap();
+        assert!(!p.for_sale);
     }
 }

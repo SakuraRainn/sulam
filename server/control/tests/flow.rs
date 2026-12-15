@@ -7,6 +7,7 @@ mod common;
 use common::*;
 use serde_json::{Value, json};
 use sulam_control::app::App;
+use sulam_control::config::Plan;
 use sulam_control::http::Req;
 use sulam_control::store::OrderStatus;
 use sulam_control::{mgmt, orders, web};
@@ -1218,6 +1219,101 @@ async fn buy_button_opens_an_order_page_with_the_pay_link() {
     let r = web::handle(app.clone(), Req::new("POST", "/buy", b"plan=nope")).await;
     assert_eq!(r.status, 404);
     assert_eq!(app.read(|d| d.checkouts.len()).await, before + 1);
+}
+
+/// docs/design/control.md#plans: a plan taken out of `sulam.toml` stays in
+/// the config as not for sale. The shop lists only plans for sale, in config
+/// order, and refuses a checkout for the other one; an order for it, from a
+/// checkout made while it was for sale, is still matched by its terms hash,
+/// capped and released.
+#[tokio::test]
+async fn a_plan_no_longer_for_sale_is_not_sold_but_its_orders_are_served() {
+    let mut env = Env::new("retired", true);
+    env.order_ready(BUYER);
+    env.cfg.plans.push(Plan {
+        id: "p1".into(),
+        title: "1 GB / 30 days".into(),
+        bytes: 1024 * 1024 * 1024,
+        days: 30,
+        price: "5 USDC".into(),
+        link: "eravon://open?e=BBBB".into(),
+        terms_hashes: vec![format!("0x{}", "bb".repeat(32))],
+        for_sale: true,
+    });
+    env.cfg.plans.push(Plan {
+        id: "p2".into(),
+        title: "2 GB / 30 days".into(),
+        bytes: 2 * 1024 * 1024 * 1024,
+        days: 30,
+        price: "6 USDC".into(),
+        link: "eravon://open?e=CCCC".into(),
+        terms_hashes: vec![format!("0x{}", "dd".repeat(32))],
+        for_sale: true,
+    });
+    // A buyer pressed Buy while p100 was for sale ...
+    let c = checkout(&env.open()).await;
+    // ... then the operator took it out of sulam.toml.
+    env.cfg.plans[0].for_sale = false;
+    let app = env.open();
+
+    let (s, _, home) = call(&app, "GET", "/", &Value::Null).await;
+    assert_eq!(s, 200);
+    assert!(!home.contains(r#"value="p100""#), "{home}");
+    let (p1, p2) = (
+        home.find(r#"value="p1""#).expect("p1 listed"),
+        home.find(r#"value="p2""#).expect("p2 listed"),
+    );
+    assert!(p1 < p2, "config order: {home}");
+    let (_, v, _) = call(&app, "GET", "/api/plans", &Value::Null).await;
+    let ids: Vec<_> = v["plans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, ["p1", "p2"]);
+
+    let before = app.read(|d| d.checkouts.len()).await;
+    let r = web::handle(app.clone(), Req::new("POST", "/buy", b"plan=p100")).await;
+    assert_eq!(r.status, 404);
+    let (s, v, _) = call(&app, "POST", "/api/checkout", &json!({"plan": "p100"})).await;
+    assert_eq!((s, v["error"].as_str()), (404, Some("unknown_plan")));
+    assert_eq!(app.read(|d| d.checkouts.len()).await, before);
+    let r = web::handle(app.clone(), Req::new("POST", "/buy", b"plan=p1")).await;
+    assert_eq!(r.status, 303);
+
+    // The order paid through p100's offer: matched, capped, delivered, released.
+    let (s, _, _) = call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 303);
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].plan_id.clone())
+            .await
+            .as_deref(),
+        Some("p100")
+    );
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+    assert_eq!(cap(&app).await, Some(PLAN_BYTES / 10), "trial cap is 10%");
+    env.show("awaitDelivery", T0 + 86400);
+    env.answer(
+        &format!("seller-claim@{INSTANCE}"),
+        &sent_answer("claimDelivery", "0xc1"),
+        0,
+    );
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
+    assert_eq!(v["plan"]["id"], "p100");
+    env.show("completed", T0 + 3 * 86400);
+    env.clock.set(T0 + 3 * 86400 + 1);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Unlocked);
+    assert_eq!(cap(&app).await, Some(PLAN_BYTES));
 }
 
 /// A dispute open in Eravon: the page offers neither Refund nor Keep and

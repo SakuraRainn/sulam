@@ -26,6 +26,13 @@ One per service.
 - A buyer whom Eravon does not bring back can paste the receipt on the order page (in the Eravon app: Orders, the order, **Copy receipt** on its Overview). The form posts to `/order/receipt` and runs the same checks as the return page and `POST /api/receipt`; a receipt whose order belongs to another checkout is refused. The form is shown only while no paid order is bound to the checkout.
 - An unbound checkout is kept for Eravon's open window plus 1 day (3 days), then deleted. Until then a receipt pasted for it is still accepted. It holds only the secret's SHA-256, the plan and the time.
 
+## Plans
+
+- The control server knows every plan the installer published, by its `id`, with the terms hashes of its published versions.
+- The shop page lists the plans for sale, in the order of `sulam.toml`.
+- A plan taken out of `sulam.toml` is kept as not for sale: the shop no longer lists it, but orders for it keep working until they end. Its Eravon offer stays live until the operator withdraws it in Eravon; an order paid through it is still served.
+- An order is matched to its plan by the terms hash in its receipt or on chain. An order whose terms match no plan waits for the operator (`approve <id> --plan <plan>`).
+
 ## Disputes
 
 - A buyer can open a dispute in the Eravon app while the order waits for confirmation. While it is open (`disputed`), the subscription keeps working under its cap. The order page says a dispute is open and offers neither Refund nor Keep and unlock; the server refuses both.

@@ -7,7 +7,9 @@
 //!    payers through (`[control] rpc_urls`; on a later run, the ones already
 //!    in the control config), then writes the control server's config,
 //!    `/etc/sulam/control/control.json` (docs/design/control.md; the fields
-//!    of `sulam_control::config::Config`), with the plan step 9 published,
+//!    of `sulam_control::config::Config`), with every plan step 9 published
+//!    (the plans in sulam.toml first, in file order, for sale; then those
+//!    taken out of it, not for sale: docs/design/control.md#plans),
 //!    Eravon's sending off, the endpoints, the network's USDC address and
 //!    the sanctions list's path, and the daily payout's settings (`payout`:
 //!    the split, the payout key's address and file, the threshold). 0640
@@ -51,6 +53,7 @@ use crate::install::Ctx;
 use crate::paths;
 use crate::preflight::Role;
 use crate::seller;
+use crate::state::PublishedPlan;
 use crate::system::{self, units as unit};
 
 /// The web listener: dashboard, return page, subscriptions.
@@ -105,7 +108,7 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
         .map(|t| t.domain.clone())
         .ok_or("no domain recorded; step 3 gets the certificate")?;
     let address = seller::seller_address(ctx)?;
-    if ctx.state.seller.plan.is_none() {
+    if ctx.state.seller.plans.is_empty() {
         return Err("no plan published; step 9 publishes it".into());
     }
 
@@ -118,6 +121,10 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     }
     let rpc_urls = rpc_urls(ctx)?;
     write_config(ctx, &domain, &rpc_urls)?;
+    // What the shop now sells, so a later run sees when sulam.toml's plans
+    // change (install::reopen_plans).
+    ctx.state.seller.for_sale = Some(ctx.config.plans().into_iter().map(|p| p.id).collect());
+    ctx.save()?;
     let ca = as_sulam(
         ctx,
         &control_bin(),
@@ -402,12 +409,7 @@ fn watcher_reads_the_chain(ctx: &mut Ctx) -> Result<(), String> {
 fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), String> {
     let role = ctx.state.role();
     let network = ctx.state.network();
-    let Some(published) = ctx.state.seller.plan.clone() else {
-        return Err("no plan published".into());
-    };
-    let p = &ctx.config.plan;
-    units(&p.price, USDC_DECIMALS).map_err(|e| format!("plan.price: {e}"))?;
-    let bytes = p.bytes().ok_or("plan.gb: too large")?;
+    let plans = control_plans(ctx)?;
     let (mgmt_listen, mgmt_addr) = match role {
         Role::All => {
             let a = format!("127.0.0.1:{MGMT_PORT}");
@@ -431,15 +433,7 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
         "public_url": format!("https://{domain}:{WEB_PORT}"),
         "admin_socket": paths::CONTROL_ADMIN_SOCKET,
         "chain_id": network.chain_id(),
-        "plans": [{
-            "id": p.id,
-            "title": p.title,
-            "bytes": bytes,
-            "days": p.days,
-            "price": format!("{} USDC", p.price),
-            "link": published.link,
-            "terms_hashes": [published.terms_hash],
-        }],
+        "plans": plans,
         "eravon": {
             "bin": format!("{}/eravon", paths::BIN_DIR),
             "data": paths::ERAVON_DATA,
@@ -467,6 +461,47 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
     Ok(())
 }
 
+/// The control config's plans (docs/design/control.md#plans): each plan of
+/// sulam.toml, in file order, for sale; then each published plan no longer
+/// in the file, in the order published, not for sale, so its orders keep
+/// working. Each with the settings it was published with (step 9 stops if
+/// they differ from the file's).
+fn control_plans(ctx: &Ctx) -> Result<Vec<Value>, String> {
+    let seller = &ctx.state.seller;
+    let file = ctx.config.plans();
+    let mut out = Vec::new();
+    for p in &file {
+        let done = seller
+            .published(&p.id)
+            .ok_or_else(|| format!("plan {} is not published; step 9 publishes it", p.id))?;
+        out.push(control_plan(done, true)?);
+    }
+    for done in &seller.plans {
+        if !file.iter().any(|p| p.id == done.id) {
+            out.push(control_plan(done, false)?);
+        }
+    }
+    Ok(out)
+}
+
+fn control_plan(done: &PublishedPlan, for_sale: bool) -> Result<Value, String> {
+    let p = done.settings.plan(&done.id);
+    units(&p.price, USDC_DECIMALS).map_err(|e| format!("plan {}: price: {e}", p.id))?;
+    let bytes = p
+        .bytes()
+        .ok_or_else(|| format!("plan {}: gb too large", p.id))?;
+    Ok(json!({
+        "id": p.id,
+        "title": p.title,
+        "bytes": bytes,
+        "days": p.days,
+        "price": format!("{} USDC", p.price),
+        "link": done.link,
+        "terms_hashes": [done.terms_hash],
+        "for_sale": for_sale,
+    }))
+}
+
 /// The daily payout's settings (docs/design/split.md, "Payout"): the split
 /// and the payout key step 6 recorded, the key's file (the payout service
 /// reads it as a systemd credential instead), and the threshold in USDC's
@@ -491,16 +526,17 @@ fn payout_config(ctx: &Ctx) -> Result<Value, String> {
 /// Step 11: where everything is.
 pub fn done(ctx: &mut Ctx) -> Result<(), String> {
     println!();
-    for line in summary(&ctx.state) {
+    for line in summary(&ctx.state, &ctx.config) {
         println!("{line}");
     }
     Ok(())
 }
 
 /// The lines step 11 prints. Buyers start from the shop page: it makes a
-/// checkout whose pay link brings them back to Sulam after paying. The
-/// plan's own Eravon link does not, so it is labelled for listings only.
-fn summary(state: &crate::state::State) -> Vec<String> {
+/// checkout whose pay link brings them back to Sulam after paying. A plan's
+/// own Eravon link does not, so it is labelled for listings only. One for
+/// each plan for sale (in sulam.toml and published).
+fn summary(state: &crate::state::State, config: &crate::config::Config) -> Vec<String> {
     let mut out = vec![format!("Sulam is installed on {}.", state.network().name())];
     let domain = state.tls.as_ref().map(|t| t.domain.clone());
     if let Some(d) = &domain {
@@ -508,11 +544,13 @@ fn summary(state: &crate::state::State) -> Vec<String> {
             "  Shop:          https://{d}:{WEB_PORT}/ (send buyers here)"
         ));
     }
-    if let Some(p) = &state.seller.plan {
-        out.push(format!(
-            "  Eravon link:   {} (the plan in Eravon; buyers who pay through it do not come back to the shop)",
-            p.link
-        ));
+    for p in config.plans() {
+        if let Some(done) = state.seller.published(&p.id) {
+            out.push(format!(
+                "  Eravon link:   {} (plan {} in Eravon; buyers who pay through it do not come back to the shop)",
+                done.link, p.id
+            ));
+        }
     }
     out.push("  sulam-check:   not available yet (the public check page is not built).".into());
     if let Some(a) = &state.seller.address {
@@ -540,7 +578,7 @@ mod tests {
     use crate::fsutil::TestDir;
     use crate::runner::{Output, Script};
     use crate::seller::testing::{SELLER, me_passwd};
-    use crate::state::{Published, State, Tls};
+    use crate::state::{PlanSettings, PublishedPlan, State, Tls};
     use sulam_core::Network;
 
     struct Fixed {
@@ -565,17 +603,20 @@ mod tests {
             not_after: 0,
         });
         s.seller.address = Some(SELLER.into());
-        s.seller.plan = Some(Published {
+        s.seller.plans = vec![PublishedPlan {
+            id: "p100".into(),
             product: "p1".into(),
             link: "eravon://open?e=abc".into(),
             terms_hash: "0x12".into(),
-        });
+            settings: PlanSettings::of(&crate::config::Plan::default()),
+            from_file: false,
+        }];
         s
     }
 
     #[test]
     fn summary_sends_buyers_to_the_shop() {
-        let lines = summary(&state(Role::All));
+        let lines = summary(&state(Role::All), &crate::config::Config::default());
         let text = lines.join("\n");
         assert!(
             text.contains("Shop:          https://vpn.example.org:8443/"),
@@ -928,6 +969,264 @@ mod tests {
         );
         let cfg = std::fs::read_to_string(t.root().path(paths::CONTROL_CONFIG)).unwrap();
         assert!(cfg.contains("\"0.0.0.0:9443\"") && cfg.contains("\"vpn.example.org:9443\""));
+    }
+
+    const TWO_PLANS: &str = r#"
+[[plans]]
+id = "p100"
+title = "100 GB / 30 days"
+gb = 100
+days = 30
+price = "5"
+
+[[plans]]
+id = "p1"
+title = "1 GB / 30 days"
+gb = 1
+days = 30
+price = "5"
+"#;
+
+    /// Published p50 (since taken out of the file), p1 and p100, in that
+    /// order.
+    fn three_published(ctx: &mut Ctx) {
+        let rec = |id: &str, gb: u64, n: u32| PublishedPlan {
+            id: id.into(),
+            product: format!("pd{n}"),
+            link: format!("eravon://open?e=L{n}"),
+            terms_hash: format!("0x0{n}"),
+            settings: PlanSettings {
+                title: format!("{gb} GB / 30 days"),
+                gb,
+                days: 30,
+                price: "5".into(),
+                delivery_hours: 1,
+            },
+            from_file: false,
+        };
+        ctx.state.seller.plans = vec![rec("p50", 50, 1), rec("p1", 1, 2), rec("p100", 100, 3)];
+        ctx.config = crate::config::Config::parse(TWO_PLANS).unwrap();
+    }
+
+    #[test]
+    fn the_file_plans_are_for_sale_in_file_order_and_a_removed_one_is_kept() {
+        let t = TestDir::new("start-plans");
+        let (res, _, st) = run_in(
+            &t,
+            Role::All,
+            404,
+            r#"{"ok":true,"rows":[],"count":0}"#,
+            runner(),
+            three_published,
+        );
+        res.unwrap();
+        let cfg = control_config(&t);
+        let got: Vec<_> = cfg["plans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    p["id"].as_str().unwrap().to_string(),
+                    p["for_sale"].as_bool().unwrap(),
+                    p["terms_hashes"][0].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("p100".to_string(), true, "0x03".to_string()),
+                ("p1".to_string(), true, "0x02".to_string()),
+                ("p50".to_string(), false, "0x01".to_string()),
+            ]
+        );
+        assert_eq!(cfg["plans"][1]["bytes"], 1_073_741_824u64);
+        assert_eq!(cfg["plans"][2]["link"], "eravon://open?e=L1");
+        assert_eq!(cfg["plans"][2]["price"], "5 USDC");
+
+        // The summary shows the links of the plans for sale only.
+        let lines = summary(&st, &crate::config::Config::parse(TWO_PLANS).unwrap());
+        let links: Vec<_> = lines
+            .iter()
+            .filter(|l| l.contains("Eravon link:"))
+            .collect();
+        assert_eq!(links.len(), 2, "{links:?}");
+        assert!(links[0].contains("eravon://open?e=L3") && links[0].contains("plan p100"));
+        assert!(links[1].contains("eravon://open?e=L2") && links[1].contains("plan p1 "));
+        assert!(links.iter().all(|l| l.contains("do not come back")));
+    }
+
+    #[test]
+    fn a_file_plan_not_published_stops_the_step() {
+        let t = TestDir::new("start-unpublished");
+        let (res, _, _) = run_in(
+            &t,
+            Role::All,
+            404,
+            r#"{"ok":true,"rows":[],"count":0}"#,
+            runner(),
+            |ctx| ctx.config = crate::config::Config::parse(TWO_PLANS).unwrap(),
+        );
+        let e = res.unwrap_err();
+        assert!(e.contains("plan p1 is not published"), "{e}");
+    }
+
+    const RPC: &str = "[control]\nrpc_urls = [\"https://rpc.example/\"]\n";
+
+    /// A finished install in `t` with `toml` as its sulam.toml, `ids`
+    /// published (p100 with the default settings, others as 1 GB plans) and
+    /// written for sale by an earlier step 10.
+    fn finished(t: &TestDir, toml: &str, ids: &[&str]) -> State {
+        let cfg = t.0.join("sulam.toml");
+        std::fs::write(&cfg, toml).unwrap();
+        let mut s = state(Role::All);
+        s.config = Some(cfg);
+        for &step in crate::state::Step::for_role(Role::All) {
+            s.mark_done(step);
+        }
+        s.seller.plans = ids
+            .iter()
+            .map(|id| {
+                let mut p = crate::config::Plan::default();
+                if *id != "p100" {
+                    p.title = "1 GB / 30 days".into();
+                    p.gb = 1;
+                }
+                PublishedPlan {
+                    id: id.to_string(),
+                    product: format!("pd-{id}"),
+                    link: format!("eravon://open?e={id}"),
+                    terms_hash: format!("0x{id}"),
+                    settings: PlanSettings::of(&p),
+                    from_file: false,
+                }
+            })
+            .collect();
+        s.seller.for_sale = Some(ids.iter().map(|i| i.to_string()).collect());
+        s
+    }
+
+    /// Runs the install again on the real steps 9–11 (any other step is an
+    /// error), answering yes to each question. Answers the steps run, the
+    /// eravon calls and the saved state.
+    fn rerun(t: &TestDir, state: State) -> (Vec<crate::state::Step>, Vec<String>, State) {
+        use crate::state::Step;
+        let root = t.root();
+        let fake = Fake::new(&t.0);
+        std::fs::create_dir_all(root.path(paths::UNIT_DIR)).unwrap();
+        std::fs::create_dir_all(root.path(paths::ETC_CONTROL)).unwrap();
+        std::fs::write(root.path(paths::ERAVON_PASS), "Ab3dE7gH").unwrap();
+        fake.answer("seller-order-list", r#"{"ok":true,"rows":[],"count":0}"#, 0);
+        fake.answer("seller-candidate-list", r#"{"ok":true,"candidates":[{"address":"0x4444444444444444444444444444444444444444"}]}"#, 0);
+        fake.answer(
+            "seller-product-new",
+            r#"{"ok":true,"id":"pd-new","missing":[],"fees":[]}"#,
+            0,
+        );
+        fake.answer(
+            "seller-product-publish@send",
+            r#"{"ok":true,"sent":true,"link":"eravon://open?e=NEW","termsHash":"0xnew","postedTx":"0x34"}"#,
+            0,
+        );
+        let before = fake.calls().len();
+        let mut ran = Vec::new();
+        let mut r = runner();
+        crate::install::run(state, &root, &mut r, |step, ctx| {
+            ran.push(step);
+            ctx.eravon_bin = Some(fake.seat.bin.clone());
+            ctx.term = Box::new(crate::term::Scripted::new(&["yes"]));
+            match step {
+                Step::Plan => seller::plan::run(ctx),
+                Step::Start => start_with(
+                    ctx,
+                    &mut Fixed {
+                        status: 404,
+                        pauses: 0,
+                    },
+                ),
+                Step::Done => done(ctx),
+                s => Err(format!("{s} ran again")),
+            }
+        })
+        .unwrap();
+        let calls = fake.calls()[before..].to_vec();
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        (ran, calls, saved)
+    }
+
+    fn for_sale(t: &TestDir) -> Vec<(String, bool)> {
+        control_config(t)["plans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    p["id"].as_str().unwrap().to_string(),
+                    p["for_sale"].as_bool().unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    fn verbs(calls: &[String], verb: &str) -> usize {
+        calls
+            .iter()
+            .filter(|c| c.starts_with(&format!("{verb} ")))
+            .count()
+    }
+
+    #[test]
+    fn a_new_plan_in_a_finished_install_reruns_9_to_11_and_publishes_only_it() {
+        use crate::state::Step;
+        let t = TestDir::new("rerun-new");
+        let state = finished(&t, &format!("{TWO_PLANS}{RPC}"), &["p100"]);
+        let (ran, calls, saved) = rerun(&t, state);
+        assert_eq!(ran, [Step::Plan, Step::Start, Step::Done]);
+        assert_eq!(verbs(&calls, "seller-product-new"), 1);
+        assert_eq!(verbs(&calls, "seller-product-publish"), 1);
+        let ids: Vec<_> = saved.seller.plans.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["p100", "p1"]);
+        assert_eq!(
+            for_sale(&t),
+            [("p100".to_string(), true), ("p1".to_string(), true)]
+        );
+        assert_eq!(
+            saved.seller.for_sale,
+            Some(vec!["p100".into(), "p1".into()])
+        );
+        // And then nothing changed: nothing runs.
+        let (ran, calls, _) = rerun(&t, saved);
+        assert!(ran.is_empty() && calls.is_empty(), "{ran:?} {calls:?}");
+    }
+
+    #[test]
+    fn a_finished_install_with_no_change_reruns_nothing() {
+        let t = TestDir::new("rerun-none");
+        // p1 was taken out earlier and is already written not for sale.
+        let mut state = finished(&t, RPC, &["p100", "p1"]);
+        state.seller.for_sale = Some(vec!["p100".into()]);
+        let (ran, calls, _) = rerun(&t, state);
+        assert!(ran.is_empty() && calls.is_empty(), "{ran:?} {calls:?}");
+    }
+
+    #[test]
+    fn a_removed_plan_reruns_9_to_11_publishes_nothing_and_is_not_for_sale() {
+        use crate::state::Step;
+        let t = TestDir::new("rerun-removed");
+        let state = finished(&t, RPC, &["p100", "p1"]);
+        let (ran, calls, saved) = rerun(&t, state);
+        assert_eq!(ran, [Step::Plan, Step::Start, Step::Done]);
+        assert_eq!(verbs(&calls, "seller-product-new"), 0);
+        assert_eq!(verbs(&calls, "seller-product-publish"), 0);
+        assert_eq!(
+            for_sale(&t),
+            [("p100".to_string(), true), ("p1".to_string(), false)]
+        );
+        assert_eq!(saved.seller.plans.len(), 2, "p1 stays known");
+        assert_eq!(saved.seller.for_sale, Some(vec!["p100".into()]));
+        let (ran, _, _) = rerun(&t, saved);
+        assert!(ran.is_empty(), "{ran:?}");
     }
 
     #[test]
