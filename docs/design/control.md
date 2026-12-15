@@ -14,6 +14,13 @@ One per service.
 - Subscription endpoint: the URL proxy apps (Clash, sing-box, v2rayN) fetch configs from.
 - Stores only what [Data retention](../proposal/operator-duties.md#data-retention) allows. The link between a buyer's wallet and their subscription is kept only until the subscription expires.
 
+## Stopping
+
+- On SIGTERM the server starts no new order step and no new `eravon` run. API requests that would start one answer "try again".
+- The step that is running, and its `eravon` run, finish and are recorded. The server waits at most one run's timeout (`eravon.timeout_secs`) plus 15 seconds, then exits. A step cut short runs again at the next start; every step is safe to run again.
+- The unit sends SIGTERM to the server only (`KillMode=mixed`), so the `eravon` run is not signalled. Its `TimeoutStopSec` is longer than the server's wait ([Setup flow](installer.md#setup-flow)).
+- The log says only "stopping" and "stopped".
+
 ## Storage and access
 
 - State is one JSON file, `/var/lib/sulam/control/state.json` (0600), rewritten atomically after each change. It holds only what [Data retention](../proposal/operator-duties.md#data-retention) allows.

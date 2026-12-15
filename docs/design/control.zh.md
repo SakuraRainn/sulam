@@ -14,6 +14,13 @@
 - 订阅端点：代理客户端（Clash、sing-box、v2rayN）获取配置的 URL。
 - 只保存[数据保留](../proposal/operator-duties.zh.md#数据保留) 允许的数据。买家钱包与其订阅之间的关联只保留到订阅到期为止。
 
+## 停止
+
+- 收到 SIGTERM 后，服务器不再开始新的订单步骤，也不再启动新的 `eravon` 运行。会启动这类工作的 API 请求回答“稍后再试”。
+- 正在进行的步骤及其 `eravon` 运行会完成并被记录。服务器最多等待一次运行的超时（`eravon.timeout_secs`）再加 15 秒，然后退出。被中断的步骤在下次启动时重新运行；每个步骤都可以安全地重新运行。
+- 服务单元只向服务器发送 SIGTERM（`KillMode=mixed`），因此 `eravon` 运行不会收到该信号。其 `TimeoutStopSec` 长于服务器的等待时间（[安装流程](installer.zh.md#安装流程)）。
+- 日志只写 "stopping" 和 "stopped"。
+
 ## 存储与访问
 
 - 状态存于一个 JSON 文件 `/var/lib/sulam/control/state.json`（0600），每次改动后原子地重写。只存[数据保留](../proposal/operator-duties.zh.md#数据保留)允许的内容。
