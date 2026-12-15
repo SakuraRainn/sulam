@@ -21,7 +21,9 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use sulam_core::protocol::{ClockStatus, Credential, Health, ServiceStatus, parse_fingerprint};
+use sulam_core::protocol::{
+    ClockStatus, Credential, Health, Secret, ServiceStatus, parse_fingerprint,
+};
 use tokio::sync::{Notify, watch};
 
 use crate::control::{CallError, Control};
@@ -150,7 +152,7 @@ pub async fn run(
         xray_api: xray::Api { sock: xray_sock },
         hy_api: hysteria::StatsApi {
             port: node_settings.hysteria_stats_port,
-            secret: util::random_secret(),
+            secret: Secret::new(util::random_secret()),
         },
         root: root.clone(),
         settings: node_settings,
@@ -343,7 +345,7 @@ impl Node {
                     &node.settings,
                     &node.root.path(paths::HY2_CRT).display().to_string(),
                     &node.root.path(paths::HY2_KEY).display().to_string(),
-                    &node.hy_api.secret,
+                    node.hy_api.secret.expose(),
                     &node.opts.hy_hooks,
                 );
                 fsutil::write_private(

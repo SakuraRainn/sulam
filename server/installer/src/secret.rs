@@ -205,8 +205,12 @@ impl Drop for SecretFile {
 
 fn wipe(path: &Path) {
     if let Ok(meta) = fs::metadata(path) {
-        if let Ok(mut f) = OpenOptions::new().write(true).open(path) {
-            let _ = f.write_all(&vec![0u8; meta.len() as usize]);
+        // A length that does not fit in memory is not written over; the
+        // file is still deleted.
+        if let Ok(len) = usize::try_from(meta.len())
+            && let Ok(mut f) = OpenOptions::new().write(true).open(path)
+        {
+            let _ = f.write_all(&vec![0u8; len]);
             let _ = f.sync_all();
         }
         let _ = fs::remove_file(path);

@@ -468,7 +468,7 @@ async fn deadline_with_sending_off_flags_release_pending() {
     assert_eq!(status(&app).await, OrderStatus::Delivered);
     assert_eq!(cap(&app).await, trial);
     let q = sulam_control::admin::run(&app, sulam_control::admin::Cmd::Queue).await;
-    assert_eq!(q["orders"][0]["note"], orders::RELEASE_PENDING, "{q}");
+    assert_eq!(q["orders"][0]["note"], "release_pending", "{q}");
 }
 
 #[tokio::test]
@@ -634,7 +634,7 @@ async fn sending_off_sends_nothing() {
     .await;
     assert_eq!(status(&app).await, OrderStatus::Cleared);
     assert_eq!(
-        app.read(|d| d.orders[ORDER_ID].note.clone()).await,
+        app.read(|d| d.orders[ORDER_ID].note.to_string()).await,
         "sending_off"
     );
     orders::tick_all(&app).await;
@@ -1628,7 +1628,7 @@ async fn dispute_ruled_without_close_or_outcome_waits() {
     let c = disputed_order(&env, &app).await;
     let lines = dispute_lines().len();
     let rev = app.read(|d| d.rev).await;
-    let note = || app.read(|d| d.orders[ORDER_ID].note.clone());
+    let note = || app.read(|d| d.orders[ORDER_ID].note.to_string());
     let untouched = || async {
         assert_eq!(status(&app).await, OrderStatus::Delivered);
         assert_eq!(cap(&app).await, Some(PLAN_BYTES / 10));
@@ -1658,7 +1658,7 @@ async fn dispute_ruled_without_close_or_outcome_waits() {
     orders::tick_all(&app).await;
     orders::tick_all(&app).await;
     untouched().await;
-    assert_eq!(note().await, orders::OUTCOME_UNREAD);
+    assert_eq!(note().await, "outcome_unread");
     let new = dispute_lines()[lines..].to_vec();
     assert_eq!(new.len(), 1, "logged once: {new:?}");
     assert!(
@@ -1678,7 +1678,7 @@ async fn dispute_ruled_without_close_or_outcome_waits() {
     env.chain.stage(false, 0);
     orders::tick_all(&app).await;
     untouched().await;
-    assert_eq!(note().await, orders::OUTCOME_UNREAD);
+    assert_eq!(note().await, "outcome_unread");
     assert_eq!(dispute_lines().len(), lines + 1);
 
     let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
@@ -1906,7 +1906,7 @@ async fn refund_requested_then_ruled_for_the_buyer_ends_refunded() {
     orders::tick_all(&app).await;
     assert_eq!(status(&app).await, OrderStatus::RefundRequested);
     assert_eq!(
-        app.read(|d| d.orders[ORDER_ID].note.clone()).await,
+        app.read(|d| d.orders[ORDER_ID].note.to_string()).await,
         "refund_waits_dispute:disputed"
     );
     assert_eq!(refund_calls(&env), 1, "no refund sent during a dispute");
@@ -1943,7 +1943,7 @@ async fn refund_requested_then_ruled_with_a_seller_share_waits_for_the_operator(
         let b = dispute_log().lock().unwrap().clone();
         String::from_utf8_lossy(&b)
             .lines()
-            .filter(|l| l.contains(orders::RULING_AFTER_REFUND))
+            .filter(|l| l.contains("ruling_after_refund_request"))
             .count()
     };
     let before = operator_lines();
@@ -1956,8 +1956,8 @@ async fn refund_requested_then_ruled_with_a_seller_share_waits_for_the_operator(
     }
     assert_eq!(status(&app).await, OrderStatus::RefundRequested);
     assert_eq!(
-        app.read(|d| d.orders[ORDER_ID].note.clone()).await,
-        orders::RULING_AFTER_REFUND
+        app.read(|d| d.orders[ORDER_ID].note.to_string()).await,
+        "ruling_after_refund_request"
     );
     assert_eq!(
         app.read(|d| d.orders[ORDER_ID].dispute_tx.clone())
@@ -1983,8 +1983,8 @@ async fn refund_requested_then_completed_waits_for_the_operator() {
     orders::tick_all(&app).await;
     assert_eq!(status(&app).await, OrderStatus::RefundRequested);
     assert_eq!(
-        app.read(|d| d.orders[ORDER_ID].note.clone()).await,
-        orders::COMPLETED_AFTER_REFUND
+        app.read(|d| d.orders[ORDER_ID].note.to_string()).await,
+        "completed_after_refund_request"
     );
     assert_eq!(
         app.read(|d| d.orders[ORDER_ID].confirm_tx.clone())

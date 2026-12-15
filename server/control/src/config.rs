@@ -27,7 +27,12 @@ pub const LONG_POLL_SECS: u64 = 30;
 /// signs within a day of pressing Buy can still paste the receipt until
 /// their order can no longer be opened. The checkout holds only the
 /// secret's SHA-256, the plan and the time.
-pub const CHECKOUT_TTL_SECS: i64 = sulam_core::ERAVON_OPEN_WINDOW_SECS as i64 + 86_400;
+pub const CHECKOUT_TTL_SECS: i64 = {
+    let window = sulam_core::ERAVON_OPEN_WINDOW_SECS;
+    // Checked when building: the window fits in i64 with the day added.
+    assert!(window <= i64::MAX.unsigned_abs() - 86_400);
+    window.cast_signed() + 86_400
+};
 /// Tombstones of removed credentials are kept this long; a node asking from
 /// an older revision gets a full state.
 pub const TOMBSTONE_TTL_SECS: i64 = 30 * 86_400;

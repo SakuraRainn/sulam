@@ -29,6 +29,7 @@
 use crate::app::App;
 use crate::config::{CHECKOUT_TTL_SECS, REFUND_WINDOW_SECS};
 use crate::eravon::{EravonError, OrderRow, ReceiptPeek, STOPPING};
+use crate::note::Note;
 use crate::screening;
 use crate::store::{OrderRec, OrderStatus, share_cap};
 use crate::util;
@@ -155,7 +156,7 @@ pub async fn accept_receipt(
             dispute_tx: None,
             checkout: None,
             eravon_state: String::new(),
-            note: String::new(),
+            note: Note::None,
             created_at: now,
             updated_at: now,
         });
@@ -286,7 +287,7 @@ async fn enrol_unknown(app: &App, rows: Vec<crate::eravon::OrderRow>) {
                         dispute_tx: None,
                         checkout: None,
                         eravon_state: r.state.clone(),
-                        note: "found_without_receipt".into(),
+                        note: Note::FoundWithoutReceipt,
                         created_at: now,
                         updated_at: now,
                     },
@@ -323,7 +324,7 @@ pub async fn tick_order(app: &App, id: &str) {
             let _ = app
                 .write(|d| {
                     if let Some(o) = d.orders.get_mut(id) {
-                        o.note = code.clone();
+                        o.note = Note::from(code.as_str());
                         o.updated_at = now;
                     }
                 })
@@ -385,7 +386,7 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 if w.state == "deployed" {
                     return opened(app, id, Some(w.deploy_tx)).await;
                 }
-                return update(app, id, |o| o.note = "sending_off".into()).await;
+                return update(app, id, |o| o.note = Note::SendingOff).await;
             }
             let w = app.eravon.watch_order(id, true).await?;
             note_state(app, id, &w.state).await?;
@@ -397,7 +398,7 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                     end(app, id, OrderStatus::Ended, &w.state).await
                 }
                 other => {
-                    let n = format!("not_opened:{other}");
+                    let n = Note::NotOpened(other.to_string());
                     update(app, id, |o| o.note = n).await
                 }
             }
@@ -436,12 +437,12 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 // payment is released to the split. The cap lifts only once
                 // the chain shows the release (next read).
                 "awaitConfirm" if row.deadline > 0 && now > row.deadline => {
-                    advance(app, &o, &row, RELEASE_PENDING).await
+                    advance(app, &o, &row, Note::ReleasePending).await
                 }
                 "refunded" => end(app, id, OrderStatus::Refunded, "refunded").await,
                 "ruled" | "settled" => dispute_closed(app, id, &row).await,
                 "disputed" | "lapsed" => {
-                    let n = format!("operator_check:{}", row.state);
+                    let n = Note::OperatorCheck(row.state.clone());
                     update(app, id, |o| o.note = n).await
                 }
                 _ => Ok(()),
@@ -455,7 +456,7 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 "refunded" | "cancelled" | "expired" | "revoked" => {
                     end(app, id, OrderStatus::Refunded, &row.state).await
                 }
-                "awaitDelivery" | "awaitAccept" => advance(app, &o, &row, T1_PENDING).await,
+                "awaitDelivery" | "awaitAccept" => advance(app, &o, &row, Note::T1Pending).await,
                 _ => Ok(()),
             }
         }
@@ -471,7 +472,7 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 // the seller was paid and the credential is gone already.
                 "completed" => {
                     let tx = row.event_tx("Confirmed");
-                    return for_operator(app, id, COMPLETED_AFTER_REFUND, |o| {
+                    return for_operator(app, id, Note::CompletedAfterRefund, |o| {
                         if o.confirm_tx.is_none() {
                             o.confirm_tx = tx;
                         }
@@ -481,16 +482,16 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 // The contract refuses `refund` during a dispute; the ruling
                 // decides. Wait for it without sending.
                 "disputed" | "awaitRedraw" => {
-                    let n = format!("refund_waits_dispute:{}", row.state);
+                    let n = Note::RefundWaitsDispute(row.state.clone());
                     return update(app, id, |o| o.note = n).await;
                 }
                 other => {
-                    let n = format!("operator_check:{other}");
+                    let n = Note::OperatorCheck(other.to_string());
                     return update(app, id, |o| o.note = n).await;
                 }
             }
             if !app.eravon.sends() {
-                return update(app, id, |o| o.note = "sending_off".into()).await;
+                return update(app, id, |o| o.note = Note::SendingOff).await;
             }
             match app.eravon.refund(&o.instance).await {
                 Ok(s) if s.sent => {
@@ -503,24 +504,13 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                     }
                     end(app, id, OrderStatus::Refunded, "refunded").await
                 }
-                Ok(_) => update(app, id, |o| o.note = "refund_not_sent".into()).await,
+                Ok(_) => update(app, id, |o| o.note = Note::RefundNotSent).await,
                 Err(e) => Err(e.into()),
             }
         }
         OrderStatus::Refunded | OrderStatus::Expired | OrderStatus::Ended => Ok(()),
     }
 }
-
-/// Console note: the release is due but sending is off (or it failed).
-pub const RELEASE_PENDING: &str = "release_pending";
-/// Console note: the T1 refund is due but sending is off (or it failed).
-pub const T1_PENDING: &str = "t1_refund_pending";
-/// Console note: the buyer asked for a refund (credential revoked), then a
-/// ruling or settlement paid the seller a share. Not applied by itself.
-pub const RULING_AFTER_REFUND: &str = "ruling_after_refund_request";
-/// Console note: the buyer asked for a refund (credential revoked), but had
-/// confirmed in Eravon just before: the seller was paid in full.
-pub const COMPLETED_AFTER_REFUND: &str = "completed_after_refund_request";
 
 /// Chain states in which `seller-refund` can succeed: the case is open and
 /// no dispute runs (../eravon base/eravon-standard/src/Eravon.sol `_refund`:
@@ -545,7 +535,7 @@ async fn ruled_after_refund_request(app: &App, id: &str, row: &OrderRow) -> Resu
         return apply_outcome(app, id, row, seller_bps).await;
     }
     let tx = row.event_tx("Ruled").or_else(|| row.event_tx("Closed"));
-    for_operator(app, id, RULING_AFTER_REFUND, |o| {
+    for_operator(app, id, Note::RulingAfterRefund, |o| {
         if o.dispute_tx.is_none() {
             o.dispute_tx = tx;
         }
@@ -558,32 +548,34 @@ async fn ruled_after_refund_request(app: &App, id: &str, row: &OrderRow) -> Resu
 async fn for_operator(
     app: &App,
     id: &str,
-    note: &'static str,
+    note: Note,
     f: impl FnOnce(&mut OrderRec),
 ) -> Result<(), FlowError> {
     let first = app.read(|d| d.orders.get(id).map(|o| o.note != note)).await;
+    let text = note.to_string();
     update(app, id, |o| {
         f(o);
-        o.note = note.into();
+        o.note = note;
     })
     .await?;
     if first == Some(true) {
-        crate::log::line(&format!("order needs the operator: {note}"));
+        crate::log::line(&format!("order needs the operator: {text}"));
     }
     Ok(())
 }
 
 /// Sends `seller-advance` for the seat in play (`seats - 1`). With sending
-/// off, only notes `pending` for the console. The outcome is read from the
-/// chain at the next step, never assumed.
+/// off, only notes `pending` for the console (with the error code if the
+/// send failed). The outcome is read from the chain at the next step, never
+/// assumed.
 async fn advance(
     app: &App,
     o: &OrderRec,
     row: &crate::eravon::OrderRow,
-    pending: &'static str,
+    pending: fn(Option<String>) -> Note,
 ) -> Result<(), FlowError> {
     if !app.eravon.sends() || row.seats == 0 {
-        return update(app, &o.id, |o| o.note = pending.into()).await;
+        return update(app, &o.id, |o| o.note = pending(None)).await;
     }
     match app
         .eravon
@@ -592,11 +584,11 @@ async fn advance(
     {
         Ok(s) if s.sent => {
             crate::log::line("seat advanced after its window ended");
-            update(app, &o.id, |o| o.note.clear()).await
+            update(app, &o.id, |o| o.note = Note::None).await
         }
-        Ok(_) => update(app, &o.id, |o| o.note = pending.into()).await,
+        Ok(_) => update(app, &o.id, |o| o.note = pending(None)).await,
         Err(e) => {
-            let n = format!("{pending}:{}", e.code());
+            let n = pending(Some(e.code()));
             update(app, &o.id, |o| o.note = n).await
         }
     }
@@ -740,7 +732,7 @@ async fn opened(app: &App, id: &str, tx: Option<String>) -> Result<(), FlowError
                 o.open_tx = tx;
             }
             o.status = OrderStatus::Opened;
-            o.note.clear();
+            o.note = Note::None;
             o.updated_at = now;
         }
     })
@@ -761,7 +753,7 @@ async fn deliver(app: &App, o: &OrderRec) -> Result<(), FlowError> {
         })
         .await;
     let Some(token) = token else {
-        return update(app, &o.id, |o| o.note = "no_credential".into()).await;
+        return update(app, &o.id, |o| o.note = Note::NoCredential).await;
     };
     let dir = app.delivery_dir(&o.id);
     util::private_dir(&dir)
@@ -770,14 +762,14 @@ async fn deliver(app: &App, o: &OrderRec) -> Result<(), FlowError> {
     util::write_private(&dir.join("subscription.txt"), link.as_bytes())
         .map_err(|e| FlowError::Unavailable(format!("delivery file: {}", e.kind())))?;
     if !app.eravon.sends() {
-        return update(app, &o.id, |o| o.note = "sending_off".into()).await;
+        return update(app, &o.id, |o| o.note = Note::SendingOff).await;
     }
     let s = app
         .eravon
         .claim(&o.instance, &o.case_id, &o.id, &dir)
         .await?;
     if !s.sent {
-        return update(app, &o.id, |o| o.note = "claim_not_sent".into()).await;
+        return update(app, &o.id, |o| o.note = Note::ClaimNotSent).await;
     }
     let now = app.now();
     delivered(app, o, now, s.tx_hash).await
@@ -804,7 +796,7 @@ async fn delivered(app: &App, o: &OrderRec, at: i64, tx: Option<String>) -> Resu
             if o.claim_tx.is_none() {
                 o.claim_tx = tx;
             }
-            o.note.clear();
+            o.note = Note::None;
             o.updated_at = at;
         }
     })
@@ -842,10 +834,6 @@ async fn dispute_closed(app: &App, id: &str, row: &OrderRow) -> Result<(), FlowE
     }
 }
 
-/// Console note: the case is closed but the outcome could not be read from
-/// the chain (no endpoint answered, or a bad answer). Tried again each pass.
-pub const OUTCOME_UNREAD: &str = "outcome_unread";
-
 /// The seller's share of the price in basis points once a ruled or settled
 /// case carries its `Closed` event, read from `stage()` through the RPC
 /// endpoints in the config. `None` (with a console note) until then: no
@@ -853,7 +841,7 @@ pub const OUTCOME_UNREAD: &str = "outcome_unread";
 /// (`outcome_unread`, logged once per order, endpoints by host only).
 async fn closed_outcome(app: &App, id: &str, row: &OrderRow) -> Result<Option<u16>, FlowError> {
     if !row.has_event("Closed") {
-        let n = format!("outcome_pending:{}", row.state);
+        let n = Note::OutcomePending(row.state.clone());
         update(app, id, |o| o.note = n).await?;
         return Ok(None);
     }
@@ -861,9 +849,9 @@ async fn closed_outcome(app: &App, id: &str, row: &OrderRow) -> Result<Option<u1
         Ok(buyer_bps) => Ok(Some(crate::rpc::FULL_BPS - buyer_bps)),
         Err(why) => {
             let first = app
-                .read(|d| d.orders.get(id).map(|o| o.note != OUTCOME_UNREAD))
+                .read(|d| d.orders.get(id).map(|o| o.note != Note::OutcomeUnread))
                 .await;
-            update(app, id, |o| o.note = OUTCOME_UNREAD.into()).await?;
+            update(app, id, |o| o.note = Note::OutcomeUnread).await?;
             if first == Some(true) {
                 crate::log::line(&format!(
                     "dispute closed; outcome not read from the chain, tried again each pass ({why})"
@@ -949,7 +937,7 @@ async fn lift(
             if dispute_tx.is_some() {
                 o.dispute_tx = dispute_tx;
             }
-            o.note.clear();
+            o.note = Note::None;
             o.updated_at = now;
         }
     })
@@ -988,7 +976,7 @@ fn close(d: &mut crate::store::Data, id: &str, status: OrderStatus, why: &str, n
         return;
     };
     o.status = status;
-    o.note = why.to_string();
+    o.note = Note::from(why);
     o.buyer_key = None;
     o.buyer_payout = None;
     o.updated_at = now;

@@ -109,6 +109,8 @@ pub async fn grpc_call(
     msg: &[u8],
     timeout: Duration,
 ) -> Result<Result<Vec<u8>, GrpcError>, String> {
+    // gRPC frames carry the message length in 4 bytes.
+    let len = u32::try_from(msg.len()).map_err(|_| "gRPC request is too large".to_string())?;
     let fut = async {
         let stream = UnixStream::connect(sock)
             .await
@@ -122,7 +124,7 @@ pub async fn grpc_call(
         });
         let mut framed = Vec::with_capacity(5 + msg.len());
         framed.push(0); // not compressed
-        framed.extend_from_slice(&(msg.len() as u32).to_be_bytes());
+        framed.extend_from_slice(&len.to_be_bytes());
         framed.extend_from_slice(msg);
         let req = hyper::Request::builder()
             .method("POST")

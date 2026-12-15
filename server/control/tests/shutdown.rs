@@ -52,7 +52,7 @@ async fn the_running_step_finishes_and_is_recorded() {
     let (status, open_tx, note) = app
         .read(|d| {
             let o = &d.orders[ORDER_ID];
-            (o.status, o.open_tx.clone(), o.note.clone())
+            (o.status, o.open_tx.clone(), o.note.to_string())
         })
         .await;
     assert_eq!(status, OrderStatus::Opened);

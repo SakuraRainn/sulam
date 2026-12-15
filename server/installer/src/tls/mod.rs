@@ -56,10 +56,11 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         println!("  warning: {warning}");
     }
     let directory = acme::directory_url(ctx.config.acme.directory.as_deref())?;
-    let now = SystemTime::now()
+    let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
-        .as_secs() as i64;
+        .as_secs();
+    let now = i64::try_from(secs).map_err(|_| format!("the clock reads {secs} s, out of range"))?;
     let accept_terms = ctx.config.acme.accept_terms;
     let mut agree = || acme::agree(accept_terms, io::stdin().is_terminal(), ask_stdin);
     ensure_cert(

@@ -66,13 +66,19 @@ pub async fn senders(cfg: &Config, budget: &str, seen_at: i64) -> Result<Vec<Str
     .map_err(|_| ())?
 }
 
+/// A block's `timestamp` in Unix seconds. One that does not fit in `i64`
+/// counts as missing.
+fn block_timestamp(block: &Value) -> Option<i64> {
+    block
+        .get("timestamp")
+        .and_then(hex_u64)
+        .and_then(|t| i64::try_from(t).ok())
+}
+
 impl Rpc<'_> {
     fn block_time(&self, n: u64) -> Result<i64, Why> {
         let v = self.call("eth_getBlockByNumber", json!([format!("0x{n:x}"), false]))?;
-        v.get("timestamp")
-            .and_then(hex_u64)
-            .map(|t| t as i64)
-            .ok_or_else(|| "eth_getBlockByNumber: no timestamp".into())
+        block_timestamp(&v).ok_or_else(|| "eth_getBlockByNumber: no timestamp".into())
     }
 
     /// The first block whose timestamp is at or after `t` (or the latest).
@@ -183,5 +189,16 @@ mod tests {
         assert_eq!(topic_address(&t), Some(format!("0x{}", "ab".repeat(20))));
         assert_eq!(topic_address(&format!("0x1{}", &t[3..])), None);
         assert_eq!(topic_address("0x12"), None);
+    }
+
+    #[test]
+    fn block_timestamps() {
+        let ts = |t: &str| block_timestamp(&json!({ "timestamp": t }));
+        assert_eq!(ts("0x6553f100"), Some(1_700_000_000));
+        assert_eq!(ts("0x7fffffffffffffff"), Some(i64::MAX));
+        // Out of range for i64: missing, not a negative time.
+        assert_eq!(ts("0x8000000000000000"), None);
+        assert_eq!(ts("0xffffffffffffffff"), None);
+        assert_eq!(block_timestamp(&json!({})), None);
     }
 }
