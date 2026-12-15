@@ -133,7 +133,9 @@ import { pageHref } from '../lib/wiki';
     </li>
     <li>
       If the operator does not open it in time, the app shows{' '}
-      <em>Not opened in time</em> and offers <em>Refund unopened order</em>.
+      <em>Not opened in time</em> and offers <em>Refund unopened order</em>,
+      which sends the money back to your refund address in that same
+      transaction.
     </li>
   </ul>
 
@@ -185,6 +187,8 @@ import { pageHref } from '../lib/wiki';
   <p>
     You get the full price back. No reason is asked. You pay no case fee. The
     subscription link stops working at once, and the refund cannot be undone.
+    The money is sent to your refund address in the same transaction that
+    ends the order; you do not need to claim it.
   </p>
   <p>
     If the shop does not refund, for example because its server is down,
@@ -241,6 +245,10 @@ import { pageHref } from '../lib/wiki';
     refund level above 0%. Your traffic then follows the operator’s share of
     the price:
   </p>
+  <p>
+    Your part of the price is sent to your refund address in that same
+    transaction; you do not need to claim it.
+  </p>
   <dl>
     <div>
       <dt>You get the whole price back</dt>
@@ -262,8 +270,15 @@ import { pageHref } from '../lib/wiki';
   </dl>
   <p>
     If the judge does not rule in time, the <b class="zk">Eravon</b> app shows
-    the level the case ends at. Sulam does not change your subscription for
-    this case yet; it only tells the operator.
+    the level the case ends at. Someone has to send the closing transaction:
+    in the app, press <strong>Settle at deadline</strong>, and that transaction
+    pays out. Sulam does not change your subscription for this case yet; it
+    only tells the operator.
+  </p>
+  <p>
+    You need <em>Withdraw</em> in the app only if a payment to you could not be
+    sent, for example because the token refuses your refund address, or to
+    recover tokens sent to the order by mistake.
   </p>
 
   <h2 id="end">When the plan ends</h2>
