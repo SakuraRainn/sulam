@@ -128,7 +128,7 @@ pub fn apply(path: &Path, body: &[u8], now: i64) -> Result<Sdn, String> {
             sdn.addresses.len()
         ));
     }
-    crate::util::write_private(path, render(&sdn, now).as_bytes())
+    crate::util::write_private_shared(path, render(&sdn, now).as_bytes())
         .map_err(|e| format!("cannot write {}: {}", path.display(), e.kind()))?;
     Ok(sdn)
 }
@@ -173,7 +173,7 @@ fn record(list: &Path, now: i64, outcome: Result<(), &str>) {
         Ok(()) => json!({"last_attempt_at": now, "last_error": null}),
         Err(e) => json!({"last_attempt_at": now, "last_error": e, "last_error_at": now}),
     };
-    let _ = crate::util::write_private(&status_path(list), v.to_string().as_bytes());
+    let _ = crate::util::write_private_shared(&status_path(list), v.to_string().as_bytes());
 }
 
 /// One fetch from `url` into the configured list. Records the outcome.
@@ -370,6 +370,27 @@ mod tests {
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         assert_eq!(left, ["sanctions.txt"]);
+    }
+
+    #[test]
+    fn another_writers_temporary_file_is_not_shared() {
+        let dir = crate::pki::tests::temp_dir("sdn-tmp");
+        let list = dir.join("sanctions.txt");
+        // A writer of the fixed temporary name, caught half way (a folder
+        // there makes that name unwritable), and another process's own
+        // temporary file, half written.
+        std::fs::create_dir(dir.join(".sanctions.txt.tmp")).unwrap();
+        let other = dir.join(".sanctions.txt.1.tmp");
+        std::fs::write(&other, "0xhalf").unwrap();
+        apply(&list, fixture(&more(MIN_ADDRESSES)).as_bytes(), NOW).unwrap();
+        assert!(
+            std::fs::read_to_string(&list)
+                .unwrap()
+                .contains("# fetched")
+        );
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "0xhalf");
+        let mine = dir.join(format!(".sanctions.txt.{}.tmp", std::process::id()));
+        assert!(!mine.exists());
     }
 
     #[test]
