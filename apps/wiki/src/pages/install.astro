@@ -95,30 +95,30 @@ import { pageHref } from '../lib/wiki';
     the same file again. A Sepolia test might start like this:
   </p>
   <div class="cmd">
-    <code>[server]
-domain = "&lt;your-domain&gt;"     # leave out for &lt;ip&gt;.sslip.io
+    <code>{`[server]
+domain = "<your-domain>"     # leave out for <ip>.sslip.io
 
 [acme]
 accept_terms = true            # you agree to Let's Encrypt's Subscriber Agreement
 
 [[split.donations]]            # the upstream maintainers: at least 3% (300 bps) together
-address = "&lt;donation-address&gt;"
+address = "<donation-address>"
 bps = 300
 label = "upstream maintainers"
 
 [[split.contributors]]         # co-owners; asked at the terminal if left out
-address = "&lt;your-wallet&gt;"
+address = "<your-wallet>"
 bps = 9700
 
 [[judges]]
-address = "&lt;judge-address&gt;"
+address = "<judge-address>"
 label = "Judge"
 
 [plan]                         # the defaults
 title = "100 GB / 30 days"
 gb = 100
 days = 30
-price = "5"                    # USDC</code>
+price = "5"                    # USDC`}</code>
   </div>
   <p>
     The maintainers’ receiving addresses are not set by default; they are

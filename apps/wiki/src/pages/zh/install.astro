@@ -44,7 +44,7 @@ import { pageHref } from '../../lib/wiki';
         一台全新的 Linux VPS，带 systemd，内核 5.10 或更新，并有 root
         权限。控制服务器必须是 x86_64、glibc 2.31 或更新，因为{' '}
         <b class="zk">Eravon</b> 的命令行目前没有其他构建。优先测试的是 Ubuntu 和
-        Debian。请安装 <code>nftables</code>（即 <code>nft</code>
+        Debian。请安装 <code>nftables</code>（即 <code>nft</code>{' '}
         命令），这是唯一需要的发行版软件包。443/tcp、443/udp、80/tcp 和 8443/tcp
         端口必须空闲。最低配置暂定为 512 MiB 内存、<code>/var</code> 下 2 GiB 可用空间。
       </dd>
@@ -74,8 +74,7 @@ import { pageHref } from '../../lib/wiki';
     <div>
       <dt>法律意见</dt>
       <dd>
-        你按自己适用的法律经营机场。向任何人出售之前，请先读{' '}
-        <a href={pageHref('zh', 'operators')}>运营者的责任</a>以及其中应咨询律师的问题。
+        你按自己适用的法律经营机场。向任何人出售之前，请先读<a href={pageHref('zh', 'operators')}>运营者的责任</a>以及其中应咨询律师的问题。
       </dd>
     </div>
   </dl>
@@ -86,30 +85,30 @@ import { pageHref } from '../../lib/wiki';
     测试可以这样开头：
   </p>
   <div class="cmd">
-    <code>[server]
-domain = "&lt;your-domain&gt;"     # 不填则用 &lt;ip&gt;.sslip.io
+    <code>{`[server]
+domain = "<your-domain>"     # 不填则用 <ip>.sslip.io
 
 [acme]
 accept_terms = true            # 同意 Let's Encrypt 的订户协议
 
 [[split.donations]]            # 上游维护者：合计至少 3%（300 bps）
-address = "&lt;donation-address&gt;"
+address = "<donation-address>"
 bps = 300
 label = "upstream maintainers"
 
 [[split.contributors]]         # 共同所有者；不填则在终端询问
-address = "&lt;your-wallet&gt;"
+address = "<your-wallet>"
 bps = 9700
 
 [[judges]]
-address = "&lt;judge-address&gt;"
+address = "<judge-address>"
 label = "Judge"
 
 [plan]                         # 默认值
 title = "100 GB / 30 days"
 gb = 100
 days = 30
-price = "5"                    # USDC</code>
+price = "5"                    # USDC`}</code>
   </div>
   <p>
     上游维护者的收款地址没有默认值，在提案中仍待确定。Sepolia 测试时，请使用你自己控制的地址。
@@ -265,8 +264,7 @@ price = "5"                    # USDC</code>
       <dt><code>sulam-control reject &lt;id&gt;</code></dt>
       <dd>
         这笔订单永不开案。开案期限过后，买家在 <b class="zk">Eravon</b>{' '}
-        应用里经托管取回货款。命中制裁名单的订单就是这样处理；仍待解决的法律问题见{' '}
-        <a href={`${pageHref('zh', 'operators')}#sanctions`}>制裁筛查</a>。
+        应用里经托管取回货款。命中制裁名单的订单就是这样处理；仍待解决的法律问题见<a href={`${pageHref('zh', 'operators')}#sanctions`}>制裁筛查</a>。
       </dd>
     </div>
     <div>
