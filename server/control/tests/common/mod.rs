@@ -49,10 +49,14 @@ pub struct ChainState {
     pub down: bool,
     /// Methods asked, in order.
     pub asked: Vec<String>,
+    /// What the order contract's `stage()` answers on [`INSTANCE`]:
+    /// `(ended, buyerBps)`. `None`: the call reverts.
+    pub stage: Option<(bool, u16)>,
 }
 
 /// A JSON-RPC endpoint on localhost answering `eth_chainId`,
-/// `eth_blockNumber`, `eth_getBlockByNumber` and `eth_getLogs`. A host
+/// `eth_blockNumber`, `eth_getBlockByNumber`, `eth_getLogs`, and `eth_call`
+/// of `stage()` on [`INSTANCE`]. A host
 /// name, not 127.0.0.1: log lines that hold an IP address are dropped whole,
 /// and the tests read the lines that name the endpoint.
 pub struct FakeChain {
@@ -114,6 +118,15 @@ impl FakeChain {
         ));
     }
 
+    /// Sets what `stage()` answers: `(ended, buyerBps)`.
+    pub fn stage(&self, ended: bool, buyer_bps: u16) {
+        self.state.lock().unwrap().stage = Some((ended, buyer_bps));
+    }
+
+    pub fn set_down(&self, down: bool) {
+        self.state.lock().unwrap().down = down;
+    }
+
     pub fn asked(&self) -> Vec<String> {
         self.state.lock().unwrap().asked.clone()
     }
@@ -156,6 +169,29 @@ fn answer(s: &mut ChainState, req: &Value) -> (u16, String) {
                 })
                 .collect();
             json!(logs)
+        }
+        "eth_call" => {
+            let c = &req["params"][0];
+            let to = c["to"].as_str().unwrap_or("").to_ascii_lowercase();
+            // keccak256("stage()")[0..4], written out here on its own.
+            let stage = match s.stage {
+                Some(st) if to == INSTANCE && c["data"] == "0xc040e6b8" => st,
+                _ => {
+                    let e = json!({"jsonrpc": "2.0", "id": 1, "error": {"code": 3, "message": "execution reverted"}});
+                    return (200, e.to_string());
+                }
+            };
+            let word = |a: &str| topic(a).trim_start_matches("0x").to_string();
+            // (sellerKey, buyerKey, ended, buyerBps, seriesJudge, caseId).
+            json!(format!(
+                "0x{}{}{:064x}{:064x}{}{}",
+                word("0x00000000000000000000000000000000000000a1"),
+                word(BUYER),
+                u8::from(stage.0),
+                stage.1,
+                word("0x00000000000000000000000000000000000000d1"),
+                CASE.trim_start_matches("0x"),
+            ))
         }
         _ => {
             let e = json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": "no such method"}});
@@ -329,7 +365,9 @@ impl Env {
 pub const PRICE: &str = "5000000";
 
 /// `detail.fee` of `seller-order-show`: the price, and `split` with the
-/// seller's share when given (absent until the case is closed).
+/// seller's payout when given (absent until the case is closed). Sulam
+/// does not read it: a closed case's outcome comes from `stage()`
+/// ([`FakeChain::stage`]); tests put misleading values here to show that.
 pub fn fee(seller: Option<&str>) -> Value {
     let mut f = json!({"amount": PRICE, "amountWord": "5 USDC", "deposit": "0", "judgeFee": "10500",
                        "lf": "10500", "lfHeld": "0"});

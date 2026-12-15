@@ -559,9 +559,10 @@ mod tests {
         const G: u64 = BYTES_PER_GB;
         assert_eq!(G, 1_073_741_824);
         let plan = 100 * G;
-        assert_eq!(gigabytes(share_cap(plan, 3_000_000, 5_000_000)), "60 GB");
+        assert_eq!(gigabytes(share_cap(plan, 6_000)), "60 GB");
         assert_eq!(gigabytes(plan / 100 * 60), "60 GB");
-        assert_eq!(gigabytes(share_cap(plan, 1, 3)), "33.33 GB");
+        // 33.34% is a byte fraction under 33.34 GB: shown as 33.33.
+        assert_eq!(gigabytes(share_cap(plan, 3_334)), "33.33 GB");
         assert_eq!(gigabytes(G * 5 / 2), "2.5 GB");
         // 1.05 GB is 1127428915.2 bytes: one byte under it is still 1.04.
         assert_eq!(gigabytes(G + G / 20), "1.04 GB");
