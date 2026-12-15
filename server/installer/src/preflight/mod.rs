@@ -146,10 +146,11 @@ pub fn run(role: Role) -> Report {
     checks.push(os::check_nft(
         NFT_PATHS.iter().copied().find(|p| Path::new(p).exists()),
     ));
-    checks.push(os::check_firewall(&active_units(&[
-        "ufw.service",
-        "firewalld.service",
-    ])));
+    let mut managers = active_units(&["ufw.service", "firewalld.service"]);
+    if !os::ufw_enabled(&read("/etc/ufw/ufw.conf")) {
+        managers.retain(|u| *u != "ufw.service");
+    }
+    checks.push(os::check_firewall(&managers));
     checks.push(firewall::check_rules(
         output("nft", &["list", "ruleset"]).as_deref(),
         &role.ports(),

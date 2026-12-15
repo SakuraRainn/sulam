@@ -143,6 +143,18 @@ pub fn check_nft(found: Option<&str>) -> Check {
     }
 }
 
+/// ufw counts as active only when its own config says so. After
+/// `ufw disable`, Ubuntu's `ufw.service` stays "active (exited)" with
+/// `ENABLED=no` in `/etc/ufw/ufw.conf` and no rules loaded (seen on the
+/// Sepolia test server).
+pub fn ufw_enabled(conf: &str) -> bool {
+    conf.lines().any(|l| {
+        let l = l.trim();
+        l.strip_prefix("ENABLED=")
+            .is_some_and(|v| v.trim().trim_matches('"').eq_ignore_ascii_case("yes"))
+    })
+}
+
 pub fn check_firewall(active: &[&str]) -> Check {
     if active.is_empty() {
         Check::new(
@@ -333,6 +345,15 @@ ID_LIKE=debian
         assert_eq!(c.status, Status::Fail);
         assert!(c.detail.contains("1001"));
         assert_eq!(check_root("").status, Status::Fail);
+    }
+
+    #[test]
+    fn ufw_is_enabled_only_when_its_config_says_so() {
+        assert!(ufw_enabled("# comment\nENABLED=yes\nLOGLEVEL=low\n"));
+        assert!(ufw_enabled("ENABLED=\"yes\""));
+        assert!(!ufw_enabled("ENABLED=no\n"));
+        assert!(!ufw_enabled("# ENABLED=yes\n"));
+        assert!(!ufw_enabled(""));
     }
 
     #[test]
