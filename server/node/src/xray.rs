@@ -26,13 +26,16 @@
 //!   user does not close its open connections (proxy/vless/inbound/inbound.go),
 //!   see [`crate::core::xray_lingering`].
 //! - freedom blocks private and loopback destinations by default for VLESS
-//!   inbounds (proxy/freedom/freedom.go `getDefaultFinalRule`).
+//!   inbounds (proxy/freedom/freedom.go `getDefaultFinalRule`). The config
+//!   still lists [`crate::blocklist`] in `finalRules`, so the coverage does
+//!   not depend on that default.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::blocklist;
 use crate::core::Delta;
 use crate::http::{self, GrpcError};
 use crate::keys::RealityKey;
@@ -76,6 +79,9 @@ pub fn config(
     let mut final_rules = vec![
         // Outbound SMTP is blocked here too, besides the nftables rule.
         json!({"action": "block", "network": "tcp", "port": "25", "logLevel": "none"}),
+        // Listed in full rather than relying on freedom's default rule, which
+        // may not apply once `finalRules` is set.
+        json!({"action": "block", "ip": blocklist::blocked_cidrs(s), "logLevel": "none"}),
     ];
     if hooks.allow_loopback {
         final_rules.insert(0, json!({"action": "allow", "ip": ["127.0.0.0/8"]}));
@@ -458,9 +464,66 @@ mod tests {
                 .iter()
                 .any(|r| r["action"] == "block" && r["port"] == "25")
         );
-        // Every address in the config is on loopback.
+        // Nothing listens on all addresses (`0.0.0.0/8` is only in the block
+        // list).
         let text = c.to_string();
-        assert!(!text.contains("0.0.0.0"));
+        assert!(!text.contains("0.0.0.0:"));
+        assert!(!text.contains("\"0.0.0.0\""));
+    }
+
+    fn blocked_ips(s: &NodeSettings, hooks: &TestHooks) -> (Vec<Value>, Vec<String>) {
+        let key = RealityKey::generate().unwrap();
+        let c = config(s, &key, Path::new(SOCK), &users(), hooks);
+        let rules = c["outbounds"][0]["settings"]["finalRules"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let ips = rules
+            .iter()
+            .filter(|r| r["action"] == "block")
+            .filter_map(|r| r["ip"].as_array())
+            .flatten()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect();
+        (rules, ips)
+    }
+
+    #[test]
+    fn blocks_private_ranges_nat64_and_the_nodes_own_addresses() {
+        let (_, ips) = blocked_ips(&sample(), &TestHooks::default());
+        for c in [
+            "0.0.0.0/8",
+            "10.0.0.0/8",
+            "127.0.0.0/8",
+            "169.254.0.0/16",
+            "172.16.0.0/12",
+            "192.168.0.0/16",
+            "100.64.0.0/10",
+            "::1/128",
+            "fc00::/7",
+            "fe80::/10",
+            "64:ff9b::/96",
+            "64:ff9b:1::/48",
+        ] {
+            assert!(ips.iter().any(|i| i == c), "{c} not blocked");
+        }
+        assert!(!ips.iter().any(|i| i.contains("::ffff")));
+
+        let mut s = sample();
+        s.host = "203.0.113.1".into();
+        s.listen = Some("2001:db8::9".into());
+        let (_, ips) = blocked_ips(&s, &TestHooks::default());
+        assert!(ips.iter().any(|i| i == "203.0.113.1/32"));
+        assert!(ips.iter().any(|i| i == "2001:db8::9/128"));
+
+        // The loopback hole for tests comes before the block rule.
+        let (rules, _) = blocked_ips(
+            &sample(),
+            &TestHooks {
+                allow_loopback: true,
+            },
+        );
+        assert_eq!(rules[0]["action"], "allow");
     }
 
     #[test]

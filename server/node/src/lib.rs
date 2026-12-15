@@ -5,6 +5,7 @@
 
 pub mod log;
 
+pub mod blocklist;
 pub mod control;
 pub mod core;
 pub mod filter;
