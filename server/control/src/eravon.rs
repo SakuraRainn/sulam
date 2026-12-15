@@ -196,9 +196,18 @@ impl Eravon {
         if std::env::var_os("HOME").is_none_or(|h| h.is_empty()) {
             crate::log::line("HOME is not set: eravon needs it for its machine mark");
         }
+        let from_systemd = credentials_dir.as_ref().is_some_and(|d| !d.is_empty());
+        let mut passcode = passcode_path(credentials_dir, cfg.passcode_file.as_deref());
+        if from_systemd && let Some(src) = passcode.clone().filter(|p| p.exists()) {
+            let dir = std::env::var_os("RUNTIME_DIRECTORY")
+                .filter(|d| !d.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| workdir.clone());
+            passcode = Some(private_passcode(&src, &dir)?);
+        }
         Ok(Eravon {
             send: AtomicBool::new(cfg.send),
-            passcode: passcode_path(credentials_dir, cfg.passcode_file.as_deref()),
+            passcode,
             cfg,
             workdir,
             lock: tokio::sync::Mutex::new(()),
@@ -564,6 +573,21 @@ pub const CHILD_ENV: [&str; 2] = ["PATH", "HOME"];
 /// The systemd credential name of the passcode (`LoadCredential=eravon.pass`).
 pub const PASSCODE_CREDENTIAL: &str = "eravon.pass";
 
+/// Copies systemd's credential into a file owned by this process and
+/// readable by it only (0600), in `dir`, and returns its path. Eravon
+/// refuses a secret file that any other account can read (CLI-SCHEMA.md,
+/// "Secrets": "readable by its owner only"; `E_UNREADABLE`), and systemd's
+/// credential is owned by root with an ACL entry for the service user.
+/// `dir` is the unit's `RuntimeDirectory=` (tmpfs, removed when the service
+/// stops), so the copy never reaches the disk.
+pub fn private_passcode(src: &Path, dir: &Path) -> std::io::Result<PathBuf> {
+    util::private_dir(dir)?;
+    let data = std::fs::read(src)?;
+    let dst = dir.join(PASSCODE_CREDENTIAL);
+    util::write_private(&dst, &data)?;
+    Ok(dst)
+}
+
 /// Where the vault passcode is: `$CREDENTIALS_DIRECTORY/eravon.pass` when
 /// systemd set that variable (the unit's `LoadCredential=eravon.pass`),
 /// otherwise the configured `eravon.passcode_file` (tests, manual runs).
@@ -672,6 +696,39 @@ mod tests {
             args.contains(&format!("--passcode-file {}", conf.display())),
             "{args}"
         );
+    }
+
+    #[tokio::test]
+    async fn the_systemd_credential_is_copied_to_a_private_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = crate::pki::tests::temp_dir("passcode-copy");
+        let creds = dir.join("creds");
+        std::fs::create_dir_all(&creds).unwrap();
+        std::fs::write(creds.join("eravon.pass"), "abcd1234").unwrap();
+        // systemd's file is not private to its reader (root-owned, ACL).
+        std::fs::set_permissions(
+            creds.join("eravon.pass"),
+            std::fs::Permissions::from_mode(0o640),
+        )
+        .unwrap();
+        let e = Eravon::with_credentials(
+            echo_cfg(&dir, None),
+            &dir,
+            Arc::new(Clock::default()),
+            Some(creds.clone().into_os_string()),
+        )
+        .unwrap();
+        let v = e.run("seller-contract", &[]).await.unwrap();
+        let args = v["args"].as_str().unwrap();
+        let copy = dir.join("eravon-cwd").join("eravon.pass");
+        assert!(
+            args.contains(&format!("--passcode-file {}", copy.display())),
+            "{args}"
+        );
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "abcd1234");
+        let mode = std::fs::metadata(&copy).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert!(!args.contains("abcd1234"), "never on the command line");
     }
 
     pub fn receipt(terms: &str, buyer: &str) -> String {
