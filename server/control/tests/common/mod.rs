@@ -466,6 +466,7 @@ impl Env {
         let chain = FakeChain::start();
         chain.pay(BUYER);
         let cfg = Config {
+            name: None,
             state_dir: root.join("state"),
             pki_dir: root.join("pki"),
             mgmt_listen: "127.0.0.1:0".into(),

@@ -43,6 +43,11 @@ pub const SANCTIONS_MAX_AGE_SECS: i64 = 7 * 86_400;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
+    /// The service's name, shown in the header of the buyer pages
+    /// (docs/design/web.md). From `[server] name` in sulam.toml. Absent:
+    /// the pages show the host of `public_url`.
+    #[serde(default)]
+    pub name: Option<String>,
     /// `/var/lib/sulam/control`: the store and delivered links.
     pub state_dir: PathBuf,
     /// `/etc/sulam/control`: management CA and listener certificate.
@@ -209,6 +214,9 @@ impl Config {
         if !self.public_url.starts_with("https://") && !self.public_url.starts_with("http://") {
             return Err("public_url must start with https://".into());
         }
+        if let Some(n) = &self.name {
+            check_name(n)?;
+        }
         for u in &self.rpc_urls {
             if !(u.starts_with("https://") || u.starts_with("http://")) {
                 // The URL may carry an access key: it is not repeated.
@@ -283,9 +291,33 @@ impl Config {
     }
 }
 
+/// The most characters of a service name.
+pub const NAME_MAX: usize = 60;
+
+/// A service name: one line of 1 to [`NAME_MAX`] characters, no control
+/// characters, not only spaces.
+pub fn check_name(n: &str) -> Result<(), String> {
+    if n.trim().is_empty() || n.chars().count() > NAME_MAX || n.chars().any(char::is_control) {
+        return Err(format!(
+            "name: one line of 1 to {NAME_MAX} characters, no control characters"
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_name_is_optional_and_checked() {
+        assert!(check_name("Night Owl VPN").is_ok());
+        assert!(check_name("夜行机场").is_ok());
+        assert!(check_name("  ").is_err());
+        assert!(check_name("a\nb").is_err());
+        assert!(check_name(&"x".repeat(NAME_MAX + 1)).is_err());
+        assert!(check_name(&"夜".repeat(NAME_MAX)).is_ok());
+    }
 
     #[test]
     fn a_plan_without_for_sale_is_for_sale() {
