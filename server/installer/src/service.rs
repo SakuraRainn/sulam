@@ -1132,23 +1132,29 @@ price = "5"
         let before = fake.calls().len();
         let mut ran = Vec::new();
         let mut r = runner();
-        crate::install::run(state, &root, &mut r, |step, ctx| {
-            ran.push(step);
-            ctx.eravon_bin = Some(fake.seat.bin.clone());
-            ctx.term = Box::new(crate::term::Scripted::new(&["yes"]));
-            match step {
-                Step::Plan => seller::plan::run(ctx),
-                Step::Start => start_with(
-                    ctx,
-                    &mut Fixed {
-                        status: 404,
-                        pauses: 0,
-                    },
-                ),
-                Step::Done => done(ctx),
-                s => Err(format!("{s} ran again")),
-            }
-        })
+        crate::install::run(
+            state,
+            &root,
+            &mut r,
+            |_| Ok(()),
+            |step, ctx| {
+                ran.push(step);
+                ctx.eravon_bin = Some(fake.seat.bin.clone());
+                ctx.term = Box::new(crate::term::Scripted::new(&["yes"]));
+                match step {
+                    Step::Plan => seller::plan::run(ctx),
+                    Step::Start => start_with(
+                        ctx,
+                        &mut Fixed {
+                            status: 404,
+                            pauses: 0,
+                        },
+                    ),
+                    Step::Done => done(ctx),
+                    s => Err(format!("{s} ran again")),
+                }
+            },
+        )
         .unwrap();
         let calls = fake.calls()[before..].to_vec();
         let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();

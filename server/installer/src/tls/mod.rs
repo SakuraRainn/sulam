@@ -343,10 +343,16 @@ mod tests {
         };
         let no_terminal = || acme::agree(None, false, |_| panic!("no terminal"));
         let state = prepare(&start, &root).unwrap();
-        let e = run(state, &root, &mut getent_me(), |step, ctx| match step {
-            Step::Tls => ensure_cert(ctx, DOMAIN, DIR, NOW, &[], &mut { no_terminal }, never),
-            _ => Ok(()),
-        })
+        let e = run(
+            state,
+            &root,
+            &mut getent_me(),
+            |_| Ok(()),
+            |step, ctx| match step {
+                Step::Tls => ensure_cert(ctx, DOMAIN, DIR, NOW, &[], &mut { no_terminal }, never),
+                _ => Ok(()),
+            },
+        )
         .unwrap_err();
         assert!(e.contains("Step 3 (Domain and TLS) failed"), "{e}");
         assert!(e.contains("acme.accept_terms = true"), "{e}");
@@ -358,22 +364,34 @@ mod tests {
         // The operator answers no on a terminal: still nothing.
         let state = prepare(&Start::Resume, &root).unwrap();
         let mut said_no = || acme::agree(None, true, |_| Some("n\n".into()));
-        run(state, &root, &mut getent_me(), |step, ctx| match step {
-            Step::Tls => ensure_cert(ctx, DOMAIN, DIR, NOW, &[], &mut said_no, never),
-            _ => panic!("{step} ran again"),
-        })
+        run(
+            state,
+            &root,
+            &mut getent_me(),
+            |_| Ok(()),
+            |step, ctx| match step {
+                Step::Tls => ensure_cert(ctx, DOMAIN, DIR, NOW, &[], &mut said_no, never),
+                _ => panic!("{step} ran again"),
+            },
+        )
         .unwrap_err();
         assert!(!root.path(paths::TLS_DIR).exists());
 
         // Then yes: --resume runs step 3 only, and it is done.
         let state = prepare(&Start::Resume, &root).unwrap();
         let mut said_yes = || acme::agree(None, true, |_| Some("y\n".into()));
-        run(state, &root, &mut getent_me(), |step, ctx| match step {
-            Step::Tls => ensure_cert(ctx, DOMAIN, DIR, NOW, &[], &mut said_yes, fake_obtain),
-            // Steps 4–11 come after step 3; they are not this test's.
-            s if s.number() > Step::Tls.number() => Ok(()),
-            _ => panic!("{step} ran again"),
-        })
+        run(
+            state,
+            &root,
+            &mut getent_me(),
+            |_| Ok(()),
+            |step, ctx| match step {
+                Step::Tls => ensure_cert(ctx, DOMAIN, DIR, NOW, &[], &mut said_yes, fake_obtain),
+                // Steps 4–11 come after step 3; they are not this test's.
+                s if s.number() > Step::Tls.number() => Ok(()),
+                _ => panic!("{step} ran again"),
+            },
+        )
         .unwrap();
         let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
         assert!(saved.is_done(Step::Tls));

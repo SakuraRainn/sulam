@@ -1,0 +1,471 @@
+//! Step 2 again, on every later run (docs/design/installer.md#setup-flow).
+//!
+//! Once step 2 is done, `sulam install` skips it; but a newer installer may
+//! write other units or another firewall script. So every run first makes
+//! sure the `sulam` user (and for a node the `sulam-node` group) exists,
+//! renders the units and the script again, and writes only those whose
+//! content differs. Then, only if something changed: `systemctl
+//! daemon-reload`; Sulam's firewall table loaded again (the new script is
+//! checked with `nft -c` before it replaces the old one; loading it replaces
+//! table inet sulam and nothing else); and `systemctl try-restart` of each
+//! changed unit, which restarts it only if it is running. With nothing
+//! changed it prints nothing and restarts nothing.
+//!
+//! sulam-control is left to step 10 when step 10 runs in this same run: it
+//! restarts the control server anyway, after writing its config.
+//!
+//! If anything fails after the first file is written, every file written is
+//! put back as it was, so the next run finds the difference again and does
+//! it all again.
+
+use std::fs;
+use std::path::PathBuf;
+
+use super::{ensure_node_dir, ensure_node_group, ensure_user, nft, nft_path, role_units};
+use crate::fsutil;
+use crate::install::Ctx;
+use crate::paths;
+use crate::preflight::Role;
+use crate::runner::Runner;
+use crate::state::Step;
+use crate::system::units;
+
+/// A file to write: where, the new text, and what was there before.
+struct Change {
+    path: PathBuf,
+    new: String,
+    old: Option<Vec<u8>>,
+}
+
+/// Applies step 2's outputs again on an install whose step 2 is done.
+/// Does nothing when step 2 has not run yet: step 2 itself writes them.
+pub fn reapply(ctx: &mut Ctx) -> Result<(), String> {
+    let role = ctx.state.role();
+    if !ctx.state.is_done(Step::System) {
+        return Ok(());
+    }
+    let root = ctx.root;
+    let nft = nft_path(root, ctx.runner.is_dry())?;
+
+    // Each says so only when it creates one.
+    ensure_user(ctx.runner, root, false)?;
+    if matches!(role, Role::All | Role::Node) {
+        // Before the script is checked: nft looks the group up by name.
+        ensure_node_group(ctx.runner, false)?;
+        ensure_node_dir(ctx.runner, root)?;
+    }
+
+    let script = changed(
+        root.path(paths::FIREWALL_SCRIPT),
+        nft::script(role, &ctx.config.limits),
+    )?;
+    let mut unit_changes = Vec::new();
+    for (name, text) in role_units(role, nft) {
+        if let Some(c) = changed(root.path(&format!("{}/{name}", paths::UNIT_DIR)), text)? {
+            unit_changes.push((name, c));
+        }
+    }
+    if script.is_none() && unit_changes.is_empty() {
+        return Ok(());
+    }
+
+    // The new script is checked before anything is written.
+    let candidate = root.path(&format!("{}.new", paths::FIREWALL_SCRIPT));
+    if let Some(c) = &script {
+        fsutil::write_atomic(&candidate, c.new.as_bytes(), 0o644)
+            .map_err(|e| format!("{}: {e}", candidate.display()))?;
+        let checked = ctx.runner.run_ok(
+            nft,
+            &["-c", "-f", &format!("{}.new", paths::FIREWALL_SCRIPT)],
+        );
+        if let Err(e) = checked {
+            let _ = fs::remove_file(&candidate);
+            return Err(format!(
+                "the new firewall script does not load, so {} was kept: {e}",
+                paths::FIREWALL_SCRIPT
+            ));
+        }
+    }
+
+    let mut written: Vec<&Change> = Vec::new();
+    let result = (|| {
+        if let Some(c) = &script {
+            fsutil::rename_durable(&candidate, &c.path)
+                .map_err(|e| format!("{}: {e}", c.path.display()))?;
+            written.push(c);
+        }
+        for (_, c) in &unit_changes {
+            fsutil::write_atomic(&c.path, c.new.as_bytes(), 0o644)
+                .map_err(|e| format!("{}: {e}", c.path.display()))?;
+            written.push(c);
+        }
+        apply(ctx, nft, script.is_some(), &unit_changes)
+    })();
+    if let Err(e) = result {
+        let _ = fs::remove_file(&candidate);
+        for c in written {
+            restore(c);
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Reloads systemd and the firewall, and restarts the changed units that
+/// are running.
+fn apply(
+    ctx: &mut Ctx,
+    nft: &str,
+    script: bool,
+    unit_changes: &[(&'static str, Change)],
+) -> Result<(), String> {
+    let r: &mut dyn Runner = &mut *ctx.runner;
+    if script {
+        println!("Updated {}; loading it.", paths::FIREWALL_SCRIPT);
+    }
+    if !unit_changes.is_empty() {
+        r.run_ok("systemctl", &["daemon-reload"])?;
+    }
+    let firewall_unit = unit_changes.iter().any(|(n, _)| *n == units::FIREWALL);
+    if firewall_unit {
+        println!("Updated {}; loading the firewall again.", units::FIREWALL);
+    }
+    if script || firewall_unit {
+        // A reload replaces table inet sulam in one transaction, with no
+        // moment without it; a firewall that is not running is started.
+        r.run_ok("systemctl", &["reload-or-restart", units::FIREWALL])?;
+        r.run_ok(nft, &["list", "table", "inet", "sulam"])?;
+    }
+    // Step 10 restarts the control server itself when it runs in this run.
+    let step_10_runs =
+        Step::for_role(ctx.state.role()).contains(&Step::Start) && !ctx.state.is_done(Step::Start);
+    for (name, _) in unit_changes {
+        match *name {
+            units::FIREWALL => {}
+            units::CONTROL if step_10_runs => {
+                println!("Updated {name}; step 10 restarts it.");
+            }
+            _ => {
+                println!("Updated {name}; restarting it if it is running.");
+                r.run_ok("systemctl", &["try-restart", name])?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The change to `path` if `new` differs from what is there.
+fn changed(path: PathBuf, new: String) -> Result<Option<Change>, String> {
+    let old = match fs::read(&path) {
+        Ok(b) => Some(b),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    if old.as_deref() == Some(new.as_bytes()) {
+        return Ok(None);
+    }
+    Ok(Some(Change { path, new, old }))
+}
+
+/// Puts back what was at `c.path` before (or removes a file that was not
+/// there). Best effort: the error being reported is the first one.
+fn restore(c: &Change) {
+    let _ = match &c.old {
+        Some(b) => fsutil::write_atomic(&c.path, b, 0o644),
+        None => fs::remove_file(&c.path),
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fsutil::TestDir;
+    use crate::runner::{Output, Script};
+    use crate::state::State;
+    use crate::system::tests::{fake_nft, me_passwd};
+    use std::os::unix::fs::MetadataExt;
+    use sulam_core::Network;
+
+    /// Answers like a server where Sulam's user and group exist and every
+    /// command succeeds.
+    fn installed(cmd: &str) -> Output {
+        match cmd {
+            "getent passwd sulam" => Output::code(0, &me_passwd()),
+            _ => Output::code(0, ""),
+        }
+    }
+
+    /// A server where step 2 ran, and a state with `done` recorded.
+    fn set_up(tag: &str, role: Role, done: &[Step]) -> (TestDir, State) {
+        let t = TestDir::new(tag);
+        fake_nft(&t);
+        let root = t.root();
+        let mut state = State::new(role, Network::Sepolia, None);
+        let mut r = Script::new(installed);
+        super::super::run(&mut Ctx::for_test(&root, state.clone(), &mut r)).unwrap();
+        for s in done {
+            state.mark_done(*s);
+        }
+        (t, state)
+    }
+
+    fn reapply_with(t: &TestDir, state: &State, r: &mut Script) -> Result<(), String> {
+        let root = t.root();
+        reapply(&mut Ctx::for_test(&root, state.clone(), r))
+    }
+
+    fn unit_path(t: &TestDir, name: &str) -> PathBuf {
+        t.root().path(&format!("{}/{name}", paths::UNIT_DIR))
+    }
+
+    /// Makes a file look as an older installer wrote it.
+    fn age(path: &PathBuf, from: &str, to: &str) -> String {
+        let text = fs::read_to_string(path).unwrap();
+        assert!(text.contains(from), "{}", path.display());
+        let old = text.replace(from, to);
+        fs::write(path, &old).unwrap();
+        old
+    }
+
+    /// The commands that change something (not the user and group lookups).
+    fn effects(r: &Script) -> Vec<&String> {
+        r.calls
+            .iter()
+            .filter(|c| !c.starts_with("getent"))
+            .collect()
+    }
+
+    #[test]
+    fn nothing_changed_writes_reloads_and_restarts_nothing() {
+        let (t, state) = set_up("reapply-same", Role::All, Step::for_role(Role::All));
+        let root = t.root();
+        let mut files: Vec<PathBuf> = role_units(Role::All, "/usr/sbin/nft")
+            .into_iter()
+            .map(|(n, _)| unit_path(&t, n))
+            .collect();
+        files.push(root.path(paths::FIREWALL_SCRIPT));
+        let inodes = || {
+            files
+                .iter()
+                .map(|p| fs::metadata(p).unwrap().ino())
+                .collect::<Vec<_>>()
+        };
+        let before = inodes();
+        let mut r = Script::new(installed);
+        reapply_with(&t, &state, &mut r).unwrap();
+        assert!(effects(&r).is_empty(), "{:?}", r.calls);
+        // Not even rewritten with the same content.
+        assert_eq!(before, inodes());
+    }
+
+    #[test]
+    fn a_changed_unit_is_written_reloaded_and_only_it_restarted() {
+        let (t, state) = set_up("reapply-unit", Role::Node, &[Step::Download, Step::System]);
+        let node = unit_path(&t, units::NODE);
+        let new = fs::read_to_string(&node).unwrap();
+        age(&node, "Group=sulam-node", "Group=sulam");
+        // An install from before the group existed gets it first.
+        let mut r = Script::new(|cmd| match cmd {
+            "getent group sulam-node" => Output::code(2, ""),
+            c => installed(c),
+        });
+        reapply_with(&t, &state, &mut r).unwrap();
+        assert_eq!(fs::read_to_string(&node).unwrap(), new);
+        assert_eq!(
+            effects(&r),
+            [
+                "groupadd --system sulam-node",
+                "systemctl daemon-reload",
+                "systemctl try-restart sulam-node.service",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_changed_firewall_script_is_checked_then_loaded() {
+        let (t, state) = set_up("reapply-nft", Role::Node, &[Step::Download, Step::System]);
+        let root = t.root();
+        let script = root.path(paths::FIREWALL_SCRIPT);
+        let new = fs::read_to_string(&script).unwrap();
+        age(&script, "fib daddr type local", "ip daddr 192.0.2.1");
+        let mut r = Script::new(installed);
+        reapply_with(&t, &state, &mut r).unwrap();
+        assert_eq!(fs::read_to_string(&script).unwrap(), new);
+        assert!(!root.path("/etc/sulam/firewall.nft.new").exists());
+        assert_eq!(
+            effects(&r),
+            [
+                "/usr/sbin/nft -c -f /etc/sulam/firewall.nft.new",
+                "systemctl reload-or-restart sulam-firewall.service",
+                "/usr/sbin/nft list table inet sulam",
+            ]
+        );
+        for c in &r.calls {
+            assert!(!c.contains("flush") && !c.contains("ruleset"), "{c}");
+        }
+    }
+
+    #[test]
+    fn a_script_that_fails_its_check_is_not_used() {
+        let (t, state) = set_up(
+            "reapply-badnft",
+            Role::Node,
+            &[Step::Download, Step::System],
+        );
+        let root = t.root();
+        let script = root.path(paths::FIREWALL_SCRIPT);
+        let old_script = age(&script, "fib daddr type local", "ip daddr 192.0.2.1");
+        let node = unit_path(&t, units::NODE);
+        let old_unit = age(&node, "Group=sulam-node", "Group=sulam");
+        let mut r = Script::new(|cmd| match cmd {
+            c if c.contains("nft -c") => Output {
+                code: Some(1),
+                stdout: String::new(),
+                stderr: "Error: syntax error".into(),
+            },
+            c => installed(c),
+        });
+        let e = reapply_with(&t, &state, &mut r).unwrap_err();
+        assert!(e.contains("/etc/sulam/firewall.nft was kept"), "{e}");
+        assert!(e.contains("syntax error"), "{e}");
+        // Nothing written, nothing reloaded.
+        assert_eq!(fs::read_to_string(&script).unwrap(), old_script);
+        assert_eq!(fs::read_to_string(&node).unwrap(), old_unit);
+        assert!(!root.path("/etc/sulam/firewall.nft.new").exists());
+        assert!(!r.calls.iter().any(|c| c.starts_with("systemctl")));
+    }
+
+    #[test]
+    fn a_failed_restart_puts_the_old_files_back() {
+        let (t, state) = set_up(
+            "reapply-rollback",
+            Role::Node,
+            &[Step::Download, Step::System],
+        );
+        let root = t.root();
+        let script = root.path(paths::FIREWALL_SCRIPT);
+        let old_script = age(&script, "fib daddr type local", "ip daddr 192.0.2.1");
+        let node = unit_path(&t, units::NODE);
+        let old_unit = age(&node, "Group=sulam-node", "Group=sulam");
+        let mut r = Script::new(|cmd| match cmd {
+            "systemctl try-restart sulam-node.service" => Output::code(1, ""),
+            c => installed(c),
+        });
+        let e = reapply_with(&t, &state, &mut r).unwrap_err();
+        assert!(e.contains("try-restart sulam-node.service"), "{e}");
+        assert_eq!(fs::read_to_string(&script).unwrap(), old_script);
+        assert_eq!(fs::read_to_string(&node).unwrap(), old_unit);
+        // So the next run does it again.
+        let mut r = Script::new(installed);
+        reapply_with(&t, &state, &mut r).unwrap();
+        assert!(
+            r.calls
+                .iter()
+                .any(|c| c == "systemctl try-restart sulam-node.service")
+        );
+    }
+
+    #[test]
+    fn the_control_server_waits_for_step_10_when_it_runs() {
+        // Step 10 runs in this run (plans changed): it restarts sulam-control.
+        let not_10: Vec<Step> = Step::for_role(Role::All)
+            .iter()
+            .copied()
+            .filter(|s| !matches!(s, Step::Start | Step::Done))
+            .collect();
+        let (t, state) = set_up("reapply-control-10", Role::All, &not_10);
+        age(&unit_path(&t, units::CONTROL), "KillMode=mixed\n", "");
+        age(
+            &unit_path(&t, units::NODE),
+            "Group=sulam-node",
+            "Group=sulam",
+        );
+        let mut r = Script::new(installed);
+        reapply_with(&t, &state, &mut r).unwrap();
+        assert_eq!(
+            effects(&r),
+            [
+                "systemctl daemon-reload",
+                "systemctl try-restart sulam-node.service",
+            ]
+        );
+
+        // Everything done: restarted here, if it is running.
+        let (t, state) = set_up("reapply-control", Role::All, Step::for_role(Role::All));
+        age(&unit_path(&t, units::CONTROL), "KillMode=mixed\n", "");
+        let mut r = Script::new(installed);
+        reapply_with(&t, &state, &mut r).unwrap();
+        assert_eq!(
+            effects(&r),
+            [
+                "systemctl daemon-reload",
+                "systemctl try-restart sulam-control.service",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_changed_firewall_unit_reloads_systemd_then_the_firewall() {
+        let (t, state) = set_up(
+            "reapply-fwunit",
+            Role::Control,
+            Step::for_role(Role::Control),
+        );
+        age(
+            &unit_path(&t, units::FIREWALL),
+            "PartOf=nftables.service\n",
+            "",
+        );
+        let mut r = Script::new(installed);
+        reapply_with(&t, &state, &mut r).unwrap();
+        assert_eq!(
+            effects(&r),
+            [
+                "systemctl daemon-reload",
+                "systemctl reload-or-restart sulam-firewall.service",
+                "/usr/sbin/nft list table inet sulam",
+            ]
+        );
+    }
+
+    #[test]
+    fn before_step_2_is_done_nothing_is_applied() {
+        let t = TestDir::new("reapply-early");
+        fake_nft(&t);
+        let mut state = State::new(Role::Node, Network::Sepolia, None);
+        state.mark_done(Step::Download);
+        let mut r = Script::new(installed);
+        reapply_with(&t, &state, &mut r).unwrap();
+        assert!(r.calls.is_empty(), "{:?}", r.calls);
+        assert!(!t.root().path(paths::FIREWALL_SCRIPT).exists());
+    }
+
+    #[test]
+    fn a_finished_install_run_again_picks_up_a_changed_unit() {
+        let (t, state) = set_up(
+            "reapply-install",
+            Role::Node,
+            &[Step::Download, Step::System],
+        );
+        let root = t.root();
+        state.save(&root.path(paths::STATE)).unwrap();
+        age(
+            &unit_path(&t, units::NODE),
+            "Group=sulam-node",
+            "Group=sulam",
+        );
+        let state = crate::install::prepare(&crate::install::Start::Resume, &root).unwrap();
+        let mut r = Script::new(installed);
+        crate::install::run(state, &root, &mut r, reapply, |s, _| {
+            panic!("{s} ran again")
+        })
+        .unwrap();
+        assert!(
+            r.calls
+                .iter()
+                .any(|c| c == "systemctl try-restart sulam-node.service"),
+            "{:?}",
+            r.calls
+        );
+    }
+}
