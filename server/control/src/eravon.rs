@@ -169,9 +169,23 @@ pub struct OrderRow {
     /// `Opened`, `DeliveryClaimed`, `Confirmed`, `Refunded`, `Ruled`,
     /// `Closed`, `Swept`.
     pub events: Vec<(String, String)>,
+    /// `seller-order-show` only: the price in token base units
+    /// (`detail.fee.amount`, a decimal string). 0: not given.
+    pub amount: u128,
+    /// `seller-order-show` only: what the seller was paid when the case
+    /// closed, in token base units (`detail.fee.split.seller`). Absent until
+    /// the case is closed (../eravon crates/eravon-cli/src/deskops/orderpage.rs).
+    /// On a normal release it can exceed `amount`: the seller's fee deposit
+    /// comes back with it.
+    pub split_seller: Option<u128>,
 }
 
 impl OrderRow {
+    /// Whether the order's chain events include one with this name.
+    pub fn has_event(&self, name: &str) -> bool {
+        self.events.iter().any(|(n, _)| n == name)
+    }
+
     /// The transaction of the last event with this name.
     pub fn event_tx(&self, name: &str) -> Option<String> {
         self.events
@@ -405,6 +419,11 @@ impl Eravon {
             .ok_or_else(|| EravonError::BadAnswer("seller-order-show: no order".into()))?;
         let mut row = order_row(o);
         row.events = record_events(&v);
+        let fee = v.get("detail").and_then(|d| d.get("fee"));
+        row.amount = fee.and_then(|f| base_units(f.get("amount"))).unwrap_or(0);
+        row.split_seller = fee
+            .and_then(|f| f.get("split"))
+            .and_then(|s| base_units(s.get("seller")));
         // `status` cells are decimal strings (word_row of a uint256).
         row.seats = match v.get("status").and_then(|s| s.get("seats")) {
             Some(Value::String(x)) => x.parse().unwrap_or(0),
@@ -525,6 +544,19 @@ fn order_row(o: &Value) -> OrderRow {
         chain_id: o.get("chainId").and_then(Value::as_u64).unwrap_or(0),
         seats: 0,
         events: Vec::new(),
+        amount: 0,
+        split_seller: None,
+    }
+}
+
+/// A token amount in base units: a decimal string (a uint256 as text).
+/// Money is never read as a float. Not a whole number, or too large for
+/// u128: None.
+fn base_units(v: Option<&Value>) -> Option<u128> {
+    match v? {
+        Value::String(x) => x.parse().ok(),
+        Value::Number(n) => n.as_u64().map(u128::from),
+        _ => None,
     }
 }
 
@@ -819,5 +851,18 @@ mod tests {
             ReceiptPeek::parse(&format!("eravon-receipt:{}", util::b64url(b"{}"))),
             Err("receipt_form")
         );
+    }
+
+    #[test]
+    fn base_units_are_whole_numbers_only() {
+        let v = serde_json::json!({"a": "5000000", "b": 7, "c": "1.5", "d": "-1", "e": 1.5,
+            "f": "340282366920938463463374607431768211456"});
+        assert_eq!(base_units(v.get("a")), Some(5_000_000));
+        assert_eq!(base_units(v.get("b")), Some(7));
+        assert_eq!(base_units(v.get("c")), None);
+        assert_eq!(base_units(v.get("d")), None);
+        assert_eq!(base_units(v.get("e")), None);
+        assert_eq!(base_units(v.get("f")), None, "past u128");
+        assert_eq!(base_units(v.get("z")), None);
     }
 }

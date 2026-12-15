@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::app::App;
-use crate::config::{CHECKOUT_TTL_SECS, REFUND_WINDOW_SECS, TRIAL_CAP_PERCENT};
+use crate::config::{BYTES_PER_GB, CHECKOUT_TTL_SECS, REFUND_WINDOW_SECS, TRIAL_CAP_PERCENT};
 use crate::http::{Req, Resp};
 use crate::orders::{self, FlowError};
 use crate::store::{CheckoutRec, Data, OrderRec, OrderStatus};
@@ -272,6 +272,7 @@ fn view(app: &App, d: &Data, o: &OrderRec) -> serde_json::Value {
         "can_refund": can_refund,
         "can_keep": o.status == OrderStatus::Delivered && !in_dispute,
         "in_dispute": in_dispute,
+        "dispute_closed": o.dispute_tx.is_some(),
         "suspended": cred.is_some_and(|c| c.suspended),
     })
 }
@@ -355,6 +356,17 @@ async fn order_page(app: &App, req: &Req) -> Resp {
     if v["in_dispute"].as_bool() == Some(true) {
         b.push_str("<p>A dispute is open in Eravon. The judge decides; until then the subscription keeps working under its cap.</p>");
     }
+    // A dispute that left the buyer part of the plan (docs/design/control.md#disputes).
+    if v["dispute_closed"].as_bool() == Some(true)
+        && v["status"] == "unlocked"
+        && let (Some(cap), Some(plan)) = (v["cap_bytes"].as_u64(), v["plan"]["bytes"].as_u64())
+        && cap < plan
+    {
+        b.push_str(&format!(
+            "<p>The dispute was settled: your plan now has {}.</p>",
+            gigabytes(cap)
+        ));
+    }
     if v["can_refund"].as_bool() == Some(true) {
         let when = match v["refund_until"].as_i64() {
             Some(t) => format!(
@@ -373,6 +385,20 @@ async fn order_page(app: &App, req: &Req) -> Resp {
         b.push_str("<h2>Keep and unlock</h2><p>To keep the plan and lift the cap, open this order in the Eravon app and confirm it. Confirming gives up the refund. The cap lifts once the confirmation is on chain.</p>");
     }
     Resp::text(200, "text/html; charset=utf-8", page("Order", &b))
+}
+
+/// Bytes as a plan's GB ([`BYTES_PER_GB`], as plan titles count them), at
+/// most two decimals, rounded down: "60 GB", "33.33 GB".
+fn gigabytes(bytes: u64) -> String {
+    const GB: u64 = BYTES_PER_GB;
+    let whole = bytes / GB;
+    // The remainder is below 2^30, so × 100 cannot overflow.
+    let cents = bytes % GB * 100 / GB;
+    match cents {
+        0 => format!("{whole} GB"),
+        c if c % 10 == 0 => format!("{whole}.{} GB", c / 10),
+        c => format!("{whole}.{c:02} GB"),
+    }
 }
 
 fn back_link(c: &str) -> String {
@@ -520,5 +546,28 @@ async fn sub(app: &App, token: &str, req: &Req) -> Resp {
             .header("profile-update-interval", "12")
             .header("content-disposition", PROFILE_DISPOSITION),
         None => Resp::error(404, "not_found"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BYTES_PER_GB, gigabytes};
+    use crate::store::share_cap;
+
+    #[test]
+    fn gigabytes_count_1024_cubed_and_round_down_to_two_decimals() {
+        const G: u64 = BYTES_PER_GB;
+        assert_eq!(G, 1_073_741_824);
+        let plan = 100 * G;
+        assert_eq!(gigabytes(share_cap(plan, 3_000_000, 5_000_000)), "60 GB");
+        assert_eq!(gigabytes(plan / 100 * 60), "60 GB");
+        assert_eq!(gigabytes(share_cap(plan, 1, 3)), "33.33 GB");
+        assert_eq!(gigabytes(G * 5 / 2), "2.5 GB");
+        // 1.05 GB is 1127428915.2 bytes: one byte under it is still 1.04.
+        assert_eq!(gigabytes(G + G / 20), "1.04 GB");
+        assert_eq!(gigabytes(G + G / 20 + 1), "1.05 GB");
+        assert_eq!(gigabytes(G - 1), "0.99 GB");
+        assert_eq!(gigabytes(60_000_000_000), "55.87 GB", "not 10^9");
+        assert_eq!(gigabytes(0), "0 GB");
     }
 }

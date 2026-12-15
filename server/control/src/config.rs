@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub const REFUND_WINDOW_SECS: i64 = 3 * 86_400;
 /// G5: during the refund window the cap is 10% of the plan. Not configurable.
 pub const TRIAL_CAP_PERCENT: u64 = 10;
+/// Bytes in a plan's GB: 1024³, as the installer counts them (docs/design/installer.md#setup-flow step 9).
+pub const BYTES_PER_GB: u64 = 1024 * 1024 * 1024;
 /// docs/design/protocol.md#messages: a node reports every 60 s.
 pub const REPORT_INTERVAL_SECS: i64 = 60;
 /// docs/design/protocol.md#failure-behaviour: after 3 missed reports a node

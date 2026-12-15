@@ -162,6 +162,7 @@ fn order_row(o: &crate::store::OrderRec) -> Value {
         "id": o.id, "order": o.instance, "status": o.status.word(), "plan": o.plan_id,
         "flag": o.flag, "eravon_state": o.eravon_state, "note": o.note,
         "open_tx": o.open_tx, "claim_tx": o.claim_tx, "refund_tx": o.refund_tx, "confirm_tx": o.confirm_tx,
+        "dispute_tx": o.dispute_tx,
     })
 }
 
