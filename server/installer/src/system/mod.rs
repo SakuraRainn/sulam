@@ -60,7 +60,13 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     write_unit(root, units::FIREWALL, &units::firewall(nft))?;
     if matches!(role, Role::All | Role::Control) {
         write_control_units(root)?;
-        written.extend([units::CONTROL, units::SANCTIONS, units::SANCTIONS_TIMER]);
+        written.extend([
+            units::CONTROL,
+            units::SANCTIONS,
+            units::SANCTIONS_TIMER,
+            units::PAYOUT,
+            units::PAYOUT_TIMER,
+        ]);
     }
     if matches!(role, Role::All | Role::Node) {
         write_unit(root, units::NODE, &units::node())?;
@@ -165,11 +171,14 @@ fn write_unit(root: &Root, name: &str, text: &str) -> Result<(), String> {
     write(root, &format!("{}/{name}", paths::UNIT_DIR), text)
 }
 
-/// The control server and the daily sanctions-list fetch with its timer.
+/// The control server, and the daily sanctions-list fetch and split
+/// payout with their timers.
 fn write_control_units(root: &Root) -> Result<(), String> {
     write_unit(root, units::CONTROL, &units::control())?;
     write_unit(root, units::SANCTIONS, &units::sanctions())?;
-    write_unit(root, units::SANCTIONS_TIMER, &units::sanctions_timer())
+    write_unit(root, units::SANCTIONS_TIMER, &units::sanctions_timer())?;
+    write_unit(root, units::PAYOUT, &units::payout())?;
+    write_unit(root, units::PAYOUT_TIMER, &units::payout_timer())
 }
 
 /// Writes the role's service units again and reloads systemd, so a unit

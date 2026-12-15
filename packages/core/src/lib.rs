@@ -1,5 +1,6 @@
 //! Sulam core: chain client and shared types (docs/design/core.md).
 
+pub mod eth;
 pub mod protocol;
 
 /// Networks a Sulam service can run on (PROPOSAL G4, docs/design/installer.md, "Setup flow").

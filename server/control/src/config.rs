@@ -78,6 +78,35 @@ pub struct Config {
     /// Seconds between two passes of the order watcher.
     #[serde(default = "default_watch_interval")]
     pub watch_interval_secs: u64,
+    /// The daily payout of the split (docs/design/split.md, "Payout";
+    /// `sulam-control payout`). Absent: no payout runs.
+    #[serde(default)]
+    pub payout: Option<PayoutConfig>,
+}
+
+/// docs/design/split.md, "Payout": 50 USDC, in its smallest units.
+pub const PAYOUT_THRESHOLD: u64 = 50_000_000;
+
+/// The daily payout's settings, written by the installer (step 10).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PayoutConfig {
+    /// The split contract (the seller's Eravon payout address).
+    pub split: String,
+    /// The payout key's address; the key read must match it.
+    pub key_address: String,
+    /// The key file (`0x` and 64 hex digits), readable by its owner only.
+    /// Used only without systemd's credential (`payout.key` in
+    /// `$CREDENTIALS_DIRECTORY`): tests and manual runs.
+    #[serde(default)]
+    pub key_file: Option<PathBuf>,
+    /// `distribute()` is sent from this much `undistributed()`, in USDC's
+    /// smallest units.
+    #[serde(default = "default_payout_threshold")]
+    pub threshold: u64,
+}
+
+fn default_payout_threshold() -> u64 {
+    PAYOUT_THRESHOLD
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -161,6 +190,18 @@ impl Config {
                 && a[2..].bytes().all(|b| b.is_ascii_hexdigit()))
         {
             return Err("usdc: not an address (0x and 40 hex digits)".into());
+        }
+        if let Some(p) = &self.payout {
+            let addr = |a: &str| sulam_core::eth::parse_address(a).is_some();
+            if !addr(&p.split) {
+                return Err("payout.split: not an address (0x and 40 hex digits)".into());
+            }
+            if !addr(&p.key_address) {
+                return Err("payout.key_address: not an address (0x and 40 hex digits)".into());
+            }
+            if p.threshold == 0 {
+                return Err("payout.threshold: must be above 0".into());
+            }
         }
         let mut ids = std::collections::BTreeSet::new();
         for p in &self.plans {

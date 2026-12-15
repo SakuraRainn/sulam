@@ -9,8 +9,9 @@
 //!    `/etc/sulam/control/control.json` (docs/design/control.md; the fields
 //!    of `sulam_control::config::Config`), with the plan step 9 published,
 //!    Eravon's sending off, the endpoints, the network's USDC address and
-//!    the sanctions list's path. 0640 root:sulam: an endpoint URL may carry
-//!    an access key.
+//!    the sanctions list's path, and the daily payout's settings (`payout`:
+//!    the split, the payout key's address and file, the threshold). 0640
+//!    root:sulam: an endpoint URL may carry an access key.
 //! 2. `sulam-control --config … init` as `sulam`: makes the management CA,
 //!    listener certificate and store; prints the CA fingerprint, which is
 //!    recorded.
@@ -32,8 +33,9 @@
 //!    (`eravon seller-order-list`, as the order watcher does; it answers
 //!    `unscanned` when no chain node answers, CLI-SCHEMA.md §5).
 //! 6. Only then: shows the seller address, says this server now signs with
-//!    its key, and turns sending on (`sulam-control send on`, kept in the
-//!    store across restarts).
+//!    its key, turns on the daily split payout (`sulam-payout.timer`, once
+//!    step 6 has recorded the split and the payout key), and turns sending
+//!    on (`sulam-control send on`, kept in the store across restarts).
 //!
 //! Step 11 prints where everything is.
 
@@ -179,6 +181,7 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
         "  From now on this server signs and sends with this key: it delivers and \
          settles orders on its own."
     );
+    payout_timer(ctx)?;
     as_sulam(
         ctx,
         &control_bin(),
@@ -260,6 +263,28 @@ fn sanctions_list(ctx: &mut Ctx) -> Result<(), String> {
             unit::SANCTIONS
         ),
     }
+    Ok(())
+}
+
+/// Turns on the daily split payout, once step 6 has recorded the split and
+/// the payout key. It sends nothing now: the first run is at the next day.
+fn payout_timer(ctx: &mut Ctx) -> Result<(), String> {
+    let (Some(_), Some(key)) = (
+        &ctx.state.seller.split,
+        ctx.state.seller.payout_key_address.clone(),
+    ) else {
+        println!("  split payout: off (step 6 has not recorded the split and the payout key).");
+        return Ok(());
+    };
+    let threshold = ctx.config.split.payout_threshold_units()?;
+    ctx.runner
+        .run_ok("systemctl", &["enable", "--now", unit::PAYOUT_TIMER])?;
+    println!(
+        "  split payout: once a day, when the split holds {} USDC or more, the payout key \
+         {key} sends distribute() and a withdraw() for each recipient. It needs a little \
+         ETH for gas; `sulam-control queue` warns when it runs short.",
+        crate::config::decimal(threshold, USDC_DECIMALS)
+    );
     Ok(())
 }
 
@@ -412,6 +437,7 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
         "sanctions_list": paths::SANCTIONS_LIST,
         "rpc_urls": rpc_urls,
         "usdc": seller::usdc(network),
+        "payout": payout_config(ctx)?,
     });
     let dir = ctx.root.path(paths::ETC_CONTROL);
     fsutil::ensure_dir(&dir, 0o755).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -426,6 +452,27 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
         .map_err(|e| format!("chown {}: {e}", path.display()))?;
     println!("  control config: {}", paths::CONTROL_CONFIG);
     Ok(())
+}
+
+/// The daily payout's settings (docs/design/split.md, "Payout"): the split
+/// and the payout key step 6 recorded, the key's file (the payout service
+/// reads it as a systemd credential instead), and the threshold in USDC's
+/// smallest units. `null` while step 6 has not recorded both.
+fn payout_config(ctx: &Ctx) -> Result<Value, String> {
+    let (Some(split), Some(key)) = (
+        &ctx.state.seller.split,
+        &ctx.state.seller.payout_key_address,
+    ) else {
+        return Ok(Value::Null);
+    };
+    let threshold = u64::try_from(ctx.config.split.payout_threshold_units()?)
+        .map_err(|_| "split.payout_threshold: too large")?;
+    Ok(json!({
+        "split": split,
+        "key_address": key,
+        "key_file": paths::PAYOUT_KEY,
+        "threshold": threshold,
+    }))
 }
 
 /// Step 11: where everything is.
@@ -748,6 +795,54 @@ mod tests {
             std::fs::read_to_string(t.root().path("/etc/systemd/system/sulam-control.service"))
                 .unwrap();
         assert!(unit.contains("--config /etc/sulam/control/control.json serve"));
+    }
+
+    #[test]
+    fn the_payout_is_configured_and_its_timer_turned_on_before_sending() {
+        const SPLIT: &str = "0x00000000000000000000000000000000000000d5";
+        const KEY: &str = "0x00000000000000000000000000000000000000E7";
+        // Without a split and a payout key: no payout, no timer.
+        let (res, r, _, t) = run_with("payout-off", Role::Control, 404, r#"{"ok":true}"#);
+        res.unwrap();
+        assert!(control_config(&t)["payout"].is_null());
+        assert!(!r.calls.iter().any(|c| c.contains("sulam-payout")));
+
+        let t = TestDir::new("payout-on");
+        let (res, r, _) = run_in(&t, Role::Control, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.state.seller.split = Some(SPLIT.into());
+            ctx.state.seller.payout_key_address = Some(KEY.into());
+        });
+        res.unwrap();
+        let p = &control_config(&t)["payout"];
+        assert_eq!(p["split"], SPLIT);
+        assert_eq!(p["key_address"], KEY);
+        assert_eq!(p["key_file"], paths::PAYOUT_KEY);
+        // 50 USDC by default (docs/design/split.md, "Payout").
+        assert_eq!(p["threshold"], 50_000_000u64);
+        let calls = r.calls.join("\n");
+        let pos = |s: &str| {
+            calls
+                .find(s)
+                .unwrap_or_else(|| panic!("{s} not in {calls}"))
+        };
+        assert!(pos("systemctl enable --now sulam-payout.timer") < pos("send on"));
+        assert!(calls.lines().last().unwrap().ends_with("send on"));
+        for u in ["sulam-payout.service", "sulam-payout.timer"] {
+            assert!(
+                t.root().path(&format!("{}/{u}", paths::UNIT_DIR)).exists(),
+                "{u}"
+            );
+        }
+
+        // A threshold from sulam.toml.
+        let t = TestDir::new("payout-threshold");
+        let (res, _, _) = run_in(&t, Role::Control, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.state.seller.split = Some(SPLIT.into());
+            ctx.state.seller.payout_key_address = Some(KEY.into());
+            ctx.config.split.payout_threshold = Some("100".into());
+        });
+        res.unwrap();
+        assert_eq!(control_config(&t)["payout"]["threshold"], 100_000_000u64);
     }
 
     #[test]

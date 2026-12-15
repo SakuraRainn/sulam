@@ -136,6 +136,10 @@ pub struct Seller {
     /// The split contract, the Eravon payout address (step 6).
     #[serde(default)]
     pub split: Option<String>,
+    /// The payout key's address (step 6); the key itself is in
+    /// `/etc/sulam/control/payout.key`, never here.
+    #[serde(default)]
+    pub payout_key_address: Option<String>,
     /// The first plan's Eravon product id, saved but maybe not posted yet
     /// (step 9).
     #[serde(default)]

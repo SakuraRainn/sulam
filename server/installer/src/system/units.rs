@@ -7,6 +7,9 @@
 //!   (Debian's `nftables.service`) does not wipe it. It does not edit
 //!   `/etc/nftables.conf`.
 //! - `sulam-control.service` runs the control server.
+//! - `sulam-sanctions.timer` and `sulam-payout.timer` run `sulam-control
+//!   sanctions-fetch` and `sulam-control payout` once a day, each as a
+//!   oneshot service of its own.
 //! - `sulam-node.service` runs sulam-node, which starts Xray and Hysteria as
 //!   its own child processes (docs/design/node.md: it "configures and runs"
 //!   them). One unit means one sandbox and one capability grant for the
@@ -29,6 +32,13 @@ pub const NODE: &str = "sulam-node.service";
 /// (docs/design/control.md#sanctions-list).
 pub const SANCTIONS: &str = "sulam-sanctions.service";
 pub const SANCTIONS_TIMER: &str = "sulam-sanctions.timer";
+/// `sulam-control payout`, once a day by [`PAYOUT_TIMER`]
+/// (docs/design/split.md, "Payout").
+pub const PAYOUT: &str = "sulam-payout.service";
+pub const PAYOUT_TIMER: &str = "sulam-payout.timer";
+/// The credential name `sulam-control payout` reads the payout key under:
+/// `$CREDENTIALS_DIRECTORY/payout.key`.
+pub const PAYOUT_KEY_CREDENTIAL: &str = "payout.key";
 
 /// Hardening shared by the control server and the node.
 const HARDENING: &str = "\
@@ -195,6 +205,63 @@ WantedBy=timers.target
     )
 }
 
+/// The daily payout of the split. A unit of its own, not part of the
+/// control server: only this short run gets the payout key, and the
+/// long-running server, which faces the internet, never holds it.
+pub fn payout() -> String {
+    let bin = paths::BIN_DIR;
+    let var_control = paths::VAR_CONTROL;
+    let config = paths::CONTROL_CONFIG;
+    let key = paths::PAYOUT_KEY;
+    format!(
+        "\
+# Written by `sulam install` (step 2). Pays out the split: distribute() and
+# withdraw() for each recipient, from the payout key, which only holds ETH
+# for gas (docs/design/split.md, \"Payout\").
+[Unit]
+Description=Sulam split payout
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=sulam
+Group=sulam
+ExecStart={bin}/sulam-control --config {config} payout
+TimeoutStartSec=1h
+StateDirectory=sulam/control
+StateDirectoryMode=0700
+WorkingDirectory={var_control}
+# The payout key stays root:root 0600 on disk; systemd hands a copy to this
+# service only, in its private credentials directory. Step 6 creates it.
+LoadCredential={PAYOUT_KEY_CREDENTIAL}:{key}
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+{HARDENING}"
+    )
+}
+
+/// Runs [`PAYOUT`] once a day, and at boot if a run was missed.
+pub fn payout_timer() -> String {
+    format!(
+        "\
+# Written by `sulam install` (step 2). Pays out the split daily, once it
+# holds the threshold; step 10 turns it on.
+[Unit]
+Description=Daily payout of Sulam's split
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+Unit={PAYOUT}
+
+[Install]
+WantedBy=timers.target
+"
+    )
+}
+
 pub fn node() -> String {
     let bin = paths::BIN_DIR;
     let (etc_node, var_node) = (paths::ETC_NODE, paths::VAR_NODE);
@@ -347,6 +414,43 @@ mod tests {
             assert!(k.contains(&want), "missing {want} in\n{timer}");
         }
         assert!(SANCTIONS.starts_with("sulam-") && SANCTIONS.ends_with(".service"));
+    }
+
+    #[test]
+    fn the_payout_runs_daily_as_sulam_with_the_key_as_a_credential() {
+        let unit = payout();
+        let k = keys(&unit);
+        for want in [
+            "Type=oneshot",
+            "User=sulam",
+            "ExecStart=/opt/sulam/bin/sulam-control --config /etc/sulam/control/control.json payout",
+            "StateDirectory=sulam/control",
+            "LoadCredential=payout.key:/etc/sulam/control/payout.key",
+            "CapabilityBoundingSet=",
+            "NoNewPrivileges=yes",
+            "ProtectSystem=strict",
+        ] {
+            assert!(k.contains(&want), "missing {want} in\n{unit}");
+        }
+        // The key file itself is not opened up, and no other unit gets it.
+        assert!(!k.iter().any(|l| (l.starts_with("ReadWritePaths=")
+            || l.starts_with("ReadOnlyPaths="))
+            && l.contains("/etc/sulam/control")));
+        for other in [control(), node(), sanctions()] {
+            assert!(!other.contains("payout.key"), "{other}");
+        }
+        assert!(!unit.contains("eravon.pass") && !unit.contains("[Install]"));
+        let timer = payout_timer();
+        let k = keys(&timer);
+        for want in [
+            "OnCalendar=daily",
+            "Persistent=true",
+            "Unit=sulam-payout.service",
+            "WantedBy=timers.target",
+        ] {
+            assert!(k.contains(&want), "missing {want} in\n{timer}");
+        }
+        assert!(PAYOUT.starts_with("sulam-") && PAYOUT.ends_with(".service"));
     }
 
     #[test]

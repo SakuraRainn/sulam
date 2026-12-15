@@ -33,6 +33,7 @@
 //! ]
 //! address = "0x…"              # Sepolia only: a split you deployed yourself
 //! rpc_url = "https://…"        # Sepolia node for checking it, if Eravon has none
+//! payout_threshold = "50"      # USDC: the daily payout runs from this much
 //!
 //! [vault]
 //! allowance = "25"             # step 7: USDC Eravon may draw for deposits
@@ -196,6 +197,26 @@ pub struct Split {
     /// own node list for Sepolia cannot be read. Never printed.
     #[serde(default)]
     pub rpc_url: Option<String>,
+    /// The daily payout (docs/design/split.md, "Payout") calls the split's
+    /// `distribute()` and `withdraw()` once it holds this much, in USDC.
+    /// Default [`PAYOUT_THRESHOLD`].
+    #[serde(default)]
+    pub payout_threshold: Option<String>,
+}
+
+/// The default payout threshold, in USDC (docs/design/split.md, "Payout").
+pub const PAYOUT_THRESHOLD: &str = "50";
+
+impl Split {
+    /// The payout threshold in USDC's smallest units.
+    pub fn payout_threshold_units(&self) -> Result<u128, String> {
+        let t = self.payout_threshold.as_deref().unwrap_or(PAYOUT_THRESHOLD);
+        let n = units(t, USDC_DECIMALS).map_err(|e| format!("split.payout_threshold: {e}"))?;
+        if n == 0 {
+            return Err("split.payout_threshold: must be above 0".into());
+        }
+        Ok(n)
+    }
 }
 
 /// Step 7: the vault.
@@ -507,6 +528,7 @@ impl Config {
             // The URL may carry an access key: it is not repeated.
             return Err("split.rpc_url: not an http:// or https:// URL".into());
         }
+        c.split.payout_threshold_units()?;
         for j in &c.judges {
             j.candidate()?;
         }
@@ -626,7 +648,13 @@ price = "7.5"
         );
         assert_eq!(c.plan.price, "7.5");
         assert_eq!(c.plan.title, "100 GB / 30 days");
+        // docs/design/split.md, "Payout": 50 USDC unless set.
+        assert_eq!(c.split.payout_threshold_units(), Ok(50_000_000));
+        let p = Config::parse("[split]\npayout_threshold = \"12.5\"\n").unwrap();
+        assert_eq!(p.split.payout_threshold_units(), Ok(12_500_000));
         for bad in [
+            "[split]\npayout_threshold = \"0\"\n",
+            "[split]\npayout_threshold = \"1.0000001\"\n",
             "[[judges]]\nlabel = \"x\"\n",
             "[[judges]]\naddress = \"0x1\"\nlabel = \"x\"\n",
             "[split]\ndonations = [{ address = \"0xzz\", bps = 1 }]\n",
