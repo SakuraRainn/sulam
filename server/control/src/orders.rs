@@ -724,6 +724,16 @@ fn close(d: &mut crate::store::Data, id: &str, status: OrderStatus, why: &str, n
     }
 }
 
+/// A dispute is open in Eravon (as last read). Neither a seller refund nor
+/// Keep and unlock is possible then: the contract refuses `refund` while
+/// the seat is in dispute and the ruling window runs (../eravon
+/// base/eravon-standard/src/Eravon.sol `_refund`, `WrongPhase`), and the
+/// judge decides. Refusing here keeps the credential: revoking it first
+/// would cut the buyer off before a refund that cannot be sent.
+pub fn in_dispute(o: &OrderRec) -> bool {
+    matches!(o.eravon_state.as_str(), "disputed" | "awaitRedraw")
+}
+
 /// The buyer asks for a refund (`Refund` in the dashboard). Allowed until
 /// 3 days after delivery, and before delivery. The credential is revoked at
 /// once; `seller-refund` follows in the flow.
@@ -735,6 +745,9 @@ pub async fn request_refund(app: &App, checkout_hash: &str) -> Result<(), FlowEr
             .await
             .ok_or(FlowError::NotFound)?;
         let now = app.now();
+        if in_dispute(&o) {
+            return Err(FlowError::Conflict("in_dispute"));
+        }
         match o.status {
             OrderStatus::RefundRequested | OrderStatus::Refunded => return Ok(()),
             OrderStatus::Opened => {}
@@ -776,6 +789,9 @@ pub async fn keep(app: &App, checkout_hash: &str, sig: Option<&str>) -> Result<b
         .ok_or(FlowError::NotFound)?;
     match o.status {
         OrderStatus::Unlocked => return Ok(true),
+        OrderStatus::Delivered if in_dispute(&o) => {
+            return Err(FlowError::Conflict("in_dispute"));
+        }
         OrderStatus::Delivered => {}
         _ => return Err(FlowError::Conflict("not_delivered")),
     }

@@ -780,3 +780,42 @@ async fn signin_is_a_stub() {
     assert_eq!(s, 200);
     assert_eq!(v["plans"][0]["trial_cap_bytes"], json!(PLAN_BYTES / 10));
 }
+
+/// A dispute open in Eravon: the page offers neither Refund nor Keep and
+/// unlock, and both requests are refused with the credential kept. The
+/// contract refuses a seller refund while the ruling window runs.
+#[tokio::test]
+async fn no_refund_or_keep_during_a_dispute() {
+    let env = Env::new("dispute", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = opened_order(&env, &app, (sent_answer("claimDelivery", "0xc1"), 0)).await;
+    env.show("awaitConfirm", T0 + 3 * 86400);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    env.show("disputed", T0 + 4 * 86400);
+    orders::tick_all(&app).await;
+    let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
+    assert_eq!(v["in_dispute"], true, "{v}");
+    assert_eq!(v["can_refund"], false, "{v}");
+    assert_eq!(v["can_keep"], false, "{v}");
+    assert!(v["subscription_url"].is_string(), "service continues: {v}");
+    let (s, v, _) = call(
+        &app,
+        "POST",
+        &format!("/api/orders/{c}/refund"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!((s, v["error"].as_str()), (409, Some("in_dispute")));
+    let (s, v, _) = call(&app, "POST", &format!("/api/orders/{c}/keep"), &Value::Null).await;
+    assert_eq!((s, v["error"].as_str()), (409, Some("in_dispute")));
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    assert!(
+        app.read(|d| d.credentials.len() == 1 && d.tombstones.is_empty())
+            .await
+    );
+    assert!(!env.calls().lines().any(|l| l.starts_with("seller-refund")));
+    let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert!(page.contains("A dispute is open"), "{page}");
+}
