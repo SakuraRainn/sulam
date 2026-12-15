@@ -90,13 +90,7 @@ pub async fn run(app: &App, cmd: Cmd) -> Value {
                 .read(|d| {
                     d.orders
                         .values()
-                        .filter(|o| {
-                            o.status == OrderStatus::Flagged
-                                || o.note.starts_with(orders::RELEASE_PENDING)
-                                || o.note.starts_with(orders::T1_PENDING)
-                                || o.note == orders::RULING_AFTER_REFUND
-                                || o.note == orders::COMPLETED_AFTER_REFUND
-                        })
+                        .filter(|o| o.status == OrderStatus::Flagged || o.note.needs_operator())
                         .map(order_row)
                         .collect::<Vec<_>>()
                 })

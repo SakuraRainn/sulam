@@ -248,9 +248,10 @@ pub struct OrderRec {
     /// Eravon's last state word for the order.
     #[serde(default)]
     pub eravon_state: String,
-    /// Last thing that went wrong, for the console. Never holds a secret.
+    /// What the order waits for, or the last thing that went wrong, for the
+    /// console. Stored as one string. Never holds a secret.
     #[serde(default)]
-    pub note: String,
+    pub note: crate::note::Note,
     pub created_at: i64,
     pub updated_at: i64,
 }

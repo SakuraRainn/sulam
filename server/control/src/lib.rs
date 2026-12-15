@@ -9,6 +9,7 @@ pub mod eravon;
 pub mod http;
 pub mod log;
 pub mod mgmt;
+pub mod note;
 pub mod orders;
 pub mod payers;
 pub mod payout;
