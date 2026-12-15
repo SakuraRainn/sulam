@@ -808,3 +808,34 @@ async fn unpaid_order_page_offers_the_pay_link() {
     assert!(page.contains("Pay in the Eravon app"), "{page}");
     assert!(page.contains(&pay.replace('&', "&amp;")), "{page}");
 }
+
+/// The home page's Buy button: a form that makes a checkout and opens its
+/// order page, which offers the pay link. An unknown plan is refused.
+#[tokio::test]
+async fn buy_button_opens_an_order_page_with_the_pay_link() {
+    let env = Env::new("buy", true);
+    let app = env.open();
+    let (s, _, home) = call(&app, "GET", "/", &Value::Null).await;
+    assert_eq!(s, 200);
+    assert!(
+        home.contains(r#"action="/buy""#) && home.contains(r#"value="p100""#),
+        "{home}"
+    );
+    let before = app.read(|d| d.checkouts.len()).await;
+    let r = web::handle(app.clone(), Req::new("POST", "/buy", b"plan=p100")).await;
+    assert_eq!(r.status, 303);
+    let loc = r
+        .headers
+        .iter()
+        .find(|(k, _)| k == "location")
+        .map(|(_, v)| v.clone())
+        .unwrap();
+    assert!(loc.starts_with("/order?c="), "{loc}");
+    assert_eq!(app.read(|d| d.checkouts.len()).await, before + 1);
+    let (s, _, page) = call(&app, "GET", &loc, &Value::Null).await;
+    assert_eq!(s, 200);
+    assert!(page.contains("Pay in the Eravon app"), "{page}");
+    let r = web::handle(app.clone(), Req::new("POST", "/buy", b"plan=nope")).await;
+    assert_eq!(r.status, 404);
+    assert_eq!(app.read(|d| d.checkouts.len()).await, before + 1);
+}
