@@ -14,6 +14,9 @@ pub const STATE: &str = "/var/lib/sulam/install-state.json";
 pub const DOWNLOADS: &str = "/var/lib/sulam/downloads";
 /// The installed programs: sulam-control, sulam-node, eravon, xray, hysteria.
 pub const BIN_DIR: &str = "/opt/sulam/bin";
+/// Where the operator's commands are linked, so `sudo sulam-control queue`
+/// finds them: it is on sudo's `secure_path` and root's PATH.
+pub const LINK_DIR: &str = "/usr/local/bin";
 /// Sulam's configuration.
 pub const ETC: &str = "/etc/sulam";
 /// sulam-node's key, certificates and control address (written by
@@ -32,7 +35,7 @@ pub const PAYOUT_KEY: &str = "/etc/sulam/control/payout.key";
 /// The control server's config folder (0755: its files guard themselves).
 pub const ETC_CONTROL: &str = "/etc/sulam/control";
 /// The control server's config (`sulam-control --config`), written by step 10.
-pub const CONTROL_CONFIG: &str = "/etc/sulam/control/control.json";
+pub const CONTROL_CONFIG: &str = sulam_core::CONTROL_CONFIG;
 /// The Eravon data root of the seller seat (`eravon --data`), inside the
 /// control server's state directory so the service can write it.
 pub const ERAVON_DATA: &str = "/var/lib/sulam/control/eravon";

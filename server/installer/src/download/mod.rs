@@ -23,6 +23,7 @@ use ureq::Agent;
 
 pub use fetch::sha256_file;
 use fetch::{MAX_SIZE, sha256};
+pub use pins::programs;
 use pins::{Arch, Kind, Pin, Pins, RELEASE_PINS, RecordCheck, ReleaseRecord, ZikaronRecord};
 
 use crate::fsutil;

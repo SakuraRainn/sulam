@@ -3,6 +3,8 @@
 //! Once step 2 is done, `sulam install` skips it; but a newer installer may
 //! write other units or another firewall script. So every run first makes
 //! sure the `sulam` user (and for a node the `sulam-node` group) exists,
+//! makes the links to the operator's commands that are missing in
+//! `/usr/local/bin` (a path that holds something else stops the run), then
 //! renders the units and the script again, and writes only those whose
 //! content differs. Then, only if something changed: `systemctl
 //! daemon-reload`; Sulam's firewall table loaded again (the new script is
@@ -53,6 +55,11 @@ pub fn reapply(ctx: &mut Ctx) -> Result<(), String> {
         // Before the script is checked: nft looks the group up by name.
         ensure_node_group(ctx.runner, false)?;
         ensure_node_dir(ctx.runner, root)?;
+    }
+    // Before any file below is written: a path that is not Sulam's stops
+    // the run with nothing else changed.
+    for (link, target) in super::links::ensure(root, role)? {
+        println!("Linked {link} to {target}.");
     }
 
     let script = changed(
@@ -438,6 +445,34 @@ mod tests {
         reapply_with(&t, &state, &mut r).unwrap();
         assert!(r.calls.is_empty(), "{:?}", r.calls);
         assert!(!t.root().path(paths::FIREWALL_SCRIPT).exists());
+    }
+
+    #[test]
+    fn a_finished_install_gets_its_missing_links() {
+        // An install from before the links: they are made, and nothing
+        // else is written or restarted.
+        let (t, state) = set_up("reapply-links", Role::All, Step::for_role(Role::All));
+        let at = t.root().path("/usr/local/bin/sulam-control");
+        fs::remove_file(&at).unwrap();
+        let mut r = Script::new(installed);
+        reapply_with(&t, &state, &mut r).unwrap();
+        assert_eq!(
+            fs::read_link(&at).unwrap(),
+            std::path::Path::new("/opt/sulam/bin/sulam-control")
+        );
+        assert!(effects(&r).is_empty(), "{:?}", r.calls);
+
+        // Something else at the path stops the run before any file changes.
+        fs::remove_file(&at).unwrap();
+        fs::write(&at, b"mine").unwrap();
+        let node = unit_path(&t, units::NODE);
+        let old_unit = age(&node, "Group=sulam-node", "Group=sulam");
+        let mut r = Script::new(installed);
+        let e = reapply_with(&t, &state, &mut r).unwrap_err();
+        assert!(e.contains("is not Sulam's link"), "{e}");
+        assert_eq!(fs::read(&at).unwrap(), b"mine");
+        assert_eq!(fs::read_to_string(&node).unwrap(), old_unit);
+        assert!(effects(&r).is_empty(), "{:?}", r.calls);
     }
 
     #[test]
