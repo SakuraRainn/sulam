@@ -23,3 +23,13 @@
 - 以 `eravon <命令> --data … --now … --passcode-file …` 调用 Eravon（[Sulam 如何使用 Eravon](eravon.zh.md)）。口令经 systemd `LoadCredential=` 传入，从不出现在命令行上。`HOME` 设为 `/var/lib/sulam/control`，Eravon 在那里保存本机标记。
 - 发送（`--send true`）在安装程序第 10 步开启之前一直关闭（[安装流程](installer.zh.md#安装流程)）。运营者可以再关闭它；此时需要交易的订单在管理后台等待。
 - 买家凭返回地址中的结账密钥访问订单；只存其 SHA-256。钱包登录尚未实现。
+
+## 争议
+
+- 订单等待确认期间，买家可以在 Eravon 应用里发起争议。争议进行中（`disputed`）时，订阅照常可用，仍受上限约束。订单页提示争议进行中，不提供“退款”和“保留并解锁”，服务器也拒绝这两项请求。
+- 证据不是必需的：Galeed 判官可以在没有证据的情况下裁决（../galeed crates/app/src/verdict.rs，签署前检查）。卖家交付时已把所交付文件的清单提交到链上。服务器另行提交证据的功能尚未实现。
+- 裁决在同一笔交易中结案并付款。随后控制服务器从 `seller-order-show`（`detail.fee.split`，../eravon crates/eravon-cli/src/deskops/orderpage.rs）读取各方实得金额，按卖家所得占价格的比例设置凭证：
+  - 0：吊销凭证，订单以已退款结束，与卖家退款相同。
+  - 全价：上限提升到完整套餐，与“保留并解锁”相同。
+  - 介于两者之间：上限改为套餐流量的同一比例，直到订阅到期。卖家得到价格的 60%，买家保留 60% 的流量。
+- 买家签署的和解（`settled`）按同样方式处理。判官未按时裁决（`lapsed`）时只提示运营者；链上之后如何进行尚未核实。
