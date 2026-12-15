@@ -74,7 +74,8 @@ fn read_data(r: &mut impl Read, size: u64, max: u64) -> io::Result<Vec<u8>> {
     if size > max {
         return Err(io::Error::other("entry too large"));
     }
-    let mut data = Vec::with_capacity(size as usize);
+    let cap = usize::try_from(size).map_err(|_| io::Error::other("entry too large"))?;
+    let mut data = Vec::with_capacity(cap);
     r.take(size).read_to_end(&mut data)?;
     if (data.len() as u64) < size {
         return Err(io::ErrorKind::UnexpectedEof.into());

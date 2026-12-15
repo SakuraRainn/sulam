@@ -175,7 +175,8 @@ fn unzip(data: Vec<u8>, member: &str) -> Result<Vec<u8>, String> {
     if file.size() > MAX_SIZE {
         return Err(format!("{member} is too large"));
     }
-    let mut out = Vec::with_capacity(file.size() as usize);
+    let cap = usize::try_from(file.size()).map_err(|_| format!("{member} is too large"))?;
+    let mut out = Vec::with_capacity(cap);
     (&mut file)
         .take(MAX_SIZE)
         .read_to_end(&mut out)
