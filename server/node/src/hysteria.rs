@@ -46,6 +46,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
+use crate::blocklist;
 use crate::core::Delta;
 use crate::http;
 use crate::settings::NodeSettings;
@@ -74,29 +75,6 @@ pub fn env() -> Vec<(String, String)> {
     ]
 }
 
-/// Destinations the proxy never reaches: this host, private networks, link
-/// local (cloud metadata), CGNAT, multicast and reserved ranges. Hysteria
-/// resolves names before the ACL (app/cmd/server.go `wrapResolver`), so a
-/// name pointing here is refused too.
-pub const BLOCKED_CIDRS: &[&str] = &[
-    "0.0.0.0/8",
-    "10.0.0.0/8",
-    "100.64.0.0/10",
-    "127.0.0.0/8",
-    "169.254.0.0/16",
-    "172.16.0.0/12",
-    "192.0.0.0/24",
-    "192.168.0.0/16",
-    "198.18.0.0/15",
-    "224.0.0.0/4",
-    "240.0.0.0/4",
-    "::/128",
-    "::1/128",
-    "fc00::/7",
-    "fe80::/10",
-    "ff00::/8",
-];
-
 /// Extra settings only tests use.
 #[derive(Debug, Clone, Default)]
 pub struct TestHooks {
@@ -116,7 +94,9 @@ pub fn config(
         acl.push("direct(127.0.0.1)".into());
     }
     acl.push("reject(all, tcp/25)".into());
-    for c in BLOCKED_CIDRS {
+    // Hysteria resolves names before the ACL (app/cmd/server.go
+    // `wrapResolver`), so a name pointing at a blocked address is refused too.
+    for c in blocklist::blocked_cidrs(s) {
         acl.push(format!("reject({c})"));
     }
     acl.push("direct(all)".into());
@@ -343,6 +323,44 @@ mod tests {
         let a = args("/x.json");
         assert!(a.windows(2).any(|w| w == ["--log-level", "error"]));
         assert!(a.contains(&"--disable-update-check".to_string()));
+    }
+
+    fn acl_of(s: &NodeSettings) -> Vec<String> {
+        let c = config(s, "/c.crt", "/c.key", "S", &TestHooks::default());
+        c["acl"]["inline"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn acl_blocks_nat64_and_the_nodes_own_addresses() {
+        let acl = acl_of(&sample());
+        for r in ["reject(64:ff9b::/96)", "reject(64:ff9b:1::/48)"] {
+            assert!(acl.iter().any(|a| a == r), "{r} missing");
+        }
+        // Not `::ffff:0:0/96`: Go's net.IPNet reads it as covering every IPv4
+        // address. IPv4-mapped destinations are matched as IPv4 instead.
+        assert!(!acl.iter().any(|a| a.contains("::ffff")));
+        // A DNS host name is not resolved here; only address literals count.
+        assert!(!acl.iter().any(|a| a.contains("node.example.net")));
+
+        let mut s = sample();
+        s.host = "203.0.113.1".into();
+        s.listen = Some("198.51.100.7".into());
+        let acl = acl_of(&s);
+        assert!(acl.iter().any(|a| a == "reject(203.0.113.1/32)"));
+        assert!(acl.iter().any(|a| a == "reject(198.51.100.7/32)"));
+        assert_eq!(acl.last().map(String::as_str), Some("direct(all)"));
+
+        s.host = "[2001:db8::5]".into();
+        s.listen = Some("::".into());
+        let acl = acl_of(&s);
+        assert!(acl.iter().any(|a| a == "reject(2001:db8::5/128)"));
+        // An unspecified listen address (all addresses) adds no entry.
+        assert_eq!(acl.iter().filter(|a| *a == "reject(::/128)").count(), 1);
     }
 
     #[test]
