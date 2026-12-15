@@ -28,7 +28,19 @@
 //!   so it is set false: a wrong reading fails closed. Not checked: the
 //!   hex form mihomo accepts (we send lowercase, no colons).
 //!
-//! None of these formats was tried in a real client yet.
+//! Reality in Clash (mihomo): `reality-opts.support-x25519mlkem768: true`.
+//! mihomo drops the X25519MLKEM768 key share from its Client Hello unless
+//! this is set (mihomo `component/tls/reality.go`, `GetRealityConn`).
+//! REALITY as pinned by Xray 26.11.9 (XTLS/REALITY 4bb46b2, `tls.go`,
+//! "reject outdated/strange Client Hello that doesn't have X25519MLKEM768")
+//! refuses such a hello and forwards it to the target, so mihomo logs
+//! "REALITY Authentication: false". Tried on Sepolia test servers on
+//! 2026-12-14 with mihomo 1.19.34: refused without the option, 204 with it.
+//! xray-core (v2rayN) and sing-box 1.14.8 send the key share themselves.
+//!
+//! Tried in real clients on 2026-12-14: VLESS in xray-core 26.11.9,
+//! mihomo 1.19.34 and sing-box 1.14.8. Hysteria 2 pinning is not yet
+//! checked in each client.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -229,7 +241,7 @@ pub fn clash(c: &CredentialRec, nodes: &[&NodeRec]) -> String {
     for (n, e) in nodes.iter().zip(names(nodes)) {
         let v = &n.endpoints.vless;
         y.push_str(&format!(
-            "  - {{name: {}, type: vless, server: {}, port: {}, uuid: {}, network: tcp, udp: true, tls: true, flow: {}, servername: {}, client-fingerprint: {FINGERPRINT}, reality-opts: {{public-key: {}, short-id: {}}}}}\n",
+            "  - {{name: {}, type: vless, server: {}, port: {}, uuid: {}, network: tcp, udp: true, tls: true, flow: {}, servername: {}, client-fingerprint: {FINGERPRINT}, reality-opts: {{support-x25519mlkem768: true, public-key: {}, short-id: {}}}}}\n",
             q(&e.vless_name), q(&v.host), v.port, q(c.vless_uuid.expose()), q(flow(n)), q(&v.sni), q(&v.reality_public_key), q(&v.short_id)
         ));
         let h = &n.endpoints.hy2;
@@ -438,6 +450,22 @@ mod tests {
                 "{line}"
             );
         }
+    }
+
+    #[test]
+    fn clash_reality_sends_the_mlkem_key_share() {
+        let mut d = Data::default();
+        let id = d.create_credential(1000, 99);
+        let c = d.credentials[&id].clone();
+        let n = node("Tokyo", "203.0.113.5");
+        let y = clash(&c, &[&n]);
+        let line = y.lines().find(|l| l.contains("type: vless")).unwrap();
+        assert!(
+            line.contains(
+                "reality-opts: {support-x25519mlkem768: true, public-key: \"PUBKEY\", short-id: \"0a1b\"}"
+            ),
+            "{line}"
+        );
     }
 
     #[test]
