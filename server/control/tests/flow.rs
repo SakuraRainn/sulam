@@ -1111,8 +1111,10 @@ async fn second_pass_changes_nothing(env: &Env, app: &std::sync::Arc<App>) {
     );
 }
 
-/// The judge gave the buyer everything (seller 0): the credential is
-/// revoked and the order ends as refunded, as after a seller refund.
+/// The judge gave the buyer everything (`stage()` buyerBps 10000): the
+/// credential is revoked and the order ends as refunded, as after a seller
+/// refund. `detail.fee.split.seller` is nonzero (the seller's own deposit
+/// coming back) and must not count as a paid share.
 #[tokio::test]
 async fn dispute_ruled_for_the_buyer_refunds() {
     let _one = DISPUTES.lock().await;
@@ -1124,8 +1126,10 @@ async fn dispute_ruled_for_the_buyer_refunds() {
     assert!(file.exists());
     let lines = dispute_lines().len();
 
-    env.show_fee("ruled", 0, ruled_record(), fee(Some("0")));
+    env.chain.stage(true, 10_000);
+    env.show_fee("ruled", 0, ruled_record(), fee(Some("5010500")));
     orders::tick_all(&app).await;
+    assert!(env.chain.asked().contains(&"eth_call".to_string()));
     assert_eq!(status(&app).await, OrderStatus::Refunded);
     assert!(
         app.read(|d| d.credentials.is_empty() && d.tombstones.len() == 1)
@@ -1161,8 +1165,9 @@ async fn dispute_ruled_for_the_buyer_refunds() {
     second_pass_changes_nothing(&env, &app).await;
 }
 
-/// The seller was paid the whole price (more, with the fee deposit back):
-/// the cap lifts to the full plan, as after Keep and unlock.
+/// The seller got the whole price (`stage()` buyerBps 0): the cap lifts to
+/// the full plan, as after Keep and unlock. A `split.seller` of 0 in
+/// Eravon's answer is ignored.
 #[tokio::test]
 async fn dispute_ruled_for_the_seller_unlocks() {
     let _one = DISPUTES.lock().await;
@@ -1172,7 +1177,8 @@ async fn dispute_ruled_for_the_seller_unlocks() {
     let c = disputed_order(&env, &app).await;
     let lines = dispute_lines().len();
 
-    env.show_fee("ruled", 0, ruled_record(), fee(Some("5010500")));
+    env.chain.stage(true, 0);
+    env.show_fee("ruled", 0, ruled_record(), fee(Some("0")));
     orders::tick_all(&app).await;
     assert_eq!(status(&app).await, OrderStatus::Unlocked);
     assert_eq!(cap(&app).await, Some(PLAN_BYTES));
@@ -1199,8 +1205,9 @@ async fn dispute_ruled_for_the_seller_unlocks() {
     second_pass_changes_nothing(&env, &app).await;
 }
 
-/// The seller was paid 3 of 5 USDC: the buyer keeps 60% of the plan's
-/// traffic until the subscription expires, and can no longer refund.
+/// The buyer got 40% of the price back (`stage()` buyerBps 4000), the
+/// seller 60%: the buyer keeps 60% of the plan's traffic until the
+/// subscription expires, and can no longer refund.
 #[tokio::test]
 async fn dispute_ruled_in_part_sets_a_share_of_the_plan() {
     let _one = DISPUTES.lock().await;
@@ -1216,7 +1223,8 @@ async fn dispute_ruled_in_part_sets_a_share_of_the_plan() {
         .await;
     let lines = dispute_lines().len();
 
-    env.show_fee("ruled", 0, ruled_record(), fee(Some("3000000")));
+    env.chain.stage(true, 4_000);
+    env.show_fee("ruled", 0, ruled_record(), fee(Some("5010500")));
     orders::tick_all(&app).await;
     assert_eq!(status(&app).await, OrderStatus::Unlocked);
     assert_eq!(cap(&app).await, Some(PLAN_BYTES / 100 * 60));
@@ -1261,7 +1269,8 @@ async fn dispute_ruled_in_part_sets_a_share_of_the_plan() {
     second_pass_changes_nothing(&env, &app).await;
 }
 
-/// A settlement the buyer signed is handled as a ruling.
+/// A settlement the buyer signed is handled as a ruling: buyerBps 8000
+/// leaves the seller 20%, and the buyer 20% of the plan.
 #[tokio::test]
 async fn dispute_settled_is_handled_as_a_ruling() {
     let _one = DISPUTES.lock().await;
@@ -1269,11 +1278,12 @@ async fn dispute_settled_is_handled_as_a_ruling() {
     env.order_ready(BUYER);
     let app = env.open();
     disputed_order(&env, &app).await;
+    env.chain.stage(true, 8_000);
     env.show_fee(
         "settled",
         0,
         json!([{"name": "Disputed", "tx": "0xd1"}, {"name": "Closed", "tx": "0xd3"}]),
-        fee(Some("1000000")),
+        fee(Some("5010500")),
     );
     orders::tick_all(&app).await;
     assert_eq!(status(&app).await, OrderStatus::Unlocked);
@@ -1288,10 +1298,12 @@ async fn dispute_settled_is_handled_as_a_ruling() {
     second_pass_changes_nothing(&env, &app).await;
 }
 
-/// Ruled, but the answer has no split yet, or no `Closed` event: nothing
-/// changes, the buttons stay hidden, and the next pass reads again.
+/// Ruled, but no `Closed` event yet, or the outcome cannot be read from the
+/// chain (no endpoint answers, the call reverts, or `stage()` says not
+/// ended): nothing changes, the buttons stay hidden, the note says why, it
+/// is logged once (host only), and the next pass reads again.
 #[tokio::test]
-async fn dispute_ruled_without_split_or_close_waits() {
+async fn dispute_ruled_without_close_or_outcome_waits() {
     let _one = DISPUTES.lock().await;
     let env = Env::new("dispute-wait", true);
     env.order_ready(BUYER);
@@ -1299,30 +1311,58 @@ async fn dispute_ruled_without_split_or_close_waits() {
     let c = disputed_order(&env, &app).await;
     let lines = dispute_lines().len();
     let rev = app.read(|d| d.rev).await;
+    let note = || app.read(|d| d.orders[ORDER_ID].note.clone());
+    let untouched = || async {
+        assert_eq!(status(&app).await, OrderStatus::Delivered);
+        assert_eq!(cap(&app).await, Some(PLAN_BYTES / 10));
+        assert!(app.read(|d| d.credentials.len() == 1).await);
+        assert!(app.read(|d| d.orders[ORDER_ID].dispute_tx.is_none()).await);
+        assert_eq!(
+            app.read(|d| d.rev).await,
+            rev,
+            "the credential is untouched"
+        );
+    };
 
-    env.show_fee("ruled", 0, ruled_record(), fee(None));
-    orders::tick_all(&app).await;
-    assert_eq!(status(&app).await, OrderStatus::Delivered);
-    assert_eq!(cap(&app).await, Some(PLAN_BYTES / 10));
-    assert_eq!(
-        app.read(|d| d.orders[ORDER_ID].note.clone()).await,
-        "split_pending:ruled"
-    );
-
+    // No `Closed` event: the chain is not asked.
+    env.chain.stage(true, 10_000);
     let mut no_close = ruled_record();
     no_close.as_array_mut().unwrap().pop();
     env.show_fee("ruled", 0, no_close, fee(Some("0")));
     orders::tick_all(&app).await;
-    assert_eq!(status(&app).await, OrderStatus::Delivered);
-    assert_eq!(cap(&app).await, Some(PLAN_BYTES / 10));
-    assert!(app.read(|d| d.credentials.len() == 1).await);
-    assert!(app.read(|d| d.orders[ORDER_ID].dispute_tx.is_none()).await);
-    assert_eq!(
-        app.read(|d| d.rev).await,
-        rev,
-        "the credential is untouched"
-    );
+    untouched().await;
+    assert_eq!(note().await, "outcome_pending:ruled");
+    assert!(!env.chain.asked().contains(&"eth_call".to_string()));
     assert_eq!(dispute_lines().len(), lines);
+
+    // Closed, but no endpoint answers: logged once, by host only.
+    env.chain.set_down(true);
+    env.show_fee("ruled", 0, ruled_record(), fee(Some("0")));
+    orders::tick_all(&app).await;
+    orders::tick_all(&app).await;
+    untouched().await;
+    assert_eq!(note().await, orders::OUTCOME_UNREAD);
+    let new = dispute_lines()[lines..].to_vec();
+    assert_eq!(new.len(), 1, "logged once: {new:?}");
+    assert!(
+        new[0].contains("outcome not read") && new[0].contains("localhost:"),
+        "{new:?}"
+    );
+    let all = String::from_utf8_lossy(&dispute_log().lock().unwrap()).to_string();
+    for secret in [RPC_KEY, INSTANCE, BUYER, CASE] {
+        assert!(!all.contains(secret), "{secret} in the log");
+    }
+
+    // The endpoint answers, but the call reverts, then `stage()` says the
+    // case has not ended: still nothing, no new log line.
+    env.chain.set_down(false);
+    env.chain.state.lock().unwrap().stage = None;
+    orders::tick_all(&app).await;
+    env.chain.stage(false, 0);
+    orders::tick_all(&app).await;
+    untouched().await;
+    assert_eq!(note().await, orders::OUTCOME_UNREAD);
+    assert_eq!(dispute_lines().len(), lines + 1);
 
     let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
     assert_eq!(v["can_refund"], false, "{v}");
@@ -1337,10 +1377,14 @@ async fn dispute_ruled_without_split_or_close_waits() {
     assert_eq!(s, 409);
     assert!(app.read(|d| d.credentials.len() == 1).await);
 
-    // Once the answer is complete, the outcome is applied.
-    env.show_fee("ruled", 0, ruled_record(), fee(Some("0")));
+    // Once the chain answers, the outcome is applied.
+    env.chain.stage(true, 10_000);
     orders::tick_all(&app).await;
     assert_eq!(status(&app).await, OrderStatus::Refunded);
+    assert_eq!(
+        dispute_lines()[lines + 1..],
+        ["sulam-control: dispute closed; buyer refunded in full"]
+    );
 }
 
 /// The order page's Refund button asks first, then refunds and returns to
@@ -1531,7 +1575,7 @@ async fn refund_overtaken(env: &Env, app: &std::sync::Arc<App>) -> String {
     c
 }
 
-/// Refund asked for, then the case was ruled with the seller paid nothing:
+/// Refund asked for, then the case was ruled for the buyer (buyerBps 10000):
 /// the ruling ends the order as refunded, without more `seller-refund`.
 #[tokio::test]
 async fn refund_requested_then_ruled_for_the_buyer_ends_refunded() {
@@ -1550,7 +1594,8 @@ async fn refund_requested_then_ruled_for_the_buyer_ends_refunded() {
     );
     assert_eq!(refund_calls(&env), 1, "no refund sent during a dispute");
 
-    env.show_fee("ruled", 0, ruled_record(), fee(Some("0")));
+    env.chain.stage(true, 10_000);
+    env.show_fee("ruled", 0, ruled_record(), fee(Some("5010500")));
     orders::tick_all(&app).await;
     assert_eq!(status(&app).await, OrderStatus::Refunded);
     assert_eq!(
@@ -1586,7 +1631,9 @@ async fn refund_requested_then_ruled_with_a_seller_share_waits_for_the_operator(
     };
     let before = operator_lines();
 
-    env.show_fee("ruled", 0, ruled_record(), fee(Some("3000000")));
+    // buyerBps 4000: the seller has 60%. A split.seller of 0 is ignored.
+    env.chain.stage(true, 4_000);
+    env.show_fee("ruled", 0, ruled_record(), fee(Some("0")));
     for _ in 0..3 {
         orders::tick_all(&app).await;
     }

@@ -16,8 +16,9 @@
 //!                  (credential revoked at once) ── seller-refund ──→ Refunded
 //!   → RefundRequested ── ruled/settled first: seller's share 0 ──→ Refunded;
 //!                  any other share, or `completed`: left to the operator
-//!   → Delivered/Opened ── dispute ruled or settled, case closed: seller's paid
-//!                  share of the price 0 ──→ Refunded; whole ──→ Unlocked: full plan;
+//!   → Delivered/Opened ── dispute ruled or settled, case closed: seller's
+//!                  share of the price (10000 − stage() buyerBps) 0 ──→ Refunded;
+//!                  whole ──→ Unlocked: full plan;
 //!                  between ──→ Unlocked: cap at that share of the plan
 //!   → any live order ── credential expiry ──→ Expired (wallet link deleted)
 //! ```
@@ -492,22 +493,24 @@ fn seller_can_refund(state: &str) -> bool {
 }
 
 /// A refund was asked for (credential revoked), then the case was ruled or
-/// settled. A seller share of 0 ends it as refunded through `dispute_closed`;
-/// a split not read yet waits there too. Any other share would need access
-/// given back: that is left to the operator, never sent or guessed here.
+/// settled. A seller share of 0 (`buyerBps` 10000) ends it as refunded, as
+/// `dispute_closed` does; an outcome not read yet waits (`closed_outcome`).
+/// Any other share would need access given back: that is left to the
+/// operator, never sent or guessed here.
 async fn ruled_after_refund_request(app: &App, id: &str, row: &OrderRow) -> Result<(), FlowError> {
-    match seller_paid(row) {
-        None | Some(0) => dispute_closed(app, id, row).await,
-        Some(_) => {
-            let tx = row.event_tx("Ruled").or_else(|| row.event_tx("Closed"));
-            for_operator(app, id, RULING_AFTER_REFUND, |o| {
-                if o.dispute_tx.is_none() {
-                    o.dispute_tx = tx;
-                }
-            })
-            .await
-        }
+    let Some(seller_bps) = closed_outcome(app, id, row).await? else {
+        return Ok(());
+    };
+    if seller_bps == 0 {
+        return apply_outcome(app, id, row, seller_bps).await;
     }
+    let tx = row.event_tx("Ruled").or_else(|| row.event_tx("Closed"));
+    for_operator(app, id, RULING_AFTER_REFUND, |o| {
+        if o.dispute_tx.is_none() {
+            o.dispute_tx = tx;
+        }
+    })
+    .await
 }
 
 /// Marks an order for the operator with `note` (and `f`). Logs once, when
@@ -785,21 +788,61 @@ async fn completed(app: &App, id: &str, row: &OrderRow) -> Result<(), FlowError>
 
 /// A ruling or a settlement the buyer signed closed the case
 /// (docs/design/control.md#disputes). The credential follows the seller's
-/// paid share of the price (`detail.fee.split.seller` of `amount`; more than
-/// the price, with the fee deposit back, counts as the whole price):
-/// 0 ends the order as refunded, the whole price unlocks the full plan, and
-/// anything between sets the cap to that share of the plan's traffic. The
-/// order leaves Delivered/Opened, so this is applied once. Until the answer
-/// carries the split and a `Closed` event, nothing changes; the next pass
-/// reads again.
+/// share of the price, 10000 − `buyerBps` from the order contract's
+/// `stage()` (`closed_outcome`); `detail.fee.split.seller` is not used, as
+/// it mixes the share with the seller's own deposit coming back. The order
+/// leaves Delivered/Opened, so this is applied once. Until the outcome is
+/// read, nothing changes; the next pass reads again.
 async fn dispute_closed(app: &App, id: &str, row: &OrderRow) -> Result<(), FlowError> {
-    let price = row.amount;
-    let Some(paid) = seller_paid(row) else {
-        let n = format!("split_pending:{}", row.state);
-        return update(app, id, |o| o.note = n).await;
-    };
+    match closed_outcome(app, id, row).await? {
+        Some(seller_bps) => apply_outcome(app, id, row, seller_bps).await,
+        None => Ok(()),
+    }
+}
+
+/// Console note: the case is closed but the outcome could not be read from
+/// the chain (no endpoint answered, or a bad answer). Tried again each pass.
+pub const OUTCOME_UNREAD: &str = "outcome_unread";
+
+/// The seller's share of the price in basis points once a ruled or settled
+/// case carries its `Closed` event, read from `stage()` through the RPC
+/// endpoints in the config. `None` (with a console note) until then: no
+/// `Closed` event yet (`outcome_pending:<state>`), or no usable answer
+/// (`outcome_unread`, logged once per order, endpoints by host only).
+async fn closed_outcome(app: &App, id: &str, row: &OrderRow) -> Result<Option<u16>, FlowError> {
+    if !row.has_event("Closed") {
+        let n = format!("outcome_pending:{}", row.state);
+        update(app, id, |o| o.note = n).await?;
+        return Ok(None);
+    }
+    match crate::rpc::stage_buyer_bps(&app.cfg, &row.instance).await {
+        Ok(buyer_bps) => Ok(Some(crate::rpc::FULL_BPS - buyer_bps)),
+        Err(why) => {
+            let first = app
+                .read(|d| d.orders.get(id).map(|o| o.note != OUTCOME_UNREAD))
+                .await;
+            update(app, id, |o| o.note = OUTCOME_UNREAD.into()).await?;
+            if first == Some(true) {
+                crate::log::line(&format!(
+                    "dispute closed; outcome not read from the chain, tried again each pass ({why})"
+                ));
+            }
+            Ok(None)
+        }
+    }
+}
+
+/// Applies a closed case's outcome, the seller's share in basis points:
+/// 0 ends the order as refunded, the whole price unlocks the full plan, and
+/// anything between sets the cap to that share of the plan's traffic.
+async fn apply_outcome(
+    app: &App,
+    id: &str,
+    row: &OrderRow,
+    seller_bps: u16,
+) -> Result<(), FlowError> {
     let tx = row.event_tx("Ruled").or_else(|| row.event_tx("Closed"));
-    if paid == 0 {
+    if seller_bps == 0 {
         let now = app.now();
         let why = row.state.clone();
         app.write(|d| {
@@ -813,23 +856,17 @@ async fn dispute_closed(app: &App, id: &str, row: &OrderRow) -> Result<(), FlowE
         crate::log::line("dispute closed; buyer refunded in full");
         return Ok(());
     }
-    lift(app, id, Some((paid, price)), tx).await?;
-    if paid == price {
+    lift(app, id, Some(seller_bps), tx).await?;
+    if seller_bps >= crate::rpc::FULL_BPS {
         crate::log::line("dispute closed; cap lifted to the full plan");
     } else {
-        crate::log::line(&format!(
-            "dispute closed; cap set to {}% of the plan",
-            paid * 100 / price
-        ));
+        let pct = match seller_bps % 100 {
+            0 => format!("{}", seller_bps / 100),
+            r => format!("{}.{r:02}", seller_bps / 100),
+        };
+        crate::log::line(&format!("dispute closed; cap set to {pct}% of the plan"));
     }
     Ok(())
-}
-
-/// The seller's paid share of the price once a closed case carries its
-/// split (at most the price); `None` until then.
-fn seller_paid(row: &OrderRow) -> Option<u128> {
-    let seller = row.split_seller?;
-    (row.has_event("Closed") && row.amount > 0).then(|| seller.min(row.amount))
 }
 
 /// Lifts the cap to the full plan.
@@ -840,12 +877,13 @@ async fn unlock(app: &App, id: &str) -> Result<(), FlowError> {
 }
 
 /// Ends the refund window for good (Unlocked): the cap becomes the full
-/// plan, or `share` = (paid, price) of it after a dispute, rounded down;
-/// the expiry stays. `dispute_tx`: the transaction that closed a dispute.
+/// plan, or the seller's `share` of it in basis points after a dispute,
+/// rounded down; the expiry stays. `dispute_tx`: the transaction that
+/// closed a dispute.
 async fn lift(
     app: &App,
     id: &str,
-    share: Option<(u128, u128)>,
+    share: Option<u16>,
     dispute_tx: Option<String>,
 ) -> Result<(), FlowError> {
     let now = app.now();
@@ -856,10 +894,10 @@ async fn lift(
                 None => {
                     d.unlock_credential(&c);
                 }
-                Some((paid, price)) => {
+                Some(bps) => {
                     let plan = d.credentials.get(&c).map(|c| c.plan_bytes);
                     if let Some(plan) = plan {
-                        d.update_credential(&c, Some(share_cap(plan, paid, price)), None);
+                        d.update_credential(&c, Some(share_cap(plan, bps)), None);
                     }
                 }
             }
@@ -927,7 +965,7 @@ fn close(d: &mut crate::store::Data, id: &str, status: OrderStatus, why: &str, n
 /// would cut the buyer off before a refund that cannot be sent.
 ///
 /// A case already ruled or settled whose outcome is not applied yet (the
-/// split not read yet: the order is still Delivered or Opened) counts too:
+/// outcome not read yet: the order is still Delivered or Opened) counts too:
 /// the case is closed on chain, and `dispute_closed` sets the credential.
 pub fn in_dispute(o: &OrderRec) -> bool {
     match o.eravon_state.as_str() {
