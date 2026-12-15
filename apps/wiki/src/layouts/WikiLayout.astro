@@ -71,18 +71,6 @@ const footerLines = isEn
     <meta name="description" content={description} />
     <link rel="icon" type="image/svg+xml" href={faviconHref} />
     <link rel="alternate" hreflang={altLangCode} href={altHref} />
-    <script is:inline>
-      (() => {
-        try {
-          const saved = localStorage.getItem('sulam-wiki-theme');
-          if (saved === 'light' || saved === 'dark') {
-            document.documentElement.dataset.theme = saved;
-          }
-        } catch {
-          // Ignore storage errors.
-        }
-      })();
-    </script>
   </head>
   <body>
     <header class="top">
@@ -96,16 +84,6 @@ const footerLines = isEn
           </div>
         </div>
         <nav class="nav" aria-label={isEn ? 'Utilities' : '页面切换'}>
-          <button
-            type="button"
-            class="pill"
-            id="theme-toggle"
-            aria-label={isEn ? 'Toggle light and dark theme' : '切换浅色与深色模式'}
-            data-to-dark={isEn ? 'Dark' : '深色'}
-            data-to-light={isEn ? 'Light' : '浅色'}
-          >
-            {isEn ? 'Dark' : '深色'}
-          </button>
           <a class="pill" href={altHref} lang={altLangCode} hreflang={altLangCode}>
             {altLangLabel}
           </a>
@@ -209,36 +187,6 @@ const footerLines = isEn
         };
         onScrollTop();
         window.addEventListener('scroll', onScrollTop, { passive: true });
-
-        // Theme toggle
-        const button = document.getElementById('theme-toggle');
-        if (button) {
-          const media = window.matchMedia('(prefers-color-scheme: dark)');
-          const effectiveTheme = () => {
-            const explicit = document.documentElement.dataset.theme;
-            if (explicit === 'light' || explicit === 'dark') return explicit;
-            return media.matches ? 'dark' : 'light';
-          };
-          const syncLabel = () => {
-            const current = effectiveTheme();
-            button.textContent =
-              current === 'dark'
-                ? button.dataset.toLight || 'Light'
-                : button.dataset.toDark || 'Dark';
-          };
-          syncLabel();
-          button.addEventListener('click', () => {
-            const next = effectiveTheme() === 'dark' ? 'light' : 'dark';
-            document.documentElement.dataset.theme = next;
-            try {
-              localStorage.setItem('sulam-wiki-theme', next);
-            } catch {
-              // Ignore storage errors.
-            }
-            syncLabel();
-          });
-          media.addEventListener('change', syncLabel);
-        }
 
         // Mobile sidebar drawer
         const side = document.getElementById('wiki-side');
