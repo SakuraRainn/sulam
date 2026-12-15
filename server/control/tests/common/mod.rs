@@ -17,7 +17,8 @@ pub const BAD_BUYER: &str = "0x00000000000000000000000000000000000000ee";
 pub const INSTANCE: &str = "0x00000000000000000000000000000000000000c1";
 pub const CASE: &str = "0x00000000000000000000000000000000000000000000000000000000000000cc";
 pub const ORDER_ID: &str = "ord1";
-pub const PLAN_BYTES: u64 = 100_000_000_000;
+/// 100 GB of 1024³ bytes, as the installer writes it.
+pub const PLAN_BYTES: u64 = 100 * 1024 * 1024 * 1024;
 
 pub struct Env {
     pub root: PathBuf,

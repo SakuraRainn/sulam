@@ -271,6 +271,10 @@ impl Judge {
     }
 }
 
+/// Bytes in a plan's GB: 1024³, the unit proxy apps use when they show
+/// traffic, so a 100 GB plan shows as 100 GB there.
+pub const BYTES_PER_GB: u64 = 1024 * 1024 * 1024;
+
 /// Step 9: the first plan. The confirmation window (3 days) and the refund
 /// levels are G5 and not settings.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -278,7 +282,7 @@ impl Judge {
 pub struct Plan {
     pub id: String,
     pub title: String,
-    /// Traffic, in GB (10^9 bytes).
+    /// Traffic, in GB of [`BYTES_PER_GB`] bytes.
     pub gb: u64,
     pub days: u32,
     /// Price in USDC.
@@ -302,6 +306,11 @@ impl Default for Plan {
 }
 
 impl Plan {
+    /// The plan's traffic in bytes; `None` if it does not fit in a u64.
+    pub fn bytes(&self) -> Option<u64> {
+        self.gb.checked_mul(BYTES_PER_GB)
+    }
+
     fn check(&self) -> Result<(), String> {
         if self.id.is_empty()
             || !self
@@ -316,6 +325,9 @@ impl Plan {
         }
         if self.gb == 0 || self.days == 0 {
             return Err("plan: gb and days must be above 0".into());
+        }
+        if self.bytes().is_none() {
+            return Err(format!("plan.gb: at most {}", u64::MAX / BYTES_PER_GB));
         }
         if units(&self.price, USDC_DECIMALS).map_err(|e| format!("plan.price: {e}"))? == 0 {
             return Err("plan.price: must be above 0".into());
@@ -601,6 +613,16 @@ price = "7.5"
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_gb_is_1024_cubed_bytes() {
+        let c = Config::parse("[plan]\ngb = 100\n").unwrap();
+        assert_eq!(c.plan.bytes(), Some(107_374_182_400));
+        let max = u64::MAX / BYTES_PER_GB;
+        assert!(Config::parse(&format!("[plan]\ngb = {max}\n")).is_ok());
+        let err = Config::parse(&format!("[plan]\ngb = {}\n", max + 1)).unwrap_err();
+        assert!(err.contains("plan.gb"), "{err}");
     }
 
     #[test]
