@@ -136,6 +136,7 @@ pub async fn run(app: &App, cmd: Cmd) -> Value {
                 Err(e) => json!({"ok": false, "error": e}),
             }
         }
+        Cmd::Tick if app.stopping() => json!({"ok": false, "error": crate::eravon::STOPPING}),
         Cmd::Tick => {
             orders::tick_all(app).await;
             json!({"ok": true})
@@ -189,7 +190,8 @@ fn nodes(d: &Data, now: i64) -> Vec<Value> {
         .collect()
 }
 
-/// Serves the admin socket until the process ends.
+/// Serves the admin socket until the server stops; then takes no new
+/// connection and removes the socket. Commands already read go on.
 pub async fn serve(app: Arc<App>, path: &Path) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         crate::util::private_dir(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
@@ -202,8 +204,13 @@ pub async fn serve(app: Arc<App>, path: &Path) -> Result<(), String> {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
             .map_err(|e| format!("cannot set mode of {}: {e}", path.display()))?;
     }
+    let mut stop = app.stop_watch();
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
+        let accepted = tokio::select! {
+            a = listener.accept() => a,
+            _ = stop.wait_for(|s| *s) => break,
+        };
+        let Ok((stream, _)) = accepted else {
             continue;
         };
         let app = app.clone();
@@ -223,6 +230,9 @@ pub async fn serve(app: Arc<App>, path: &Path) -> Result<(), String> {
             let _ = w.write_all(&out).await;
         });
     }
+    drop(listener);
+    let _ = std::fs::remove_file(path);
+    Ok(())
 }
 
 trait TakeLimit: Sized {

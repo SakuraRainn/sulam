@@ -527,6 +527,28 @@ impl Env {
         }
     }
 
+    /// Holds the run answering `name` until [`Env::release`] (fake-eravon
+    /// `<name>.hold`).
+    pub fn hold(&self, name: &str) {
+        std::fs::write(self.fake_dir().join(format!("{name}.hold")), "").unwrap();
+    }
+
+    pub fn release(&self, name: &str) {
+        let _ = std::fs::remove_file(self.fake_dir().join(format!("{name}.hold")));
+    }
+
+    /// Waits until a held run of `name` has started.
+    pub async fn started(&self, name: &str) {
+        let f = self.fake_dir().join(format!("{name}.started"));
+        for _ in 0..400 {
+            if f.exists() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        panic!("{name} did not start");
+    }
+
     pub fn calls(&self) -> String {
         std::fs::read_to_string(self.fake_dir().join("calls.log")).unwrap_or_default()
     }

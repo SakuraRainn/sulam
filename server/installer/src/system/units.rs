@@ -104,8 +104,22 @@ WantedBy=sysinit.target
 /// `$CREDENTIALS_DIRECTORY/eravon.pass`.
 pub const ERAVON_PASS_CREDENTIAL: &str = "eravon.pass";
 
+/// Seconds one `eravon` run may take, as written to control.json
+/// (`eravon.timeout_secs`).
+pub const ERAVON_TIMEOUT_SECS: u64 = 300;
+
+/// The control server's own wait on SIGTERM beyond one `eravon` run
+/// (sulam-control `config::STOP_MARGIN_SECS`).
+const CONTROL_STOP_MARGIN_SECS: u64 = 15;
+
+/// `TimeoutStopSec` of sulam-control: longer than its own wait on SIGTERM
+/// (one `eravon` run and a margin), so systemd does not kill a run the
+/// server is still waiting for. The default 90 s is shorter than one run.
+pub const CONTROL_STOP_TIMEOUT_SECS: u64 = ERAVON_TIMEOUT_SECS + CONTROL_STOP_MARGIN_SECS + 15;
+
 pub fn control() -> String {
     let bin = paths::BIN_DIR;
+    let stop = CONTROL_STOP_TIMEOUT_SECS;
     let tls = paths::TLS_DIR;
     let pass = paths::ERAVON_PASS;
     let var_control = paths::VAR_CONTROL;
@@ -126,6 +140,11 @@ Group=sulam
 ExecStart={bin}/sulam-control --config {config} serve
 Restart=on-failure
 RestartSec=5s
+# On stop the server lets the order step running, and its `eravon` run,
+# finish before it exits. SIGTERM goes to the server only (mixed), not to
+# that run; what is left at the end gets SIGKILL.
+KillMode=mixed
+TimeoutStopSec={stop}
 StateDirectory=sulam/control
 StateDirectoryMode=0700
 WorkingDirectory={var_control}
@@ -362,6 +381,28 @@ mod tests {
                 .any(|l| l.starts_with("ProtectHome=") && l.contains("tmpfs"))
         );
         assert!(k.contains(&"WorkingDirectory=/var/lib/sulam/control"));
+    }
+
+    #[test]
+    fn the_control_server_has_time_to_finish_an_eravon_run_on_stop() {
+        let unit = control();
+        let k = keys(&unit);
+        // SIGTERM to the server only: its `eravon` child is not signalled.
+        assert!(k.contains(&"KillMode=mixed"), "{unit}");
+        let stop: u64 = k
+            .iter()
+            .find_map(|l| l.strip_prefix("TimeoutStopSec="))
+            .expect("TimeoutStopSec")
+            .parse()
+            .unwrap();
+        // Longer than the server's own wait: one run, then the margin.
+        assert!(
+            stop > ERAVON_TIMEOUT_SECS + CONTROL_STOP_MARGIN_SECS,
+            "{stop}"
+        );
+        assert_eq!(stop, 330);
+        // Only the control server runs eravon.
+        assert!(!node().contains("KillMode="));
     }
 
     #[test]
