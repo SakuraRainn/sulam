@@ -122,6 +122,10 @@ fn at_the_threshold_it_distributes_then_withdraws_in_order() {
     });
     let s = status(&env);
     assert_eq!(s["outcome"], "paid");
+    // What the split holds after the run, not the 100 USDC read before it.
+    assert_eq!(r.undistributed, Some(0));
+    assert_eq!(s["undistributed"], "0");
+    assert_eq!(s["total_owed"], "0");
     assert_eq!(s["last_paid_at"], T0);
     assert_eq!(s["pending_withdraws"], false);
     let txs = s["txs"].as_array().unwrap();
@@ -173,6 +177,9 @@ fn a_run_cut_off_after_distribute_sends_only_the_remaining_withdraws() {
     );
     let s = status(&env);
     assert_eq!(s["pending_withdraws"], true);
+    // Read again after the sends: distributed, 30 USDC still owed.
+    assert_eq!(s["undistributed"], "0");
+    assert_eq!(s["total_owed"], "30000000");
     assert!(s["warning"].as_str().unwrap().contains("failed"));
     // What is left (30 USDC) is below the threshold: the status file says
     // the run was cut off, so the next one finishes it.

@@ -27,7 +27,10 @@
 //!    the chain has a base fee, else legacy with EIP-155.
 //!
 //! The outcome goes into `payout.status` in the state directory (0600),
-//! which `sulam-control queue` shows. It is written before each send, so a
+//! which `sulam-control queue` shows. After a run that sent something,
+//! `undistributed()` and `totalOwed()` are read again, so the status shows
+//! what the split holds after the run; the amount a `distribute()` moved is
+//! in its `txs` entry. It is written before each send, so a
 //! run cut off midway is picked up by the next one: the chain itself says
 //! what is left (`undistributed()` falls below the threshold after a
 //! distribution, `owed(r)` is 0 after a withdrawal).
@@ -112,6 +115,8 @@ impl Outcome {
 #[derive(Debug, Clone)]
 pub struct Report {
     pub outcome: Outcome,
+    /// `undistributed()` and `totalOwed()`: as read at the start, or again
+    /// at the end when the run sent something.
     pub undistributed: Option<u128>,
     pub total_owed: Option<u128>,
     pub balance_wei: Option<u128>,
@@ -259,15 +264,21 @@ pub fn run_with(cfg: &Config, key: &Key, now: i64, timing: Timing) -> Report {
     let before = read_status(cfg);
     let mut rep = Report::new(before["pending_withdraws"].as_bool() == Some(true));
     let result = match pick(cfg) {
-        Ok(rpc) => Job {
-            rpc: &rpc,
-            cfg,
-            p,
-            key,
-            now,
-            timing,
+        Ok(rpc) => {
+            let job = Job {
+                rpc: &rpc,
+                cfg,
+                p,
+                key,
+                now,
+                timing,
+            };
+            let result = job.run(&mut rep);
+            if !rep.txs.is_empty() {
+                job.read_after(&mut rep);
+            }
+            result
         }
-        .run(&mut rep),
         Err(e) => Err(e),
     };
     if let Err(e) = result {
@@ -593,6 +604,17 @@ impl Job<'_> {
         rep.pending_withdraws = false;
         rep.outcome = Outcome::Paid;
         Ok(())
+    }
+
+    /// Reads `undistributed()` and `totalOwed()` again after a run that sent
+    /// something, so the status shows what the split holds now, not what
+    /// it held before. A value that cannot be read is left unknown (`null`).
+    fn read_after(&self, rep: &mut Report) {
+        let Some(split) = eth::parse_address(&self.p.split) else {
+            return;
+        };
+        rep.undistributed = self.rpc.uint(&split, "undistributed()", &[]).ok();
+        rep.total_owed = self.rpc.uint(&split, "totalOwed()", &[]).ok();
     }
 
     /// Signs and sends one call to the split, waits for its receipt, and
