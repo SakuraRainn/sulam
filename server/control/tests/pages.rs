@@ -1,0 +1,532 @@
+//! The buyer pages (docs/design/web.md): every order state in English and
+//! Chinese, the language choice, links that keep it, the stylesheet, and
+//! no buyer address or refund transaction on any page (G1).
+
+mod common;
+
+use std::sync::Arc;
+
+use common::*;
+use serde_json::{Value, json};
+use sulam_control::app::App;
+use sulam_control::http::{Req, Resp};
+use sulam_control::store::{OrderRec, OrderStatus};
+use sulam_control::web;
+
+/// A buyer key and refund address no page may show.
+const KEY: &str = "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+const PAYOUT: &str = "0xfeedfacefeedfacefeedfacefeedfacefeedface";
+/// A refund transaction no page may show.
+const REFUND_TX: &str = "0x5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed";
+
+async fn get(app: &Arc<App>, target: &str, accept_language: &str) -> Resp {
+    let mut r = Req::new("GET", target, b"");
+    r.accept_language = accept_language.into();
+    web::handle(app.clone(), r).await
+}
+
+async fn page(app: &Arc<App>, target: &str) -> String {
+    let r = get(app, target, "").await;
+    assert_eq!(r.content_type, "text/html; charset=utf-8", "{target}");
+    r.body_str()
+}
+
+/// A checkout bound to an opened order, with the buyer's addresses set to
+/// values the pages must never show.
+async fn opened(tag: &str) -> (Env, Arc<App>, String) {
+    let env = Env::new(tag, true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let r = web::handle(
+        app.clone(),
+        Req::new(
+            "POST",
+            "/api/checkout",
+            json!({"plan": "p100"}).to_string().as_bytes(),
+        ),
+    )
+    .await;
+    let c = serde_json::from_slice::<Value>(&r.body).unwrap()["checkout"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let target = format!(
+        "/paid?c={c}&eravon_status=paid&eravon_receipt={}&eravon_chain=11155111&eravon_order={INSTANCE}",
+        sulam_control::util::percent_encode(&receipt(TERMS, BUYER))
+    );
+    assert_eq!(get(&app, &target, "").await.status, 303);
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].status).await,
+        OrderStatus::Opened
+    );
+    set(&app, |o| {
+        o.buyer_key = Some(KEY.into());
+        o.buyer_payout = Some(PAYOUT.into());
+    })
+    .await;
+    (env, app, c)
+}
+
+async fn set(app: &App, f: impl FnOnce(&mut OrderRec)) {
+    app.write(|d| f(d.orders.get_mut(ORDER_ID).unwrap()))
+        .await
+        .unwrap();
+}
+
+/// The order page in both languages; checks G1 on each.
+async fn both(app: &Arc<App>, c: &str) -> (String, String) {
+    let en = page(app, &format!("/order?c={c}&lang=en")).await;
+    let zh = page(app, &format!("/order?c={c}&lang=zh")).await;
+    for p in [&en, &zh] {
+        let low = p.to_ascii_lowercase();
+        for a in [BUYER, KEY, PAYOUT] {
+            assert!(
+                !low.contains(&a[2..]),
+                "a buyer address is on the page: {p}"
+            );
+        }
+        assert!(
+            !low.contains(&REFUND_TX[2..]),
+            "the refund tx is on the page: {p}"
+        );
+    }
+    (en, zh)
+}
+
+fn heading(p: &str) -> &str {
+    let start = p.find("<h1").expect("a heading");
+    let end = p[start..].find("</h1>").unwrap() + start;
+    let open = p[start..].find('>').unwrap() + start + 1;
+    &p[open..end]
+}
+
+#[tokio::test]
+async fn every_order_state_has_its_english_and_chinese_heading() {
+    let (_env, app, c) = opened("pages-states").await;
+    let now = T0;
+    // (what to set, EN heading, ZH heading)
+    type Change = Box<dyn FnOnce(&mut OrderRec) + Send>;
+    let cases: Vec<(Change, &str, &str)> = vec![
+        (Box::new(|_| {}), "Ready", "可以使用"),
+        (
+            Box::new(|o| o.status = OrderStatus::AwaitingPayment),
+            "Paid. Setting up.",
+            "已付款，正在开通",
+        ),
+        (
+            Box::new(|o| o.status = OrderStatus::Cleared),
+            "Paid. Setting up.",
+            "已付款，正在开通",
+        ),
+        (
+            Box::new(|o| o.status = OrderStatus::Flagged),
+            "Paid. Waiting for the operator.",
+            "已付款，等待运营者处理",
+        ),
+        (
+            Box::new(move |o| {
+                o.status = OrderStatus::Delivered;
+                o.delivered_at = Some(now);
+            }),
+            "Ready",
+            "可以使用",
+        ),
+        (
+            Box::new(|o| o.eravon_state = "disputed".into()),
+            "Dispute open",
+            "争议进行中",
+        ),
+        (
+            Box::new(|o| o.eravon_state = "lapsed".into()),
+            "Dispute ended without a ruling",
+            "争议未经裁决结束",
+        ),
+        (
+            Box::new(|o| {
+                o.eravon_state = "completed".into();
+                o.status = OrderStatus::Unlocked;
+            }),
+            "Active",
+            "使用中",
+        ),
+        (
+            Box::new(|o| o.status = OrderStatus::RefundRequested),
+            "Refund on its way",
+            "退款处理中",
+        ),
+        (
+            Box::new(|o| {
+                o.status = OrderStatus::Refunded;
+                o.refund_tx = Some(REFUND_TX.into());
+            }),
+            "Refunded",
+            "已退款",
+        ),
+        (
+            Box::new(|o| o.status = OrderStatus::Rejected),
+            "Not opened",
+            "未开启",
+        ),
+        (
+            Box::new(|o| o.status = OrderStatus::DeliveryLapsed),
+            "Not delivered in time",
+            "未按时交付",
+        ),
+        (
+            Box::new(|o| o.status = OrderStatus::Expired),
+            "Ended",
+            "已结束",
+        ),
+        (
+            Box::new(|o| o.status = OrderStatus::Ended),
+            "Ended",
+            "已结束",
+        ),
+    ];
+    for (change, en_h, zh_h) in cases {
+        set(&app, change).await;
+        let (en, zh) = both(&app, &c).await;
+        assert_eq!(heading(&en), en_h, "{en}");
+        assert_eq!(heading(&zh), zh_h, "{zh}");
+        assert!(en.contains("<html lang=\"en\">"), "{en}");
+        assert!(zh.contains("<html lang=\"zh-Hans\">"), "{zh}");
+    }
+
+    // Suspended by the operator: the link is gone.
+    set(&app, |o| o.status = OrderStatus::Unlocked).await;
+    app.write(|d| {
+        for cr in d.credentials.values_mut() {
+            cr.suspended = true;
+        }
+    })
+    .await
+    .unwrap();
+    let (en, zh) = both(&app, &c).await;
+    assert_eq!(heading(&en), "Suspended");
+    assert_eq!(heading(&zh), "已停用");
+    assert!(!en.contains("/sub/"), "{en}");
+}
+
+#[tokio::test]
+async fn the_unpaid_page_and_the_shop_in_both_languages() {
+    let env = Env::new("pages-unpaid", true);
+    let app = env.open();
+    let r = web::handle(app.clone(), Req::new("POST", "/buy", b"plan=p100&lang=zh")).await;
+    assert_eq!(r.status, 303);
+    let loc = r
+        .headers
+        .iter()
+        .find(|(k, _)| k == "location")
+        .unwrap()
+        .1
+        .clone();
+    // The Buy form's language is kept.
+    assert!(
+        loc.starts_with("/order?c=") && loc.ends_with("&lang=zh"),
+        "{loc}"
+    );
+    let zh = page(&app, &loc).await;
+    assert_eq!(heading(&zh), "尚未付款");
+    assert!(zh.contains("在 Eravon 应用中付款"), "{zh}");
+    assert!(
+        zh.contains("<input type=\"hidden\" name=\"lang\" value=\"zh\">"),
+        "{zh}"
+    );
+    let en = page(&app, &loc.replace("lang=zh", "lang=en")).await;
+    assert_eq!(heading(&en), "Not paid yet");
+
+    let en = page(&app, "/").await;
+    assert_eq!(heading(&en), "Plans");
+    assert!(en.contains("100 GB · 30 days"), "{en}");
+    assert!(en.contains("USDC on Sepolia (test) only."), "{en}");
+    assert!(en.contains("No-logs</dt><dd>Claimed."), "{en}");
+    assert!(
+        en.contains("href=\"https://github.com/kaptonia/eravon/releases/latest\""),
+        "{en}"
+    );
+    let zh = page(&app, "/?lang=zh").await;
+    assert_eq!(heading(&zh), "套餐");
+    assert!(zh.contains("100 GB · 30 天"), "{zh}");
+    assert!(zh.contains("不记日志</dt><dd>自称。"), "{zh}");
+    assert!(
+        zh.contains("<input type=\"hidden\" name=\"lang\" value=\"zh\">"),
+        "{zh}"
+    );
+}
+
+#[tokio::test]
+async fn language_from_the_address_else_accept_language_else_english() {
+    let env = Env::new("pages-lang", true);
+    let app = env.open();
+    let h = |r: Resp| heading(&r.body_str()).to_string();
+    assert_eq!(h(get(&app, "/", "").await), "Plans");
+    assert_eq!(h(get(&app, "/", "zh-CN,zh;q=0.9,en;q=0.8").await), "套餐");
+    assert_eq!(h(get(&app, "/", "fr-FR,fr;q=0.9").await), "Plans");
+    assert_eq!(h(get(&app, "/?lang=zh", "en-US").await), "套餐");
+    assert_eq!(h(get(&app, "/?lang=en", "zh-CN").await), "Plans");
+    // No cookie is set.
+    let r = get(&app, "/?lang=zh", "").await;
+    assert!(
+        !r.headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
+    );
+    // The switch leads to the same page in the other language.
+    assert!(
+        r.body_str()
+            .contains("<a href=\"/?lang=en\" hreflang=\"en\" lang=\"en\">English</a>")
+    );
+}
+
+#[tokio::test]
+async fn links_and_forms_keep_the_language() {
+    let (env, app, c) = opened("pages-links").await;
+    env.show("awaitConfirm", T0 + 3 * 86_400);
+    set(&app, |o| {
+        o.status = OrderStatus::Delivered;
+        o.delivered_at = Some(T0);
+    })
+    .await;
+    let zh = page(&app, &format!("/order?c={c}&lang=zh")).await;
+    // Every link to this site names the language: the header's switch
+    // English, the rest Chinese. Every form carries it.
+    let hrefs: Vec<&str> = zh
+        .match_indices("href=\"/")
+        .map(|(i, _)| {
+            let h = &zh[i + 6..];
+            &h[..h.find('"').unwrap()]
+        })
+        .filter(|h| !h.starts_with("/style.css"))
+        .collect();
+    let english: Vec<_> = hrefs.iter().filter(|h| h.ends_with("lang=en")).collect();
+    assert_eq!(
+        english,
+        [&format!("/order?c={c}&amp;lang=en").as_str()],
+        "{zh}"
+    );
+    assert!(
+        hrefs
+            .iter()
+            .all(|h| h.ends_with("lang=zh") || h.ends_with("lang=en")),
+        "{hrefs:?}"
+    );
+    let forms = zh.matches("<form").count();
+    assert!(forms >= 1, "{zh}");
+    assert_eq!(
+        zh.matches("<input type=\"hidden\" name=\"lang\" value=\"zh\">")
+            .count(),
+        forms,
+        "{zh}"
+    );
+    let ask = page(&app, &format!("/order/refund?c={c}&lang=zh")).await;
+    assert!(ask.contains("为这笔订单退款？"), "{ask}");
+    assert!(
+        ask.contains(&format!(
+            "<a href=\"/order?c={c}&amp;lang=zh\">返回订单</a>"
+        )),
+        "{ask}"
+    );
+
+    // The refund form's redirect keeps the form's language.
+    env.answer(
+        &format!("seller-refund@{INSTANCE}"),
+        &sent_answer("refund", REFUND_TX),
+        0,
+    );
+    let r = web::handle(
+        app.clone(),
+        Req::new("POST", "/order/refund", format!("c={c}&lang=zh").as_bytes()),
+    )
+    .await;
+    let loc = r
+        .headers
+        .iter()
+        .find(|(k, _)| k == "location")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default();
+    assert_eq!(
+        (r.status, loc.as_str()),
+        (303, format!("/order?c={c}&lang=zh").as_str())
+    );
+    let (_, zh) = both(&app, &c).await;
+    assert!(
+        heading(&zh) == "退款处理中" || heading(&zh) == "已退款",
+        "{zh}"
+    );
+}
+
+#[tokio::test]
+async fn the_ready_page_shows_the_link_qr_traffic_window_and_order_number() {
+    let (env, app, c) = opened("pages-ready").await;
+    // Opened, delivery not recorded: why Keep and unlock is not offered.
+    let (en, zh) = both(&app, &c).await;
+    assert!(
+        en.contains("The 3 days start when the delivery is recorded on chain. Keep and unlock is offered from then on."),
+        "{en}"
+    );
+    assert!(!en.contains("<h3>Keep and unlock</h3>"), "{en}");
+    assert!(zh.contains("保留并解锁也从那时起提供"), "{zh}");
+
+    env.show("awaitConfirm", T0 + 3 * 86_400);
+    set(&app, |o| {
+        o.status = OrderStatus::Delivered;
+        o.delivered_at = Some(T0 - 3_600);
+    })
+    .await;
+    let (en, zh) = both(&app, &c).await;
+    assert!(
+        en.contains("<code class=\"link\" id=\"sub-link\">https://shop.example:8443/sub/"),
+        "{en}"
+    );
+    assert!(
+        en.contains("<details><summary>Show QR code</summary><svg class=\"qr\""),
+        "{en}"
+    );
+    assert!(en.contains("<meter min=\"0\" max=\""), "{en}");
+    assert!(en.contains("2 days 23 hours</span> from now."), "{en}");
+    assert!(
+        zh.contains("还剩 <span class=\"num\">2 天 23 小时</span>"),
+        "{zh}"
+    );
+    assert!(en.contains("<h3>Keep and unlock</h3>"), "{en}");
+    // The order number as the Eravon app shows it, and the full address
+    // to paste into its search.
+    assert!(
+        en.contains("Sepolia · <span>0x00000000…00c1</span>"),
+        "{en}"
+    );
+    assert!(
+        en.contains(&format!(
+            "<code class=\"link\" id=\"order-addr\">{INSTANCE}</code>"
+        )),
+        "{en}"
+    );
+    assert!(en.contains("search box of <strong>Orders</strong>"), "{en}");
+    assert!(en.contains("data-copy=\"order-addr\""), "{en}");
+    // Past the window: no Refund; the cap lifts at release.
+    app.clock.set(T0 + 3 * 86_400);
+    let (en, _) = both(&app, &c).await;
+    assert!(!en.contains("action=\"/order/refund\""), "{en}");
+    assert!(en.contains("once the payment is released on chain"), "{en}");
+}
+
+#[tokio::test]
+async fn the_refund_pages_never_show_the_refund_transaction() {
+    let (env, app, c) = opened("pages-refunded").await;
+    env.answer(
+        &format!("seller-refund@{INSTANCE}"),
+        &sent_answer("refund", REFUND_TX),
+        0,
+    );
+    let r = web::handle(
+        app.clone(),
+        Req::new("POST", "/order/refund", format!("c={c}").as_bytes()),
+    )
+    .await;
+    assert_eq!(r.status, 303);
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].status).await,
+        OrderStatus::Refunded
+    );
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].refund_tx.clone())
+            .await
+            .as_deref(),
+        Some(REFUND_TX)
+    );
+    let (en, zh) = both(&app, &c).await;
+    assert_eq!(heading(&en), "Refunded");
+    assert_eq!(heading(&zh), "已退款");
+    assert!(en.contains("5 USDC was returned"), "{en}");
+    // The refund-requested page says the operator refunds; no fallback to
+    // Request refund.
+    set(&app, |o| o.status = OrderStatus::RefundRequested).await;
+    let (en, zh) = both(&app, &c).await;
+    assert!(en.contains("The operator sends this refund."), "{en}");
+    assert!(!en.contains("Request refund"), "{en}");
+    assert!(zh.contains("这笔退款由运营者发出。"), "{zh}");
+    assert!(
+        en.contains("<meta http-equiv=\"refresh\" content=\"30\">"),
+        "{en}"
+    );
+}
+
+#[tokio::test]
+async fn the_stylesheet_and_script_are_served_and_cacheable() {
+    let env = Env::new("pages-css", true);
+    let app = env.open();
+    let home = page(&app, "/").await;
+    let i = home.find("<link rel=\"stylesheet\" href=\"").unwrap() + 29;
+    let href = &home[i..i + home[i..].find('"').unwrap()];
+    assert!(href.starts_with("/style.css?v="), "{href}");
+    let r = get(&app, href, "").await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.content_type, "text/css; charset=utf-8");
+    assert!(r.body_str().contains("prefers-color-scheme: dark"));
+    assert!(
+        r.headers
+            .iter()
+            .any(|(k, v)| k == "cache-control" && v.contains("max-age=31536000"))
+    );
+    // Nothing from another site.
+    assert!(!r.body_str().contains("http"));
+    assert!(!r.body_str().contains("@import"));
+    let r = get(&app, "/copy.js", "").await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.content_type, "text/javascript; charset=utf-8");
+    // Pages: no referrer, and a policy that loads only this site.
+    assert!(home.contains("<meta name=\"referrer\" content=\"no-referrer\">"));
+    let r = get(&app, "/", "").await;
+    assert!(
+        r.headers
+            .iter()
+            .any(|(k, v)| k == "content-security-policy" && v.contains("default-src 'none'"))
+    );
+    assert!(!home.contains("<script>"), "no inline script");
+    assert!(!home.contains("style=\""), "no inline style");
+}
+
+#[tokio::test]
+async fn the_name_is_shown_escaped_and_the_host_without_it() {
+    let mut env = Env::new("pages-name", true);
+    let app = env.open();
+    let home = page(&app, "/").await;
+    assert!(
+        home.contains("<span class=\"host\">shop.example</span>"),
+        "{home}"
+    );
+    env.cfg.name = Some("Night <Owl> & \"Co\"".into());
+    let app = env.open();
+    let home = page(&app, "/").await;
+    assert!(
+        home.contains("<span class=\"host\">Night &lt;Owl&gt; &amp; &quot;Co&quot;</span>"),
+        "{home}"
+    );
+}
+
+#[tokio::test]
+async fn the_order_json_keeps_its_fields() {
+    let (_env, app, c) = opened("pages-json").await;
+    let r = get(&app, &format!("/api/orders/{c}"), "zh-CN").await;
+    let v: Value = serde_json::from_slice(&r.body).unwrap();
+    let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            "can_keep",
+            "can_refund",
+            "cap_bytes",
+            "dispute_closed",
+            "expires_at",
+            "in_dispute",
+            "plan",
+            "refund_until",
+            "status",
+            "subscription_url",
+            "suspended",
+            "used_bytes"
+        ]
+    );
+    assert_eq!(v["status"], "opened");
+}
