@@ -1005,6 +1005,60 @@ async fn payment_not_confirmed_says_where_the_receipt_is() {
     );
 }
 
+/// An unbound checkout lives for Eravon's open window plus a day (3 days):
+/// until then housekeeping keeps it and a receipt is still accepted.
+#[tokio::test]
+async fn unbound_checkout_is_kept_for_the_open_window_plus_a_day() {
+    assert_eq!(
+        sulam_control::config::CHECKOUT_TTL_SECS,
+        sulam_core::ERAVON_OPEN_WINDOW_SECS as i64 + 86_400
+    );
+    let env = Env::new("ttl-kept", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = checkout(&app).await;
+    let h = sulam_control::util::sha256_hex(c.as_bytes());
+    env.clock.set(T0 + 3 * 86_400);
+    orders::tick_all(&app).await;
+    assert!(app.read(|d| d.checkouts.contains_key(&h)).await, "kept");
+    let (s, location, page) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(
+        (s, location.as_str()),
+        (303, format!("/order?c={c}").as_str()),
+        "{page}"
+    );
+    assert_eq!(
+        app.read(|d| d.checkouts[&h].order_id.clone())
+            .await
+            .as_deref(),
+        Some(ORDER_ID)
+    );
+}
+
+/// Past the open window plus a day, a receipt is refused and housekeeping
+/// deletes the unbound checkout.
+#[tokio::test]
+async fn unbound_checkout_is_deleted_after_the_open_window_plus_a_day() {
+    let env = Env::new("ttl-gone", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = checkout(&app).await;
+    let h = sulam_control::util::sha256_hex(c.as_bytes());
+    // Past the old one day, still kept.
+    env.clock.set(T0 + 2 * 86_400);
+    orders::tick_all(&app).await;
+    assert!(app.read(|d| d.checkouts.contains_key(&h)).await, "kept");
+    env.clock.set(T0 + 3 * 86_400 + 1);
+    let (s, _, page) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 404, "{page}");
+    assert!(page.contains("This order page has expired."), "{page}");
+    assert!(app.read(|d| d.orders.is_empty()).await);
+    orders::tick_all(&app).await;
+    assert!(!app.read(|d| d.checkouts.contains_key(&h)).await, "deleted");
+    let (s, _, _) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert_eq!(s, 404);
+}
+
 #[tokio::test]
 async fn order_found_without_receipt_waits_for_a_plan() {
     let env = Env::new("found", true);
