@@ -134,12 +134,7 @@ async fn checkout(app: &App, body: &[u8]) -> Resp {
     {
         return Resp::error(503, "try_again");
     }
-    let back = format!("{}/paid?c={secret}", app.cfg.public_base());
-    let e = plan.link.strip_prefix("eravon://open?e=").unwrap_or("");
-    let launch = format!(
-        "eravon://launch?e={e}&back={}",
-        util::b64url(back.as_bytes())
-    );
+    let launch = launch_link(app, &plan.link, &secret);
     Resp::json(
         200,
         &json!({
@@ -247,6 +242,18 @@ fn view(app: &App, d: &Data, o: &OrderRec) -> serde_json::Value {
     })
 }
 
+/// The link that opens the plan in the Eravon app and returns the buyer to
+/// `/paid` with their checkout: the plan's `eravon://open` link as
+/// `eravon://launch` with a `back` address.
+fn launch_link(app: &App, plan_link: &str, secret: &str) -> String {
+    let back = format!("{}/paid?c={secret}", app.cfg.public_base());
+    let e = plan_link.strip_prefix("eravon://open?e=").unwrap_or("");
+    format!(
+        "eravon://launch?e={e}&back={}",
+        util::b64url(back.as_bytes())
+    )
+}
+
 async fn order_json(app: &App, c: &str) -> Resp {
     let Some(h) = checkout_hash(c) else {
         return Resp::error(404, "not_found");
@@ -256,7 +263,15 @@ async fn order_json(app: &App, c: &str) -> Resp {
             let co = d.checkouts.get(&h)?;
             Some(match co.order_id.as_ref().and_then(|id| d.orders.get(id)) {
                 Some(o) => view(app, d, o),
-                None => json!({"status": "awaiting_return", "plan": {"id": co.plan_id}}),
+                // No order yet: not paid, or paid and not seen yet. The page
+                // offers the same pay link the checkout gave.
+                None => {
+                    let pay = app
+                        .cfg
+                        .plan(&co.plan_id)
+                        .map(|p| launch_link(app, &p.link, c));
+                    json!({"status": "awaiting_return", "plan": {"id": co.plan_id}, "pay_url": pay})
+                }
             })
         })
         .await;
@@ -284,6 +299,12 @@ async fn order_page(app: &App, req: &Req) -> Resp {
         "<h1>Order</h1><p>Status: {}</p>",
         html_escape(v["status"].as_str().unwrap_or(""))
     );
+    if let Some(u) = v["pay_url"].as_str() {
+        b.push_str(&format!(
+            "<p>Not paid yet. <a href=\"{}\">Pay in the Eravon app</a>. After paying, Eravon brings you back here.</p>",
+            html_escape(u)
+        ));
+    }
     if let Some(u) = v["subscription_url"].as_str() {
         b.push_str(&format!(
             "<p>Subscription link (keep it private): <code>{}</code></p>",
