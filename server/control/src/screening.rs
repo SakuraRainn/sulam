@@ -4,11 +4,14 @@
 //!
 //! The order's addresses are checked against the local list file, one
 //! `0x…` address a line (`#` starts a comment), written by
-//! `sulam-control sanctions-fetch` (`crate::sanctions`).
+//! `sulam-control sanctions-fetch` (`crate::sanctions`). Three kinds of
+//! address are checked: the buyer's key and payout address from the
+//! receipt, and every wallet that sent USDC to the order's budget address
+//! (`crate::payers`).
 //!
-//! A hit, or a missing, unreadable or stale list flags the order: it waits
-//! in the console for the operator's decision and is never opened on its
-//! own (fail closed).
+//! A hit, a missing, unreadable or stale list, or payers that cannot be
+//! read flag the order: it waits in the console for the operator's
+//! decision and is never opened on its own (fail closed).
 //!
 //! Not done here: blockchain risk data, and blocking regions (that would
 //! need buyers' IP addresses, which G6 forbids keeping).
@@ -16,6 +19,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use crate::app::App;
 use crate::config::SANCTIONS_MAX_AGE_SECS;
 
 /// What the list file's header says about it.
@@ -72,6 +76,27 @@ fn hit(set: &BTreeSet<String>, addresses: &[&str]) -> Option<String> {
         .filter(|a| !a.is_empty())
         .any(|a| set.contains(&a.to_ascii_lowercase()))
         .then(|| "sanctions_list_match".to_string())
+}
+
+/// Screens an order: `known` are the buyer's key and payout address; the
+/// payers are read from the chain (USDC sent to `budget` since
+/// [`crate::payers::LOOKBACK_SECS`] before `seen_at`, when Sulam first saw
+/// the order). Never logs an address.
+pub async fn check(app: &App, known: &[&str], budget: &str, seen_at: i64) -> Option<String> {
+    let now = app.now();
+    let (set, _) = match usable(app.cfg.sanctions_list.as_deref(), now) {
+        Ok(l) => l,
+        Err(flag) => return Some(flag.into()),
+    };
+    if let Some(f) = hit(&set, known) {
+        return Some(f);
+    }
+    let payers = match crate::payers::senders(&app.cfg, budget, seen_at).await {
+        Ok(p) => p,
+        Err(()) => return Some("payer_unread".into()),
+    };
+    let refs: Vec<&str> = payers.iter().map(String::as_str).collect();
+    hit(&set, &refs)
 }
 
 /// Reads the list file: its addresses (lowercase) and its header.

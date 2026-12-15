@@ -10,6 +10,7 @@ pub mod http;
 pub mod log;
 pub mod mgmt;
 pub mod orders;
+pub mod payers;
 pub mod pki;
 pub mod sanctions;
 pub mod screening;

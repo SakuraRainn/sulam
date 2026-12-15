@@ -24,6 +24,148 @@ pub struct Env {
     pub root: PathBuf,
     pub cfg: Config,
     pub clock: Arc<Clock>,
+    /// The chain the payers are read from; by default the order was paid
+    /// once, by [`BUYER`].
+    pub chain: FakeChain,
+}
+
+/// Sepolia USDC (../eravon/crates/eravon-literals/src/constants.rs).
+pub const USDC: &str = "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238";
+/// The access key in the fake endpoint's URL; it must never be logged.
+pub const RPC_KEY: &str = "SECRETRPCKEY";
+/// The fake chain's latest block; one block every 12 s, the latest at T0 + 1 h.
+pub const LATEST: u64 = 200_000;
+pub const GENESIS: i64 = T0 + 3_600 - LATEST as i64 * 12;
+
+/// What the fake chain holds and how it behaves.
+#[derive(Debug, Default)]
+pub struct ChainState {
+    pub chain_id: u64,
+    /// `(block, from, to)` USDC transfers.
+    pub transfers: Vec<(u64, String, String)>,
+    /// Largest `eth_getLogs` range answered; above it, a JSON-RPC error.
+    pub max_range: u64,
+    /// Answers HTTP 503 with no JSON.
+    pub down: bool,
+    /// Methods asked, in order.
+    pub asked: Vec<String>,
+}
+
+/// A JSON-RPC endpoint on localhost answering `eth_chainId`,
+/// `eth_blockNumber`, `eth_getBlockByNumber` and `eth_getLogs`. A host
+/// name, not 127.0.0.1: log lines that hold an IP address are dropped whole,
+/// and the tests read the lines that name the endpoint.
+pub struct FakeChain {
+    pub url: String,
+    pub state: Arc<std::sync::Mutex<ChainState>>,
+}
+
+impl FakeChain {
+    pub fn start() -> FakeChain {
+        use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("localhost:0").unwrap();
+        let url = format!("http://localhost:{}", listener.local_addr().unwrap().port());
+        let state = Arc::new(std::sync::Mutex::new(ChainState {
+            chain_id: 11_155_111,
+            max_range: 10_000,
+            ..ChainState::default()
+        }));
+        let st = state.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut len = 0usize;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    let l = line.trim_end().to_ascii_lowercase();
+                    if l.is_empty() {
+                        break;
+                    }
+                    if let Some(v) = l.strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0u8; len];
+                if reader.read_exact(&mut body).is_err() {
+                    continue;
+                }
+                let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                let (status, answer) = answer(&mut st.lock().unwrap(), &req);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+                    answer.len()
+                );
+            }
+        });
+        FakeChain { url, state }
+    }
+
+    /// One USDC transfer from `from` to the order, a little before T0.
+    pub fn pay(&self, from: &str) {
+        self.state.lock().unwrap().transfers.push((
+            LATEST - 10,
+            from.to_ascii_lowercase(),
+            INSTANCE.into(),
+        ));
+    }
+
+    pub fn asked(&self) -> Vec<String> {
+        self.state.lock().unwrap().asked.clone()
+    }
+}
+
+fn answer(s: &mut ChainState, req: &Value) -> (u16, String) {
+    let method = req["method"].as_str().unwrap_or("").to_string();
+    s.asked.push(method.clone());
+    if s.down {
+        return (503, "busy".into());
+    }
+    let hex = |n: u64| format!("0x{n:x}");
+    let num = |v: &Value| {
+        u64::from_str_radix(v.as_str().unwrap_or("").trim_start_matches("0x"), 16).unwrap_or(0)
+    };
+    let topic = |a: &str| format!("0x{:0>64}", a.trim_start_matches("0x"));
+    let result = match method.as_str() {
+        "eth_chainId" => json!(hex(s.chain_id)),
+        "eth_blockNumber" => json!(hex(LATEST)),
+        "eth_getBlockByNumber" => {
+            let n = num(&req["params"][0]);
+            json!({"number": hex(n), "timestamp": hex((GENESIS + n as i64 * 12) as u64)})
+        }
+        "eth_getLogs" => {
+            let f = &req["params"][0];
+            let (from, to) = (num(&f["fromBlock"]), num(&f["toBlock"]));
+            if to - from + 1 > s.max_range {
+                let e = json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32005, "message": "range too large"}});
+                return (200, e.to_string());
+            }
+            let want_to = f["topics"][2].as_str().unwrap_or("").to_string();
+            let logs: Vec<Value> = s
+                .transfers
+                .iter()
+                .filter(|(b, _, t)| (from..=to).contains(b) && topic(t) == want_to)
+                .map(|(b, from, t)| {
+                    json!({"address": USDC, "blockNumber": hex(*b), "removed": false,
+                           "topics": ["0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef", topic(from), topic(t)],
+                           "data": "0x00000000000000000000000000000000000000000000000000000000004c4b40"})
+                })
+                .collect();
+            json!(logs)
+        }
+        _ => {
+            let e = json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": "no such method"}});
+            return (200, e.to_string());
+        }
+    };
+    (
+        200,
+        json!({"jsonrpc": "2.0", "id": 1, "result": result}).to_string(),
+    )
 }
 
 pub fn temp_dir(tag: &str) -> PathBuf {
@@ -57,6 +199,8 @@ impl Env {
             format!("# OFAC SDN, published 12/10/2026\n# fetched {T0}\n{BAD_BUYER}\n"),
         )
         .unwrap();
+        let chain = FakeChain::start();
+        chain.pay(BUYER);
         let cfg = Config {
             state_dir: root.join("state"),
             pki_dir: root.join("pki"),
@@ -84,11 +228,18 @@ impl Env {
                 timeout_secs: 20,
             },
             sanctions_list: Some(list),
+            rpc_urls: vec![format!("{}/v3/{RPC_KEY}?key={RPC_KEY}", chain.url)],
+            usdc: Some(USDC.into()),
             watch_interval_secs: 30,
         };
         let clock = Arc::new(Clock::default());
         clock.set(T0);
-        Env { root, cfg, clock }
+        Env {
+            root,
+            cfg,
+            clock,
+            chain,
+        }
     }
 
     pub fn open(&self) -> Arc<App> {
