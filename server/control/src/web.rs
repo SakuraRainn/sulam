@@ -248,11 +248,13 @@ fn view(app: &App, d: &Data, o: &OrderRec) -> serde_json::Value {
     let plan = o.plan_id.as_ref().and_then(|p| app.cfg.plan(p));
     let cred = o.credential_id.as_ref().and_then(|c| d.credentials.get(c));
     let refund_until = o.delivered_at.map(|t| t + REFUND_WINDOW_SECS);
-    let can_refund = match o.status {
-        OrderStatus::Opened => true,
-        OrderStatus::Delivered => refund_until.is_some_and(|t| now < t),
-        _ => false,
-    };
+    let in_dispute = orders::in_dispute(o);
+    let can_refund = !in_dispute
+        && match o.status {
+            OrderStatus::Opened => true,
+            OrderStatus::Delivered => refund_until.is_some_and(|t| now < t),
+            _ => false,
+        };
     json!({
         "status": o.status.word(),
         "plan": plan.map(|p| json!({"id": p.id, "title": p.title, "bytes": p.bytes, "days": p.days})),
@@ -262,7 +264,8 @@ fn view(app: &App, d: &Data, o: &OrderRec) -> serde_json::Value {
         "expires_at": cred.map(|c| c.expires_at),
         "refund_until": refund_until,
         "can_refund": can_refund,
-        "can_keep": o.status == OrderStatus::Delivered,
+        "can_keep": o.status == OrderStatus::Delivered && !in_dispute,
+        "in_dispute": in_dispute,
         "suspended": cred.is_some_and(|c| c.suspended),
     })
 }
@@ -342,6 +345,9 @@ async fn order_page(app: &App, req: &Req) -> Resp {
             "<p>Subscription link (keep it private): <code>{}</code></p>",
             html_escape(u)
         ));
+    }
+    if v["in_dispute"].as_bool() == Some(true) {
+        b.push_str("<p>A dispute is open in Eravon. The judge decides; until then the subscription keeps working under its cap.</p>");
     }
     if v["can_refund"].as_bool() == Some(true) {
         b.push_str("<p>You can ask for a full refund until the refund window ends. Keep and unlock gives up the refund.</p>");
