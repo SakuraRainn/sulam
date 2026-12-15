@@ -322,6 +322,37 @@ pub fn check_api_sock(sock: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// gRPC status codes (grpc/grpc doc/statuscodes.md).
+const GRPC_UNKNOWN: u32 = 2;
+const GRPC_NOT_FOUND: u32 = 5;
+const GRPC_ALREADY_EXISTS: u32 = 6;
+
+/// End of Xray's text when the user to add exists already.
+const USER_EXISTS_TAIL: &str = " already exists.";
+/// End of Xray's text when the user to remove is not there.
+const USER_NOT_FOUND_TAIL: &str = " not found.";
+
+/// Xray answers a refused `AlterInbound` with a plain Go error, which gRPC
+/// sends as status 2 (UNKNOWN) with the error text, e.g.
+/// `proxy/vless: User c1 already exists.` (Xray-core v26.11.9
+/// proxy/vless/validator.go `MemoryValidator.Add` and `Del`,
+/// app/proxyman/command/command.go `AlterInbound`). The text is matched at
+/// its end, with the user's email, and only with that status. The proper
+/// status code is taken as well, in case a later Xray sends it.
+fn user_refusal(e: &GrpcError, code: u32, id: &str, tail: &str) -> bool {
+    e.code == code || (e.code == GRPC_UNKNOWN && e.message.ends_with(&format!("User {id}{tail}")))
+}
+
+/// Xray refused to add the user `id`: one with that email exists.
+fn user_exists(e: &GrpcError, id: &str) -> bool {
+    user_refusal(e, GRPC_ALREADY_EXISTS, id, USER_EXISTS_TAIL)
+}
+
+/// Xray refused to remove the user `id`: there is none.
+fn user_not_found(e: &GrpcError, id: &str) -> bool {
+    user_refusal(e, GRPC_NOT_FOUND, id, USER_NOT_FOUND_TAIL)
+}
+
 /// Xray's API on the Unix socket `sock`.
 #[derive(Debug, Clone)]
 pub struct Api {
@@ -333,7 +364,7 @@ impl Api {
     pub async fn add_user(&self, id: &str, uuid: &str) -> Result<(), String> {
         match self.alter(&add_user_request(id, uuid)).await? {
             Ok(()) => Ok(()),
-            Err(e) if e.message.contains("already exists") => {
+            Err(e) if user_exists(&e, id) => {
                 self.remove_user(id).await?;
                 self.alter(&add_user_request(id, uuid))
                     .await?
@@ -347,7 +378,7 @@ impl Api {
     pub async fn remove_user(&self, id: &str) -> Result<(), String> {
         match self.alter(&remove_user_request(id)).await? {
             Ok(()) => Ok(()),
-            Err(e) if e.message.contains("not found") => Ok(()),
+            Err(e) if user_not_found(&e, id) => Ok(()),
             Err(e) => Err(e.to_string()),
         }
     }
@@ -412,6 +443,39 @@ mod tests {
         assert!(!text.contains("dokodemo"));
         assert!(!text.contains("62789"));
         assert!(!text.contains("127.0.0.1"));
+    }
+
+    #[test]
+    fn xray_user_refusals() {
+        // As Xray v26.11.9 sends them: status 2 and the validator's text,
+        // after the package it came from.
+        let err = |code, message: &str| GrpcError {
+            code,
+            message: message.to_string(),
+        };
+        let exists = err(2, "proxy/vless: User c1 already exists.");
+        let missing = err(2, "proxy/vless: User c1 not found.");
+        assert!(user_exists(&exists, "c1"));
+        assert!(user_not_found(&missing, "c1"));
+        // Another user, the other refusal, another status, other errors.
+        assert!(!user_exists(&exists, "c2"));
+        assert!(!user_exists(&missing, "c1"));
+        assert!(!user_not_found(&exists, "c1"));
+        assert!(!user_not_found(
+            &err(14, "proxy/vless: User c1 not found."),
+            "c1"
+        ));
+        assert!(!user_not_found(
+            &err(2, "failed to get handler: vless-in > handler not found"),
+            "c1"
+        ));
+        assert!(!user_not_found(
+            &err(2, "proxy/vless: Email must not be empty."),
+            "c1"
+        ));
+        // The proper gRPC status codes, whatever the text.
+        assert!(user_exists(&err(6, ""), "c1"));
+        assert!(user_not_found(&err(5, ""), "c1"));
     }
 
     #[test]
