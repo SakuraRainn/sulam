@@ -39,11 +39,13 @@ use std::time::Duration;
 
 use http_body_util::{BodyExt as _, Full, Limited};
 use hyper::body::{Bytes, Incoming};
+use hyper::header::HeaderValue;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sulam_core::protocol::Secret;
 use tokio::net::TcpListener;
 
 use crate::blocklist;
@@ -147,18 +149,10 @@ pub fn parse_traffic(body: &[u8]) -> Result<Vec<Delta>, String> {
 
 /// Hysteria's traffic stats API on `127.0.0.1:<port>`. sulam-node never calls
 /// `/online` or `/dump/streams` (the second lists destinations).
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct StatsApi {
     pub port: u16,
-    pub secret: String,
-}
-
-impl std::fmt::Debug for StatsApi {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("StatsApi")
-            .field("port", &self.port)
-            .finish()
-    }
+    pub secret: Secret,
 }
 
 const STATS_TIMEOUT: Duration = Duration::from_secs(10);
@@ -170,7 +164,7 @@ impl StatsApi {
             self.port,
             "GET",
             "/traffic?clear=1",
-            &[("authorization", &self.secret)],
+            &[("authorization", self.secret.expose())],
             None,
             STATS_TIMEOUT,
         )
@@ -190,7 +184,7 @@ impl StatsApi {
             self.port,
             "POST",
             "/kick",
-            &[("authorization", &self.secret)],
+            &[("authorization", self.secret.expose())],
             Some(body),
             STATS_TIMEOUT,
         )
@@ -242,7 +236,7 @@ async fn handle(
         let mut r = Response::new(Full::new(Bytes::from(body)));
         *r.status_mut() = status;
         r.headers_mut()
-            .insert("content-type", "application/json".parse().unwrap());
+            .insert("content-type", HeaderValue::from_static("application/json"));
         Ok(r)
     };
     if req.method() != hyper::Method::POST || req.uri().path() != "/auth" {
@@ -288,6 +282,17 @@ pub async fn serve_auth(listener: TcpListener, table: AuthTable) {
 mod tests {
     use super::*;
     use crate::settings::tests::sample;
+
+    #[test]
+    fn stats_api_debug_hides_the_secret() {
+        let api = StatsApi {
+            port: 9999,
+            secret: Secret::new("SECRET"),
+        };
+        let shown = format!("{api:?}");
+        assert!(shown.contains("9999"), "{shown}");
+        assert!(!shown.contains("SECRET"), "{shown}");
+    }
 
     #[test]
     fn config_keeps_apis_on_loopback_with_a_secret() {
