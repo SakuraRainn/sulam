@@ -5,6 +5,6 @@ English | [中文](wiki.zh.md)
 Part of [DESIGN.md](../../DESIGN.md).
 
 - Static site on github.io, in English and Chinese from the start.
-- What Sulam is, how to run a service, how to verify one.
+- What Sulam is, how to run a service (an install guide), how to verify one, and how to buy and get a refund (a buyer guide).
 - Templates: acceptable use policy, terms (3-day refund), legal-request guide.
 - The level-2 audit checklist for guilds.
