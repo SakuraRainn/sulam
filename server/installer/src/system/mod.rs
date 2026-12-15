@@ -15,7 +15,7 @@
 //! [--hy2-port …] -` with the join token on stdin (never on the command line,
 //! where `ps` would show it), then enables and starts `sulam-node.service`.
 
-mod nft;
+pub(crate) mod nft;
 pub mod units;
 
 use crate::fsutil;
