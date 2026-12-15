@@ -121,6 +121,10 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     }
     let rpc_urls = rpc_urls(ctx)?;
     write_config(ctx, &domain, &rpc_urls)?;
+    // What the shop now sells, so a later run sees when sulam.toml's plans
+    // change (install::reopen_plans).
+    ctx.state.seller.for_sale = Some(ctx.config.plans().into_iter().map(|p| p.id).collect());
+    ctx.save()?;
     let ca = as_sulam(
         ctx,
         &control_bin(),
@@ -1066,6 +1070,163 @@ price = "5"
         );
         let e = res.unwrap_err();
         assert!(e.contains("plan p1 is not published"), "{e}");
+    }
+
+    const RPC: &str = "[control]\nrpc_urls = [\"https://rpc.example/\"]\n";
+
+    /// A finished install in `t` with `toml` as its sulam.toml, `ids`
+    /// published (p100 with the default settings, others as 1 GB plans) and
+    /// written for sale by an earlier step 10.
+    fn finished(t: &TestDir, toml: &str, ids: &[&str]) -> State {
+        let cfg = t.0.join("sulam.toml");
+        std::fs::write(&cfg, toml).unwrap();
+        let mut s = state(Role::All);
+        s.config = Some(cfg);
+        for &step in crate::state::Step::for_role(Role::All) {
+            s.mark_done(step);
+        }
+        s.seller.plans = ids
+            .iter()
+            .map(|id| {
+                let mut p = crate::config::Plan::default();
+                if *id != "p100" {
+                    p.title = "1 GB / 30 days".into();
+                    p.gb = 1;
+                }
+                PublishedPlan {
+                    id: id.to_string(),
+                    product: format!("pd-{id}"),
+                    link: format!("eravon://open?e={id}"),
+                    terms_hash: format!("0x{id}"),
+                    settings: PlanSettings::of(&p),
+                    from_file: false,
+                }
+            })
+            .collect();
+        s.seller.for_sale = Some(ids.iter().map(|i| i.to_string()).collect());
+        s
+    }
+
+    /// Runs the install again on the real steps 9–11 (any other step is an
+    /// error), answering yes to each question. Answers the steps run, the
+    /// eravon calls and the saved state.
+    fn rerun(t: &TestDir, state: State) -> (Vec<crate::state::Step>, Vec<String>, State) {
+        use crate::state::Step;
+        let root = t.root();
+        let fake = Fake::new(&t.0);
+        std::fs::create_dir_all(root.path(paths::UNIT_DIR)).unwrap();
+        std::fs::create_dir_all(root.path(paths::ETC_CONTROL)).unwrap();
+        std::fs::write(root.path(paths::ERAVON_PASS), "Ab3dE7gH").unwrap();
+        fake.answer("seller-order-list", r#"{"ok":true,"rows":[],"count":0}"#, 0);
+        fake.answer("seller-candidate-list", r#"{"ok":true,"candidates":[{"address":"0x4444444444444444444444444444444444444444"}]}"#, 0);
+        fake.answer(
+            "seller-product-new",
+            r#"{"ok":true,"id":"pd-new","missing":[],"fees":[]}"#,
+            0,
+        );
+        fake.answer(
+            "seller-product-publish@send",
+            r#"{"ok":true,"sent":true,"link":"eravon://open?e=NEW","termsHash":"0xnew","postedTx":"0x34"}"#,
+            0,
+        );
+        let before = fake.calls().len();
+        let mut ran = Vec::new();
+        let mut r = runner();
+        crate::install::run(state, &root, &mut r, |step, ctx| {
+            ran.push(step);
+            ctx.eravon_bin = Some(fake.seat.bin.clone());
+            ctx.term = Box::new(crate::term::Scripted::new(&["yes"]));
+            match step {
+                Step::Plan => seller::plan::run(ctx),
+                Step::Start => start_with(
+                    ctx,
+                    &mut Fixed {
+                        status: 404,
+                        pauses: 0,
+                    },
+                ),
+                Step::Done => done(ctx),
+                s => Err(format!("{s} ran again")),
+            }
+        })
+        .unwrap();
+        let calls = fake.calls()[before..].to_vec();
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        (ran, calls, saved)
+    }
+
+    fn for_sale(t: &TestDir) -> Vec<(String, bool)> {
+        control_config(t)["plans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    p["id"].as_str().unwrap().to_string(),
+                    p["for_sale"].as_bool().unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    fn verbs(calls: &[String], verb: &str) -> usize {
+        calls
+            .iter()
+            .filter(|c| c.starts_with(&format!("{verb} ")))
+            .count()
+    }
+
+    #[test]
+    fn a_new_plan_in_a_finished_install_reruns_9_to_11_and_publishes_only_it() {
+        use crate::state::Step;
+        let t = TestDir::new("rerun-new");
+        let state = finished(&t, &format!("{TWO_PLANS}{RPC}"), &["p100"]);
+        let (ran, calls, saved) = rerun(&t, state);
+        assert_eq!(ran, [Step::Plan, Step::Start, Step::Done]);
+        assert_eq!(verbs(&calls, "seller-product-new"), 1);
+        assert_eq!(verbs(&calls, "seller-product-publish"), 1);
+        let ids: Vec<_> = saved.seller.plans.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["p100", "p1"]);
+        assert_eq!(
+            for_sale(&t),
+            [("p100".to_string(), true), ("p1".to_string(), true)]
+        );
+        assert_eq!(
+            saved.seller.for_sale,
+            Some(vec!["p100".into(), "p1".into()])
+        );
+        // And then nothing changed: nothing runs.
+        let (ran, calls, _) = rerun(&t, saved);
+        assert!(ran.is_empty() && calls.is_empty(), "{ran:?} {calls:?}");
+    }
+
+    #[test]
+    fn a_finished_install_with_no_change_reruns_nothing() {
+        let t = TestDir::new("rerun-none");
+        // p1 was taken out earlier and is already written not for sale.
+        let mut state = finished(&t, RPC, &["p100", "p1"]);
+        state.seller.for_sale = Some(vec!["p100".into()]);
+        let (ran, calls, _) = rerun(&t, state);
+        assert!(ran.is_empty() && calls.is_empty(), "{ran:?} {calls:?}");
+    }
+
+    #[test]
+    fn a_removed_plan_reruns_9_to_11_publishes_nothing_and_is_not_for_sale() {
+        use crate::state::Step;
+        let t = TestDir::new("rerun-removed");
+        let state = finished(&t, RPC, &["p100", "p1"]);
+        let (ran, calls, saved) = rerun(&t, state);
+        assert_eq!(ran, [Step::Plan, Step::Start, Step::Done]);
+        assert_eq!(verbs(&calls, "seller-product-new"), 0);
+        assert_eq!(verbs(&calls, "seller-product-publish"), 0);
+        assert_eq!(
+            for_sale(&t),
+            [("p100".to_string(), true), ("p1".to_string(), false)]
+        );
+        assert_eq!(saved.seller.plans.len(), 2, "p1 stays known");
+        assert_eq!(saved.seller.for_sale, Some(vec!["p100".into()]));
+        let (ran, _, _) = rerun(&t, saved);
+        assert!(ran.is_empty(), "{ran:?}");
     }
 
     #[test]

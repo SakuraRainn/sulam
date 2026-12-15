@@ -131,6 +131,7 @@ pub fn run(
     if ctx.state.seller.migrate_plans(&ctx.config)? {
         println!("The install state now records plans by id.");
     }
+    reopen_plans(&mut ctx.state, &ctx.config);
     ctx.save()?;
     for &step in Step::for_role(ctx.state.role()) {
         if ctx.state.is_done(step) {
@@ -146,6 +147,23 @@ pub fn run(
         println!("{step}: done.");
     }
     Ok(())
+}
+
+/// Steps 9–11 again when the plans in sulam.toml changed since they ran
+/// (docs/design/installer.md#setup-flow, step 9: "On a later run, only
+/// plans not yet published are published"). Nothing else is reopened.
+fn reopen_plans(state: &mut State, config: &Config) {
+    const AGAIN: [Step; 3] = [Step::Plan, Step::Start, Step::Done];
+    if !Step::for_role(state.role()).contains(&Step::Plan)
+        || !AGAIN.iter().any(|s| state.is_done(*s))
+        || !state.plans_changed(config)
+    {
+        return;
+    }
+    println!("Plans changed in sulam.toml: running steps 9–11 again.");
+    for s in AGAIN {
+        state.unmark_done(s);
+    }
 }
 
 /// The real steps.
@@ -221,8 +239,101 @@ mod tests {
         assert_eq!(ran.len(), 10);
         assert_eq!(ran.last(), Some(&Step::Done));
 
-        // Once everything is done, running again does nothing.
-        let state = prepare(&fresh(Role::All), &root).unwrap();
+        // Once everything is done, running again does nothing. (The
+        // stand-in steps published nothing: record the default plan as
+        // steps 9 and 10 would have.)
+        let mut state = prepare(&fresh(Role::All), &root).unwrap();
+        published(&mut state, &["p100"]);
+        run(state, &root, &mut DryRun, |s, _| panic!("{s} ran again")).unwrap();
+    }
+
+    /// Records `ids` as published (with the default plan's settings, which
+    /// p100 has) and as written for sale by step 10.
+    fn published(state: &mut State, ids: &[&str]) {
+        use crate::state::{PlanSettings, PublishedPlan};
+        state.seller.plans = ids
+            .iter()
+            .map(|id| PublishedPlan {
+                id: id.to_string(),
+                product: format!("x{id}"),
+                link: format!("eravon://open?e={id}"),
+                terms_hash: "0x01".into(),
+                settings: PlanSettings::of(&crate::config::Plan::default()),
+                from_file: false,
+            })
+            .collect();
+        state.seller.for_sale = Some(ids.iter().map(|s| s.to_string()).collect());
+    }
+
+    /// A finished install with sulam.toml at `toml`; answers the steps the
+    /// next run ran.
+    fn rerun_finished(tag: &str, toml: &str, setup: impl FnOnce(&mut State)) -> Vec<Step> {
+        let t = TestDir::new(tag);
+        let root = t.root();
+        let cfg = t.0.join("sulam.toml");
+        std::fs::write(&cfg, toml).unwrap();
+        let start = Start::Fresh {
+            role: Role::All,
+            network: Network::Sepolia,
+            config: Some(cfg),
+        };
+        let mut state = prepare(&start, &root).unwrap();
+        for &s in Step::for_role(Role::All) {
+            state.mark_done(s);
+        }
+        setup(&mut state);
+        let mut ran = Vec::new();
+        run(state, &root, &mut DryRun, |s, _| {
+            ran.push(s);
+            Ok(())
+        })
+        .unwrap();
+        ran
+    }
+
+    const P1: &str = "[[plans]]\nid = \"p1\"\ntitle = \"t\"\ngb = 1\ndays = 30\nprice = \"5\"\n";
+
+    #[test]
+    fn plans_changed_in_the_file_reopen_steps_9_to_11_only() {
+        let both = format!(
+            "[[plans]]\nid = \"p100\"\ntitle = \"100 GB / 30 days\"\ngb = 100\ndays = 30\nprice = \"5\"\n{P1}"
+        );
+        // A new plan.
+        let ran = rerun_finished("reopen-new", &both, |s| published(s, &["p100"]));
+        assert_eq!(ran, [Step::Plan, Step::Start, Step::Done]);
+        // A plan taken out of the file.
+        let ran = rerun_finished("reopen-removed", "", |s| published(s, &["p100", "p1"]));
+        assert_eq!(ran, [Step::Plan, Step::Start, Step::Done]);
+        // The order changed: the shop lists plans in file order.
+        let ran = rerun_finished("reopen-order", &both, |s| {
+            published(s, &["p1", "p100"]);
+        });
+        assert_eq!(ran, [Step::Plan, Step::Start, Step::Done]);
+    }
+
+    #[test]
+    fn unchanged_plans_reopen_nothing() {
+        let ran = rerun_finished("reopen-none", "", |s| published(s, &["p100"]));
+        assert!(ran.is_empty(), "{ran:?}");
+        // A plan taken out earlier, already written as not for sale.
+        let ran = rerun_finished("reopen-none-retired", "", |s| {
+            published(s, &["p100", "p1"]);
+            s.seller.for_sale = Some(vec!["p100".into()]);
+        });
+        assert!(ran.is_empty(), "{ran:?}");
+        // An install from before step 10 recorded the list: its published
+        // plans count as for sale.
+        let ran = rerun_finished("reopen-none-old", "", |s| {
+            published(s, &["p100"]);
+            s.seller.for_sale = None;
+        });
+        assert!(ran.is_empty(), "{ran:?}");
+        // A node has no plans step.
+        let t = TestDir::new("reopen-node");
+        let root = t.root();
+        let mut state = prepare(&fresh(Role::Node), &root).unwrap();
+        state.mark_done(Step::Download);
+        state.mark_done(Step::System);
         run(state, &root, &mut DryRun, |s, _| panic!("{s} ran again")).unwrap();
     }
 

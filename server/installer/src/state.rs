@@ -159,6 +159,11 @@ pub struct Seller {
     /// its orders.
     #[serde(default)]
     pub plans: Vec<PublishedPlan>,
+    /// The plan ids step 10 last wrote into the control config as for
+    /// sale, in order. `None`: not recorded (an install from before), which
+    /// counts as every published plan.
+    #[serde(default)]
+    pub for_sale: Option<Vec<String>>,
     /// The control server's management CA fingerprint (step 10).
     #[serde(default)]
     pub control_ca: Option<String>,
@@ -370,6 +375,29 @@ impl State {
         if !self.is_done(step) {
             self.done.push(step);
         }
+    }
+
+    /// Marks `step` as not done, so the next run does it again.
+    pub fn unmark_done(&mut self, step: Step) {
+        self.done.retain(|s| *s != step);
+    }
+
+    /// Whether sulam.toml's plans differ from what steps 9 and 10 last
+    /// did: a plan in the file not published yet, or a for-sale list (ids
+    /// and order) other than the one step 10 last wrote, as when a plan
+    /// was taken out of the file. A changed published plan is not looked
+    /// at here: step 9 stops on it.
+    pub fn plans_changed(&self, config: &Config) -> bool {
+        let file: Vec<String> = config.plans().into_iter().map(|p| p.id).collect();
+        if file.iter().any(|id| self.seller.published(id).is_none()) {
+            return true;
+        }
+        let written = self
+            .seller
+            .for_sale
+            .clone()
+            .unwrap_or_else(|| self.seller.plans.iter().map(|p| p.id.clone()).collect());
+        written != file
     }
 
     /// The first step of the role not done yet.
