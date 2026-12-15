@@ -625,6 +625,13 @@ impl Config {
         }
     }
 
+    /// The id an install state from before `[[plans]]` gives its one
+    /// published plan: `[plan].id`, which is `p100` unless set (also when
+    /// the file now has `[[plans]]` instead).
+    pub fn legacy_plan_id(&self) -> String {
+        self.plan.clone().unwrap_or_default().id
+    }
+
     fn check_plans(&self) -> Result<(), String> {
         match (&self.plan, &self.plans) {
             (Some(_), Some(_)) => Err(
@@ -865,6 +872,8 @@ price = "5"
                 delivery_hours: 1,
             }
         );
+        // An install state from before [[plans]] names its plan p100.
+        assert_eq!(c.legacy_plan_id(), "p100");
     }
 
     #[test]
@@ -925,6 +934,8 @@ price = "5"
             ("P100", "7")
         );
         assert_eq!(plans[0].title, "100 GB / 30 days");
+        assert_eq!(c.legacy_plan_id(), "P100");
+        assert_eq!(Config::parse("").unwrap().legacy_plan_id(), "p100");
         assert!(
             Config::parse("[plan]\nid = \"p_1\"\n")
                 .unwrap_err()

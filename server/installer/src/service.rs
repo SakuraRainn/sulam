@@ -105,7 +105,7 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
         .map(|t| t.domain.clone())
         .ok_or("no domain recorded; step 3 gets the certificate")?;
     let address = seller::seller_address(ctx)?;
-    if ctx.state.seller.plan.is_none() {
+    if ctx.state.seller.plans.is_empty() {
         return Err("no plan published; step 9 publishes it".into());
     }
 
@@ -402,7 +402,7 @@ fn watcher_reads_the_chain(ctx: &mut Ctx) -> Result<(), String> {
 fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), String> {
     let role = ctx.state.role();
     let network = ctx.state.network();
-    let Some(published) = ctx.state.seller.plan.clone() else {
+    let Some(published) = ctx.state.seller.plans.first().cloned() else {
         return Err("no plan published".into());
     };
     let p = &ctx.config.plans()[0];
@@ -508,7 +508,7 @@ fn summary(state: &crate::state::State) -> Vec<String> {
             "  Shop:          https://{d}:{WEB_PORT}/ (send buyers here)"
         ));
     }
-    if let Some(p) = &state.seller.plan {
+    if let Some(p) = state.seller.plans.first() {
         out.push(format!(
             "  Eravon link:   {} (the plan in Eravon; buyers who pay through it do not come back to the shop)",
             p.link
@@ -540,7 +540,7 @@ mod tests {
     use crate::fsutil::TestDir;
     use crate::runner::{Output, Script};
     use crate::seller::testing::{SELLER, me_passwd};
-    use crate::state::{Published, State, Tls};
+    use crate::state::{PlanSettings, PublishedPlan, State, Tls};
     use sulam_core::Network;
 
     struct Fixed {
@@ -565,11 +565,13 @@ mod tests {
             not_after: 0,
         });
         s.seller.address = Some(SELLER.into());
-        s.seller.plan = Some(Published {
+        s.seller.plans = vec![PublishedPlan {
+            id: "p100".into(),
             product: "p1".into(),
             link: "eravon://open?e=abc".into(),
             terms_hash: "0x12".into(),
-        });
+            settings: PlanSettings::of(&crate::config::Plan::default()),
+        }];
         s
     }
 

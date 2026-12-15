@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sulam_core::Network;
 
+use crate::config::{Config, Plan, USDC_DECIMALS, units};
 use crate::fsutil;
 use crate::preflight::Role;
 
@@ -37,7 +38,7 @@ pub enum Step {
     Opening,
     /// 8. Judges.
     Judges,
-    /// 9. First plan.
+    /// 9. Plans.
     Plan,
     /// 10. Start and check.
     Start,
@@ -72,7 +73,7 @@ impl Step {
             Step::Split => "Split",
             Step::Opening => "Vault and opening",
             Step::Judges => "Judges",
-            Step::Plan => "First plan",
+            Step::Plan => "Plans",
             Step::Start => "Start and check",
             Step::Done => "Done",
         }
@@ -140,19 +141,31 @@ pub struct Seller {
     /// `/etc/sulam/control/payout.key`, never here.
     #[serde(default)]
     pub payout_key_address: Option<String>,
-    /// The first plan's Eravon product id, saved but maybe not posted yet
-    /// (step 9).
-    #[serde(default)]
+    /// Before `[[plans]]`: the one plan's Eravon product id, saved but maybe
+    /// not posted yet. Read from an older state file only; `migrate_plans`
+    /// moves it into `drafts`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<String>,
-    /// The first plan as published (step 9).
-    #[serde(default)]
+    /// Before `[[plans]]`: the one plan as published. Read from an older
+    /// state file only; `migrate_plans` moves it into `plans`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<Published>,
+    /// Products saved for plans not posted yet, by plan id (step 9), so a
+    /// rerun does not make a second product.
+    #[serde(default)]
+    pub drafts: BTreeMap<String, Draft>,
+    /// The plans published, in the order they were published (step 9).
+    /// Kept when a plan leaves sulam.toml: the control server still serves
+    /// its orders.
+    #[serde(default)]
+    pub plans: Vec<PublishedPlan>,
     /// The control server's management CA fingerprint (step 10).
     #[serde(default)]
     pub control_ca: Option<String>,
 }
 
-/// A plan published as an Eravon product (step 9).
+/// The one plan published by an installer from before `[[plans]]`
+/// (step 9). Only read, from an older state file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Published {
@@ -164,6 +177,140 @@ pub struct Published {
     /// The published terms' hash; empty until posted.
     #[serde(default)]
     pub terms_hash: String,
+}
+
+/// A plan's settings as step 9 drafted or published them: `[[plans]]`
+/// without the id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanSettings {
+    pub title: String,
+    pub gb: u64,
+    pub days: u32,
+    /// Price in USDC, as written in sulam.toml.
+    pub price: String,
+    pub delivery_hours: u32,
+}
+
+impl PlanSettings {
+    pub fn of(p: &Plan) -> PlanSettings {
+        PlanSettings {
+            title: p.title.clone(),
+            gb: p.gb,
+            days: p.days,
+            price: p.price.clone(),
+            delivery_hours: p.delivery_hours,
+        }
+    }
+
+    /// The plan `id` with these settings.
+    pub fn plan(&self, id: &str) -> Plan {
+        Plan {
+            id: id.into(),
+            title: self.title.clone(),
+            gb: self.gb,
+            days: self.days,
+            price: self.price.clone(),
+            delivery_hours: self.delivery_hours,
+        }
+    }
+
+    /// Whether `p` has these settings. Prices are compared as amounts, so
+    /// "5" and "5.0" are the same.
+    pub fn same_as(&self, p: &Plan) -> bool {
+        let amount = |t: &str| units(t, USDC_DECIMALS).ok();
+        self.title == p.title
+            && self.gb == p.gb
+            && self.days == p.days
+            && self.delivery_hours == p.delivery_hours
+            && amount(&self.price).is_some()
+            && amount(&self.price) == amount(&p.price)
+    }
+}
+
+/// A product saved for a plan and not posted yet (step 9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Draft {
+    /// Eravon's local product id (`seller-product-new` answers it).
+    pub product: String,
+    /// The settings the product was drafted with.
+    pub settings: PlanSettings,
+}
+
+/// A plan published as an Eravon product (step 9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublishedPlan {
+    /// The plan's id in sulam.toml.
+    pub id: String,
+    /// Eravon's local product id.
+    pub product: String,
+    /// The payment link, `eravon://open?e=…`.
+    pub link: String,
+    /// The published terms' hash.
+    pub terms_hash: String,
+    /// The settings it was published with; a published plan cannot change.
+    pub settings: PlanSettings,
+}
+
+impl Seller {
+    /// The published plan `id`.
+    pub fn published(&self, id: &str) -> Option<&PublishedPlan> {
+        self.plans.iter().find(|p| p.id == id)
+    }
+
+    /// Moves the one plan of a state written before `[[plans]]` (`plan`,
+    /// `draft`) to the plan id `config.legacy_plan_id()` (`[plan].id`,
+    /// `p100` unless set). Answers whether anything changed; the caller
+    /// saves the state.
+    ///
+    /// That state did not record the settings a plan was published or
+    /// drafted with. They are taken from the current sulam.toml: the plan
+    /// with that id there is taken as what was published. If the file has
+    /// no plan with that id, nothing is moved and the error says what to do.
+    pub fn migrate_plans(&mut self, config: &Config) -> Result<bool, String> {
+        if self.plan.is_none() && self.draft.is_none() {
+            return Ok(false);
+        }
+        let id = config.legacy_plan_id();
+        let in_file = config.plans().into_iter().find(|p| p.id == id);
+        if let Some(old) = &self.plan {
+            let Some(p) = &in_file else {
+                return Err(format!(
+                    "the install state records one plan published before plans had ids; \
+                     it is taken as plan {id:?}, which sulam.toml does not list. Add it \
+                     back to [[plans]] with id = {id:?} and the settings it was published \
+                     with, then run again"
+                ));
+            };
+            if self.published(&id).is_none() {
+                self.plans.push(PublishedPlan {
+                    id: id.clone(),
+                    product: old.product.clone(),
+                    link: old.link.clone(),
+                    terms_hash: old.terms_hash.clone(),
+                    // Not recorded then: the file's settings stand for
+                    // what was published (see above).
+                    settings: PlanSettings::of(p),
+                });
+            }
+            // The old draft id is the product just moved.
+            self.plan = None;
+            self.draft = None;
+            return Ok(true);
+        }
+        if let (Some(product), Some(p)) = (self.draft.take(), &in_file) {
+            self.drafts.entry(id).or_insert(Draft {
+                product,
+                // Not recorded then: taken from the file, as above.
+                settings: PlanSettings::of(p),
+            });
+        }
+        // A draft for a plan no longer in the file is dropped: it was never
+        // posted, and step 9 drafts the file's plans afresh.
+        Ok(true)
+    }
 }
 
 pub const SCHEMA: u32 = 1;

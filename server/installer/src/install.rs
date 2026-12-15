@@ -127,6 +127,10 @@ pub fn run(
         term: Box::new(Tty),
         eravon_bin: None,
     };
+    // A state from before [[plans]] holds its one plan without an id.
+    if ctx.state.seller.migrate_plans(&ctx.config)? {
+        println!("The install state now records plans by id.");
+    }
     ctx.save()?;
     for &step in Step::for_role(ctx.state.role()) {
         if ctx.state.is_done(step) {
@@ -220,6 +224,26 @@ mod tests {
         // Once everything is done, running again does nothing.
         let state = prepare(&fresh(Role::All), &root).unwrap();
         run(state, &root, &mut DryRun, |s, _| panic!("{s} ran again")).unwrap();
+    }
+
+    #[test]
+    fn a_state_from_before_plans_had_ids_is_migrated_and_saved() {
+        let t = TestDir::new("install-migrate");
+        let root = t.root();
+        let mut state = prepare(&fresh(Role::All), &root).unwrap();
+        state.seller.plan = Some(crate::state::Published {
+            product: "x".into(),
+            link: "eravon://open?e=OLD".into(),
+            terms_hash: "0xold".into(),
+        });
+        run(state, &root, &mut DryRun, |_, ctx| {
+            assert_eq!(ctx.state.seller.plans[0].id, "p100");
+            Err("stop".into())
+        })
+        .unwrap_err();
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert_eq!(saved.seller.plan, None);
+        assert_eq!(saved.seller.plans[0].link, "eravon://open?e=OLD");
     }
 
     #[test]
