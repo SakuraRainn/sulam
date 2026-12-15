@@ -19,7 +19,15 @@ One per service.
 - State is one JSON file, `/var/lib/sulam/control/state.json` (0600), rewritten atomically after each change. It holds only what [Data retention](../proposal/operator-duties.md#data-retention) allows.
 - The buyer's order key is kept until the subscription expires. The refund address is deleted once screening is done.
 - The delivered subscription link is kept in a file until the subscription expires, for a later quality dispute, then deleted. It is also deleted on a refund.
-- Screening uses a local sanctions list file. A match, or no list at all, makes the order wait in the console for the operator. There is no blocking by region: it would need buyers' IP addresses, which G6 forbids keeping.
+- Screening uses a local sanctions list file ([Sanctions list](#sanctions-list)). There is no blocking by region: it would need buyers' IP addresses, which G6 forbids keeping.
 - Eravon is called as `eravon <verb> --data … --now … --passcode-file …` ([How Sulam uses Eravon](eravon.md)). The passcode arrives through systemd `LoadCredential=` and never appears on a command line. `HOME` is set to `/var/lib/sulam/control`, where Eravon keeps its per-machine mark.
 - Sending (`--send true`) is off until installer step 10 turns it on ([Setup flow](installer.md#setup-flow)). The operator can turn it off again; orders that need a transaction then wait in the console.
 - A buyer reaches their order with a checkout secret carried in the return address; only its SHA-256 is stored. Wallet sign-in is not built yet.
+
+## Sanctions list
+
+- The list is the US Treasury's OFAC SDN list ([Sanctions screening](../proposal/operator-duties.md#sanctions-screening)). Each operator's server fetches it from the Treasury itself (`https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML`), once a day, by a systemd timer. Nothing passes through the Sulam authors.
+- From the file, every `0x` address in a "Digital Currency Address" entry is kept, whatever chain the entry names: an Ethereum-style address is the same on every EVM chain. The result is written as the local list file (one address a line), with the list's publish date, and replaces the old file only once it is complete.
+- If a fetch fails, the last good list stays in use and the console warns the operator. If the list is older than 7 days, or there is none, every paid order waits in the console for the operator, as a match does.
+- Screening checks three kinds of address against the list: the buyer's key and payout address from the receipt, and every wallet that sent USDC to the order's budget address before screening. Eravon does not report senders ([How Sulam uses Eravon](eravon.md)), so the control server reads the token's `Transfer` logs to the budget address itself, through the RPC endpoints in its own config (set by the installer; Eravon does not share its endpoints). If no endpoint answers, the order waits for the operator. A refund always goes to the payout address, never to the sender, so both sides are checked.
+- A match is never opened and its delivery window lapses, which returns the money through the escrow. Whether a regime requires freezing and reporting instead is open, per operator ([Sanctions screening](../proposal/operator-duties.md#sanctions-screening)).
