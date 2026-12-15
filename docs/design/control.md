@@ -28,8 +28,9 @@ One per service.
 
 - A buyer can open a dispute in the Eravon app while the order waits for confirmation. While it is open (`disputed`), the subscription keeps working under its cap. The order page says a dispute is open and offers neither Refund nor Keep and unlock; the server refuses both.
 - Evidence is optional: a Galeed judge can rule without any (../galeed crates/app/src/verdict.rs, the pre-signing checks). The seller's delivery already commits the delivered file's manifest on chain. Sending more evidence from the server is not built.
-- A ruling closes the case and pays out in the same transaction. The control server then reads the paid shares from `seller-order-show` (`detail.fee.split`, ../eravon crates/eravon-cli/src/deskops/orderpage.rs) and sets the credential from the seller's share of the price:
+- A ruling closes the case and pays out in the same transaction. Once the case is closed (a `Closed` event in `seller-order-show`), the control server reads the outcome from the order contract itself: `stage()` returns `buyerBps`, the buyer's share of the price in basis points, for every ending (../eravon base/eravon-standard/src/Eravon.sol, `stage()`). It reads it through the RPC endpoints in its own config ([Sanctions list](#sanctions-list)); Eravon's command line does not report it, and `detail.fee.split` mixes the seller's share with its own deposit coming back. The seller's share is 10000 − `buyerBps`, and the credential follows it:
   - 0: the credential is revoked and the order ends as refunded, as after a seller refund.
   - The whole price: the cap lifts to the full plan, as after Keep and unlock.
   - Anything between: the cap becomes the same share of the plan's traffic, until the subscription expires. A seller paid 60% of the price leaves the buyer 60% of the traffic.
+  If no endpoint answers, nothing changes and the next check tries again.
 - A settlement the buyer signed (`settled`) is handled the same way. A judge who does not rule in time (`lapsed`) is only shown to the operator; what follows on chain is not checked yet.
