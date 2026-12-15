@@ -27,6 +27,8 @@ pub struct Req {
     pub path: String,
     pub query: Vec<(String, String)>,
     pub user_agent: String,
+    /// `Accept-Language`, for the buyer pages' language. Not logged.
+    pub accept_language: String,
     pub body: Vec<u8>,
 }
 
@@ -38,6 +40,7 @@ impl Req {
             path: path.to_string(),
             query: util::parse_query(q),
             user_agent: String::new(),
+            accept_language: String::new(),
             body: body.to_vec(),
         }
     }
@@ -173,14 +176,18 @@ where
 
 async fn to_req(req: hyper::Request<Incoming>, limit: usize) -> Result<Req, Resp> {
     let (parts, body) = req.into_parts();
-    let user_agent = parts
-        .headers
-        .get(hyper::header::USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .chars()
-        .take(200)
-        .collect();
+    let header = |name: hyper::header::HeaderName| -> String {
+        parts
+            .headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .chars()
+            .take(200)
+            .collect()
+    };
+    let user_agent = header(hyper::header::USER_AGENT);
+    let accept_language = header(hyper::header::ACCEPT_LANGUAGE);
     let body = Limited::new(body, limit)
         .collect()
         .await
@@ -197,6 +204,7 @@ async fn to_req(req: hyper::Request<Incoming>, limit: usize) -> Result<Req, Resp
         &body,
     );
     r.user_agent = user_agent;
+    r.accept_language = accept_language;
     Ok(r)
 }
 

@@ -666,10 +666,15 @@ async fn forged_or_wrong_returns_are_refused() {
     )
     .await;
     assert_eq!(s, 400);
-    assert!(t.contains("order_mismatch"));
-    // The error page leads back to the order.
     assert!(
-        t.contains(&format!("<a href=\"/order?c={c}\">Back to the order</a>")),
+        t.contains("The order Eravon returned does not match this receipt."),
+        "{t}"
+    );
+    // The error page leads back to the order, in the page's language.
+    assert!(
+        t.contains(&format!(
+            "<a href=\"/order?c={c}&amp;lang=en\">Back to the order</a>"
+        )),
         "{t}"
     );
     // A path instead of a receipt never reaches eravon.
@@ -695,7 +700,10 @@ async fn forged_or_wrong_returns_are_refused() {
     )
     .await;
     assert_eq!(s, 400);
-    assert!(t.contains("receipt_refused"));
+    assert!(
+        t.contains("Eravon did not accept this receipt for this shop."),
+        "{t}"
+    );
     // Unknown checkout.
     let (s, _, _) = call(
         &app,
@@ -804,7 +812,11 @@ async fn receipt_of_another_checkout_is_refused() {
     )
     .await;
     assert_eq!(s, 409);
-    assert!(t.contains("order_has_another_checkout"), "{t}");
+    // The page gives the reason in words, not as a code.
+    assert!(
+        t.contains("This receipt belongs to another order page."),
+        "{t}"
+    );
 
     // Nothing moved: the order stays with the first checkout.
     let h1 = sulam_control::util::sha256_hex(c1.as_bytes());
@@ -893,7 +905,7 @@ async fn order_page_form_accepts_a_good_receipt() {
 
     // Bound to a paid order: the page shows it, and no longer the form.
     let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
-    assert!(page.contains("Status: opened"), "{page}");
+    assert!(page.contains("<h1 class=\"s-ok\">Ready</h1>"), "{page}");
     assert!(page.contains("Subscription link"), "{page}");
     assert!(!page.contains(FORM), "{page}");
     // G1: the receipt's addresses are on no page.
@@ -1001,7 +1013,13 @@ async fn payment_not_confirmed_says_where_the_receipt_is() {
         "{t}"
     );
     assert!(
-        t.contains(&format!("<a href=\"/order?c={c}\">Back to the order</a>")),
+        t.contains(&format!(
+            "<a href=\"/order?c={c}&amp;lang=en\">Back to the order</a>"
+        )),
+        "{t}"
+    );
+    assert!(
+        t.contains("This payment is on another chain than this shop's."),
         "{t}"
     );
 }
@@ -1212,7 +1230,7 @@ async fn buy_button_opens_an_order_page_with_the_pay_link() {
     assert_eq!(s, 200);
     assert!(page.contains("Pay in the Eravon app"), "{page}");
     assert!(
-        page.contains("Save this page's address (bookmark it).")
+        page.contains("<strong>Bookmark this page.</strong>")
             && page.contains("the shop cannot send it again"),
         "{page}"
     );
@@ -1353,8 +1371,8 @@ async fn no_refund_or_keep_during_a_dispute() {
     assert!(!env.calls().lines().any(|l| l.starts_with("seller-refund")));
     let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
     assert!(page.contains("A dispute is open"), "{page}");
-    assert!(!page.contains("<button>Refund</button>"), "{page}");
-    assert!(!page.contains("Keep and unlock"), "{page}");
+    assert!(!page.contains(r#"action="/order/refund""#), "{page}");
+    assert!(!page.contains("<h3>Keep and unlock</h3>"), "{page}");
     let r = web::handle(
         app.clone(),
         Req::new("POST", "/order/refund", format!("c={c}").as_bytes()),
@@ -1474,9 +1492,12 @@ async fn dispute_ruled_for_the_buyer_refunds() {
     assert_eq!(v["in_dispute"], false, "{v}");
     assert!(v["subscription_url"].is_null(), "{v}");
     let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
-    assert!(page.contains("Status: refunded"), "{page}");
-    assert!(!page.contains("<button>Refund</button>"), "{page}");
-    assert!(!page.contains("Keep and unlock"), "{page}");
+    assert!(
+        page.contains(r#"<h1 class="s-off">Refunded</h1>"#),
+        "{page}"
+    );
+    assert!(!page.contains(r#"action="/order/refund""#), "{page}");
+    assert!(!page.contains("<h3>Keep and unlock</h3>"), "{page}");
     assert!(!page.contains("A dispute is open"), "{page}");
 
     second_pass_changes_nothing(&env, &app).await;
@@ -1577,11 +1598,11 @@ async fn dispute_ruled_in_part_sets_a_share_of_the_plan() {
     );
     let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
     assert!(
-        page.contains("<p>The dispute was settled: your plan now has 60 GB.</p>"),
+        page.contains("The dispute was settled: your plan now has 60 GB.</p>"),
         "{page}"
     );
-    assert!(!page.contains("<button>Refund</button>"), "{page}");
-    assert!(!page.contains("Keep and unlock"), "{page}");
+    assert!(!page.contains(r#"action="/order/refund""#), "{page}");
+    assert!(!page.contains("<h3>Keep and unlock</h3>"), "{page}");
 
     second_pass_changes_nothing(&env, &app).await;
 }
@@ -1722,20 +1743,24 @@ async fn order_page_refund_button_asks_then_refunds() {
     assert!(page.contains("<h2>Refund window</h2>"), "{page}");
     assert!(
         page.contains(&format!(
-            "until {} UTC",
+            "Until <span class=\"num\">{} UTC</span>",
             sulam_control::util::utc_minute(until)
         )),
         "{page}"
     );
-    assert!(page.contains("capped at 10% of the plan"), "{page}");
+    assert!(page.contains("Capped at 10% of the plan"), "{page}");
     assert!(
-        page.contains(r#"action="/order/refund""#) && page.contains("<button>Refund</button>"),
+        page.contains(r#"action="/order/refund""#)
+            && page.contains(r#"<button class="btn2">Refund…</button>"#),
         "{page}"
     );
-    assert!(page.contains("<h2>Keep and unlock</h2>"), "{page}");
-    assert!(page.contains("Save this page's address"), "{page}");
+    assert!(page.contains("<h3>Keep and unlock</h3>"), "{page}");
     assert!(
-        page.contains("open this order in the Eravon app and confirm it"),
+        page.contains("<strong>Bookmark this page.</strong>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("by its order number and press <strong>Confirm receipt</strong>"),
         "{page}"
     );
 
@@ -1748,7 +1773,10 @@ async fn order_page_refund_button_asks_then_refunds() {
         ask.contains(r#"method="post""#) && ask.contains("Yes, refund"),
         "{ask}"
     );
-    assert!(ask.contains(&format!(r#"href="/order?c={c}""#)), "{ask}");
+    assert!(
+        ask.contains(&format!(r#"href="/order?c={c}&amp;lang=en""#)),
+        "{ask}"
+    );
     assert!(!env.calls().lines().any(|l| l.starts_with("seller-refund")));
     assert_eq!(status(&app).await, OrderStatus::Delivered);
 
@@ -1771,9 +1799,12 @@ async fn order_page_refund_button_asks_then_refunds() {
     assert_eq!(status(&app).await, OrderStatus::Refunded);
     assert!(app.read(|d| d.credentials.is_empty()).await);
     let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
-    assert!(page.contains("Status: refunded"), "{page}");
-    assert!(!page.contains("<button>Refund</button>"), "{page}");
-    assert!(!page.contains("Keep and unlock"), "{page}");
+    assert!(
+        page.contains(r#"<h1 class="s-off">Refunded</h1>"#),
+        "{page}"
+    );
+    assert!(!page.contains(r#"action="/order/refund""#), "{page}");
+    assert!(!page.contains("<h3>Keep and unlock</h3>"), "{page}");
 
     // Asking again after the refund says so instead of offering it.
     let (s, _, again) = call(&app, "GET", &format!("/order/refund?c={c}"), &Value::Null).await;

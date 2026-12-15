@@ -3,6 +3,7 @@
 //!
 //! ```toml
 //! [server]
+//! name = "Night Owl"           # shown on the buyer pages; default: the domain
 //! domain = "vpn.example.com"   # default: <public-ip>.sslip.io, for testing
 //! public_ip = "203.0.113.7"    # when the server is behind 1:1 NAT
 //!
@@ -472,6 +473,21 @@ pub fn check_rpc_url(u: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The most characters of `[server] name`; the control server checks the
+/// same (server/control/src/config.rs `NAME_MAX`).
+pub const NAME_MAX: usize = 60;
+
+/// `[server] name`: one line of 1 to [`NAME_MAX`] characters, no control
+/// characters, not only spaces.
+pub fn check_name(n: &str) -> Result<(), String> {
+    if n.trim().is_empty() || n.chars().count() > NAME_MAX || n.chars().any(char::is_control) {
+        return Err(format!(
+            "server.name: one line of 1 to {NAME_MAX} characters, no control characters"
+        ));
+    }
+    Ok(())
+}
+
 /// An Ethereum address: `0x` and 40 hex digits.
 pub fn check_address(a: &str) -> Result<(), String> {
     let ok = a.len() == 42 && a.starts_with("0x") && a[2..].bytes().all(|b| b.is_ascii_hexdigit());
@@ -519,6 +535,10 @@ pub fn decimal(amount: u128, decimals: u32) -> String {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Server {
+    /// The service's name, shown in the header of the buyer pages. Written
+    /// into the control server's config (step 10). Absent: the pages show
+    /// the domain.
+    pub name: Option<String>,
     /// The operator's domain for the dashboard.
     pub domain: Option<String>,
     /// The server's public address, when its interfaces don't show it.
@@ -584,6 +604,9 @@ impl Limits {
 impl Config {
     pub fn parse(text: &str) -> Result<Config, String> {
         let c: Config = toml::from_str(text).map_err(|e| e.to_string())?;
+        if let Some(n) = &c.server.name {
+            check_name(n)?;
+        }
         c.limits.check()?;
         c.check_plans()?;
         c.vault.allowance_units()?;
@@ -790,6 +813,25 @@ price = "7.5"
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_service_name_is_optional_and_one_line() {
+        assert_eq!(Config::parse("").unwrap().server.name, None);
+        let c = Config::parse("[server]\nname = \"夜行机场\"\n").unwrap();
+        assert_eq!(c.server.name.as_deref(), Some("夜行机场"));
+        for bad in [
+            "[server]\nname = \"\"\n",
+            "[server]\nname = \"  \"\n",
+            "[server]\nname = \"a\\nb\"\n",
+        ] {
+            assert!(
+                Config::parse(bad).unwrap_err().starts_with("server.name"),
+                "{bad}"
+            );
+        }
+        let long = format!("[server]\nname = \"{}\"\n", "x".repeat(NAME_MAX + 1));
+        assert!(Config::parse(&long).is_err());
     }
 
     #[test]
