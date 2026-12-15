@@ -169,6 +169,9 @@ fn show_and_confirm(ctx: &mut Ctx, words: &secret::Words) -> Result<(), String> 
             ctx.term.clear();
             return Err("no answer; nothing was made".into());
         }
+        // The words leave the screen before any is asked for: the operator
+        // answers from paper.
+        ctx.term.clear();
         let ok = picks.iter().all(|&n| {
             ctx.term
                 .ask(&format!("Word {}: ", n + 1))
@@ -275,11 +278,26 @@ mod tests {
         let w = World::new("key-shown", false);
         w.fake.answer("seller-vault-list", LIST_EMPTY, 0);
         w.fake.answer("seller-vault-init", INIT, 0);
-        let (res, state, shown) = ctx_run(&w, Scripted::new(CONFIRM));
+        let term = Scripted::new(CONFIRM);
+        let seen = term.seen.clone();
+        let (res, state, shown) = ctx_run(&w, term);
         res.unwrap();
-        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert_eq!(
+            shown.iter().filter(|s| *s != "<clear>").count(),
+            1,
+            "{shown:?}"
+        );
         assert!(shown[0].contains(" 1. ") && shown[0].contains("12. "));
-        assert_eq!(shown[1], "<clear>");
+        assert_eq!(shown.last().map(String::as_str), Some("<clear>"));
+        // The screen is cleared after the words are shown and before the
+        // first word is asked for.
+        let log = seen.borrow().log.clone();
+        let show = log.iter().position(|e| e == "show").unwrap();
+        let first_word = log.iter().position(|e| e.starts_with("ask:Word ")).unwrap();
+        assert!(
+            log[show..first_word].iter().any(|e| e == "clear"),
+            "{log:?}"
+        );
         // The twelve words: each follows its number.
         let tokens: Vec<&str> = shown[0].split_whitespace().collect();
         let words: Vec<&str> = (1..=12)

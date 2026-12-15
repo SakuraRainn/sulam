@@ -75,6 +75,8 @@ impl Term for Tty {
 pub struct Seen {
     pub asked: Vec<String>,
     pub shown: Vec<String>,
+    /// Everything in order: `ask:<prompt>`, `show`, `clear`.
+    pub log: Vec<String>,
 }
 
 /// Answers from a script, for tests. Records what was asked and shown.
@@ -114,6 +116,7 @@ impl Term for Scripted {
     /// ("Word 7: "), taken from the last secret shown (`  7. word`).
     fn ask(&mut self, prompt: &str) -> Option<String> {
         self.seen.borrow_mut().asked.push(prompt.to_string());
+        self.seen.borrow_mut().log.push(format!("ask:{prompt}"));
         if !self.interactive {
             return None;
         }
@@ -137,10 +140,12 @@ impl Term for Scripted {
             return Err("no terminal".into());
         }
         self.seen.borrow_mut().shown.push(text.to_string());
+        self.seen.borrow_mut().log.push("show".into());
         Ok(())
     }
 
     fn clear(&mut self) {
         self.seen.borrow_mut().shown.push("<clear>".into());
+        self.seen.borrow_mut().log.push("clear".into());
     }
 }
