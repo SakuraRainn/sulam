@@ -52,7 +52,11 @@ impl Env {
         std::fs::write(&pass, "not-a-real-passcode").unwrap();
         std::fs::set_permissions(&pass, std::fs::Permissions::from_mode(0o600)).unwrap();
         let list = root.join("sanctions.txt");
-        std::fs::write(&list, format!("# test list\n{BAD_BUYER}\n")).unwrap();
+        std::fs::write(
+            &list,
+            format!("# OFAC SDN, published 12/10/2026\n# fetched {T0}\n{BAD_BUYER}\n"),
+        )
+        .unwrap();
         let cfg = Config {
             state_dir: root.join("state"),
             pki_dir: root.join("pki"),

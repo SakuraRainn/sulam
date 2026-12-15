@@ -25,6 +25,10 @@ pub const CHECKOUT_TTL_SECS: i64 = 86_400;
 /// Tombstones of removed credentials are kept this long; a node asking from
 /// an older revision gets a full state.
 pub const TOMBSTONE_TTL_SECS: i64 = 30 * 86_400;
+/// docs/design/control.md#sanctions-list: a list fetched more than 7 days
+/// ago makes every paid order wait for the operator. The age is the fetch
+/// time, not OFAC's publish date: OFAC can go weeks without publishing.
+pub const SANCTIONS_MAX_AGE_SECS: i64 = 7 * 86_400;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -53,8 +57,10 @@ pub struct Config {
     #[serde(default)]
     pub plans: Vec<Plan>,
     pub eravon: EravonConfig,
-    /// A local sanctions list: one `0x…` address a line, `#` starts a comment.
-    /// Absent: every paid order waits for the operator.
+    /// The local sanctions list: one `0x…` address a line, `#` starts a
+    /// comment, written by `sulam-control sanctions-fetch`
+    /// (docs/design/control.md#sanctions-list). Absent, unreadable or older
+    /// than [`SANCTIONS_MAX_AGE_SECS`]: every paid order waits for the operator.
     #[serde(default)]
     pub sanctions_list: Option<PathBuf>,
     /// Seconds between two passes of the order watcher.

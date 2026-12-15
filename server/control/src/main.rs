@@ -5,7 +5,9 @@
 //! sulam-control serve  [--config <path>]      run the server
 //! sulam-control node add [--name <label>]     print a join token
 //! sulam-control node tokens | revoke-token <handle> | remove <node_id> | list
-//! sulam-control queue                         orders waiting for a screening decision
+//! sulam-control queue                         orders waiting for a screening decision,
+//!                                             and the sanctions list's state
+//! sulam-control sanctions-fetch               fetch the OFAC SDN list (daily timer)
 //! sulam-control approve <order> [--plan <id>] | reject <order>
 //! sulam-control orders | suspend <order> | reinstate <order> | tick
 //! ```
@@ -23,7 +25,7 @@ const DEFAULT_CONFIG: &str = "/etc/sulam/control/control.json";
 
 fn usage() -> ! {
     eprintln!(
-        "usage: sulam-control [--config <path>] init | serve | node add [--name <label>] | node tokens | node revoke-token <handle> | node remove <node_id> | node list | queue | approve <order> [--plan <id>] | reject <order> | orders | suspend <order> | reinstate <order> | tick | send [on|off]"
+        "usage: sulam-control [--config <path>] init | serve | node add [--name <label>] | node tokens | node revoke-token <handle> | node remove <node_id> | node list | queue | sanctions-fetch | approve <order> [--plan <id>] | reject <order> | orders | suspend <order> | reinstate <order> | tick | send [on|off]"
     );
     std::process::exit(2)
 }
@@ -42,6 +44,7 @@ fn main() {
     let code = match words.as_slice() {
         ["init"] => init(cfg),
         ["serve"] => serve(cfg),
+        ["sanctions-fetch"] => sanctions_fetch(&cfg),
         _ => client(&cfg, args.clone()),
     };
     std::process::exit(code);
@@ -68,6 +71,29 @@ fn init(cfg: Config) -> i32 {
         }
         Err(e) => {
             eprintln!("sulam-control: {e}");
+            1
+        }
+    }
+}
+
+/// One fetch of the OFAC SDN list (docs/design/control.md#sanctions-list).
+/// On failure the old list stays in use; the error is recorded for
+/// `sulam-control queue` and logged.
+fn sanctions_fetch(cfg: &Config) -> i32 {
+    use sulam_control::sanctions;
+    match sanctions::fetch(cfg, sanctions::SDN_URL, Clock::default().now()) {
+        Ok(sdn) => {
+            log::line(&format!(
+                "sanctions list: {} addresses, published {}",
+                sdn.addresses.len(),
+                sdn.published
+            ));
+            0
+        }
+        Err(e) => {
+            log::line(&format!(
+                "sanctions list: fetch failed, the old list stays: {e}"
+            ));
             1
         }
     }

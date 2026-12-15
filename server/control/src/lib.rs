@@ -11,6 +11,7 @@ pub mod log;
 pub mod mgmt;
 pub mod orders;
 pub mod pki;
+pub mod sanctions;
 pub mod screening;
 pub mod store;
 pub mod subscription;
