@@ -275,6 +275,7 @@ fn write_config(ctx: &mut Ctx, domain: &str) -> Result<(), String> {
     };
     let p = &ctx.config.plan;
     units(&p.price, USDC_DECIMALS).map_err(|e| format!("plan.price: {e}"))?;
+    let bytes = p.bytes().ok_or("plan.gb: too large")?;
     let (mgmt_listen, mgmt_addr) = match role {
         Role::All => {
             let a = format!("127.0.0.1:{MGMT_PORT}");
@@ -301,7 +302,7 @@ fn write_config(ctx: &mut Ctx, domain: &str) -> Result<(), String> {
         "plans": [{
             "id": p.id,
             "title": p.title,
-            "bytes": p.gb * 1_000_000_000,
+            "bytes": bytes,
             "days": p.days,
             "price": format!("{} USDC", p.price),
             "link": published.link,
@@ -507,7 +508,8 @@ mod tests {
         assert_eq!(cfg["chain_id"], 11_155_111);
         assert_eq!(cfg["eravon"]["send"], false);
         assert_eq!(cfg["eravon"]["data"], paths::ERAVON_DATA);
-        assert_eq!(cfg["plans"][0]["bytes"], 100_000_000_000u64);
+        // A GB is 1024³ bytes (docs/design/installer.md, step 9).
+        assert_eq!(cfg["plans"][0]["bytes"], 107_374_182_400u64);
         assert_eq!(cfg["plans"][0]["terms_hashes"][0], "0x12");
         assert!(!cfg.to_string().contains("Ab3dE7gH"));
         let unit =
