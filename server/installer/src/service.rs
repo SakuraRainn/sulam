@@ -421,6 +421,8 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
         ),
     };
     let config = json!({
+        // `[server] name`; null: the buyer pages show the domain.
+        "name": ctx.config.server.name,
         "state_dir": paths::VAR_CONTROL,
         "pki_dir": paths::CONTROL_PKI,
         "mgmt_listen": mgmt_listen,
@@ -849,6 +851,18 @@ mod tests {
             std::fs::read_to_string(t.root().path("/etc/systemd/system/sulam-control.service"))
                 .unwrap();
         assert!(unit.contains("--config /etc/sulam/control/control.json serve"));
+        // No `[server] name`: the buyer pages show the domain.
+        assert!(cfg["name"].is_null());
+    }
+
+    #[test]
+    fn the_service_name_goes_into_the_control_config() {
+        let t = TestDir::new("service-name");
+        let (res, _, _) = run_in(&t, Role::All, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.config.server.name = Some("夜行机场".into());
+        });
+        res.unwrap();
+        assert_eq!(control_config(&t)["name"], "夜行机场");
     }
 
     #[test]
