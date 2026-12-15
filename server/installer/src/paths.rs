@@ -26,6 +26,9 @@ pub const VAR_CONTROL: &str = "/var/lib/sulam/control";
 /// The Eravon vault passcode (root:root, 0600), created by step 4 and handed
 /// to sulam-control with systemd's LoadCredential=.
 pub const ERAVON_PASS: &str = "/etc/sulam/control/eravon.pass";
+/// The payout key (root:root, 0600), created by step 6 and handed to the
+/// daily payout (`sulam-payout.service`) with systemd's LoadCredential=.
+pub const PAYOUT_KEY: &str = "/etc/sulam/control/payout.key";
 /// The control server's config folder (0755: its files guard themselves).
 pub const ETC_CONTROL: &str = "/etc/sulam/control";
 /// The control server's config (`sulam-control --config`), written by step 10.

@@ -26,6 +26,10 @@
 //! records it, and goes on as above. Without it, on Sepolia, the step prints
 //! how to deploy one.
 //!
+//! Once the split is the payout address, the step makes the payout key
+//! (`payout_key`; docs/design/split.md, "Payout"), or keeps the one an
+//! earlier run made, and shows its address.
+//!
 //! The bytecode is checked in: `assets/sulam-split.initcode.hex` and
 //! `assets/sulam-split.runtime.hex`, built from `contracts/split` with its
 //! pinned forge settings (`contracts/split/foundry.toml`). The installer
@@ -39,8 +43,8 @@ use crate::config::{Share, check_address};
 use crate::install::Ctx;
 
 use super::chain::MakeReader;
-use super::split_check;
 use super::{open, said, seller_address, usdc};
+use super::{payout_key, split_check};
 
 /// Keccak-256 of the deployed (runtime) code of `SulamSplit`.
 pub const RUNTIME_HASH: &str = "0xcd264560e0f828f81b48c1c589f31c5d1c5925ba132b3612b9a15d404caddaab";
@@ -139,7 +143,8 @@ pub fn run_on(ctx: &mut Ctx, reader: &MakeReader) -> Result<(), String> {
     ))
 }
 
-/// Makes the split the seller's payout address. Local; sends nothing.
+/// Makes the split the seller's payout address, then makes the payout key
+/// that pays the split out (or keeps the one there). Local; sends nothing.
 fn payout(ctx: &mut Ctx, split: &str) -> Result<(), String> {
     check_address(split).map_err(|e| format!("the recorded split: {e}"))?;
     let s = open(ctx)?;
@@ -148,8 +153,10 @@ fn payout(ctx: &mut Ctx, split: &str) -> Result<(), String> {
         &[("--address", split), ("--again", split)],
     )
     .map_err(|e| said("seller-payout-set", &e))?;
+    drop(s);
     println!("  payout address: the split {split}.");
-    Ok(())
+    payout_key::ensure(ctx)?;
+    ctx.save()
 }
 
 fn show(kind: &str, shares: &[Share]) {
@@ -687,5 +694,42 @@ mod tests {
             "{calls:?}"
         );
         assert!(!calls[0].contains(SELLER));
+    }
+
+    #[test]
+    fn the_payout_key_is_made_with_the_split_and_kept() {
+        use crate::paths;
+        let w = World::new("split-payout-key", true);
+        w.fake.answer("seller-payout-set", PAYOUT, 0);
+        let key = w.t.root().path(paths::PAYOUT_KEY);
+
+        // No split yet: the step stops, and no key is made.
+        let e = run_with(&w, |ctx| {
+            ctx.config.split.donations = vec![share(A, 300)];
+            ctx.config.split.contributors = vec![share(B, 9700)];
+        })
+        .unwrap_err();
+        assert!(e.contains("not available yet"), "{e}");
+        assert!(!key.exists());
+
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            let root = w.t.root();
+            let mut r = runner();
+            let mut ctx = Ctx::for_test(&root, w.state(true), &mut r);
+            ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+            ctx.state.seller.split = Some(C.into());
+            run(&mut ctx).unwrap();
+            seen.push(ctx.state.seller.payout_key_address.clone().unwrap());
+        }
+        assert_eq!(seen[0], seen[1], "a rerun keeps the key");
+        assert_eq!(crate::fsutil::mode_of(&key).unwrap(), 0o600);
+        let saved = crate::state::State::load(&w.t.root().path(paths::STATE))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            saved.seller.payout_key_address.as_deref(),
+            Some(seen[0].as_str())
+        );
     }
 }

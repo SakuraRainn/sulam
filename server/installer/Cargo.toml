@@ -11,7 +11,8 @@ name = "sulam"
 path = "src/main.rs"
 
 [dependencies]
-sulam-core.workspace = true
+# `signer`: the payout key (step 6), docs/design/split.md "Payout".
+sulam-core = { workspace = true, features = ["signer"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 toml = "=1.2.3"

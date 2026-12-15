@@ -17,6 +17,7 @@ pub mod funding;
 pub mod judges;
 pub mod key;
 pub mod opening;
+pub mod payout_key;
 pub mod plan;
 pub mod split;
 pub mod split_check;
