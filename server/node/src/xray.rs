@@ -240,7 +240,7 @@ fn fields(b: &[u8]) -> Option<Vec<(u32, u64, &[u8])>> {
         match wire {
             0 => out.push((field, get_varint(b, &mut i)?, &b[0..0])),
             2 => {
-                let len = get_varint(b, &mut i)? as usize;
+                let len = usize::try_from(get_varint(b, &mut i)?).ok()?;
                 let end = i.checked_add(len).filter(|e| *e <= b.len())?;
                 out.push((field, 0, &b[i..end]));
                 i = end;
@@ -640,5 +640,10 @@ mod tests {
         );
         assert_eq!(parse_query_stats(&[]).unwrap(), vec![]);
         assert!(parse_query_stats(&[0x0a, 50]).is_none());
+        // A length of u64::MAX is refused, not cut to fit.
+        let mut huge = vec![0x0a];
+        huge.extend_from_slice(&[0xff; 9]);
+        huge.push(0x01);
+        assert!(parse_query_stats(&huge).is_none());
     }
 }
