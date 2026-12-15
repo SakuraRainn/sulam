@@ -1,0 +1,215 @@
+---
+import WikiLayout from '../../layouts/WikiLayout.astro';
+import { pageHref } from '../../lib/wiki';
+---
+
+<WikiLayout
+  lang="zh"
+  slug="buy"
+  description="如何向 Sulam 机场购买订阅：通过 Eravon 应用用 USDC 付款、保存订单页、把链接加入代理软件、3 天内退款，或发起争议。"
+  toc={[
+    { id: 'need', label: '需要准备什么' },
+    { id: 'pay', label: '选择套餐并付款' },
+    { id: 'bookmark', label: '保存订单页' },
+    { id: 'wait', label: '付款之后' },
+    { id: 'use', label: '加入代理软件' },
+    { id: 'refund', label: '3 天退款期限' },
+    { id: 'keep', label: '保留并解锁' },
+    { id: 'dispute', label: '争议' },
+    { id: 'end', label: '套餐结束时' },
+  ]}
+>
+  <h1>买家指南</h1>
+  <p class="lede">如何向 Sulam 机场购买、使用订阅，以及需要时如何拿回付款。</p>
+
+  <div class="call">
+    <p>
+      <strong>早期草稿。</strong>Sulam 正在 Sepolia
+      测试网上测试，页面和按钮仍可能变化。本指南只描述目前已经做好的部分。
+    </p>
+  </div>
+
+  <h2 id="need">需要准备什么</h2>
+  <ul>
+    <li>
+      <strong><b class="zk">Eravon</b> 应用</strong>：电脑版（macOS、Linux 或
+      Windows）或 Android 版（Android 11 及以上）。目前还没有 iPhone 版。从{' '}
+      <b class="zk">Eravon</b> 的发布页下载，并用该版本的{' '}
+      <code>SHA256SUMS.txt</code> 核对。
+    </li>
+    <li>
+      <strong>应用里的钱包。</strong>首次启动时，应用要求设置密码，生成你的密钥，并显示
+      12 个恢复词。把它们抄在纸上。在<strong>我是</strong>这一步选<strong>买家</strong>。若是 Sepolia
+      上的测试机场，在<strong>网络</strong>这一步打开<strong>测试模式</strong>。
+    </li>
+    <li>
+      套餐所在链（OP Mainnet 或以太坊主网）上的
+      <strong>USDC</strong>，以及同一条链上少量用于支付 gas 的 ETH。USDC
+      是唯一的付款方式。
+    </li>
+    <li>
+      <strong>商店地址</strong>，由运营者提供，形如{' '}
+      <code>https://&lt;shop-domain&gt;:8443/</code>。
+    </li>
+  </ul>
+  <p>
+    每笔订单都是公链上的一个合约。任何人都能在区块浏览器上查到它，看到付款地址。请使用与你的真实身份无关的全新钱包付款。
+  </p>
+
+  <h2 id="pay">选择套餐并付款</h2>
+  <ol>
+    <li>打开商店页。页面列出各套餐及价格。</li>
+    <li>点套餐旁的 <strong>Buy</strong>，进入你的订单页。</li>
+    <li>
+      <strong>立刻把订单页加入书签</strong>（见<a href="#bookmark">保存订单页</a>）。
+    </li>
+    <li>
+      点 <strong>Pay in the Eravon app</strong>。<b class="zk">Eravon</b>{' '}
+      打开付款页并自行检查：条款、卖家登记、判官，以及报价没有被撤销。<strong>核验</strong>里每一项都应显示<strong>通过</strong>。
+    </li>
+    <li>
+      阅读各退款档位。在<strong>判官</strong>下，从运营者提供的判官或行会中选一个。退款地址默认是你自己的密钥地址，除非你改掉。
+    </li>
+    <li>
+      点<strong>付款</strong>，核对确认卡片，再点<strong>付款</strong>。应用在发送任何交易前，会先检查你的密钥里
+      USDC 和 ETH 是否足够。
+    </li>
+    <li>
+      资金到达订单后，<b class="zk">Eravon</b>{' '}
+      会把你带回浏览器里的订单页。若浏览器没有打开，点应用结果卡片上的<strong>返回</strong>。
+    </li>
+  </ol>
+  <p>从未付款的订单页一天后删除。重新点 Buy 即可再来一次。</p>
+
+  <h2 id="bookmark">保存订单页</h2>
+  <p>
+    订单页的地址里含有一个专为你的订单生成的密钥。这是回到订单的唯一途径。没有账号、邮箱或登录，所以商店无法再次发给你。
+  </p>
+  <ul>
+    <li>把它加入书签，或把地址抄到安全的地方。</li>
+    <li>不要外传。拿到这个地址的人能看到你的订阅链接，也能点退款。</li>
+    <li>订阅期间页面一直保留。退款或其他方式结束后，再保留一周，供你查看结果。</li>
+  </ul>
+
+  <h2 id="wait">付款之后</h2>
+  <p>
+    运营者的服务器先核对 <b class="zk">Eravon</b>{' '}
+    的收据和链上状态，才把订单算作已付款；然后用美国财政部的制裁名单筛查订单。大多数订单随即开案，订阅链接自动交付，无需人工处理。
+  </p>
+  <p>有些订单要等运营者决定，例如制裁名单已过期时。订单页显示订单状态。订单开案之前：</p>
+  <ul>
+    <li>
+      你可以在 <b class="zk">Eravon</b>{' '}
+      应用里撤单（<strong>撤单</strong> / <strong>撤单退款</strong>），已到账的金额原数退回。撤单要上链，需要少量 ETH。
+    </li>
+    <li>
+      若运营者没有按时开案，应用显示<strong>逾期未开案</strong>，并提供<strong>未开案退款</strong>。
+    </li>
+  </ul>
+
+  <h2 id="use">把订阅加入代理软件</h2>
+  <p>
+    订单交付后，订单页显示<strong>订阅链接</strong>。不要外传：拿到它的人能用你的流量。
+  </p>
+  <ol>
+    <li>复制链接。</li>
+    <li>在代理软件里把它添加为订阅：Clash（mihomo）、sing-box，或 v2rayN / v2rayNG。</li>
+    <li>更新订阅，选择一个节点。</li>
+  </ol>
+  <p>
+    链接为每个节点同时给出 VLESS（Reality）和 Hysteria 2
+    两种配置。服务器按发起请求的软件选择格式。若软件拿到的格式不对，在链接末尾加上{' '}
+    <code>?format=clash</code>、<code>?format=sing-box</code> 或{' '}
+    <code>?format=v2rayn</code>。
+  </p>
+
+  <h2 id="refund">3 天退款期限</h2>
+  <ul>
+    <li>
+      期限从链接交付时开始，而不是付款时，持续 <strong>3 天</strong>。订单页显示截止时间（UTC）。
+    </li>
+    <li>
+      期限内订阅全速运行，但上限为<strong>套餐流量的 10%</strong>。1 GB 为 1024³
+      字节，即代理软件显示的单位，所以 100 GB 的套餐上限为 10 GB。
+    </li>
+    <li>
+      3 天过去且没有退款，或你点了<a href="#keep">保留并解锁</a>，上限即提升到完整套餐。
+    </li>
+  </ul>
+  <p><strong>申请退款：</strong></p>
+  <ol>
+    <li>打开订单页，点 <strong>Refund</strong>。</li>
+    <li>下一页写明你能拿回多少。点 <strong>Yes, refund</strong>。</li>
+  </ol>
+  <p>
+    你拿回全部价款，不问理由，也不付诉讼费。订阅链接立即失效，退款无法撤销。
+  </p>
+  <p>
+    若商店没有退款（例如服务器宕机），请在期限结束前在 <b class="zk">Eravon</b>{' '}
+    应用里申请退款（见<a href="#dispute">争议</a>）。机场的条款要求判官对期限内提出的任何申请裁定
+    100% 退款。
+  </p>
+
+  <h2 id="keep">保留并解锁</h2>
+  <p>若想在 3 天结束前就用完整套餐，可以提前确认保留订单。这会放弃退款。</p>
+  <ol>
+    <li>在 <b class="zk">Eravon</b> 应用的<strong>订单</strong>里打开这笔订单。</li>
+    <li>点<strong>确认收货</strong>，再点<strong>确认放款</strong>。</li>
+  </ol>
+  <p>
+    付款立即转给机场，退款期限随之结束。这是一笔链上交易，你的密钥需要少量
+    ETH。确认上链后上限即解除。订单页的 <em>Keep and unlock</em> 一节也说明了这一点。
+  </p>
+
+  <h2 id="dispute">争议</h2>
+  <p>
+    争议是请独立的 <b class="zk">Galeed</b> 判官来裁决。订单等待确认期间，也就是 3
+    天期限内，你可以在 <b class="zk">Eravon</b> 应用里发起。
+  </p>
+  <ol>
+    <li>在 <b class="zk">Eravon</b> 应用里打开这笔订单。</li>
+    <li>
+      点<strong>申请退款</strong>。卡片显示判官、你现在要预付的诉讼费（<strong>应垫诉讼费</strong>）、判官可裁决的范围，以及申请截止时间。
+    </li>
+    <li>点<strong>预付并申请</strong>。</li>
+  </ol>
+  <p>
+    证据不是必需的。你可以用<strong>上交证据</strong>补充；链上只记录证据清单的哈希，原件由你另行交给判官。运营者可能提出和解，你可以用<strong>同意和解</strong>接受。
+  </p>
+  <p>争议期间，订阅照常可用，仍受上限约束。订单页显示争议进行中，不再提供退款，也不提供保留并解锁。</p>
+  <p>
+    判官裁决或你接受和解后，案件关闭，并在同一笔交易里付款。条款规定：退款比例高于
+    0% 的每一档，诉讼费都由运营者承担。之后你的流量按运营者分得的价款比例确定：
+  </p>
+  <dl>
+    <div>
+      <dt>你拿回全部价款</dt>
+      <dd>链接失效，订单以退款结束。</dd>
+    </div>
+    <div>
+      <dt>运营者拿到全部价款</dt>
+      <dd>上限提升到完整套餐，与保留并解锁相同。</dd>
+    </div>
+    <div>
+      <dt>介于两者之间</dt>
+      <dd>
+        上限改为套餐流量的同一比例，直到订阅到期。运营者拿到价款的 60%，你就保留 60%
+        的流量。订单页会显示新的额度，例如 “your plan now has 60 GB”。
+      </dd>
+    </div>
+  </dl>
+  <p>
+    若判官没有按时裁决，<b class="zk">Eravon</b>{' '}
+    应用会显示案件最终落在哪一档。Sulam 目前不会因此改变你的订阅，只会提示运营者。
+  </p>
+
+  <h2 id="end">套餐结束时</h2>
+  <p>
+    流量用完或时间到期，订阅即停止。每个月是一笔独立的订单。要继续使用，就在商店再买一次：新订单有自己的
+    3 天期限和自己的上限。
+  </p>
+  <p>
+    若运营者在 3 天期限之后停用订阅，目前的申诉还无法强制执行。见{' '}
+    <a href={`${pageHref('zh', 'limits')}#appeals`}>对服务终止的申诉（目标）</a>。
+  </p>
+</WikiLayout>
