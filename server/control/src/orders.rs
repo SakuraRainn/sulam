@@ -22,7 +22,7 @@
 
 use crate::app::App;
 use crate::config::{CHECKOUT_TTL_SECS, REFUND_WINDOW_SECS};
-use crate::eravon::{EravonError, ReceiptPeek};
+use crate::eravon::{EravonError, OrderRow, ReceiptPeek};
 use crate::screening;
 use crate::store::{OrderRec, OrderStatus};
 use crate::util;
@@ -356,7 +356,7 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 "awaitDelivery" => deliver(app, &o).await,
                 // Delivered already (a claim that landed before a crash).
                 "awaitConfirm" | "confirmHanded" => delivered(app, &o, now, None).await,
-                "completed" => unlock(app, id).await,
+                "completed" => completed(app, id, &row).await,
                 "refunded" | "cancelled" | "expired" | "revoked" => {
                     end(app, id, OrderStatus::Refunded, &row.state).await
                 }
@@ -370,7 +370,7 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
             match row.state.as_str() {
                 // Released on chain (phase Released reads `completed`,
                 // ../eravon crates/eravon-orders/src/status.rs `judge_noted`).
-                "completed" => unlock(app, id).await,
+                "completed" => completed(app, id, &row).await,
                 // The confirmation window ended: stamp the seat so the
                 // payment is released to the split. The cap lifts only once
                 // the chain shows the release (next read).
@@ -410,6 +410,11 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 Ok(s) if s.sent => {
                     let tx = s.tx_hash.clone();
                     update(app, id, |o| o.refund_tx = tx).await?;
+                    // Mined: the chain now reads `refunded`. Recorded here,
+                    // since a refunded order is not read again.
+                    if s.mined {
+                        note_state(app, id, "refunded").await?;
+                    }
                     end(app, id, OrderStatus::Refunded, "refunded").await
                 }
                 Ok(_) => update(app, id, |o| o.note = "refund_not_sent".into()).await,
@@ -661,6 +666,21 @@ async fn delivered(app: &App, o: &OrderRec, at: i64, tx: Option<String>) -> Resu
     .await?;
     crate::log::line("subscription link delivered; refund window started");
     Ok(())
+}
+
+/// Released on chain. A buyer who confirmed in the Eravon app left a
+/// `Confirmed` event: its transaction is kept as `confirm_tx`. A release
+/// at the deadline has none.
+async fn completed(app: &App, id: &str, row: &OrderRow) -> Result<(), FlowError> {
+    if let Some(tx) = row.event_tx("Confirmed") {
+        update(app, id, |o| {
+            if o.confirm_tx.is_none() {
+                o.confirm_tx = Some(tx);
+            }
+        })
+        .await?;
+    }
+    unlock(app, id).await
 }
 
 /// Lifts the cap to the full plan.

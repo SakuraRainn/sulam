@@ -163,6 +163,23 @@ pub struct OrderRow {
     /// the one `seller-advance --seat` names, is `seats - 1`, as Eravon's own
     /// app picks it (crates/eravon-after/src/act.rs `advance`). 0: none.
     pub seats: u64,
+    /// `seller-order-show` only: the order's chain events, oldest first, as
+    /// (name, transaction hash) from `detail.record` (../eravon
+    /// crates/eravon-cli/src/deskops/orderpage.rs). Names seen on Sepolia:
+    /// `Opened`, `DeliveryClaimed`, `Confirmed`, `Refunded`, `Ruled`,
+    /// `Closed`, `Swept`.
+    pub events: Vec<(String, String)>,
+}
+
+impl OrderRow {
+    /// The transaction of the last event with this name.
+    pub fn event_tx(&self, name: &str) -> Option<String> {
+        self.events
+            .iter()
+            .rev()
+            .find(|(n, t)| n == name && !t.is_empty())
+            .map(|(_, t)| t.clone())
+    }
 }
 
 /// What a sending verb answers (send members, CLI-SCHEMA.md §7).
@@ -172,6 +189,9 @@ pub struct Sent {
     pub tx_hash: Option<String>,
     /// `seller-claim`: the manifest hash put on chain.
     pub manifest: Option<String>,
+    /// The transaction was waited for and included with status 1
+    /// (`receipt`: `status`, `waited`, CLI-SCHEMA.md send members).
+    pub mined: bool,
 }
 
 impl Eravon {
@@ -379,6 +399,7 @@ impl Eravon {
             .get("order")
             .ok_or_else(|| EravonError::BadAnswer("seller-order-show: no order".into()))?;
         let mut row = order_row(o);
+        row.events = record_events(&v);
         // `status` cells are decimal strings (word_row of a uint256).
         row.seats = match v.get("status").and_then(|s| s.get("seats")) {
             Some(Value::String(x)) => x.parse().unwrap_or(0),
@@ -498,7 +519,21 @@ fn order_row(o: &Value) -> OrderRow {
         buyer: str_of(o, "buyer"),
         chain_id: o.get("chainId").and_then(Value::as_u64).unwrap_or(0),
         seats: 0,
+        events: Vec::new(),
     }
+}
+
+/// `detail.record` of `seller-order-show`: `[{name, tx, …}]`.
+fn record_events(v: &Value) -> Vec<(String, String)> {
+    v.get("detail")
+        .and_then(|d| d.get("record"))
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .map(|r| (str_of(r, "name"), str_of(r, "tx")))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn sent_of(v: &Value) -> Sent {
@@ -506,6 +541,10 @@ fn sent_of(v: &Value) -> Sent {
         sent: v.get("sent").and_then(Value::as_bool).unwrap_or(false),
         tx_hash: v.get("txHash").and_then(Value::as_str).map(String::from),
         manifest: None,
+        mined: v.get("receipt").is_some_and(|r| {
+            r.get("waited").and_then(Value::as_bool) == Some(true)
+                && r.get("status").and_then(Value::as_i64) == Some(1)
+        }),
     }
 }
 

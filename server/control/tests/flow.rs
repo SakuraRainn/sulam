@@ -343,6 +343,12 @@ async fn refund_within_window_revokes_then_refunds() {
             .as_deref(),
         Some("0xref")
     );
+    // The refund was mined: the chain state is recorded, though a refunded
+    // order is not read again.
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].eravon_state.clone()).await,
+        "refunded"
+    );
     assert!(app.read(|d| d.orders[ORDER_ID].buyer_key.is_none()).await);
     assert!(!file.exists(), "link file deleted at the refund");
     assert!(!app.delivery_dir(ORDER_ID).exists());
@@ -414,6 +420,8 @@ async fn confirmation_deadline_advances_then_release_lifts_cap() {
     env.show("completed", T0 + 3 * 86400);
     orders::tick_all(&app).await;
     assert_eq!(status(&app).await, OrderStatus::Unlocked);
+    // Released at the deadline, not confirmed: no confirm transaction.
+    assert!(app.read(|d| d.orders[ORDER_ID].confirm_tx.is_none()).await);
     assert_eq!(cap(&app).await, Some(PLAN_BYTES));
 }
 
@@ -779,4 +787,61 @@ async fn signin_is_a_stub() {
     let (s, v, _) = call(&app, "GET", "/api/plans", &Value::Null).await;
     assert_eq!(s, 200);
     assert_eq!(v["plans"][0]["trial_cap_bytes"], json!(PLAN_BYTES / 10));
+}
+
+/// A refund sent but not waited for (`receipt.waited` false) keeps the last
+/// state read: the chain has not been seen to say `refunded`.
+#[tokio::test]
+async fn unmined_refund_keeps_the_last_chain_state() {
+    let env = Env::new("refund-unmined", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = opened_order(&env, &app, (sent_answer("claimDelivery", "0xc1"), 0)).await;
+    env.show("awaitConfirm", T0 + 3 * 86400);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    let mut sent = sent_answer("refund", "0xref");
+    sent["receipt"] = json!({"waited": false});
+    env.answer(&format!("seller-refund@{INSTANCE}"), &sent, 0);
+    let (s, v, _) = call(
+        &app,
+        "POST",
+        &format!("/api/orders/{c}/refund"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].eravon_state.clone()).await,
+        "awaitConfirm"
+    );
+}
+
+/// The buyer confirms in the Eravon app: the server sees `completed` with a
+/// `Confirmed` event and keeps its transaction as `confirm_tx`.
+#[tokio::test]
+async fn confirm_in_eravon_records_the_confirm_tx() {
+    let env = Env::new("confirm-tx", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    opened_order(&env, &app, (sent_answer("claimDelivery", "0xc1"), 0)).await;
+    env.show("awaitConfirm", T0 + 3 * 86400);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    env.show_with(
+        "completed",
+        0,
+        json!([{"name": "DeliveryClaimed", "tx": "0xc1"},
+               {"name": "Confirmed", "tx": "0xc0f1"},
+               {"name": "Closed", "tx": "0xc0f1"}]),
+    );
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Unlocked);
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].confirm_tx.clone())
+            .await
+            .as_deref(),
+        Some("0xc0f1")
+    );
 }
