@@ -78,6 +78,7 @@ How the [control server](control.md) and each [sulam-node](node.md) talk: joinin
 - The control server keeps, per (node, credential), the last `epoch`, `up` and `down`. Same epoch: it adds the increase. New epoch: it adds the new totals in full. A total that went down under the same epoch is refused and flagged in the console. Sending the same report twice adds nothing.
 - `seq` rises by one per report; a report with a `seq` not above the last one seen is ignored.
 - `endpoints` holds what subscription configs need (the node's own public host, never a buyer's). It is also sent at join.
+- `vless.sni` and `hy2.sni`: the server name clients send. A node with its own site sends its domain in both. `hy2.pin_sha256`: optional; empty when the certificate is publicly trusted (a node with its own site). Clients then verify it as usual, with no pin and no `insecure`.
 
 ## Enforcement
 
