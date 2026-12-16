@@ -66,9 +66,23 @@ pub async fn authorize(app: &App, peer: Option<&[u8]>) -> Result<String, Resp> {
 
 /// Issues a join token (`sulam node add`). Returns the token text.
 pub async fn issue_token(app: &App, name: &str) -> Result<String, String> {
+    issue_marked_token(app, name, false, None).await
+}
+
+/// Issues a join token whose node gets the trial mark and region
+/// (`node add --trial --region`, docs/design/control.md#trial-nodes).
+/// `region` is checked already (`store::clean_region`).
+pub async fn issue_marked_token(
+    app: &App,
+    name: &str,
+    trial: bool,
+    region: Option<String>,
+) -> Result<String, String> {
     let now = app.now();
     let name = clean_name(name);
-    let secret = app.write(|d| d.issue_token(&name, now)).await?;
+    let secret = app
+        .write(|d| d.issue_token(&name, trial, region, now))
+        .await?;
     let t = JoinToken::new(app.cfg.mgmt_addr.clone(), app.pki.ca_fingerprint(), &secret)
         .map_err(|e| e.to_string())?;
     crate::log::line("join token issued");
@@ -178,6 +192,8 @@ async fn join(app: &App, body: &[u8]) -> Resp {
                     cursor_seq: 0,
                     applied_rev: 0,
                     refused_totals: 0,
+                    trial: t.trial,
+                    region: t.region.clone(),
                 },
             );
             Ok(JoinResponse {

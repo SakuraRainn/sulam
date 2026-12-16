@@ -12,8 +12,10 @@
 //!   `up`, `down` and that node's share of the use
 //!   (docs/design/protocol.md#what-crosses-and-what-is-stored-g6);
 //! - per node: `node_id`, label, certificate fingerprint and expiry, the last
-//!   report's `epoch` and `seq`, last health, last report time;
-//! - per join token: the SHA-256 of its secret, label, expiry;
+//!   report's `epoch` and `seq`, last health, last report time, and the
+//!   operator's trial mark and region text;
+//! - per join token: the SHA-256 of its secret, label, expiry, and the
+//!   trial mark and region its node gets;
 //! - per order: Eravon's order ID, the order's contract address and case id,
 //!   transaction hashes (all public on chain), the plan, status, and, until
 //!   the subscription expires, the buyer's wallet address (the
@@ -116,6 +118,15 @@ pub struct NodeRec {
     /// Totals refused because they went down under the same epoch; shown in the console.
     #[serde(default)]
     pub refused_totals: u64,
+    /// A trial node: the only kind a subscription lists while its order can
+    /// still be refunded (docs/design/control.md#trial-nodes). Set by the
+    /// operator; the node itself is not told.
+    #[serde(default)]
+    pub trial: bool,
+    /// Where the node is, in the operator's words, for the shop page
+    /// ([`clean_region`]). Never sent to the node.
+    #[serde(default)]
+    pub region: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -135,6 +146,12 @@ pub struct TokenRec {
     pub cert_pem: Option<String>,
     #[serde(default)]
     pub revoked: bool,
+    /// The marks `node add --trial --region` gave; the node made with this
+    /// token gets them (docs/design/control.md#trial-nodes).
+    #[serde(default)]
+    pub trial: bool,
+    #[serde(default)]
+    pub region: Option<String>,
 }
 
 impl TokenRec {
@@ -333,6 +350,68 @@ pub fn share_cap(plan_bytes: u64, seller_bps: u16) -> u64 {
     u64::try_from(cap).unwrap_or(plan_bytes)
 }
 
+// ---------------------------------------------------------------------------
+// Node regions
+// ---------------------------------------------------------------------------
+
+/// Longest region text, in characters.
+pub const REGION_MAX_CHARS: usize = 40;
+
+/// Checks a node's region text (`--region`): one short line. Trimmed;
+/// empty means no region. Refused: more than [`REGION_MAX_CHARS`]
+/// characters, control characters (line breaks included), and Unicode
+/// format characters such as bidirectional overrides, which could make the
+/// shop page read differently from what was typed.
+pub fn clean_region(s: &str) -> Result<Option<String>, &'static str> {
+    let t = s.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    if t.chars().count() > REGION_MAX_CHARS {
+        return Err("region_too_long");
+    }
+    let format_char = |c: char| {
+        matches!(c,
+            '\u{00ad}' | '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}')
+    };
+    if t.chars().any(|c| c.is_control() || format_char(c)) {
+        return Err("region_characters");
+    }
+    Ok(Some(t.to_string()))
+}
+
+/// Where a set of nodes is: the distinct region texts, sorted, and how
+/// many nodes have no region (counted, not named).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Places {
+    pub regions: Vec<String>,
+    pub unnamed: usize,
+}
+
+impl Places {
+    fn of<'a>(nodes: impl Iterator<Item = &'a NodeRec>) -> Places {
+        let mut p = Places::default();
+        for n in nodes {
+            match &n.region {
+                Some(r) => p.regions.push(r.clone()),
+                None => p.unnamed += 1,
+            }
+        }
+        p.regions.sort();
+        p.regions.dedup();
+        p
+    }
+}
+
+/// The shop page's places: the trial nodes, then every node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodePlaces {
+    pub trial: Places,
+    pub all: Places,
+}
+
 impl Data {
     fn bump(&mut self) -> u64 {
         self.rev += 1;
@@ -524,6 +603,77 @@ impl Data {
             .collect()
     }
 
+    /// Changes a node's trial mark and region. `region`: `Some(None)`
+    /// clears it. Returns whether the node is there (not removed).
+    pub fn set_node_marks(
+        &mut self,
+        node_id: &str,
+        trial: Option<bool>,
+        region: Option<Option<String>>,
+    ) -> bool {
+        match self.nodes.get_mut(node_id) {
+            Some(n) if !n.removed => {
+                if let Some(t) = trial {
+                    n.trial = t;
+                }
+                if let Some(r) = region {
+                    n.region = r;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The operator marked at least one node (not removed) as a trial node.
+    /// Without one, every subscription lists every node, as before
+    /// (docs/design/control.md#trial-nodes).
+    pub fn trial_marked(&self) -> bool {
+        self.active_nodes().any(|n| n.trial)
+    }
+
+    /// Any part of the payment of the order behind credential `cred_id` has
+    /// been released to the seller: the order is `Unlocked`. Every way of
+    /// releasing ends there (`orders::lift`): the window passed and the
+    /// chain shows `completed`, Keep and unlock, or a ruling or settlement
+    /// that gives the seller any share. A ruling that gives the seller
+    /// nothing ends the order as `Refunded` with the credential revoked.
+    pub fn released(&self, cred_id: &str) -> bool {
+        self.orders.values().any(|o| {
+            o.credential_id.as_deref() == Some(cred_id) && o.status == OrderStatus::Unlocked
+        })
+    }
+
+    /// The nodes credential `cred_id`'s subscription lists now: the serving
+    /// nodes, and only the trial ones until the payment is released, if
+    /// the operator marked any. Worked out on each request; nothing records
+    /// who saw which node.
+    pub fn sub_nodes(&self, cred_id: &str, now: i64) -> Vec<&NodeRec> {
+        let only_trial = self.trial_marked() && !self.released(cred_id);
+        self.serving_nodes(now)
+            .into_iter()
+            .filter(|n| !only_trial || n.trial)
+            .collect()
+    }
+
+    /// Trial nodes are marked but none is up: subscriptions in the refund
+    /// window list no node. For the console.
+    pub fn trial_nodes_down(&self, now: i64) -> bool {
+        self.trial_marked() && !self.serving_nodes(now).iter().any(|n| n.trial)
+    }
+
+    /// Where the trial nodes and all nodes are, for the shop page; `None`
+    /// when no trial node is marked (the sentence is left out).
+    pub fn node_places(&self) -> Option<NodePlaces> {
+        if !self.trial_marked() {
+            return None;
+        }
+        Some(NodePlaces {
+            trial: Places::of(self.active_nodes().filter(|n| n.trial)),
+            all: Places::of(self.active_nodes()),
+        })
+    }
+
     /// Applies a report from `node_id` (docs/design/protocol.md#messages, "Report").
     /// Returns whether the report was taken (not a repeat).
     pub fn apply_report(&mut self, node_id: &str, report: &Report, now: i64) -> bool {
@@ -612,8 +762,15 @@ impl Data {
     // Join tokens
     // -----------------------------------------------------------------------
 
-    /// Records a new token; returns its secret bytes (shown once, never stored).
-    pub fn issue_token(&mut self, name: &str, now: i64) -> [u8; 32] {
+    /// Records a new token; returns its secret bytes (shown once, never
+    /// stored). The node made with it gets `trial` and `region`.
+    pub fn issue_token(
+        &mut self,
+        name: &str,
+        trial: bool,
+        region: Option<String>,
+        now: i64,
+    ) -> [u8; 32] {
         let secret: [u8; 32] = util::random_bytes();
         self.tokens.push(TokenRec {
             secret_sha256: util::sha256_hex(&secret),
@@ -624,6 +781,8 @@ impl Data {
             csr_sha256: None,
             cert_pem: None,
             revoked: false,
+            trial,
+            region,
         });
         secret
     }
@@ -714,6 +873,8 @@ mod tests {
                 cursor_seq: 0,
                 applied_rev: 0,
                 refused_totals: 0,
+                trial: false,
+                region: None,
             },
         );
     }
@@ -867,7 +1028,7 @@ mod tests {
     #[test]
     fn tokens_store_only_a_hash() {
         let mut d = Data::default();
-        let s = d.issue_token("a", 100);
+        let s = d.issue_token("a", false, None, 100);
         let json = serde_json::to_string(&d).unwrap();
         assert!(!json.contains(&util::b64url(&s)));
         assert!(json.contains(&util::sha256_hex(&s)));
@@ -876,5 +1037,142 @@ mod tests {
         let h = d.tokens[0].handle().to_string();
         assert!(d.revoke_token(&h));
         assert_eq!(d.open_tokens(100).len(), 0);
+    }
+
+    /// A state written before trial nodes (no `trial` or `region` on nodes
+    /// and tokens) loads: not trial, no region.
+    #[test]
+    fn state_without_trial_marks_loads() {
+        let mut d = Data {
+            version: STORE_VERSION,
+            ..Data::default()
+        };
+        node(&mut d, "n1", 0);
+        d.issue_token("t", false, None, 0);
+        let mut v = serde_json::to_value(&d).unwrap();
+        for k in ["trial", "region"] {
+            v["nodes"]["n1"].as_object_mut().unwrap().remove(k);
+            v["tokens"][0].as_object_mut().unwrap().remove(k);
+        }
+        let dir = std::env::temp_dir().join(format!("sulam-store-{}", util::uuid_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("state.json"), v.to_string()).unwrap();
+        let back = Store::new(&dir).load().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!back.nodes["n1"].trial);
+        assert_eq!(back.nodes["n1"].region, None);
+        assert!(!back.tokens[0].trial);
+        assert_eq!(back.tokens[0].region, None);
+        assert!(!back.trial_marked());
+    }
+
+    #[test]
+    fn region_is_one_short_line() {
+        assert_eq!(clean_region("  Tokyo "), Ok(Some("Tokyo".into())));
+        assert_eq!(
+            clean_region("Hong Kong, 香港"),
+            Ok(Some("Hong Kong, 香港".into()))
+        );
+        assert_eq!(clean_region(""), Ok(None));
+        assert_eq!(clean_region("   "), Ok(None));
+        let long = "é".repeat(REGION_MAX_CHARS);
+        assert_eq!(clean_region(&long), Ok(Some(long.clone())));
+        assert_eq!(clean_region(&format!("{long}x")), Err("region_too_long"));
+        for bad in [
+            "a\nb",
+            "a\tb",
+            "a\u{7f}b",
+            "a\u{202e}b",
+            "a\u{200b}b",
+            "a\u{2028}b",
+        ] {
+            assert_eq!(clean_region(bad), Err("region_characters"), "{bad:?}");
+        }
+    }
+
+    fn order(d: &mut Data, id: &str, cred: &str, status: OrderStatus) {
+        d.orders.insert(
+            id.into(),
+            OrderRec {
+                id: id.into(),
+                instance: String::new(),
+                case_id: String::new(),
+                chain_id: 1,
+                plan_id: None,
+                status,
+                buyer_key: None,
+                buyer_payout: None,
+                flag: None,
+                credential_id: Some(cred.into()),
+                delivered_at: None,
+                open_tx: None,
+                claim_tx: None,
+                refund_tx: None,
+                confirm_tx: None,
+                dispute_tx: None,
+                checkout: None,
+                eravon_state: String::new(),
+                note: crate::note::Note::None,
+                created_at: 0,
+                updated_at: 0,
+            },
+        );
+    }
+
+    #[test]
+    fn subscription_nodes_follow_the_order_state() {
+        let mut d = Data::default();
+        node(&mut d, "a", 0);
+        node(&mut d, "t", 0);
+        let c = d.create_credential(1000, 50);
+        let ids = |d: &Data| -> Vec<String> {
+            d.sub_nodes(&c, 0)
+                .iter()
+                .map(|n| n.node_id.clone())
+                .collect()
+        };
+        // No trial node: every node, whatever the state.
+        assert_eq!(ids(&d), ["a", "t"], "no order");
+        order(&mut d, "o", &c, OrderStatus::Delivered);
+        assert_eq!(ids(&d), ["a", "t"]);
+        assert!(d.node_places().is_none());
+        assert!(!d.trial_nodes_down(0));
+
+        assert!(d.set_node_marks("t", Some(true), Some(Some("Tokyo".into()))));
+        assert!(!d.set_node_marks("nope", Some(true), None));
+        for s in [
+            OrderStatus::Opened,
+            OrderStatus::Delivered,
+            OrderStatus::RefundRequested,
+        ] {
+            d.orders.get_mut("o").unwrap().status = s;
+            assert_eq!(ids(&d), ["t"], "{s:?}");
+        }
+        d.orders.get_mut("o").unwrap().status = OrderStatus::Unlocked;
+        assert_eq!(ids(&d), ["a", "t"]);
+        assert!(d.released(&c));
+
+        // The trial node down: refundable orders get an empty list.
+        d.orders.get_mut("o").unwrap().status = OrderStatus::Delivered;
+        d.nodes.get_mut("t").unwrap().joined_at = -10_000;
+        assert!(ids(&d).is_empty());
+        assert!(d.trial_nodes_down(0));
+
+        // Places: distinct regions, sorted; nodes without one counted.
+        node(&mut d, "b", 0);
+        d.set_node_marks("b", None, Some(Some("Osaka".into())));
+        node(&mut d, "c", 0);
+        d.set_node_marks("c", None, Some(Some("Tokyo".into())));
+        let p = d.node_places().unwrap();
+        assert_eq!(p.trial.regions, ["Tokyo"]);
+        assert_eq!(p.trial.unnamed, 0);
+        assert_eq!(p.all.regions, ["Osaka", "Tokyo"]);
+        assert_eq!(p.all.unnamed, 1);
+        // `Some(None)` clears the region; a removed node is no longer marked.
+        d.set_node_marks("t", None, Some(None));
+        assert_eq!(d.nodes["t"].region, None);
+        d.nodes.get_mut("t").unwrap().removed = true;
+        assert!(!d.trial_marked());
+        assert!(!d.set_node_marks("t", Some(true), None), "removed");
     }
 }

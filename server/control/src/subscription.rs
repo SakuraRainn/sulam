@@ -323,6 +323,8 @@ mod tests {
             cursor_seq: 0,
             applied_rev: 0,
             refused_totals: 0,
+            trial: false,
+            region: None,
         }
     }
 
