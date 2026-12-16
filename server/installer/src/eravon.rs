@@ -105,6 +105,15 @@ pub struct Seat {
 }
 
 impl Seat {
+    /// The same seat on another data root: for a verb that must not touch
+    /// the seller's data (`buyer-open` in step 9).
+    pub fn with_data(&self, data: PathBuf) -> Seat {
+        Seat {
+            data,
+            ..self.clone()
+        }
+    }
+
     /// Runs `eravon <verb> --data … --now … [--passcode-file …] <args>`.
     pub fn call(
         &self,
@@ -112,10 +121,18 @@ impl Seat {
         args: &[(&str, &str)],
         passcode: Option<&Path>,
     ) -> Result<Value, Fail> {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        self.call_at(verb, args, passcode, now())
+    }
+
+    /// [`Seat::call`] with `--now` given: for a caller that judges the
+    /// answer against the same time Eravon did.
+    pub fn call_at(
+        &self,
+        verb: &str,
+        args: &[(&str, &str)],
+        passcode: Option<&Path>,
+        now: u64,
+    ) -> Result<Value, Fail> {
         let mut all: Vec<String> = vec![
             verb.into(),
             "--data".into(),
@@ -193,6 +210,14 @@ impl Seat {
     }
 }
 
+/// The current time in Unix seconds, as `--now` takes it.
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 fn answer(verb: &str, code: i32, stdout: &[u8], stderr: &str) -> Result<Value, Fail> {
     if code == 2 {
         return Err(Fail::Misuse(
@@ -240,9 +265,12 @@ pub mod testing {
     }
 
     impl Fake {
+        /// The seat on `<root>/var/lib/sulam/control/eravon`; the fake
+        /// keeps its answers and logs in `$HOME/eravon/fake`, whatever
+        /// `--data` a call is given.
         pub fn new(root: &Path) -> Fake {
             let data = root.join("var/lib/sulam/control/eravon");
-            let dir = data.join("fake");
+            let dir = root.join("var/lib/sulam/control/eravon/fake");
             fs::create_dir_all(&dir).unwrap();
             Fake {
                 seat: Seat {
@@ -263,6 +291,24 @@ pub mod testing {
             if exit != 0 {
                 fs::write(self.dir.join(format!("{name}.exit")), exit.to_string()).unwrap();
             }
+        }
+
+        /// For every call so far: the verb, its `--data`, that folder's
+        /// permission bits and how many entries it held.
+        pub fn data_roots(&self) -> Vec<(String, String, String, usize)> {
+            fs::read_to_string(self.dir.join("data.log"))
+                .unwrap_or_default()
+                .lines()
+                .map(|l| {
+                    let f: Vec<&str> = l.split(' ').collect();
+                    (
+                        f[0].into(),
+                        f[1].into(),
+                        f[2].into(),
+                        f[3].parse().unwrap_or(usize::MAX),
+                    )
+                })
+                .collect()
         }
 
         /// Every call so far, one line each, secrets' files shown as `<file>`.

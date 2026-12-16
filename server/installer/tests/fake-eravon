@@ -9,12 +9,17 @@
 #   `--new-passcode`) are misuse: Sulam passes them only by file.
 # - `--passcode-file` and `--phrase-file` must be 0600 or 0400
 #   (§1 rule 8), else E_UNREADABLE. A phrase file must hold 12 words.
-# - Answers come from <data>/fake/, the first that exists of:
+# - Answers come from $HOME/eravon/fake/ (the seller's data root under the
+#   control server's HOME, as on a server), whatever `--data` is, so a verb
+#   run on another data root (a scratch root) gets its answers there too and
+#   leaves its own root untouched. The first that exists of:
 #     <verb>@send.<n>.json, <verb>@send.json   (only with `--send true`)
 #     <verb>.<n>.json, <verb>.json             (<n>: this verb's call count)
 #   with the exit code from the same name's .exit (default 0). None: misuse.
-# - Every call is appended to <data>/fake/calls.log, secret files shown as
-#   `<file>`; the environment of the last call is in <data>/fake/env.log.
+# - Every call is appended to $HOME/eravon/fake/calls.log, secret files shown
+#   as `<file>`; the environment of the last call is in env.log there. For
+#   each call, data.log there gets `<verb> <data> <mode> <entries>`: the data
+#   root as given, its permission bits and how many entries it held.
 
 verb="$1"
 [ $# -gt 0 ] && shift
@@ -49,9 +54,11 @@ done
 if [ -z "$data" ]; then echo "E_ARGS --data" >&2; exit 2; fi
 if [ -z "$now" ]; then echo "E_ARGS --now" >&2; exit 2; fi
 
-dir="$data/fake"
+dir="$HOME/eravon/fake"
 mkdir -p "$dir"
 printf '%s\n' "$line" >> "$dir/calls.log"
+printf '%s %s %s %s\n' "$verb" "$data" "$(stat -c %a "$data" 2>/dev/null)" \
+  "$(ls -A "$data" 2>/dev/null | wc -l)" >> "$dir/data.log"
 env | sort > "$dir/env.log"
 
 count=0

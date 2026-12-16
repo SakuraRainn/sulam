@@ -27,7 +27,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -180,12 +180,57 @@ impl SecretDir {
             .map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(SecretFile(path))
     }
+
+    /// A fresh, empty 0700 folder `<dir>/<name>`, owned by the folder's
+    /// owner, for one `eravon` run on a data root of its own. A leftover of
+    /// the same name is removed first. Removed, with all it holds, when
+    /// dropped.
+    pub fn scratch(&self, name: &str) -> Result<ScratchDir, String> {
+        let path = self.dir.join(name);
+        if fs::symlink_metadata(&path).is_ok() {
+            remove_tree(&path);
+        }
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let dir = ScratchDir(path);
+        fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("{}: {e}", dir.0.display()))?;
+        if let Some((u, g)) = self.owner {
+            std::os::unix::fs::chown(&dir.0, Some(u), Some(g))
+                .map_err(|e| format!("chown {}: {e}", dir.0.display()))?;
+        }
+        Ok(dir)
+    }
 }
 
 impl Drop for SecretDir {
     fn drop(&mut self) {
         wipe_dir(&self.dir);
     }
+}
+
+/// A scratch folder made by [`SecretDir::scratch`]; removed with all it
+/// holds when dropped.
+pub struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        remove_tree(&self.0);
+    }
+}
+
+/// Removes a folder and all it holds; files are overwritten first.
+fn remove_tree(dir: &Path) {
+    wipe_dir(dir);
+    let _ = fs::remove_dir_all(dir);
 }
 
 /// A secret file; overwritten and deleted when dropped.
@@ -220,7 +265,13 @@ fn wipe(path: &Path) {
 fn wipe_dir(dir: &Path) {
     if let Ok(rd) = fs::read_dir(dir) {
         for e in rd.flatten() {
-            wipe(&e.path());
+            match e.file_type() {
+                Ok(t) if t.is_dir() => remove_tree(&e.path()),
+                Ok(t) if t.is_symlink() => {
+                    let _ = fs::remove_file(e.path());
+                }
+                _ => wipe(&e.path()),
+            }
         }
     }
     let _ = fs::remove_dir(dir);
@@ -304,6 +355,31 @@ mod tests {
         drop(f);
         assert!(!p.exists());
         let _g = d.write("phrase", "words").unwrap();
+        drop(d);
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn a_scratch_folder_is_fresh_private_and_gone_after_use() {
+        let t = TestDir::new("secret-scratch");
+        let dir = t.0.join("run/sulam-install");
+        let d = SecretDir::new(dir.clone(), None).unwrap();
+        // A leftover of the same name is removed first.
+        fs::create_dir_all(dir.join("root/old")).unwrap();
+        fs::write(dir.join("root/old/f"), "x").unwrap();
+        let s = d.scratch("root").unwrap();
+        assert_eq!(s.path(), dir.join("root"));
+        assert_eq!(mode_of(s.path()).unwrap(), 0o700);
+        assert_eq!(fs::read_dir(s.path()).unwrap().count(), 0);
+        // What a run leaves in it goes with it.
+        fs::create_dir_all(s.path().join("a/b")).unwrap();
+        fs::write(s.path().join("a/b/c"), "y").unwrap();
+        drop(s);
+        assert!(!dir.join("root").exists());
+        // A scratch folder still there when the step's folder goes, goes too.
+        let s = d.scratch("root").unwrap();
+        fs::create_dir_all(s.path().join("a")).unwrap();
+        std::mem::forget(s);
         drop(d);
         assert!(!dir.exists());
     }
