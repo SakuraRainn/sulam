@@ -841,6 +841,7 @@ impl Site<'_> {
                 "请勿外传：任何拿到这个链接的人都能用你的流量。"
             )
         ));
+        b.push_str(&self.import_buttons(u));
         let label = self.t("QR code of the subscription link", "订阅链接的二维码");
         if let Some(svg) = crate::qr::svg(u, label) {
             b.push_str(&format!(
@@ -848,6 +849,7 @@ impl Site<'_> {
                 self.t("Show QR code", "显示二维码")
             ));
         }
+        b.push_str(&self.import_guides(u));
         b
     }
 
@@ -1126,6 +1128,105 @@ mod tests {
         assert_eq!(time_left(Lang::En, 59), "less than an hour");
         assert_eq!(time_left(Lang::Zh, 2 * 86_400 + 5 * 3_600), "2 天 5 小时");
         assert_eq!(time_left(Lang::Zh, 600), "不到 1 小时");
+    }
+
+    fn view(status: OrderStatus, sub_url: Option<&str>) -> OrderView {
+        OrderView {
+            status,
+            plan: None,
+            sub_url: sub_url.map(String::from),
+            cap: Some(1),
+            used: Some(0),
+            expires_at: Some(1_797_314_584),
+            refund_until: Some(1_797_314_584),
+            can_refund: true,
+            can_keep: true,
+            in_dispute: false,
+            dispute_closed: false,
+            suspended: false,
+            eravon_state: String::new(),
+            chain_id: 11_155_111,
+            instance: "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9f0e".into(),
+        }
+    }
+
+    #[test]
+    fn import_buttons_and_guides_sit_with_the_subscription_link() {
+        const SUB: &str = "https://shop.example:8443/sub/SECRETtokenSECRETtoken";
+        let site = |lang, apps: &[ImportApp]| Site {
+            lang,
+            name: "shop.example",
+            chain_id: 11_155_111,
+            import_apps: crate::import::shown(Some(apps)),
+        };
+        let body = |s: &Site, v: &OrderView| {
+            s.order("c", &Shown::Order(Box::new(v.clone())), None, 0)
+                .body
+        };
+        let ready = view(OrderStatus::Delivered, Some(SUB));
+
+        // The setting empty: the page is as before.
+        let none = body(&site(Lang::En, &[]), &ready);
+        assert!(!none.contains("clash://") && !none.contains("<details class=\"guide\""));
+
+        for lang in [Lang::En, Lang::Zh] {
+            let s = site(lang, &[ImportApp::Clash, ImportApp::Shadowrocket]);
+            let b = body(&s, &ready);
+            let link = b.find("id=\"sub-link\"").unwrap();
+            let button = b.find("href=\"clash://install-config?url=").unwrap();
+            let qr = b.find("<details><summary>").unwrap();
+            let guide = b.find("<details class=\"guide\">").unwrap();
+            assert!(link < button && button < qr && qr < guide, "{lang:?}");
+            // Clash Verge Rev and FlClash; Shadowrocket.
+            assert_eq!(b.matches("<details class=\"guide\">").count(), 3);
+            assert!(!b.contains("sing-box://") && !b.contains("hiddify-app"));
+            // The token is in the link, the button and the QR code only.
+            assert!(b.contains("SECRETtokenSECRETtoken"));
+            assert!(!b.contains("Sulam\""));
+            let doc = s.doc("Order", "/order?c=c", false, &b);
+            for tag in doc.split('<').skip(1) {
+                if tag.starts_with("link") || tag.contains(" src=") {
+                    assert!(
+                        tag.contains("href=\"/") || tag.contains("src=\"/"),
+                        "loads from another site: <{tag}"
+                    );
+                }
+            }
+        }
+
+        // Only where the link is shown today.
+        let s = site(Lang::En, &crate::import::ALL);
+        for v in [
+            view(OrderStatus::Refunded, Some(SUB)),
+            view(OrderStatus::Cleared, None),
+            OrderView {
+                suspended: true,
+                ..view(OrderStatus::Delivered, Some(SUB))
+            },
+        ] {
+            let b = body(&s, &v);
+            assert!(
+                !b.contains("clash://") && !b.contains("class=\"guide\""),
+                "{:?}",
+                v.status
+            );
+        }
+        for v in [
+            view(OrderStatus::Opened, Some(SUB)),
+            view(OrderStatus::Unlocked, Some(SUB)),
+            OrderView {
+                in_dispute: true,
+                ..view(OrderStatus::Delivered, Some(SUB))
+            },
+        ] {
+            let b = body(&s, &v);
+            assert_eq!(
+                b.matches("<a class=\"btn btn2\"").count(),
+                4,
+                "{:?}",
+                v.status
+            );
+        }
     }
 
     #[test]
