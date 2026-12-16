@@ -10,6 +10,7 @@
 use std::sync::OnceLock;
 
 use crate::config::{BYTES_PER_GB, CHECKOUT_TTL_SECS, Plan, TRIAL_CAP_PERCENT};
+use crate::import::ImportApp;
 use crate::store::OrderStatus;
 use crate::util;
 
@@ -236,6 +237,9 @@ pub struct Site<'a> {
     /// The service's name, or the host of its address.
     pub name: &'a str,
     pub chain_id: u64,
+    /// The apps the order page offers to add the subscription to, in page
+    /// order ([`crate::import::shown`]).
+    pub import_apps: Vec<ImportApp>,
 }
 
 impl Site<'_> {

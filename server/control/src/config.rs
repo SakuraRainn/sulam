@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::import::ImportApp;
+
 /// G5: the refund window, 3 days from delivery. Not configurable.
 pub const REFUND_WINDOW_SECS: i64 = 3 * 86_400;
 /// G5: during the refund window the cap is 10% of the plan. Not configurable.
@@ -100,6 +102,13 @@ pub struct Config {
     /// `sulam-control payout`). Absent: no payout runs.
     #[serde(default)]
     pub payout: Option<PayoutConfig>,
+    /// The apps the order page offers to add the subscription to: a button
+    /// and a guide each (docs/design/web.md, "Adding the subscription to an
+    /// app"), named `clash`, `sing-box`, `v2rayng`, `hiddify`, `v2rayn`,
+    /// `shadowrocket`. Absent: those tried in the real app
+    /// ([`crate::import::TRIED`]); `[]`: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import_apps: Option<Vec<ImportApp>>,
 }
 
 /// docs/design/split.md, "Payout": 50 USDC, in its smallest units.
@@ -363,6 +372,28 @@ mod tests {
         assert!(check_name("a\nb").is_err());
         assert!(check_name(&"x".repeat(NAME_MAX + 1)).is_err());
         assert!(check_name(&"夜".repeat(NAME_MAX)).is_ok());
+    }
+
+    #[test]
+    fn import_apps_is_optional_and_names_known_apps() {
+        let base = serde_json::json!({
+            "state_dir": "/s", "pki_dir": "/p", "web_listen": "127.0.0.1:0",
+            "public_url": "https://x", "admin_socket": "/a", "chain_id": 1,
+            "eravon": {"bin": "/e", "data": "/d"},
+        });
+        let cfg: Config = serde_json::from_value(base.clone()).unwrap();
+        assert_eq!(cfg.import_apps, None);
+        assert!(!serde_json::to_string(&cfg).unwrap().contains("import_apps"));
+        let mut with = base.clone();
+        with["import_apps"] = serde_json::json!(["clash", "sing-box"]);
+        let cfg: Config = serde_json::from_value(with).unwrap();
+        assert_eq!(
+            cfg.import_apps,
+            Some(vec![ImportApp::Clash, ImportApp::SingBox])
+        );
+        let mut bad = base;
+        bad["import_apps"] = serde_json::json!(["clash", "nekobox"]);
+        assert!(serde_json::from_value::<Config>(bad).is_err());
     }
 
     #[test]
