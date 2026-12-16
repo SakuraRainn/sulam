@@ -5,16 +5,27 @@
 //! sulam-node [run]                 run the node (the systemd unit's ExecStart)
 //! sulam-node join [options] -      join with the token read from stdin
 //! sulam-node join [options] TOKEN  join with the token as an argument
+//! sulam-node configure --host HOST [site options]
+//!                                  set the host and the site of a joined node
+//!                                  (prints "changed" or "unchanged")
 //! sulam-node leave                 delete credentials and counters (stop the service first)
 //! sulam-node version
 //!
 //! join options:
 //!   --host HOST                    this node's public host name or address (required)
 //!   --name LABEL                   label shown in the console (default: the host)
-//!   --reality-target HOST:PORT     Reality's target site
-//!   --reality-server-name NAME     server name clients send to Reality
+//!   --reality-target HOST:PORT     Reality's target site (a node without --domain)
+//!   --reality-server-name NAME     server name clients send to Reality (idem)
 //!   --vless-port PORT              default 443
 //!   --hy2-port PORT                default 443
+//!
+//! site options (docs/design/node.md, "Looking like an ordinary website"):
+//!   --domain NAME                  the node's own domain
+//!   --site DIR                     a folder of static files to serve
+//!   --site-target HOST:PORT        the operator's own HTTPS server on loopback
+//!   --site-name NAME               the name on the placeholder page
+//!   --acme-directory URL           default Let's Encrypt production
+//!   --acme-agreed                  the operator agreed to the ACME server's terms
 //! ```
 //!
 //! The token holds a secret: pass it on stdin (`-`), not as an argument,
@@ -23,7 +34,7 @@
 use std::io::Read as _;
 use std::process::ExitCode;
 
-use sulam_node::join::{self, JoinArgs, Joined};
+use sulam_node::join::{self, JoinArgs, Joined, SiteFlags};
 use sulam_node::paths::Root;
 use sulam_node::run::{self, Options, Outcome};
 use sulam_node::{error, info};
@@ -31,7 +42,10 @@ use sulam_node::{error, info};
 fn usage() -> ExitCode {
     eprintln!(
         "usage: sulam-node [run] | join --host HOST [--name LABEL] [--reality-target HOST:PORT] \
-         [--reality-server-name NAME] [--vless-port N] [--hy2-port N] (- | TOKEN) | leave | version"
+         [--reality-server-name NAME] [--vless-port N] [--hy2-port N] [site options] (- | TOKEN) \
+         | configure --host HOST [site options] | leave | version\n\
+         site options: --domain NAME [--site DIR | --site-target HOST:PORT] [--site-name NAME] \
+         [--acme-directory URL] [--acme-agreed]"
     );
     ExitCode::from(2)
 }
@@ -42,6 +56,7 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         None | Some("run") => cmd_run(root),
         Some("join") => cmd_join(root, &args[1..]),
+        Some("configure") => cmd_configure(root, &args[1..]),
         Some("leave") => match run::leave(&root) {
             Ok(()) => {
                 info!("credentials, counters and generated configs deleted");
@@ -91,6 +106,39 @@ fn cmd_run(root: Root) -> ExitCode {
     }
 }
 
+fn cmd_configure(root: Root, args: &[String]) -> ExitCode {
+    let mut flags = SiteFlags::default();
+    let mut host = String::new();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match flags.take(arg, || it.next().cloned()) {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(e) => {
+                error!("{e}");
+                return usage();
+            }
+        }
+        match arg.as_str() {
+            "--host" => host = it.next().cloned().unwrap_or_default(),
+            _ => return usage(),
+        }
+    }
+    let result = flags
+        .site()
+        .and_then(|site| join::configure(&root, &host, site));
+    match result {
+        Ok(changed) => {
+            sulam_core::outln!("{}", if changed { "changed" } else { "unchanged" });
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            error!("configure failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn cmd_join(root: Root, args: &[String]) -> ExitCode {
     let mut a = JoinArgs {
         host: String::new(),
@@ -100,10 +148,20 @@ fn cmd_join(root: Root, args: &[String]) -> ExitCode {
         vless_port: 443,
         hy2_port: 443,
         listen: None,
+        site: None,
     };
+    let mut flags = SiteFlags::default();
     let mut token: Option<String> = None;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
+        match flags.take(arg, || it.next().cloned()) {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(e) => {
+                error!("{e}");
+                return usage();
+            }
+        }
         let mut value = || it.next().cloned();
         match arg.as_str() {
             "--host" => a.host = value().unwrap_or_default(),
@@ -134,6 +192,13 @@ fn cmd_join(root: Root, args: &[String]) -> ExitCode {
     }
     let Some(token) = token else {
         return usage();
+    };
+    a.site = match flags.site() {
+        Ok(s) => s,
+        Err(e) => {
+            error!("{e}");
+            return usage();
+        }
     };
     if a.name.is_empty() {
         a.name = a.host.clone();

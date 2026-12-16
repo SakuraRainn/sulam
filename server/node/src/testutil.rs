@@ -402,6 +402,7 @@ pub fn loopback_args() -> JoinArgs {
         vless_port: free_port(),
         hy2_port: free_port(),
         listen: Some("127.0.0.1".into()),
+        site: None,
     }
 }
 
@@ -412,6 +413,20 @@ pub fn use_free_internal_ports(root: &crate::paths::Root) {
     s.hysteria_stats_port = free_port();
     s.auth_port = free_port();
     crate::settings::save_node(root, &s).unwrap();
+}
+
+/// A self-signed certificate for `domain`, valid from yesterday for 90 days,
+/// standing in for a Let's Encrypt one. (chain PEM, key PEM)
+pub fn site_cert(domain: &str) -> (String, String) {
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let mut params = rcgen::CertificateParams::new(vec![domain.to_owned()]).unwrap();
+    let now = util::now_unix();
+    let (y, m, d) = util::civil_from_days(now.div_euclid(86_400) - 1);
+    params.not_before = rcgen::date_time_ymd(y, m, d);
+    let (y, m, d) = util::civil_from_days(now.div_euclid(86_400) + 90);
+    params.not_after = rcgen::date_time_ymd(y, m, d);
+    let cert = params.self_signed(&key).unwrap();
+    (cert.pem(), key.serialize_pem())
 }
 
 pub fn cred(id: &str, cap: u64) -> Credential {

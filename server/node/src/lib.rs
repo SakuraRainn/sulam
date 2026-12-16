@@ -5,6 +5,7 @@
 
 pub mod log;
 
+pub mod acme;
 pub mod blocklist;
 pub mod control;
 pub mod core;
@@ -17,6 +18,7 @@ pub mod keys;
 pub mod paths;
 pub mod run;
 pub mod settings;
+pub mod site;
 pub mod store;
 pub mod supervise;
 pub mod tlsconf;

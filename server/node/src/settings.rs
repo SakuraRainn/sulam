@@ -23,6 +23,13 @@ pub struct ControlSettings {
 pub const DEFAULT_HYSTERIA_STATS_PORT: u16 = 62790;
 /// Port of sulam-node's Hysteria auth endpoint on `127.0.0.1`.
 pub const DEFAULT_AUTH_PORT: u16 = 62791;
+/// Port of the node's own site (HTTPS) on `127.0.0.1`: Reality's target and
+/// Hysteria's masquerade (docs/design/node.md, "Looking like an ordinary
+/// website"). Next to the two ports above.
+pub const DEFAULT_SITE_PORT: u16 = 62792;
+/// Public port of the plain HTTP server: ACME challenges and the redirect
+/// to `https://`.
+pub const DEFAULT_HTTP_PORT: u16 = 80;
 /// Decision 3 of docs/design/protocol.md#decisions.
 pub const DEFAULT_OFFLINE_LIMIT_DAYS: u32 = 7;
 
@@ -55,6 +62,80 @@ pub struct NodeSettings {
     /// Address the proxies bind to; all addresses when unset. Tests use `127.0.0.1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listen: Option<String>,
+    /// The node's own site (docs/design/node.md, "Looking like an ordinary
+    /// website"). Absent in a node set up before it: Reality then imitates
+    /// `reality_target` and Hysteria keeps its self-signed certificate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<Site>,
+}
+
+/// The node's own domain and the site it serves there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Site {
+    /// The node's own domain. One Let's Encrypt certificate for it serves
+    /// the local site and Hysteria; it is Reality's server name.
+    pub domain: String,
+    /// A folder of static files to serve. Neither this nor `target`: a
+    /// plain placeholder page (the installer allows that on Sepolia only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// The loopback `host:port` of the operator's own HTTPS server, instead
+    /// of `folder`. sulam-node then serves no site and leaves port 80 to
+    /// that server, which must serve [`crate::paths::ACME_CHALLENGE_DIR`]
+    /// at `/.well-known/acme-challenge/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// The site's name on the placeholder page; default the domain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The local site's port on `127.0.0.1`.
+    #[serde(default = "default_site_port")]
+    pub port: u16,
+    /// The public plain HTTP port (80; tests change it).
+    #[serde(default = "default_http_port")]
+    pub http_port: u16,
+    /// The ACME directory URL (Let's Encrypt production by default).
+    #[serde(default = "default_acme_directory")]
+    pub acme_directory: String,
+    /// The operator agreed to the ACME server's terms (Let's Encrypt's
+    /// Subscriber Agreement) when the installer asked. Without it no
+    /// certificate is requested and the proxies do not start.
+    #[serde(default)]
+    pub acme_terms_agreed: bool,
+}
+
+/// Let's Encrypt's production directory, the installer's default too.
+pub const LETS_ENCRYPT: &str = "https://acme-v02.api.letsencrypt.org/directory";
+
+fn default_site_port() -> u16 {
+    DEFAULT_SITE_PORT
+}
+fn default_http_port() -> u16 {
+    DEFAULT_HTTP_PORT
+}
+fn default_acme_directory() -> String {
+    LETS_ENCRYPT.into()
+}
+
+impl Site {
+    /// Where Reality and Hysteria pass probes: the operator's own server,
+    /// or the local site.
+    pub fn upstream(&self) -> String {
+        match &self.target {
+            Some(t) => t.clone(),
+            None => format!("127.0.0.1:{}", self.port),
+        }
+    }
+
+    /// True when sulam-node serves the site and port 80 itself.
+    pub fn serves_itself(&self) -> bool {
+        self.target.is_none()
+    }
+
+    /// The name the placeholder page shows.
+    pub fn display_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.domain)
+    }
 }
 
 fn default_443() -> u16 {
@@ -71,9 +152,29 @@ fn default_offline_limit_days() -> u32 {
 }
 
 impl NodeSettings {
-    /// Hysteria's TLS server name: the host when it is a DNS name, else none
-    /// (the certificate then names the IP address).
+    /// Reality's target: the node's own site when it has one.
+    pub fn reality_target(&self) -> String {
+        match &self.site {
+            Some(site) => site.upstream(),
+            None => self.reality_target.clone(),
+        }
+    }
+
+    /// The server name clients send to Reality: the node's own domain when
+    /// it has one.
+    pub fn reality_server_name(&self) -> String {
+        match &self.site {
+            Some(site) => site.domain.clone(),
+            None => self.reality_server_name.clone(),
+        }
+    }
+
+    /// Hysteria's TLS server name: the node's domain; else the host when it
+    /// is a DNS name, else none (the certificate then names the IP address).
     pub fn hy2_sni(&self) -> String {
+        if let Some(site) = &self.site {
+            return site.domain.clone();
+        }
         if self.host.parse::<IpAddr>().is_ok() {
             String::new()
         } else {
@@ -83,14 +184,22 @@ impl NodeSettings {
 
     /// What subscription configs need: the node's own host, never a buyer's
     /// (docs/design/protocol.md#messages). `hy2_pin_sha256` is the SHA-256 of
-    /// Hysteria's certificate ([`crate::keys::CertInfo::sha256_hex`]); the
-    /// flow is the one Xray is configured with ([`crate::xray::FLOW`]).
+    /// Hysteria's self-signed certificate
+    /// ([`crate::keys::CertInfo::sha256_hex`]). A node with its own site has
+    /// a publicly trusted certificate and sends no pin, so clients check it
+    /// normally. The flow is the one Xray is configured with
+    /// ([`crate::xray::FLOW`]).
     pub fn endpoints(&self, reality_public_key: &str, hy2_pin_sha256: &str) -> Endpoints {
+        let pin = if self.site.is_some() {
+            String::new()
+        } else {
+            hy2_pin_sha256.to_owned()
+        };
         Endpoints {
             vless: VlessEndpoint {
                 host: self.host.clone(),
                 port: self.vless_port,
-                sni: self.reality_server_name.clone(),
+                sni: self.reality_server_name(),
                 reality_public_key: reality_public_key.to_owned(),
                 short_id: self.reality_short_id.clone(),
                 flow: crate::xray::FLOW.to_owned(),
@@ -99,7 +208,7 @@ impl NodeSettings {
                 host: self.host.clone(),
                 port: self.hy2_port,
                 sni: self.hy2_sni(),
-                pin_sha256: hy2_pin_sha256.to_owned(),
+                pin_sha256: pin,
             },
         }
     }
@@ -158,6 +267,24 @@ pub(crate) mod tests {
             auth_port: DEFAULT_AUTH_PORT,
             offline_limit_days: 7,
             listen: None,
+            site: None,
+        }
+    }
+
+    pub fn site_sample() -> NodeSettings {
+        NodeSettings {
+            site: Some(Site {
+                domain: "n1.example.org".into(),
+                folder: Some("/srv/site".into()),
+                target: None,
+                name: None,
+                port: DEFAULT_SITE_PORT,
+                http_port: DEFAULT_HTTP_PORT,
+                acme_directory: LETS_ENCRYPT.into(),
+                acme_terms_agreed: true,
+            }),
+            host: "n1.example.org".into(),
+            ..sample()
         }
     }
 
@@ -183,5 +310,33 @@ pub(crate) mod tests {
         assert_eq!(e.hy2.sni, "node.example.net");
         assert_eq!(e.hy2.pin_sha256, "ab12");
         assert_eq!(e.vless.flow, crate::xray::FLOW);
+        assert_eq!(e.vless.sni, "www.example.com");
+    }
+
+    #[test]
+    fn a_node_with_its_own_site_names_its_domain_and_sends_no_pin() {
+        let s = site_sample();
+        let e = s.endpoints("PUB", "ab12");
+        assert_eq!(e.vless.sni, "n1.example.org");
+        assert_eq!(e.hy2.sni, "n1.example.org");
+        assert_eq!(e.hy2.pin_sha256, "");
+        assert_eq!(s.reality_target(), "127.0.0.1:62792");
+        assert_eq!(s.reality_server_name(), "n1.example.org");
+        let mut t = s.clone();
+        t.site.as_mut().unwrap().target = Some("127.0.0.1:8444".into());
+        assert_eq!(t.reality_target(), "127.0.0.1:8444");
+        assert!(!t.site.as_ref().unwrap().serves_itself());
+        // Round trip; a [site] without the optional keys gets the defaults.
+        let text = toml::to_string(&s).unwrap();
+        assert_eq!(toml::from_str::<NodeSettings>(&text).unwrap(), s);
+        let minimal = "name = \"n\"\nhost = \"h\"\nreality_target = \"a:443\"\n\
+                       reality_server_name = \"a\"\nreality_short_id = \"ab\"\n\
+                       [site]\ndomain = \"n.example\"\n";
+        let m: NodeSettings = toml::from_str(minimal).unwrap();
+        let site = m.site.unwrap();
+        assert_eq!((site.port, site.http_port), (62792, 80));
+        assert_eq!(site.acme_directory, LETS_ENCRYPT);
+        assert!(!site.acme_terms_agreed);
+        assert_eq!(site.display_name(), "n.example");
     }
 }

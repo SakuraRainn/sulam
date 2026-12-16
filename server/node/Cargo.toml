@@ -20,7 +20,8 @@ serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 base64 = "=0.22.1"
 toml = "=1.2.3"
-tokio = { version = "=1.54.2", features = ["rt", "rt-multi-thread", "net", "io-util", "time", "process", "sync", "signal", "macros"] }
+# `fs`: the node's site reads its files without blocking the runtime.
+tokio = { version = "=1.54.2", features = ["rt", "rt-multi-thread", "net", "io-util", "time", "process", "sync", "signal", "macros", "fs"] }
 # Mutual TLS to the control server (TLS 1.3 only, aws-lc-rs as in the installer).
 rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs"] }
@@ -34,6 +35,9 @@ rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs
 aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["aws-lc-sys"] }
 # Certificate expiry (renewal at < 30 days).
 x509-parser = { version = "=0.18.1", default-features = false }
+# The Let's Encrypt certificate of the node's own domain (HTTP-01), the same
+# version and features as the installer's dashboard certificate.
+instant-acme = { version = "=0.8.6", default-features = false, features = ["aws-lc-rs", "hyper-rustls", "rcgen"] }
 
 [dev-dependencies]
 rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }

@@ -1383,6 +1383,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "instant-acme",
  "rcgen",
  "rustls",
  "serde",

@@ -11,7 +11,7 @@ use sulam_core::protocol::{JoinRequest, JoinToken, format_fingerprint};
 use crate::control::{self, CallError};
 use crate::keys::{self, RealityKey};
 use crate::paths::{self, Root};
-use crate::settings::{self, ControlSettings, NodeSettings};
+use crate::settings::{self, ControlSettings, NodeSettings, Site};
 use crate::{fsutil, info, tlsconf, util};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -27,6 +27,121 @@ pub struct JoinArgs {
     pub hy2_port: u16,
     /// Only tests set this (proxies on loopback).
     pub listen: Option<String>,
+    /// The node's own domain and site (docs/design/node.md, "Looking like
+    /// an ordinary website"); `None` for a node without one.
+    pub site: Option<Site>,
+}
+
+/// The site options of `join` and `configure`, as given on the command line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SiteFlags {
+    pub domain: Option<String>,
+    pub folder: Option<String>,
+    pub target: Option<String>,
+    pub name: Option<String>,
+    pub acme_directory: Option<String>,
+    pub acme_agreed: bool,
+}
+
+impl SiteFlags {
+    /// The flags this takes: each but `--acme-agreed` has a value.
+    pub const FLAGS: &[&str] = &[
+        "--domain",
+        "--site",
+        "--site-target",
+        "--site-name",
+        "--acme-directory",
+    ];
+
+    /// Takes `flag` with its value; false if it is not a site flag.
+    pub fn take(
+        &mut self,
+        flag: &str,
+        value: impl FnOnce() -> Option<String>,
+    ) -> Result<bool, String> {
+        if flag == "--acme-agreed" {
+            self.acme_agreed = true;
+            return Ok(true);
+        }
+        if !Self::FLAGS.contains(&flag) {
+            return Ok(false);
+        }
+        let v = value()
+            .filter(|v| !v.is_empty() && !v.starts_with("--"))
+            .ok_or_else(|| format!("{flag} needs a value"))?;
+        let slot = match flag {
+            "--domain" => &mut self.domain,
+            "--site" => &mut self.folder,
+            "--site-target" => &mut self.target,
+            "--site-name" => &mut self.name,
+            _ => &mut self.acme_directory,
+        };
+        *slot = Some(v);
+        Ok(true)
+    }
+
+    /// The node's site; `None` without `--domain`.
+    pub fn site(self) -> Result<Option<Site>, String> {
+        let Some(domain) = self.domain else {
+            if self != SiteFlags::default() {
+                return Err("the site options need --domain".into());
+            }
+            return Ok(None);
+        };
+        if self.folder.is_some() && self.target.is_some() {
+            return Err("give --site or --site-target, not both".into());
+        }
+        if let Some(t) = &self.target {
+            let addr: std::net::SocketAddr = t
+                .parse()
+                .map_err(|_| format!("--site-target {t}: not a host:port address"))?;
+            if !addr.ip().is_loopback() || addr.port() == 0 {
+                return Err(format!(
+                    "--site-target {t}: must be a loopback address with a port"
+                ));
+            }
+        }
+        if let Some(f) = &self.folder
+            && !f.starts_with('/')
+        {
+            return Err(format!("--site {f}: must be an absolute path"));
+        }
+        let directory = self
+            .acme_directory
+            .unwrap_or_else(|| settings::LETS_ENCRYPT.into());
+        if !directory.starts_with("https://") {
+            return Err("--acme-directory must be an https:// URL".into());
+        }
+        Ok(Some(Site {
+            domain: domain.trim().trim_end_matches('.').to_ascii_lowercase(),
+            folder: self.folder,
+            target: self.target,
+            name: self.name,
+            port: settings::DEFAULT_SITE_PORT,
+            http_port: settings::DEFAULT_HTTP_PORT,
+            acme_directory: directory,
+            acme_terms_agreed: self.acme_agreed,
+        }))
+    }
+}
+
+/// `sulam-node configure`: sets the public host and the site in `node.toml`
+/// of a node that has joined, so a changed `sulam.toml` reaches it. Keys,
+/// ports and the Reality short ID stay. Returns true if anything changed;
+/// sulam-node reads `node.toml` when it starts.
+pub fn configure(root: &Root, host: &str, site: Option<Site>) -> Result<bool, String> {
+    let mut s = settings::load_node(root)?
+        .ok_or("node.toml is missing; this node has not joined yet (`sulam-node join`)")?;
+    let before = s.clone();
+    if !host.is_empty() {
+        s.host = host.to_owned();
+    }
+    s.site = site;
+    if s == before {
+        return Ok(false);
+    }
+    settings::save_node(root, &s)?;
+    Ok(true)
 }
 
 /// Proposed default Reality target (needs the user's decision).
@@ -139,6 +254,7 @@ fn ensure_node_settings(root: &Root, a: &JoinArgs) -> Result<NodeSettings, Strin
         auth_port: settings::DEFAULT_AUTH_PORT,
         offline_limit_days: settings::DEFAULT_OFFLINE_LIMIT_DAYS,
         listen: a.listen.clone(),
+        site: a.site.clone(),
     };
     settings::save_node(root, &s)?;
     Ok(s)
@@ -204,4 +320,81 @@ fn ensure_key_and_csr(root: &Root) -> Result<(String, String), String> {
     fsutil::write_private(&csr_path, csr.as_bytes())
         .map_err(|e| format!("cannot write join.csr: {e}"))?;
     Ok((key_pem, csr))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Option<Site>, String> {
+        let mut f = SiteFlags::default();
+        let mut it = args.iter().map(|s| s.to_string());
+        while let Some(a) = it.next() {
+            if !f.take(&a, || it.next())? {
+                return Err(format!("not a site flag: {a}"));
+            }
+        }
+        f.site()
+    }
+
+    #[test]
+    fn site_flags() {
+        assert_eq!(parse(&[]).unwrap(), None);
+        let s = parse(&[
+            "--domain",
+            "N1.Example.org.",
+            "--site",
+            "/srv/www",
+            "--acme-agreed",
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(s.domain, "n1.example.org");
+        assert_eq!(s.folder.as_deref(), Some("/srv/www"));
+        assert!(s.acme_terms_agreed);
+        assert_eq!(s.acme_directory, settings::LETS_ENCRYPT);
+        assert_eq!(s.port, settings::DEFAULT_SITE_PORT);
+        let t = parse(&["--domain", "n.example", "--site-target", "[::1]:8444"])
+            .unwrap()
+            .unwrap();
+        assert_eq!(t.target.as_deref(), Some("[::1]:8444"));
+        assert!(!t.acme_terms_agreed);
+        for bad in [
+            &["--site", "/srv"][..],
+            &[
+                "--domain",
+                "n.example",
+                "--site",
+                "/a",
+                "--site-target",
+                "127.0.0.1:1",
+            ],
+            &["--domain", "n.example", "--site-target", "203.0.113.1:443"],
+            &["--domain", "n.example", "--site-target", "127.0.0.1:0"],
+            &["--domain", "n.example", "--site", "relative"],
+            &["--domain", "n.example", "--acme-directory", "http://x/dir"],
+            &["--domain"],
+            &["--domain", "--site"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn configure_sets_host_and_site_and_says_when_nothing_changed() {
+        let root = crate::testutil::temp_root("configure");
+        assert!(configure(&root, "h", None).is_err());
+        settings::save_node(&root, &settings::tests::sample()).unwrap();
+        let before = settings::load_node(&root).unwrap().unwrap();
+        let site = settings::tests::site_sample().site;
+        assert!(configure(&root, "n1.example.org", site.clone()).unwrap());
+        assert!(!configure(&root, "n1.example.org", site.clone()).unwrap());
+        let after = settings::load_node(&root).unwrap().unwrap();
+        assert_eq!(after.host, "n1.example.org");
+        assert_eq!(after.site, site);
+        // Keys and the Reality short ID stay.
+        assert_eq!(after.reality_short_id, before.reality_short_id);
+        assert_eq!(after.vless_port, before.vless_port);
+        let _ = std::fs::remove_dir_all(root.path("/"));
+    }
 }
