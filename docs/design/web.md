@@ -15,7 +15,7 @@ Served by the control server. One app, two views, same wallet sign-in.
 **Adding the subscription to an app (planned)**
 
 - The order page shows, next to the subscription link, one button per app family. Each button is a plain link that opens the app with the subscription filled in, so it works without JavaScript:
-  - Clash family (Clash Verge Rev, FlClash, mihomo-based apps): `clash://install-config?url=<sub URL with ?format=clash>&name=<name>` (Clash Verge Rev guide, "URL schemes"; older versions on macOS ignore it).
+  - Clash family (Clash Verge Rev, FlClash, mihomo-based apps): `clash://install-config?url=<sub URL with ?format=clash>&name=<name>` (Clash Verge Rev guide, "URL schemes"; older versions on macOS ignore it). FlClash moved to github.com/concord-net/FlClash and now runs its own core; whether it takes the link is to be tried.
   - sing-box (SFA, SFI, SFM): `sing-box://import-remote-profile?url=<sub URL with ?format=sing-box>#<name>` (sing-box docs, "Clients › General").
   - v2rayNG (Android): `v2rayng://install-sub?url=<sub URL with ?format=v2rayn>` (v2rayNG `UrlSchemeViewModel.kt`).
   - Hiddify: `hiddify://install-sub?url=<sub URL>#<name>` (hiddify.com, "URL scheme"). Which format suits Hiddify best is to be tried before release.
@@ -25,7 +25,7 @@ Served by the control server. One app, two views, same wallet sign-in.
 - For apps with no import link (desktop v2rayN, Shadowrocket until its link format is checked), the guide shows the manual way only.
 - The subscription link stays a secret. It goes only from the page to an app on the buyer's own device. No button sends it to another site, such as a public subscription converter.
 - Both languages, like the other buyer pages.
-- Each button and guide is tried in the real app before it is shown. Until then it is left out.
+- Each button and guide is tried in the real app before it is shown. Until then it is left out. The code lists the tried ones; the control server's `import_apps` can name others, for a test server ([Control server](control.md)).
 
 **Sign-in**
 

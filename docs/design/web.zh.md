@@ -15,7 +15,7 @@
 **把订阅添加到应用（计划中）**
 
 - 订单页在订阅链接旁边，为每类应用显示一个按钮。每个按钮都是普通链接，打开应用并填好订阅，因此不需要 JavaScript：
-  - Clash 系（Clash Verge Rev、FlClash、基于 mihomo 的应用）：`clash://install-config?url=<带 ?format=clash 的订阅地址>&name=<名称>`（Clash Verge Rev 指南“URL schemes”；macOS 上的旧版本不响应）。
+  - Clash 系（Clash Verge Rev、FlClash、基于 mihomo 的应用）：`clash://install-config?url=<带 ?format=clash 的订阅地址>&name=<名称>`（Clash Verge Rev 指南“URL schemes”；macOS 上的旧版本不响应）。FlClash 已迁到 github.com/concord-net/FlClash，并改用自己的内核；它是否支持这个链接待试。
   - sing-box（SFA、SFI、SFM）：`sing-box://import-remote-profile?url=<带 ?format=sing-box 的订阅地址>#<名称>`（sing-box 文档“Clients › General”）。
   - v2rayNG（安卓）：`v2rayng://install-sub?url=<带 ?format=v2rayn 的订阅地址>`（v2rayNG `UrlSchemeViewModel.kt`）。
   - Hiddify：`hiddify://install-sub?url=<订阅地址>#<名称>`（hiddify.com“URL scheme”）。哪种格式最适合 Hiddify，发布前要试过。
@@ -25,7 +25,7 @@
 - 没有导入链接的应用（桌面版 v2rayN，以及在核实链接格式之前的 Shadowrocket），说明只给手动方式。
 - 订阅链接仍是机密。它只从页面交给买家自己设备上的应用。没有任何按钮把它发送到别的网站，例如公共订阅转换服务。
 - 与其他买家页面一样提供两种语言。
-- 每个按钮和说明在真实应用中试过后才显示。在此之前不显示。
+- 每个按钮和说明都要先在真实应用中试过才显示，在此之前不显示。代码里列出已试过的；控制服务器的 `import_apps` 可以另外指定，用于测试服务器（[控制服务器](control.zh.md)）。
 
 **登录**
 
