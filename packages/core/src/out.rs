@@ -73,22 +73,32 @@ fn program() -> String {
 
 /// `println!` for the command lines: ends the program quietly when stdout's
 /// reader has gone ([`out`](crate::out) module).
+///
+/// In the calling crate's own unit tests (`cfg(test)` is that crate's) it
+/// is `println!`, which the test harness captures.
 #[macro_export]
 macro_rules! outln {
     () => {
-        $crate::out::println(::std::format_args!(""))
+        $crate::outln!("")
     };
-    ($($arg:tt)*) => {
-        $crate::out::println(::std::format_args!($($arg)*))
-    };
+    ($($arg:tt)*) => {{
+        #[cfg(test)]
+        ::std::println!($($arg)*);
+        #[cfg(not(test))]
+        $crate::out::println(::std::format_args!($($arg)*));
+    }};
 }
 
-/// `print!` for the command lines; flushes at once (prompts).
+/// `print!` for the command lines; flushes at once (prompts). `print!` in
+/// the calling crate's unit tests, as [`outln!`](crate::outln).
 #[macro_export]
 macro_rules! out {
-    ($($arg:tt)*) => {
-        $crate::out::print(::std::format_args!($($arg)*))
-    };
+    ($($arg:tt)*) => {{
+        #[cfg(test)]
+        ::std::print!($($arg)*);
+        #[cfg(not(test))]
+        $crate::out::print(::std::format_args!($($arg)*));
+    }};
 }
 
 #[cfg(test)]
