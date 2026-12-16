@@ -485,6 +485,7 @@ impl Env {
                 link: "eravon://open?e=AAAA".into(),
                 terms_hashes: vec![TERMS.into()],
                 for_sale: true,
+                open_window_secs: None,
             }],
             eravon: EravonConfig {
                 bin: fake_bin(),

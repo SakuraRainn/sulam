@@ -434,7 +434,14 @@ impl Site<'_> {
             ));
         }
         b.push_str(&self.bookmark());
-        let days = CHECKOUT_TTL_SECS / 86_400;
+        // The plan's open window plus a day; whole days, else hours (at
+        // most an hour short of it).
+        let ttl = plan.map_or(CHECKOUT_TTL_SECS, Plan::checkout_ttl_secs);
+        let after = if ttl % 86_400 == 0 {
+            (ttl / 86_400, "days", "天")
+        } else {
+            (ttl / 3_600, "hours", "小时")
+        };
         b.push_str(&format!(
             "\n<h2>{}</h2>\n<p>{}</p>\n<form method=\"post\" action=\"/order/receipt\">{}\
              <label for=\"receipt\">{}</label><textarea id=\"receipt\" name=\"receipt\" required spellcheck=\"false\" autocomplete=\"off\"></textarea>\
@@ -448,8 +455,11 @@ impl Site<'_> {
             self.t("Receipt", "回执"),
             self.t("Check receipt", "核对回执"),
             match self.lang {
-                Lang::En => format!("If no payment arrives, this page is deleted after {days} days."),
-                Lang::Zh => format!("如果一直没有付款，本页 {days} 天后删除。"),
+                Lang::En => format!(
+                    "If no payment arrives, this page is deleted after {} {}.",
+                    after.0, after.1
+                ),
+                Lang::Zh => format!("如果一直没有付款，本页 {} {}后删除。", after.0, after.2),
             }
         ));
         b
