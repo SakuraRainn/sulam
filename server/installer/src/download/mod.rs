@@ -116,6 +116,12 @@ fn install_all(
         }
         let program = program_bytes(pin, &verified)?;
         check_elf(&program, pin.arch).map_err(|e| format!("{}: {e}", pin.name))?;
+        let hash = sha256(&program);
+        // A different program in place of one a service runs: recorded
+        // before it is replaced (system/restart.rs).
+        if sha256_file(&dest).is_ok_and(|h| h != hash) {
+            crate::system::restart::note_program(ctx, &pin.name)?;
+        }
         fsutil::write_atomic(&dest, &program, 0o755)
             .map_err(|e| format!("{}: {e}", dest.display()))?;
         ctx.state.components.insert(
@@ -123,7 +129,7 @@ fn install_all(
             Installed {
                 version: pin.version.clone(),
                 download_sha256: pin.sha256.clone(),
-                sha256: sha256(&program),
+                sha256: hash,
                 local: false,
             },
         );
@@ -1065,12 +1071,18 @@ mod tests {
         assert_eq!(ctx.state.components["sulam-control"], control);
         let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
         assert_eq!(saved.components["sulam-node"].sha256, sha256(&v2));
+        // Its service is to be restarted, recorded for the next run too.
+        assert_eq!(saved.restarts, ["sulam-node.service"]);
 
         // What `install` answers is what the run reports as changed.
         put(&b.builds, "sulam-control", &elf(Arch::X86_64, b"c3"), 0o755);
         let names = pins::own_programs(Role::All);
         let replaced = local::install(&mut ctx, &b.builds, &names, Arch::X86_64).unwrap();
         assert_eq!(replaced, ["sulam-control"]);
+        assert_eq!(
+            ctx.state.restarts,
+            ["sulam-node.service", "sulam-control.service"]
+        );
         let replaced = local::install(&mut ctx, &b.builds, &names, Arch::X86_64).unwrap();
         assert!(replaced.is_empty());
 
@@ -1105,5 +1117,118 @@ mod tests {
         let e = step1(&mut ctx, &b).unwrap_err();
         assert!(e.starts_with("sulam-node: the local build at"), "{e}");
         assert!(e.contains("pass --binaries <dir>"), "{e}");
+    }
+
+    /// A node whose step 1 installed its programs (sulam-node from
+    /// `--binaries`, the rest pinned) and whose step 2 is done.
+    fn installed_node(b: &Bench, root: &crate::paths::Root) -> State {
+        let runner = Box::leak(Box::new(crate::runner::DryRun));
+        let mut ctx = Ctx::for_test(root, State::new(Role::Node, Network::Sepolia, None), runner);
+        ctx.binaries = Some(b.builds.clone());
+        step1(&mut ctx, b).unwrap();
+        // A first install replaces nothing: no service runs yet.
+        assert!(ctx.state.restarts.is_empty());
+        ctx.state.mark_done(crate::state::Step::Download);
+        ctx.state.mark_done(crate::state::Step::System);
+        ctx.save().unwrap();
+        ctx.state
+    }
+
+    /// Runs `sulam install` again with `--binaries`, where every command
+    /// succeeds unless `fail`s; answers the commands run.
+    fn rerun(
+        b: &Bench,
+        root: &crate::paths::Root,
+        state: State,
+        fail: &'static str,
+    ) -> Result<Vec<String>, String> {
+        use crate::runner::{Output, Script};
+        let mut r = Script::new(move |c| Output::code(if c == fail { 1 } else { 0 }, ""));
+        crate::install::run_with(
+            state,
+            root,
+            &mut r,
+            Some(b.builds.clone()),
+            |ctx| local::refresh(ctx, Arch::X86_64),
+            |_| Ok(()),
+            |s, _| panic!("{s} ran again"),
+        )?;
+        Ok(r.calls)
+    }
+
+    #[test]
+    fn a_changed_build_from_binaries_restarts_its_service() {
+        let b = bench("local-restart");
+        let root = b.t.root();
+        let state = installed_node(&b, &root);
+        put(
+            &b.builds,
+            "sulam-node",
+            &elf(Arch::X86_64, b"node v2"),
+            0o755,
+        );
+        let calls = rerun(&b, &root, state, "").unwrap();
+        assert_eq!(calls, ["systemctl try-restart sulam-node.service"]);
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert!(saved.restarts.is_empty());
+
+        // The same build again: nothing to restart.
+        let calls = rerun(&b, &root, saved, "").unwrap();
+        assert!(calls.is_empty(), "{calls:?}");
+    }
+
+    #[test]
+    fn a_failed_restart_stops_the_run_and_the_next_run_tries_again() {
+        const RESTART: &str = "systemctl try-restart sulam-node.service";
+        let b = bench("local-restart-fail");
+        let root = b.t.root();
+        let state = installed_node(&b, &root);
+        let v2 = elf(Arch::X86_64, b"node v2");
+        put(&b.builds, "sulam-node", &v2, 0o755);
+        let e = rerun(&b, &root, state, RESTART).unwrap_err();
+        assert!(e.starts_with("could not restart sulam-node.service"), "{e}");
+        assert!(e.contains("sulam install --resume"), "{e}");
+        // The new program stays; the restart is still asked for.
+        let bin = root.path(paths::BIN_DIR);
+        assert_eq!(fs::read(bin.join("sulam-node")).unwrap(), v2);
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert_eq!(saved.restarts, ["sulam-node.service"]);
+
+        // The build is the same now, but the next run restarts it.
+        let calls = rerun(&b, &root, saved, "").unwrap();
+        assert_eq!(calls, [RESTART]);
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert!(saved.restarts.is_empty());
+    }
+
+    #[test]
+    fn a_new_pinned_xray_and_node_build_restart_the_node_once() {
+        let b = bench("pinned-restart");
+        let root = b.t.root();
+        let mut state = installed_node(&b, &root);
+        // An older release's Xray is installed; the pins name a newer one.
+        let bin = root.path(paths::BIN_DIR);
+        fs::write(bin.join("xray"), elf(Arch::X86_64, b"xray 8")).unwrap();
+        state.components.get_mut("xray").unwrap().version = "8".into();
+        state.unmark_done(crate::state::Step::Download);
+        put(
+            &b.builds,
+            "sulam-node",
+            &elf(Arch::X86_64, b"node v2"),
+            0o755,
+        );
+        let runner = Box::leak(Box::new(crate::runner::DryRun));
+        let mut ctx = Ctx::for_test(&root, state, runner);
+        ctx.binaries = Some(b.builds.clone());
+        step1(&mut ctx, &b).unwrap();
+        assert_eq!(fs::read(bin.join("xray")).unwrap(), b.third[1].1);
+        assert_eq!(ctx.state.restarts, ["sulam-node.service"]);
+
+        // After step 2: one restart for both programs.
+        let mut r = crate::runner::Script::new(|_| crate::runner::Output::code(0, ""));
+        let mut ctx = Ctx::for_test(&root, ctx.state.clone(), &mut r);
+        crate::system::restart::pending(&mut ctx).unwrap();
+        drop(ctx);
+        assert_eq!(r.calls, ["systemctl try-restart sulam-node.service"]);
     }
 }

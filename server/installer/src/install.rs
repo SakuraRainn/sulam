@@ -214,6 +214,9 @@ pub fn run_with(
             Step::System
         )
     })?;
+    // Services whose program step 1 replaced, in this run or one that
+    // stopped before restarting them, and that reapply did not restart.
+    system::restart::pending(&mut ctx)?;
     for &step in Step::for_role(ctx.state.role()) {
         if ctx.state.is_done(step) {
             println!("{step}: done earlier.");
@@ -226,6 +229,10 @@ pub fn run_with(
         ctx.state.mark_done(step);
         ctx.save()?;
         println!("{step}: done.");
+        if step == Step::System {
+            // Step 1 may have replaced a program a running service uses.
+            system::restart::pending(&mut ctx)?;
+        }
     }
     Ok(())
 }

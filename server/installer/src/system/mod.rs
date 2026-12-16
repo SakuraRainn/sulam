@@ -19,6 +19,7 @@
 mod links;
 pub(crate) mod nft;
 mod reapply;
+pub mod restart;
 pub mod units;
 
 pub use reapply::reapply;
