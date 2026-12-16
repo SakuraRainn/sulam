@@ -25,7 +25,10 @@ pub struct JoinArgs {
     pub reality_server_name: String,
     pub vless_port: u16,
     pub hy2_port: u16,
-    /// Only tests set this (proxies on loopback).
+    /// The one address VLESS, Hysteria and port 80 listen on (`--listen`),
+    /// for a server whose shop has an address of its own
+    /// (docs/design/node.md, "Shop and nodes on separate IPs"). `None`: all
+    /// addresses. Tests use 127.0.0.1.
     pub listen: Option<String>,
     /// The node's own domain and site (docs/design/node.md, "Looking like
     /// an ordinary website"); `None` for a node without one.
@@ -125,17 +128,36 @@ impl SiteFlags {
     }
 }
 
-/// `sulam-node configure`: sets the public host and the site in `node.toml`
-/// of a node that has joined, so a changed `sulam.toml` reaches it. Keys,
-/// ports and the Reality short ID stay. Returns true if anything changed;
-/// sulam-node reads `node.toml` when it starts.
-pub fn configure(root: &Root, host: &str, site: Option<Site>) -> Result<bool, String> {
+/// `--listen ADDR`: an IP address, written the way the proxies' configs
+/// take it.
+pub fn listen_arg(v: &str) -> Result<String, String> {
+    let ip: std::net::IpAddr = v
+        .parse()
+        .map_err(|_| format!("--listen {v}: not an IP address"))?;
+    if ip.is_unspecified() || ip.is_multicast() {
+        return Err(format!("--listen {v}: give one address of this server"));
+    }
+    Ok(ip.to_string())
+}
+
+/// `sulam-node configure`: sets the public host, the listen address and the
+/// site in `node.toml` of a node that has joined, so a changed `sulam.toml`
+/// reaches it. `listen` and `site` replace what was there (`None` clears
+/// it). Keys, ports and the Reality short ID stay. Returns true if anything
+/// changed; sulam-node reads `node.toml` when it starts.
+pub fn configure(
+    root: &Root,
+    host: &str,
+    listen: Option<String>,
+    site: Option<Site>,
+) -> Result<bool, String> {
     let mut s = settings::load_node(root)?
         .ok_or("node.toml is missing; this node has not joined yet (`sulam-node join`)")?;
     let before = s.clone();
     if !host.is_empty() {
         s.host = host.to_owned();
     }
+    s.listen = listen;
     s.site = site;
     if s == before {
         return Ok(false);
@@ -381,17 +403,41 @@ mod tests {
     }
 
     #[test]
+    fn listen_takes_one_ip_address() {
+        assert_eq!(listen_arg("203.0.113.9").unwrap(), "203.0.113.9");
+        assert_eq!(listen_arg("2001:DB8::9").unwrap(), "2001:db8::9");
+        for bad in [
+            "0.0.0.0",
+            "::",
+            "node.example",
+            "203.0.113.9:443",
+            "",
+            "224.0.0.1",
+        ] {
+            assert!(listen_arg(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn configure_sets_host_and_site_and_says_when_nothing_changed() {
         let root = crate::testutil::temp_root("configure");
-        assert!(configure(&root, "h", None).is_err());
+        assert!(configure(&root, "h", None, None).is_err());
         settings::save_node(&root, &settings::tests::sample()).unwrap();
         let before = settings::load_node(&root).unwrap().unwrap();
         let site = settings::tests::site_sample().site;
-        assert!(configure(&root, "n1.example.org", site.clone()).unwrap());
-        assert!(!configure(&root, "n1.example.org", site.clone()).unwrap());
+        assert!(configure(&root, "n1.example.org", None, site.clone()).unwrap());
+        assert!(!configure(&root, "n1.example.org", None, site.clone()).unwrap());
         let after = settings::load_node(&root).unwrap().unwrap();
         assert_eq!(after.host, "n1.example.org");
         assert_eq!(after.site, site);
+        assert_eq!(after.listen, None);
+        // A listen address is set, then cleared.
+        let ip = Some("203.0.113.9".to_string());
+        assert!(configure(&root, "n1.example.org", ip.clone(), site.clone()).unwrap());
+        assert!(!configure(&root, "n1.example.org", ip.clone(), site.clone()).unwrap());
+        assert_eq!(settings::load_node(&root).unwrap().unwrap().listen, ip);
+        assert!(configure(&root, "n1.example.org", None, site.clone()).unwrap());
+        assert_eq!(settings::load_node(&root).unwrap().unwrap().listen, None);
         // Keys and the Reality short ID stay.
         assert_eq!(after.reality_short_id, before.reality_short_id);
         assert_eq!(after.vless_port, before.vless_port);

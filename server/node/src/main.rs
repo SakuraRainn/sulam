@@ -5,9 +5,11 @@
 //! sulam-node [run]                 run the node (the systemd unit's ExecStart)
 //! sulam-node join [options] -      join with the token read from stdin
 //! sulam-node join [options] TOKEN  join with the token as an argument
-//! sulam-node configure --host HOST [site options]
-//!                                  set the host and the site of a joined node
-//!                                  (prints "changed" or "unchanged")
+//! sulam-node configure --host HOST [--listen ADDR] [site options]
+//!                                  set the host, the listen address and the
+//!                                  site of a joined node (prints "changed"
+//!                                  or "unchanged"; what is not given is
+//!                                  cleared)
 //! sulam-node leave                 delete credentials and counters (stop the service first)
 //! sulam-node version
 //!
@@ -18,6 +20,10 @@
 //!   --reality-server-name NAME     server name clients send to Reality (idem)
 //!   --vless-port PORT              default 443
 //!   --hy2-port PORT                default 443
+//!   --listen ADDR                  the one address of this server that
+//!                                  VLESS, Hysteria and port 80 listen on
+//!                                  (default: all); for a node whose shop
+//!                                  has an address of its own
 //!
 //! site options (docs/design/node.md, "Looking like an ordinary website"):
 //!   --domain NAME                  the node's own domain
@@ -42,8 +48,9 @@ use sulam_node::{error, info};
 fn usage() -> ExitCode {
     eprintln!(
         "usage: sulam-node [run] | join --host HOST [--name LABEL] [--reality-target HOST:PORT] \
-         [--reality-server-name NAME] [--vless-port N] [--hy2-port N] [site options] (- | TOKEN) \
-         | configure --host HOST [site options] | leave | version\n\
+         [--reality-server-name NAME] [--vless-port N] [--hy2-port N] [--listen ADDR] \
+         [site options] (- | TOKEN) \
+         | configure --host HOST [--listen ADDR] [site options] | leave | version\n\
          site options: --domain NAME [--site DIR | --site-target HOST:PORT] [--site-name NAME] \
          [--acme-directory URL] [--acme-agreed]"
     );
@@ -109,6 +116,7 @@ fn cmd_run(root: Root) -> ExitCode {
 fn cmd_configure(root: Root, args: &[String]) -> ExitCode {
     let mut flags = SiteFlags::default();
     let mut host = String::new();
+    let mut listen = None;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match flags.take(arg, || it.next().cloned()) {
@@ -121,12 +129,19 @@ fn cmd_configure(root: Root, args: &[String]) -> ExitCode {
         }
         match arg.as_str() {
             "--host" => host = it.next().cloned().unwrap_or_default(),
+            "--listen" => match join::listen_arg(it.next().map_or("", String::as_str)) {
+                Ok(l) => listen = Some(l),
+                Err(e) => {
+                    error!("{e}");
+                    return usage();
+                }
+            },
             _ => return usage(),
         }
     }
     let result = flags
         .site()
-        .and_then(|site| join::configure(&root, &host, site));
+        .and_then(|site| join::configure(&root, &host, listen, site));
     match result {
         Ok(changed) => {
             sulam_core::outln!("{}", if changed { "changed" } else { "unchanged" });
@@ -166,6 +181,13 @@ fn cmd_join(root: Root, args: &[String]) -> ExitCode {
         match arg.as_str() {
             "--host" => a.host = value().unwrap_or_default(),
             "--name" => a.name = value().unwrap_or_default(),
+            "--listen" => match join::listen_arg(&value().unwrap_or_default()) {
+                Ok(l) => a.listen = Some(l),
+                Err(e) => {
+                    error!("{e}");
+                    return usage();
+                }
+            },
             "--reality-target" => a.reality_target = value().unwrap_or_default(),
             "--reality-server-name" => a.reality_server_name = value().unwrap_or_default(),
             "--vless-port" | "--hy2-port" => {
