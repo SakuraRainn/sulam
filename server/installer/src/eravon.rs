@@ -121,10 +121,18 @@ impl Seat {
         args: &[(&str, &str)],
         passcode: Option<&Path>,
     ) -> Result<Value, Fail> {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        self.call_at(verb, args, passcode, now())
+    }
+
+    /// [`Seat::call`] with `--now` given: for a caller that judges the
+    /// answer against the same time Eravon did.
+    pub fn call_at(
+        &self,
+        verb: &str,
+        args: &[(&str, &str)],
+        passcode: Option<&Path>,
+        now: u64,
+    ) -> Result<Value, Fail> {
         let mut all: Vec<String> = vec![
             verb.into(),
             "--data".into(),
@@ -200,6 +208,14 @@ impl Seat {
         let stderr = String::from_utf8_lossy(&e.join().unwrap_or_default()).into_owned();
         Ok((status.code().unwrap_or(-1), stdout, stderr))
     }
+}
+
+/// The current time in Unix seconds, as `--now` takes it.
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn answer(verb: &str, code: i32, stdout: &[u8], stderr: &str) -> Result<Value, Fail> {

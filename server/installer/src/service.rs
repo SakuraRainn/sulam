@@ -1189,7 +1189,7 @@ price = "5"
         // A test may answer the first read itself (`buyer-open.1`).
         fake.answer(
             "buyer-open",
-            r#"{"ok":true,"chainId":11155111,"openWindow":172800,"termsHash":"0xnew","stored":""}"#,
+            r#"{"ok":true,"chainId":11155111,"openWindow":172800,"expiry":4000000000,"termsHash":"0xnew","stored":""}"#,
             0,
         );
         let before = fake.calls().len();
@@ -1281,7 +1281,7 @@ price = "5"
         let fake = Fake::new(&t.0);
         fake.answer(
             "buyer-open.1",
-            r#"{"ok":true,"chainId":11155111,"openWindow":604800,"termsHash":"0xP100","stored":""}"#,
+            r#"{"ok":true,"chainId":11155111,"openWindow":604800,"expiry":4000000000,"termsHash":"0xP100","stored":""}"#,
             0,
         );
         let (ran, calls, saved) = rerun(&t, state);
