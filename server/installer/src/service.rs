@@ -13,7 +13,8 @@
 //!    Eravon's sending off, the endpoints, the network's USDC address and
 //!    the sanctions list's path, and the daily payout's settings (`payout`:
 //!    the split, the payout key's address and file, the threshold). 0640
-//!    root:sulam: an endpoint URL may carry an access key.
+//!    root:sulam: an endpoint URL may carry an access key. An `import_apps`
+//!    the operator set by hand in the file being replaced is kept as it is.
 //! 2. `sulam-control --config … init` as `sulam`: makes the management CA,
 //!    listener certificate and store; prints the CA fingerprint, which is
 //!    recorded.
@@ -680,6 +681,12 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
         "usdc": seller::usdc(network),
         "payout": payout_config(ctx)?,
     });
+    // `import_apps` is set by hand (docs/design/control.md): carried over
+    // unchanged from the file this one replaces; absent stays absent.
+    let mut config = config;
+    if let Some(apps) = written_import_apps(ctx) {
+        config["import_apps"] = apps;
+    }
     let dir = ctx.root.path(paths::ETC_CONTROL);
     fsutil::ensure_dir(&dir, 0o755).map_err(|e| format!("{}: {e}", dir.display()))?;
     let path = ctx.root.path(paths::CONTROL_CONFIG);
@@ -693,6 +700,16 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
         .map_err(|e| format!("chown {}: {e}", path.display()))?;
     sulam_core::outln!("  control config: {}", paths::CONTROL_CONFIG);
     Ok(())
+}
+
+/// The `import_apps` of the control config a former run wrote, as the
+/// operator left it there. `None` when the file or the field is absent, or
+/// the file does not read as JSON (the control server would not load it
+/// either).
+fn written_import_apps(ctx: &Ctx) -> Option<Value> {
+    let bytes = std::fs::read(ctx.root.path(paths::CONTROL_CONFIG)).ok()?;
+    let mut v: Value = serde_json::from_slice(&bytes).ok()?;
+    v.get_mut("import_apps").map(Value::take)
 }
 
 /// The control config's plans (docs/design/control.md#plans): each plan of
@@ -1182,6 +1199,41 @@ mod tests {
         });
         res.unwrap();
         assert_eq!(control_config(&t)["name"], "夜行机场");
+    }
+
+    #[test]
+    fn import_apps_set_by_hand_is_kept_and_absent_stays_absent() {
+        let t = TestDir::new("import-apps");
+        let ok = r#"{"ok":true}"#;
+        let (res, _, _) = run_in(&t, Role::Control, 404, ok, runner(), |_| {});
+        res.unwrap();
+        assert!(control_config(&t).get("import_apps").is_none());
+
+        // The operator adds it by hand; a rerun keeps it as it is.
+        let path = t.root().path(paths::CONTROL_CONFIG);
+        let mut cfg = control_config(&t);
+        cfg["import_apps"] = serde_json::json!(["clash", "hiddify"]);
+        std::fs::write(&path, cfg.to_string()).unwrap();
+        let (res, _, _) = run_in(&t, Role::Control, 404, ok, runner(), |_| {});
+        res.unwrap();
+        assert_eq!(
+            control_config(&t)["import_apps"],
+            serde_json::json!(["clash", "hiddify"])
+        );
+        // `[]` (none) is kept too.
+        let mut cfg = control_config(&t);
+        cfg["import_apps"] = serde_json::json!([]);
+        std::fs::write(&path, cfg.to_string()).unwrap();
+        let (res, _, _) = run_in(&t, Role::Control, 404, ok, runner(), |_| {});
+        res.unwrap();
+        assert_eq!(control_config(&t)["import_apps"], serde_json::json!([]));
+        // Taken out by hand: absent again.
+        let mut cfg = control_config(&t);
+        cfg.as_object_mut().unwrap().remove("import_apps");
+        std::fs::write(&path, cfg.to_string()).unwrap();
+        let (res, _, _) = run_in(&t, Role::Control, 404, ok, runner(), |_| {});
+        res.unwrap();
+        assert!(control_config(&t).get("import_apps").is_none());
     }
 
     #[test]
