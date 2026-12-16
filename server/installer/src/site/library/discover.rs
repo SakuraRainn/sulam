@@ -305,6 +305,7 @@ pub fn text(html: &str) -> String {
 }
 
 /// The `<title>` of a page, as text.
+#[cfg(test)]
 pub fn title(html: &str) -> Option<String> {
     let lower = html.to_ascii_lowercase();
     let start = lower.find("<title")?;

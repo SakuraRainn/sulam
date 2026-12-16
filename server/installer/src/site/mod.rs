@@ -1,4 +1,4 @@
 //! A node's public website (docs/design/node.md, "Looking like an ordinary
-//! website (planned)").
+//! website").
 
 pub mod library;

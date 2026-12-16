@@ -30,6 +30,16 @@ pub const NODE_SITE_TLS: &str = "/etc/sulam/node/tls";
 /// writes the dashboard's there when sulam-node (or, with `[node]
 /// site_target`, the operator's web server) holds port 80.
 pub const ACME_CHALLENGE: &str = "/var/lib/sulam/acme-challenge";
+/// The library mirror (`[node] site = "library"`): root's, 0755, holding
+/// the site and the builder's state.
+pub const LIBRARY: &str = "/var/lib/sulam/library";
+/// The library mirror's pages, which sulam-node serves: root's, folders
+/// 0755 and files 0644, so the `sulam` user can read them and nothing else
+/// can write them.
+pub const LIBRARY_SITE: &str = "/var/lib/sulam/library/site";
+/// The builder's manifest (the SHA-256 of every file it fetched): root
+/// only, 0700.
+pub const LIBRARY_STATE: &str = "/var/lib/sulam/library/state";
 /// sulam-node's state (`state.json`, `counters.json`); its unit's StateDirectory.
 pub const VAR_NODE: &str = "/var/lib/sulam/node";
 /// sulam-control's state directory (its unit's StateDirectory=) and HOME.

@@ -12,8 +12,6 @@ mod runner;
 mod secret;
 mod seller;
 mod service;
-// The library mirror is built but not yet called by `install`.
-#[allow(dead_code, unused_imports)]
 mod site;
 mod state;
 mod system;

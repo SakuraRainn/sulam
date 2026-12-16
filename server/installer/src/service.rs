@@ -27,7 +27,11 @@
 //!    plainly and the step goes on: paid orders wait for the operator until
 //!    a list is in place (docs/design/control.md#sanctions-list).
 //! 4. `--role all`: the node's own site (`[node]`, crate::nodesite) is
-//!    checked, with its notes shown, and the operator's agreement to the
+//!    checked, with its notes shown; with `site = "library"` the library
+//!    mirror is built into `/var/lib/sulam/library/site` (on a later run,
+//!    brought back to its manifest, fetching only what changed), with the
+//!    builder's notes shown, and a failed build stops the step. The
+//!    operator's agreement to the
 //!    ACME server's terms is taken from step 3's record, else asked (as in
 //!    step 3). `sulam-control node add` prints a join token, which goes on
 //!    the stdin of `sulam-node join --host <node domain> <site options> -`
@@ -68,6 +72,7 @@ use crate::nodesite::{self, Content, NodeSite};
 use crate::paths;
 use crate::preflight::Role;
 use crate::seller;
+use crate::site::library;
 use crate::state::PublishedPlan;
 use crate::system::{self, units as unit};
 use crate::tls::{acme, cert};
@@ -102,6 +107,14 @@ pub trait Probe {
     fn public_addrs(&mut self) -> Vec<IpAddr>;
     /// Waits between tries.
     fn pause(&mut self);
+    /// The random source and the downloader the library mirror is built
+    /// with: the kernel's, and HTTPS with the design's pauses.
+    fn library(&mut self) -> (Box<dyn library::Rng>, Box<dyn library::Fetcher>) {
+        (
+            Box::new(library::OsRng),
+            Box::new(library::HttpFetcher::new(library::Politeness::default())),
+        )
+    }
 }
 
 struct Net;
@@ -233,6 +246,9 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
 
     if role == Role::All {
         let site = node_site(ctx, probe, &domain)?;
+        if site.content == Content::Library {
+            library_site(ctx, probe, &site)?;
+        }
         let args = node_site_args(ctx, &site)?;
         join_node(ctx, &site, &args)?;
         ctx.runner
@@ -449,6 +465,73 @@ fn node_site(ctx: &mut Ctx, probe: &mut dyn Probe, shop: &str) -> Result<NodeSit
         sulam_core::outln!("  {note}");
     }
     Ok(site)
+}
+
+/// Builds the library mirror (`[node] site = "library"`) into
+/// [`paths::LIBRARY_SITE`], or on a later run brings it back to what its
+/// manifest records: a copy still as installed is not fetched again. Named
+/// `[node] site_name`, else the node's domain. The pages are root's and
+/// read-only to everyone else (folders 0755, files 0644); the manifest is
+/// root's only (0700). A build that fails stops the step with the
+/// builder's message.
+fn library_site(ctx: &mut Ctx, probe: &mut dyn Probe, site: &NodeSite) -> Result<(), String> {
+    let out = ctx.root.path(paths::LIBRARY_SITE);
+    let state = ctx.root.path(paths::LIBRARY_STATE);
+    let top = ctx.root.path(paths::LIBRARY);
+    if ctx.runner.is_dry() {
+        sulam_core::outln!(
+            "  library mirror: would build it into {}.",
+            paths::LIBRARY_SITE
+        );
+        return Ok(());
+    }
+    for (dir, mode) in [(&top, 0o755), (&state, 0o700)] {
+        fsutil::ensure_dir(dir, mode).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let name = site.name.clone().unwrap_or_else(|| site.domain.clone());
+    if library::load(&state)?.is_none() {
+        sulam_core::outln!(
+            "  library mirror: picking 2 or 3 sources and downloading them, one file at a \
+             time with pauses between requests (60 s on ftp.gnu.org). This can take a while."
+        );
+    }
+    let (mut rng, mut fetcher) = probe.library();
+    let built = library::build(
+        &name,
+        &out,
+        &state,
+        &mut *rng,
+        &mut *fetcher,
+        &library::Limits::default(),
+    )
+    .map_err(|e| format!("the library mirror could not be built: {e}"))?;
+    for note in &built.notes {
+        sulam_core::outln!("  library mirror: {note}");
+    }
+    let sources: Vec<String> = built
+        .manifest
+        .sources
+        .iter()
+        .map(|s| {
+            let items: Vec<String> = s
+                .items
+                .iter()
+                .map(|i| format!("{} {}", i.title, i.version))
+                .collect();
+            format!("{} ({})", s.dir, items.join(", "))
+        })
+        .collect();
+    sulam_core::outln!(
+        "  library mirror: {} in {}: {}.",
+        if built.reused {
+            "kept as first built"
+        } else {
+            "built"
+        },
+        paths::LIBRARY_SITE,
+        sources.join("; ")
+    );
+    Ok(())
 }
 
 /// The site options for `sulam-node join` and `configure`. They carry the
@@ -836,7 +919,11 @@ mod tests {
     use crate::fsutil::TestDir;
     use crate::runner::{Output, Script};
     use crate::seller::testing::{SELLER, me_passwd};
+    use crate::site::library::rng::SplitMix64;
+    use crate::site::library::tests::{FakeWeb, web};
     use crate::state::{PlanSettings, PublishedPlan, State, Tls};
+    use std::cell::RefCell;
+    use std::rc::Rc;
     use sulam_core::Network;
 
     /// The node's domain in these tests: the sslip.io name of the address
@@ -848,6 +935,9 @@ mod tests {
         pauses: u32,
         /// The node's site and port 80 answer as sulam-node does.
         site: bool,
+        /// The web the library mirror is built from, shared with the test
+        /// so it can read what was asked; `None`: no request may be made.
+        web: Option<Rc<RefCell<FakeWeb>>>,
     }
 
     impl Fixed {
@@ -856,6 +946,19 @@ mod tests {
                 status,
                 pauses: 0,
                 site: true,
+                web: None,
+            }
+        }
+    }
+
+    /// The library's fixture web, shared.
+    struct SharedWeb(Option<Rc<RefCell<FakeWeb>>>);
+
+    impl library::Fetcher for SharedWeb {
+        fn get(&mut self, url: &str, max: u64) -> Result<library::Got, String> {
+            match &self.0 {
+                Some(w) => w.borrow_mut().get(url, max),
+                None => panic!("unexpected request for {url}"),
             }
         }
     }
@@ -888,6 +991,12 @@ mod tests {
         }
         fn pause(&mut self) {
             self.pauses += 1;
+        }
+        fn library(&mut self) -> (Box<dyn library::Rng>, Box<dyn library::Fetcher>) {
+            (
+                Box::new(SplitMix64(7)),
+                Box::new(SharedWeb(self.web.clone())),
+            )
         }
     }
 
@@ -1459,6 +1568,86 @@ mod tests {
         });
         res.unwrap();
         assert!(r.calls.iter().any(|c| c.contains("--site /srv/www ")));
+    }
+
+    /// `[node] site = "library"`, named.
+    fn library_ctx(ctx: &mut Ctx) {
+        ctx.config.node.site = Some("library".into());
+        ctx.config.node.site_name = Some("Field Notes".into());
+    }
+
+    #[test]
+    fn the_library_is_built_before_the_join_and_kept_on_a_rerun() {
+        use crate::fsutil::mode_of;
+        let t = TestDir::new("node-library");
+        let w = Rc::new(RefCell::new(web()));
+        let probe = Fixed {
+            web: Some(w.clone()),
+            ..Fixed::new(404)
+        };
+        let ok = r#"{"ok":true}"#;
+        let (res, r, _) = run_probe(&t, Role::All, probe, ok, runner(), library_ctx);
+        res.unwrap();
+        let asked = w.borrow().log.len();
+        assert!(asked > 0);
+        let site = t.root().path(paths::LIBRARY_SITE);
+        let index = std::fs::read_to_string(site.join("index.html")).unwrap();
+        assert!(index.contains("Field Notes"), "{index}");
+        assert_eq!(mode_of(&site.join("index.html")).unwrap(), 0o644);
+        assert_eq!(mode_of(&site).unwrap(), 0o755);
+        assert_eq!(mode_of(&t.root().path(paths::LIBRARY)).unwrap(), 0o755);
+        let state = t.root().path(paths::LIBRARY_STATE);
+        assert_eq!(mode_of(&state).unwrap(), 0o700);
+        assert_eq!(mode_of(&state.join(library::MANIFEST)).unwrap(), 0o600);
+        let first = library::load(&state).unwrap().unwrap();
+        assert_eq!(first.site_name, "Field Notes");
+        // sulam-node serves the folder; it is built before the join.
+        let join = r
+            .calls
+            .iter()
+            .find(|c| c.contains("sulam-node join"))
+            .unwrap();
+        assert!(
+            join.contains(&format!(
+                "--domain {NODE} --site /var/lib/sulam/library/site --site-name Field Notes"
+            )),
+            "{join}"
+        );
+
+        // A rerun asks nothing and keeps what was picked.
+        joined(&t.root());
+        let (res, r, _) = run_probe(&t, Role::All, Fixed::new(404), ok, runner(), library_ctx);
+        res.unwrap();
+        assert_eq!(library::load(&state).unwrap().unwrap(), first);
+        assert_eq!(w.borrow().log.len(), asked);
+        assert!(
+            r.calls
+                .iter()
+                .any(|c| c.contains("sulam-node configure") && c.contains("library/site"))
+        );
+    }
+
+    #[test]
+    fn a_library_that_cannot_be_built_stops_the_step() {
+        let t = TestDir::new("node-library-fails");
+        let probe = Fixed {
+            // Nothing is published: every source fails.
+            web: Some(Rc::new(RefCell::new(FakeWeb::default()))),
+            ..Fixed::new(404)
+        };
+        let (res, r, _) = run_probe(
+            &t,
+            Role::All,
+            probe,
+            r#"{"ok":true}"#,
+            runner(),
+            library_ctx,
+        );
+        let e = res.unwrap_err();
+        assert!(e.contains("the library mirror could not be built"), "{e}");
+        assert!(e.contains("2 are needed"), "{e}");
+        assert!(!r.calls.iter().any(|c| c.contains("sulam-node")));
+        assert!(!r.calls.iter().any(|c| c.ends_with("send on")));
     }
 
     #[test]

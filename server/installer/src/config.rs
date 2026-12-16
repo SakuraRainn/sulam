@@ -76,11 +76,14 @@
 //! [node]                       # the node's own site (docs/design/node.md)
 //! domain = "notes.example.net" # required on mainnet; not under the shop's
 //!                              # domain; default on Sepolia: <ip>.sslip.io
-//! site = "/srv/www"            # a folder of static files, or
+//! site = "/srv/www"            # a folder of static files, or "library" (a
+//!                              # mirror of free documentation, built at
+//!                              # install), or
 //! # site_target = "127.0.0.1:8444"  # your own HTTPS server on loopback
 //!                              # (it then serves port 80 too). Mainnet needs
-//!                              # one of the two; Sepolia shows a placeholder.
-//! site_name = "Field Notes"    # the placeholder's title; default the domain
+//!                              # one of the three; Sepolia shows a placeholder.
+//! site_name = "Field Notes"    # the library's or placeholder's title;
+//!                              # default the domain
 //! ```
 
 use std::fs;
@@ -130,13 +133,14 @@ pub struct Node {
     /// The node's own domain. Required on mainnet; on Sepolia the default
     /// is the sslip.io name of the server's public address.
     pub domain: Option<String>,
-    /// A folder of static files to serve, or `"library"` (a mirror of GNU
-    /// manuals; not available yet).
+    /// A folder of static files to serve, or `"library"` (a mirror of free
+    /// documentation that step 10 builds; `crate::site::library`).
     pub site: Option<String>,
     /// The loopback `host:port` of the operator's own HTTPS server, instead
     /// of `site`. That server then also serves port 80.
     pub site_target: Option<String>,
-    /// The site's name (the placeholder page's title); default the domain.
+    /// The site's name (the library's index or the placeholder page's
+    /// title); default the domain.
     pub site_name: Option<String>,
 }
 
