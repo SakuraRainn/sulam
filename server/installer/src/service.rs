@@ -296,15 +296,18 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
 }
 
 /// The node's part of step 10 (`--role all` and `--role node`): its site
-/// (checked against the shop's domain `shop`, on `--role all`), the
-/// library mirror if it is the site, the ACME agreement, the join (or
-/// `configure` of a node that joined earlier), then the checks.
+/// (checked against the shop's domain `shop`, on `--role all`), the ACME
+/// agreement (first, so a missing yes stops the step before any download),
+/// the library mirror if it is the site, the join (or `configure` of a node
+/// that joined earlier), then the checks.
 fn start_node(ctx: &mut Ctx, probe: &mut dyn Probe, shop: Option<&str>) -> Result<(), String> {
     let site = node_site(ctx, probe, shop)?;
+    // Both before the library's downloads, so they stop the step first.
+    join_token(ctx)?;
+    let args = node_site_args(ctx, &site)?;
     if site.content == Content::Library {
         library_site(ctx, probe, &site)?;
     }
-    let args = node_site_args(ctx, &site)?;
     join_node(ctx, &site, &args)?;
     ctx.runner
         .run_ok("systemctl", &["enable", "--now", unit::NODE])?;
@@ -585,13 +588,32 @@ fn node_site_args(ctx: &mut Ctx, site: &NodeSite) -> Result<Vec<String>, String>
     Ok(args)
 }
 
+/// True if sulam-node has joined (as `sulam-node join` itself checks).
+fn joined_earlier(ctx: &Ctx) -> bool {
+    let etc = ctx.root.path(paths::ETC_NODE);
+    etc.join("control.toml").exists() && etc.join("node.crt").exists()
+}
+
+/// `--role node`: the `--join` token, needed until the node has joined.
+fn join_token(ctx: &Ctx) -> Result<Option<String>, String> {
+    if ctx.state.role() != Role::Node || joined_earlier(ctx) {
+        return Ok(None);
+    }
+    ctx.join.clone().map(Some).ok_or_else(|| {
+        "this node has not joined its control server yet. On the control server, run \
+         `sudo sulam-control node add` for a join token (it works once, for 1 hour), \
+         then here: sulam install --resume --join <token> (or --join - to give it on \
+         stdin)"
+            .to_string()
+    })
+}
+
 /// Joins the node to the control server with its site settings; a node
 /// that joined earlier gets them from `sulam-node configure`.
 fn join_node(ctx: &mut Ctx, site: &NodeSite, site_args: &[String]) -> Result<(), String> {
     let program = node_bin();
     let host = site.domain.as_str();
-    let etc = ctx.root.path(paths::ETC_NODE);
-    if etc.join("control.toml").exists() && etc.join("node.crt").exists() {
+    if joined_earlier(ctx) {
         let mut args = vec!["configure", "--host", host];
         args.extend(site_args.iter().map(String::as_str));
         let said = as_sulam(ctx, &program, &args)?;
@@ -608,14 +630,10 @@ fn join_node(ctx: &mut Ctx, site: &NodeSite, site_args: &[String]) -> Result<(),
         }
         return Ok(());
     }
-    let token = match ctx.state.role() {
+    let token = match join_token(ctx)? {
         // The token from the control server, given with `--join`.
-        Role::Node => ctx.join.clone().ok_or(
-            "this node has not joined its control server yet. On the control server, run \
-             `sudo sulam-control node add` for a join token (it works once, for 1 hour), \
-             then here: sulam install --resume --join <token>",
-        )?,
-        _ => as_sulam(
+        Some(t) => t,
+        None => as_sulam(
             ctx,
             &control_bin(),
             &[
@@ -1898,6 +1916,33 @@ mod tests {
                 .iter()
                 .any(|c| c.contains("sulam-node configure") && c.contains("library/site"))
         );
+    }
+
+    #[test]
+    fn a_missing_yes_or_token_stops_the_step_before_any_download() {
+        // `Fixed::new` has no web: a request would panic.
+        let t = TestDir::new("node-library-no-yes");
+        let (res, _, _) = run_probe(
+            &t,
+            Role::All,
+            Fixed::new(404),
+            r#"{"ok":true}"#,
+            runner(),
+            |ctx| {
+                library_ctx(ctx);
+                ctx.state.tls.as_mut().unwrap().terms_agreed = false;
+            },
+        );
+        assert!(res.unwrap_err().contains("acme.accept_terms"));
+        let t = TestDir::new("node-library-no-token");
+        let setup = node_only(None);
+        let (res, _, _) = run_probe(&t, Role::Node, Fixed::new(404), "", runner(), |ctx| {
+            setup(ctx);
+            library_ctx(ctx);
+            ctx.config.acme.accept_terms = Some(true);
+        });
+        assert!(res.unwrap_err().contains("--join <token>"));
+        assert!(!t.root().path(paths::LIBRARY_STATE).exists());
     }
 
     #[test]
