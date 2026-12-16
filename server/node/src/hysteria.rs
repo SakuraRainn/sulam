@@ -20,6 +20,20 @@
 //!   (app/cmd/root.go, server.go): sulam-node passes it (no phoning home).
 //! - ACL rules that name `geoip:` make it download a database; the rules
 //!   here use CIDRs only.
+//! - With a node address of its own (`listen`), buyers' traffic leaves from
+//!   it: one outbound `{name: direct, type: direct, direct: {mode: "4",
+//!   bindIPv4}}` (`"6"` and `bindIPv6` for an IPv6 address)
+//!   (app/cmd/server.go `serverConfigOutboundDirect`,
+//!   `serverConfigOutboundDirectToOutbound`). A user-defined outbound named
+//!   `direct` replaces the built-in one the ACL's `direct(...)` rules name,
+//!   and the first outbound is also the default (extras/outbounds/acl.go
+//!   `outboundsToMap`). The bind address is the TCP dialer's `LocalAddr`
+//!   and the UDP socket's address (extras/outbounds/ob_direct.go
+//!   `NewDirectOutboundWithOptions`, `UDP`). Mode `4` uses only IPv4
+//!   destinations and fails otherwise, for TCP and UDP (ob_direct.go `TCP`,
+//!   `UDP`, `selectIP`); in `auto` mode an IPv6 destination would leave
+//!   unbound, from the kernel's default source. Without `listen` no
+//!   `outbounds` key is written and the config is unchanged.
 //!
 //! **TLS.** Hysteria uses a self-signed certificate made at join
 //! ([`crate::keys::hy2_cert`]) and clients pin its SHA-256 (`pinSHA256`,
@@ -164,7 +178,21 @@ pub fn config(
     if !cfg_masquerade.is_null() {
         cfg["masquerade"] = cfg_masquerade;
     }
+    if let Some(ip) = s.egress_address() {
+        cfg["outbounds"] = json!([direct_outbound(ip)]);
+    }
     cfg
+}
+
+/// The outbound named `direct`, which the ACL's `direct(...)` rules then use
+/// instead of the built-in one: sends from the node's own address `ip`, and
+/// only to destinations of the same family.
+fn direct_outbound(ip: std::net::IpAddr) -> Value {
+    let direct = match ip {
+        std::net::IpAddr::V4(v4) => json!({"mode": "4", "bindIPv4": v4.to_string()}),
+        std::net::IpAddr::V6(v6) => json!({"mode": "6", "bindIPv6": v6.to_string()}),
+    };
+    json!({"name": "direct", "type": "direct", "direct": direct})
 }
 
 #[derive(Deserialize)]
@@ -353,6 +381,53 @@ mod tests {
             assert_eq!(s.listen, None);
             let c = config(&s, "/c.crt", "/c.key", "SECRET", &TestHooks::default());
             assert_eq!(c.to_string(), want);
+        }
+    }
+
+    fn config_with_listen(listen: &str) -> Value {
+        let s = NodeSettings {
+            listen: Some(listen.into()),
+            ..sample()
+        };
+        config(&s, "/c.crt", "/c.key", "S", &TestHooks::default())
+    }
+
+    #[test]
+    fn egress_leaves_from_an_ipv4_listen_address() {
+        let c = config_with_listen("198.51.100.7");
+        assert_eq!(c["listen"], "198.51.100.7:443");
+        assert_eq!(
+            c["outbounds"],
+            json!([{
+                "name": "direct",
+                "type": "direct",
+                "direct": {"mode": "4", "bindIPv4": "198.51.100.7"},
+            }])
+        );
+        // The ACL still ends in `direct(all)`, now this outbound.
+        let acl = c["acl"]["inline"].as_array().unwrap();
+        assert_eq!(acl.last().unwrap(), "direct(all)");
+        assert!(acl.iter().any(|r| r == "reject(198.51.100.7/32)"));
+    }
+
+    #[test]
+    fn egress_leaves_from_an_ipv6_listen_address() {
+        let c = config_with_listen("2001:db8::9");
+        assert_eq!(c["listen"], "[2001:db8::9]:443");
+        assert_eq!(
+            c["outbounds"],
+            json!([{
+                "name": "direct",
+                "type": "direct",
+                "direct": {"mode": "6", "bindIPv6": "2001:db8::9"},
+            }])
+        );
+    }
+
+    #[test]
+    fn no_egress_address_with_an_unspecified_listen_address() {
+        for listen in ["0.0.0.0", "::"] {
+            assert!(config_with_listen(listen).get("outbounds").is_none());
         }
     }
 

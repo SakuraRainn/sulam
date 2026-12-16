@@ -39,6 +39,21 @@
 //!   inbounds (proxy/freedom/freedom.go `getDefaultFinalRule`). The config
 //!   still lists [`crate::blocklist`] in `finalRules`, so the coverage does
 //!   not depend on that default.
+//! - With a node address of its own (`listen`), buyers' traffic leaves from
+//!   it. `sendThrough` on the outbound sets the source address
+//!   (infra/conf/xray.go `OutboundDetourConfig.Build`;
+//!   app/proxyman/outbound/handler.go `SetOutboundGateway`;
+//!   transport/internet/system_dialer.go `resolveSrcAddr`, used for TCP and
+//!   UDP). `streamSettings.sockopt.domainStrategy` `ForceIPv4` (or
+//!   `ForceIPv6`) resolves names to that family only and fails when there
+//!   is none, with no fallback to the system resolver
+//!   (transport/internet/dialer.go `DialSystem`, `LookupForIP`, which also
+//!   asks only for the source's family; config.go `strategy`). freedom's
+//!   own `finalRules` check uses the same lookup (proxy/freedom/freedom.go).
+//!   A destination of the other family fails to dial from a socket bound to
+//!   the source. `freedom.domainStrategy` is deprecated and moved to
+//!   `sockopt.domainStrategy` (infra/conf/xray.go), so the latter is used.
+//!   Without `listen` neither key is written and the config is unchanged.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -150,12 +165,30 @@ pub fn config(
             },
         },
         "inbounds": [inbound],
-        "outbounds": [{
-            "tag": "direct",
-            "protocol": "freedom",
-            "settings": {"finalRules": final_rules},
-        }],
+        "outbounds": [direct_outbound(s, final_rules)],
     })
+}
+
+/// The freedom outbound buyers' traffic leaves by. With a node address of
+/// its own ([`NodeSettings::egress_address`]) it is sent from that address,
+/// and only to destinations of the same family: never from another address
+/// of the server, such as the shop's.
+fn direct_outbound(s: &NodeSettings, final_rules: Vec<Value>) -> Value {
+    let mut out = json!({
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {"finalRules": final_rules},
+    });
+    if let Some(ip) = s.egress_address() {
+        let strategy = if ip.is_ipv4() {
+            "ForceIPv4"
+        } else {
+            "ForceIPv6"
+        };
+        out["sendThrough"] = json!(ip.to_string());
+        out["streamSettings"] = json!({"sockopt": {"domainStrategy": strategy}});
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -474,6 +507,52 @@ mod tests {
             assert_eq!(s.listen, None);
             let c = config(&s, &key, Path::new(SOCK), &users(), &TestHooks::default());
             assert_eq!(c.to_string(), want);
+        }
+    }
+
+    fn outbounds_with_listen(listen: &str) -> Vec<Value> {
+        let key = RealityKey::generate().unwrap();
+        let s = NodeSettings {
+            listen: Some(listen.into()),
+            ..sample()
+        };
+        let c = config(&s, &key, Path::new(SOCK), &users(), &TestHooks::default());
+        assert_eq!(c["inbounds"][0]["listen"], listen);
+        c["outbounds"].as_array().unwrap().clone()
+    }
+
+    #[test]
+    fn egress_leaves_from_an_ipv4_listen_address() {
+        let out = outbounds_with_listen("198.51.100.7");
+        // One outbound, so nothing leaves another way.
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["protocol"], "freedom");
+        assert_eq!(out[0]["sendThrough"], "198.51.100.7");
+        assert_eq!(
+            out[0]["streamSettings"],
+            json!({"sockopt": {"domainStrategy": "ForceIPv4"}})
+        );
+        // The block rules stay.
+        assert!(out[0]["settings"]["finalRules"].as_array().unwrap().len() >= 2);
+    }
+
+    #[test]
+    fn egress_leaves_from_an_ipv6_listen_address() {
+        let out = outbounds_with_listen("2001:db8::9");
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["sendThrough"], "2001:db8::9");
+        assert_eq!(
+            out[0]["streamSettings"],
+            json!({"sockopt": {"domainStrategy": "ForceIPv6"}})
+        );
+    }
+
+    #[test]
+    fn no_egress_address_with_an_unspecified_listen_address() {
+        for listen in ["0.0.0.0", "::"] {
+            let out = outbounds_with_listen(listen);
+            assert!(out[0].get("sendThrough").is_none(), "{listen}");
+            assert!(out[0].get("streamSettings").is_none(), "{listen}");
         }
     }
 
