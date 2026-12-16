@@ -1,6 +1,7 @@
 //! Sulam core: chain client and shared types (docs/design/core.md).
 
 pub mod eth;
+pub mod out;
 pub mod protocol;
 
 /// Eravon's open window, in seconds: how long after the buyer signs the
