@@ -62,6 +62,20 @@ pub fn programs(role: Role) -> &'static [&'static str] {
     }
 }
 
+/// Sulam's own programs: the ones `--binaries <dir>` may take from local
+/// builds on Sepolia. Every other program is always downloaded and checked
+/// against its pin.
+pub const OWN: [&str; 2] = ["sulam-control", "sulam-node"];
+
+/// The programs of Sulam's own that `role` installs.
+pub fn own_programs(role: Role) -> Vec<&'static str> {
+    programs(role)
+        .iter()
+        .copied()
+        .filter(|p| OWN.contains(p))
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Program {
@@ -134,10 +148,22 @@ impl Pins {
     /// The pins for `role` on `arch`. Refuses, naming every problem at once,
     /// if a program the role needs is unpinned, has no build for `arch`, or
     /// has a malformed URL or hash.
+    #[cfg(test)]
     pub fn resolve(&self, role: Role, arch: Arch) -> Result<Vec<Pin>, String> {
+        self.resolve_except(role, arch, &[])
+    }
+
+    /// As [`Pins::resolve`], leaving out the programs in `skip`: Sulam's
+    /// own programs when they come from local builds.
+    pub fn resolve_except(
+        &self,
+        role: Role,
+        arch: Arch,
+        skip: &[&str],
+    ) -> Result<Vec<Pin>, String> {
         let mut pins = Vec::new();
         let mut problems = Vec::new();
-        for &name in programs(role) {
+        for &name in programs(role).iter().filter(|n| !skip.contains(n)) {
             match self.resolve_one(name, arch) {
                 Ok(p) => pins.push(p),
                 Err(e) => problems.push(format!("  {name}: {e}")),
@@ -388,6 +414,17 @@ x86_64 = { url = "", sha256 = "" }
                 assert!(p.url.starts_with("https://github.com/"), "{name}");
             }
         }
+    }
+
+    #[test]
+    fn sulams_own_programs_can_be_left_out_and_nothing_else() {
+        assert_eq!(own_programs(Role::All), ["sulam-control", "sulam-node"]);
+        assert_eq!(own_programs(Role::Control), ["sulam-control"]);
+        assert_eq!(own_programs(Role::Node), ["sulam-node"]);
+        let pins = Pins::parse(RELEASE_PINS).unwrap();
+        let got = pins.resolve_except(Role::All, Arch::X86_64, &OWN).unwrap();
+        let names: Vec<&str> = got.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["eravon", "xray", "hysteria"]);
     }
 
     #[test]
