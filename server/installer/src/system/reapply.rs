@@ -525,7 +525,7 @@ mod tests {
         let (t, state) = set_up(
             "reapply-install",
             Role::Node,
-            &[Step::Download, Step::System],
+            &[Step::Download, Step::System, Step::Start, Step::Done],
         );
         let root = t.root();
         state.save(&root.path(paths::STATE)).unwrap();

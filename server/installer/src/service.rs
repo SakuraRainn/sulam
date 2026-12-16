@@ -1,7 +1,13 @@
 //! Steps 10 and 11 of the setup flow: start, check, sign; then the summary
 //! (docs/design/installer.md, "Setup flow").
 //!
-//! Step 10:
+//! Step 10 on `--role node` runs only the node's part of 4 and 5 below,
+//! after writing the node's unit again: the token is the one given with
+//! `--join` (never saved; a node that joined earlier needs none), and the
+//! ACME agreement is asked here, as there is no step 3, and recorded in the
+//! install state. Step 11 then says where the node's files are.
+//!
+//! Step 10 on the other roles:
 //!
 //! 1. Asks for the chain's JSON-RPC endpoints the control server reads
 //!    payers through (`[control] rpc_urls`; on a later run, the ones already
@@ -180,6 +186,11 @@ pub fn start(ctx: &mut Ctx) -> Result<(), String> {
 
 pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     let role = ctx.state.role();
+    if role == Role::Node {
+        // A unit a newer installer changed is in force before it starts.
+        system::refresh_units(ctx)?;
+        return start_node(ctx, probe, None);
+    }
     let domain = ctx
         .state
         .tls
@@ -245,24 +256,7 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     sanctions_list(ctx)?;
 
     if role == Role::All {
-        let site = node_site(ctx, probe, &domain)?;
-        if site.content == Content::Library {
-            library_site(ctx, probe, &site)?;
-        }
-        let args = node_site_args(ctx, &site)?;
-        join_node(ctx, &site, &args)?;
-        ctx.runner
-            .run_ok("systemctl", &["enable", "--now", unit::NODE])?;
-        node_certificate(ctx, probe, &site)?;
-        for (proto, flag) in [("VLESS 443/tcp", "-Htlnp"), ("Hysteria 443/udp", "-Hulnp")] {
-            wait(ctx, probe, proto, |ctx, _| {
-                ctx.runner
-                    .run("ss", &[flag, "sport = :443"])
-                    .is_ok_and(|o| o.success() && !o.stdout.trim().is_empty())
-            })?;
-            sulam_core::outln!("  {proto}: listening.");
-        }
-        node_site_answers(ctx, probe, &site)?;
+        start_node(ctx, probe, Some(&domain))?;
     }
 
     let sub = format!("https://{domain}:{WEB_PORT}/sub/{}", unknown_token()?);
@@ -299,6 +293,31 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     )?;
     sulam_core::outln!("  sending: on.");
     Ok(())
+}
+
+/// The node's part of step 10 (`--role all` and `--role node`): its site
+/// (checked against the shop's domain `shop`, on `--role all`), the
+/// library mirror if it is the site, the ACME agreement, the join (or
+/// `configure` of a node that joined earlier), then the checks.
+fn start_node(ctx: &mut Ctx, probe: &mut dyn Probe, shop: Option<&str>) -> Result<(), String> {
+    let site = node_site(ctx, probe, shop)?;
+    if site.content == Content::Library {
+        library_site(ctx, probe, &site)?;
+    }
+    let args = node_site_args(ctx, &site)?;
+    join_node(ctx, &site, &args)?;
+    ctx.runner
+        .run_ok("systemctl", &["enable", "--now", unit::NODE])?;
+    node_certificate(ctx, probe, &site)?;
+    for (proto, flag) in [("VLESS 443/tcp", "-Htlnp"), ("Hysteria 443/udp", "-Hulnp")] {
+        wait(ctx, probe, proto, |ctx, _| {
+            ctx.runner
+                .run("ss", &[flag, "sport = :443"])
+                .is_ok_and(|o| o.success() && !o.stdout.trim().is_empty())
+        })?;
+        sulam_core::outln!("  {proto}: listening.");
+    }
+    node_site_answers(ctx, probe, &site)
 }
 
 /// The chain's JSON-RPC endpoints for payer screening: from sulam.toml,
@@ -446,7 +465,7 @@ fn as_sulam(ctx: &mut Ctx, program: &str, args: &[&str]) -> Result<String, Strin
 
 /// The node's site for this install, `[node]` in sulam.toml checked
 /// against the shop's `domain`; its notes are shown.
-fn node_site(ctx: &mut Ctx, probe: &mut dyn Probe, shop: &str) -> Result<NodeSite, String> {
+fn node_site(ctx: &mut Ctx, probe: &mut dyn Probe, shop: Option<&str>) -> Result<NodeSite, String> {
     let public_ip = ctx
         .config
         .server
@@ -456,7 +475,7 @@ fn node_site(ctx: &mut Ctx, probe: &mut dyn Probe, shop: &str) -> Result<NodeSit
     let site = nodesite::plan(
         &ctx.config.node,
         ctx.state.network(),
-        Some(shop),
+        shop,
         public_ip,
         |p| nodesite::check_folder(&root.path(&p.to_string_lossy())),
     )?;
@@ -535,20 +554,25 @@ fn library_site(ctx: &mut Ctx, probe: &mut dyn Probe, site: &NodeSite) -> Result
 }
 
 /// The site options for `sulam-node join` and `configure`. They carry the
-/// operator's agreement to the ACME server's terms: step 3's, for the same
-/// directory, else asked now as step 3 asks. Without a yes the step stops:
-/// sulam-node would get no certificate and start no proxy.
+/// operator's agreement to the ACME server's terms: step 3's, or one given
+/// for the node on an earlier run, for the same directory; else asked now
+/// as step 3 asks (with `acme.accept_terms = true` in sulam.toml, or at a
+/// prompt), and recorded. Without a yes the step stops: sulam-node would
+/// get no certificate and start no proxy.
 fn node_site_args(ctx: &mut Ctx, site: &NodeSite) -> Result<Vec<String>, String> {
     let directory = acme::directory_url(ctx.config.acme.directory.as_deref())?;
-    if acme::agreed_earlier(ctx.state.tls.as_ref(), &directory).is_none() {
+    let earlier = acme::agreed_earlier(ctx.state.tls.as_ref(), &directory).is_some()
+        || ctx.state.node_terms_agreed.as_deref() == Some(directory.as_str());
+    if !earlier {
         let accept = ctx.config.acme.accept_terms;
         let interactive = ctx.term.interactive();
         let term = &mut ctx.term;
         acme::agree(accept, interactive, |p| term.ask(p))?;
-        if let Some(t) = ctx.state.tls.as_mut().filter(|t| t.directory == directory) {
-            t.terms_agreed = true;
-            ctx.save()?;
+        match ctx.state.tls.as_mut().filter(|t| t.directory == directory) {
+            Some(t) => t.terms_agreed = true,
+            None => ctx.state.node_terms_agreed = Some(directory.clone()),
         }
+        ctx.save()?;
     }
     Ok(site.args(&directory, true))
 }
@@ -576,21 +600,29 @@ fn join_node(ctx: &mut Ctx, site: &NodeSite, site_args: &[String]) -> Result<(),
         }
         return Ok(());
     }
-    let token = as_sulam(
-        ctx,
-        &control_bin(),
-        &[
-            "--config",
-            paths::CONTROL_CONFIG,
-            "node",
-            "add",
-            "--name",
-            host,
-        ],
-    )?;
+    let token = match ctx.state.role() {
+        // The token from the control server, given with `--join`.
+        Role::Node => ctx.join.clone().ok_or(
+            "this node has not joined its control server yet. On the control server, run \
+             `sudo sulam-control node add` for a join token (it works once, for 1 hour), \
+             then here: sulam install --resume --join <token>",
+        )?,
+        _ => as_sulam(
+            ctx,
+            &control_bin(),
+            &[
+                "--config",
+                paths::CONTROL_CONFIG,
+                "node",
+                "add",
+                "--name",
+                host,
+            ],
+        )?,
+    };
     let token = token.trim();
     if token.is_empty() {
-        return Err("sulam-control node add printed no token".into());
+        return Err("no join token: sulam-control node add printed none".into());
     }
     let mut args = vec!["-u", system::USER, "--", &program, "join", "--host", host];
     args.extend(site_args.iter().map(String::as_str));
@@ -878,6 +910,9 @@ pub fn done(ctx: &mut Ctx) -> Result<(), String> {
 /// own Eravon link does not, so it is labelled for listings only. One for
 /// each plan for sale (in sulam.toml and published).
 fn summary(state: &crate::state::State, config: &crate::config::Config) -> Vec<String> {
+    if state.role() == Role::Node {
+        return node_summary(state);
+    }
     let mut out = vec![format!("Sulam is installed on {}.", state.network().name())];
     let domain = state.tls.as_ref().map(|t| t.domain.clone());
     if let Some(d) = &domain {
@@ -907,6 +942,29 @@ fn summary(state: &crate::state::State, config: &crate::config::Config) -> Vec<S
     out.push(
         "  The recovery words you wrote down are the only copy of the seller key outside \
          this server."
+            .into(),
+    );
+    out
+}
+
+/// Step 11 on `--role node`: where the node keeps its files. It sells
+/// nothing itself: buyers get it through the control server it joined.
+fn node_summary(state: &crate::state::State) -> Vec<String> {
+    let mut out = vec![
+        format!("sulam-node is installed on {}.", state.network().name()),
+        format!(
+            "  Node:          {}/node.toml, its key and its control server's address",
+            paths::ETC_NODE
+        ),
+        format!("  Certificate:   {}", paths::NODE_SITE_TLS),
+    ];
+    if let Some(c) = &state.config {
+        out.push(format!("  Settings:      {}", c.display()));
+    }
+    out.push(format!("  Install state: {}", paths::STATE));
+    out.push(
+        "  The control server lists it with `sudo sulam-control node list` and gives \
+         buyers its address."
             .into(),
     );
     out
@@ -1483,6 +1541,99 @@ mod tests {
 
     /// Without a recorded yes, the terms are asked as in step 3; with no
     /// terminal and no `accept_terms`, the node is not joined.
+    /// A `--role node` install whose steps 1 and 2 are done, with `token`
+    /// given as `--join`.
+    fn node_only(token: Option<&str>) -> impl FnOnce(&mut Ctx) {
+        let token = token.map(String::from);
+        move |ctx: &mut Ctx| {
+            ctx.state = State::new(Role::Node, Network::Sepolia, None);
+            ctx.join = token;
+        }
+    }
+
+    #[test]
+    fn a_node_alone_joins_with_its_token_and_site_options_then_is_checked() {
+        let t = TestDir::new("node-only");
+        let setup = node_only(Some("sulam-join1.remote"));
+        let (res, r, st) = run_probe(&t, Role::Node, Fixed::new(404), "", runner(), |ctx| {
+            setup(ctx);
+            ctx.config.acme.accept_terms = Some(true);
+        });
+        res.unwrap();
+        // The agreement is recorded for the node: there is no step 3.
+        assert_eq!(
+            st.node_terms_agreed.as_deref(),
+            Some("https://acme-v02.api.letsencrypt.org/directory")
+        );
+        assert!(st.tls.is_none());
+        let calls = r.calls.join("\n");
+        let pos = |s: &str| {
+            calls
+                .find(s)
+                .unwrap_or_else(|| panic!("{s} not in {calls}"))
+        };
+        let join = format!(
+            "runuser -u sulam -- /opt/sulam/bin/sulam-node join --host {NODE} --domain {NODE} \
+             --acme-directory https://acme-v02.api.letsencrypt.org/directory --acme-agreed -"
+        );
+        assert!(pos("systemctl daemon-reload") < pos(&join));
+        assert!(pos(&join) < pos("systemctl enable --now sulam-node.service"));
+        assert!(pos("enable --now sulam-node.service") < pos("ss -Htlnp"));
+        assert!(pos("ss -Htlnp") < pos("ss -Hulnp"));
+        // The token only on stdin; nothing of the control server runs here.
+        assert_eq!(r.inputs, ["sulam-join1.remote"]);
+        assert!(!calls.contains("sulam-join1.remote"), "{calls}");
+        assert!(!calls.contains("sulam-control"), "{calls}");
+        assert!(!calls.contains("send on"), "{calls}");
+        assert!(!t.root().path(paths::CONTROL_CONFIG).exists());
+        let summary = summary(&st, &crate::config::Config::default()).join("\n");
+        assert!(summary.starts_with("sulam-node is installed on sepolia."));
+        assert!(!summary.contains("Shop:") && !summary.contains("Seller:"));
+
+        // A rerun (`--resume` without --join): configured, not joined again,
+        // and the recorded yes is not asked again.
+        joined(&t.root());
+        let setup = node_only(None);
+        let (res, r, st2) = run_probe(&t, Role::Node, Fixed::new(404), "", runner(), |ctx| {
+            setup(ctx);
+            ctx.state.node_terms_agreed = st.node_terms_agreed.clone();
+        });
+        res.unwrap();
+        assert!(r.calls.iter().any(|c| c.contains(&format!(
+            "sulam-node configure --host {NODE} --domain {NODE}"
+        ))));
+        assert!(r.inputs.is_empty());
+        assert_eq!(st2.node_terms_agreed, st.node_terms_agreed);
+    }
+
+    #[test]
+    fn a_node_alone_needs_its_token_and_the_agreement() {
+        let t = TestDir::new("node-only-no-token");
+        let setup = node_only(None);
+        let (res, r, _) = run_probe(&t, Role::Node, Fixed::new(404), "", runner(), |ctx| {
+            setup(ctx);
+            ctx.config.acme.accept_terms = Some(true);
+        });
+        let e = res.unwrap_err();
+        assert!(e.contains("--resume --join <token>"), "{e}");
+        assert!(e.contains("sulam-control node add"), "{e}");
+        assert!(!r.calls.iter().any(|c| c.contains("sulam-node join")));
+
+        let t = TestDir::new("node-only-no-terms");
+        let (res, r, st) = run_probe(
+            &t,
+            Role::Node,
+            Fixed::new(404),
+            "",
+            runner(),
+            node_only(Some("tok")),
+        );
+        let e = res.unwrap_err();
+        assert!(e.contains("acme.accept_terms = true"), "{e}");
+        assert!(!r.calls.iter().any(|c| c.contains("sulam-node")));
+        assert_eq!(st.node_terms_agreed, None);
+    }
+
     #[test]
     fn without_the_agreement_the_node_is_not_joined() {
         let t = TestDir::new("node-terms");

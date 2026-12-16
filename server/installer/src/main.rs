@@ -35,7 +35,9 @@ Usage:
 
 preflight  Checks that this server can run Sulam. Changes nothing.
 install    Runs preflight, then sets up Sulam (docs/design/installer.md).
-           --role node needs --join <token> from a control server.
+           --role node needs --join <token> from a control server
+             (`sulam-control node add`); --join - reads it from the
+             first line of stdin, out of the process list.
            --network defaults to sepolia.
            --config answers the installer's questions from a file.
            --resume continues a failed install from the step that failed.
@@ -177,15 +179,34 @@ fn main() -> ExitCode {
         }
         Cmd::Install {
             start,
-            join: _,
+            join,
             binaries,
-        } => match install(&start, binaries.as_deref()) {
+        } => match join_token(join).and_then(|join| install(&start, binaries.as_deref(), join)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("sulam: {e}");
                 ExitCode::FAILURE
             }
         },
+    }
+}
+
+/// `--join -`: the token from the first line of stdin, so it is not in the
+/// process list or the shell's history. Any other value is the token.
+fn join_token(join: Option<String>) -> Result<Option<String>, String> {
+    match join.as_deref() {
+        Some("-") => {
+            let mut line = String::new();
+            std::io::stdin()
+                .read_line(&mut line)
+                .map_err(|e| format!("--join -: cannot read stdin: {e}"))?;
+            let t = line.trim();
+            if t.is_empty() {
+                return Err("--join -: no token on stdin".into());
+            }
+            Ok(Some(t.to_string()))
+        }
+        _ => Ok(join),
     }
 }
 
@@ -199,7 +220,11 @@ fn preflight_passes(role: Role, operator_serves_80: bool) -> bool {
     true
 }
 
-fn install(start: &Start, binaries: Option<&std::path::Path>) -> Result<(), String> {
+fn install(
+    start: &Start,
+    binaries: Option<&std::path::Path>,
+    join: Option<String>,
+) -> Result<(), String> {
     let root = Root::from_env();
     if !root.is_system() {
         sulam_core::outln!(
@@ -215,6 +240,9 @@ fn install(start: &Start, binaries: Option<&std::path::Path>) -> Result<(), Stri
         .map(|dir| install::check_binaries(&state, dir))
         .transpose()?;
     let (role, network) = (state.role(), state.network());
+    if join.is_some() && role != Role::Node {
+        return Err("--join is only for --role node".into());
+    }
     if let (Start::Resume, Some(next)) = (start, state.next_step()) {
         sulam_core::outln!("Resuming the install (role {}) at {next}.", role.name());
     }
@@ -237,7 +265,7 @@ fn install(start: &Start, binaries: Option<&std::path::Path>) -> Result<(), Stri
         state,
         &root,
         runner,
-        binaries,
+        (binaries, join),
         download::refresh_local,
         system::reapply,
         install::step,

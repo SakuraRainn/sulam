@@ -8,13 +8,12 @@
 //! here; step 10 starts them.
 //!
 //! For a node, step 2 also creates `/etc/sulam/node` (0700, owned by `sulam`),
-//! which the node unit needs to exist for its `ReadWritePaths=`. Joining is a
-//! later step: it runs, as the `sulam` user (sulam-node does not change the
-//! owner of what it writes),
-//! `/opt/sulam/bin/sulam-node join --host <public host> [--name …]
-//! [--reality-target …] [--reality-server-name …] [--vless-port …]
-//! [--hy2-port …] -` with the join token on stdin (never on the command line,
-//! where `ps` would show it), then enables and starts `sulam-node.service`.
+//! which the node unit needs to exist for its `ReadWritePaths=`. Joining is
+//! step 10 (`crate::service`): it runs, as the `sulam` user (sulam-node does
+//! not change the owner of what it writes),
+//! `/opt/sulam/bin/sulam-node join --host <node domain> <site options> -`
+//! with the join token on stdin (never on the command line, where `ps` would
+//! show it), then enables and starts `sulam-node.service`.
 
 mod links;
 pub(crate) mod nft;

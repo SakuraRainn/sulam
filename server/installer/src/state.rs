@@ -79,8 +79,10 @@ impl Step {
         }
     }
 
-    /// The steps a role runs (docs/design/installer.md, "Setup flow"):
-    /// a node stops after step 2 and registers with its control server.
+    /// The steps a role runs (docs/design/installer.md, "Setup flow"): a
+    /// node has no shop, so it skips steps 3 to 9; its step 10 joins it to
+    /// its control server with the `--join` token, and step 11 says where
+    /// it is.
     pub fn for_role(role: Role) -> &'static [Step] {
         match role {
             Role::All | Role::Control => &[
@@ -96,7 +98,7 @@ impl Step {
                 Step::Start,
                 Step::Done,
             ],
-            Role::Node => &[Step::Download, Step::System],
+            Role::Node => &[Step::Download, Step::System, Step::Start, Step::Done],
         }
     }
 }
@@ -372,6 +374,11 @@ pub struct State {
     /// next run. Absent in a state written before this field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restarts: Vec<String>,
+    /// The ACME directory whose terms the operator agreed to for the node's
+    /// certificate, when it was not step 3's yes (`--role node`, which has
+    /// no step 3). Absent in a state written before this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_terms_agreed: Option<String>,
 }
 
 impl State {
@@ -386,6 +393,7 @@ impl State {
             tls: None,
             seller: Seller::default(),
             restarts: Vec::new(),
+            node_terms_agreed: None,
         }
     }
 
@@ -511,7 +519,10 @@ mod tests {
         for (i, s) in all.iter().enumerate() {
             assert_eq!(usize::from(s.number()), i + 1, "{s}");
         }
-        assert_eq!(Step::for_role(Role::Node), [Step::Download, Step::System]);
+        assert_eq!(
+            Step::for_role(Role::Node),
+            [Step::Download, Step::System, Step::Start, Step::Done]
+        );
         assert_eq!(Step::Tls.to_string(), "Step 3 (Domain and TLS)");
         assert_eq!(Step::Start.to_string(), "Step 10 (Start and check)");
     }
