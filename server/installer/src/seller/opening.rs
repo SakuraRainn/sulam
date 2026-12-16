@@ -41,12 +41,12 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         .cloned()
         .unwrap_or_default();
     if calls.is_empty() {
-        println!(
+        sulam_core::outln!(
             "  The vault already allows {} USDC.",
             decimal(units, USDC_DECIMALS)
         );
     } else {
-        println!(
+        sulam_core::outln!(
             "  To send on {}: {} transaction(s) from the seller key that let Eravon's \
              logic contract draw up to {} USDC ({token}) for judge fees and deposits:",
             network.name(),
@@ -54,7 +54,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
             decimal(units, USDC_DECIMALS)
         );
         for c in &calls {
-            println!("    {}", describe(c));
+            sulam_core::outln!("    {}", describe(c));
         }
         confirm_send(ctx, "Send the vault allowance")?;
         let mut send = args.to_vec();
@@ -72,7 +72,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
             .into_iter()
             .flatten()
         {
-            println!("  sent {}", describe(tx));
+            sulam_core::outln!("  sent {}", describe(tx));
         }
     }
 
@@ -86,8 +86,8 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         ],
     )
     .map_err(|e| said("seller-payways-set", &e))?;
-    println!("  \"Open on payment\" is off: paid orders wait for screening.");
-    println!(
+    sulam_core::outln!("  \"Open on payment\" is off: paid orders wait for screening.");
+    sulam_core::outln!(
         "  Open window: {} days after the buyer signs.",
         ERAVON_OPEN_WINDOW_SECS / 86_400
     );

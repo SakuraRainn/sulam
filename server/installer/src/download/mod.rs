@@ -60,7 +60,7 @@ fn run_with(
     let local = match ctx.binaries.clone() {
         Some(dir) => {
             local::require_sepolia(ctx.state.network())?;
-            println!("  {}", local::notice(&dir));
+            sulam_core::outln!("  {}", local::notice(&dir));
             local::install(ctx, &dir, &own, arch)?;
             own
         }
@@ -94,7 +94,7 @@ fn install_all(
     for pin in pins {
         let dest = bin.join(&pin.name);
         if already_installed(ctx, pin, &dest) {
-            println!("  {} {}: installed earlier.", pin.name, pin.version);
+            sulam_core::outln!("  {} {}: installed earlier.", pin.name, pin.version);
             continue;
         }
         let verified = download_verified(agent, pin, &downloads)?;
@@ -109,7 +109,7 @@ fn install_all(
             }
             RecordCheck::NotRecorded(why) => {
                 if !noted {
-                    println!("  Note: {why}.");
+                    sulam_core::outln!("  Note: {why}.");
                     noted = true;
                 }
             }
@@ -135,7 +135,7 @@ fn install_all(
         );
         ctx.save()?;
         let _ = fs::remove_file(&verified);
-        println!("  {} {}: verified and installed.", pin.name, pin.version);
+        sulam_core::outln!("  {} {}: verified and installed.", pin.name, pin.version);
     }
     Ok(())
 }
@@ -160,7 +160,7 @@ fn download_verified(agent: &Agent, pin: &Pin, downloads: &Path) -> Result<PathB
         return Ok(verified);
     }
     let part = downloads.join(part_name(pin));
-    println!("  {} {}: downloading {}", pin.name, pin.version, pin.url);
+    sulam_core::outln!("  {} {}: downloading {}", pin.name, pin.version, pin.url);
     fetch::fetch(agent, &pin.url, &part)?;
     let got = sha256_file(&part).map_err(|e| format!("{}: {e}", part.display()))?;
     if got != pin.sha256 {

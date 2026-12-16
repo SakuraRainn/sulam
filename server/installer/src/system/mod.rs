@@ -65,11 +65,11 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         write_unit(root, name, &text)?;
         written.push(name);
     }
-    println!("  units: {}", written.join(", "));
+    sulam_core::outln!("  units: {}", written.join(", "));
     links::ensure(root, role)?;
     let linked = links::commands(role);
     if !linked.is_empty() {
-        println!("  commands: {} in {}.", linked.join(", "), paths::LINK_DIR);
+        sulam_core::outln!("  commands: {} in {}.", linked.join(", "), paths::LINK_DIR);
     }
 
     let r = &mut *ctx.runner;
@@ -78,7 +78,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     // restart, not start: a second run loads a changed script.
     r.run_ok("systemctl", &["restart", units::FIREWALL])?;
     r.run_ok(nft, &["list", "table", "inet", "sulam"])?;
-    println!(
+    sulam_core::outln!(
         "  firewall: table {} loaded (ports for role {}, outbound port 25 blocked, no port forwarding).",
         nft::TABLE,
         role.name()
@@ -134,7 +134,7 @@ fn role_units(role: Role, nft: &str) -> Vec<(&'static str, String)> {
 fn ensure_user(r: &mut dyn Runner, root: &Root, loud: bool) -> Result<(), String> {
     if let Some((uid, _)) = lookup_user(r)? {
         if loud {
-            println!("  user {USER}: exists (uid {uid}).");
+            sulam_core::outln!("  user {USER}: exists (uid {uid}).");
         }
         return Ok(());
     }
@@ -154,7 +154,7 @@ fn ensure_user(r: &mut dyn Runner, root: &Root, loud: bool) -> Result<(), String
             USER,
         ],
     )?;
-    println!("  user {USER}: created.");
+    sulam_core::outln!("  user {USER}: created.");
     Ok(())
 }
 
@@ -169,7 +169,7 @@ fn ensure_node_group(r: &mut dyn Runner, loud: bool) -> Result<(), String> {
         match out.code {
             Some(0) => {
                 if loud {
-                    println!("  group {group}: exists.");
+                    sulam_core::outln!("  group {group}: exists.");
                 }
                 return Ok(());
             }
@@ -184,7 +184,7 @@ fn ensure_node_group(r: &mut dyn Runner, loud: bool) -> Result<(), String> {
         }
     }
     r.run_ok("groupadd", &["--system", group])?;
-    println!("  group {group}: created.");
+    sulam_core::outln!("  group {group}: created.");
     Ok(())
 }
 

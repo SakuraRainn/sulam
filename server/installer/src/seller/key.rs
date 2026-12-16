@@ -70,7 +70,9 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         if address.is_empty() {
             return Err("the vault has no current seller key".into());
         }
-        println!("  seller key: {address} (made earlier; its recovery words are not shown again).");
+        sulam_core::outln!(
+            "  seller key: {address} (made earlier; its recovery words are not shown again)."
+        );
         ctx.state.seller.address = Some(address);
         return Ok(());
     }
@@ -111,7 +113,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     if address.is_empty() {
         return Err("seller-vault-init answered no address".into());
     }
-    println!("  seller key: {address}");
+    sulam_core::outln!("  seller key: {address}");
     ctx.state.seller.address = Some(address);
     Ok(())
 }
@@ -134,7 +136,7 @@ fn ensure_passcode(ctx: &Ctx) -> Result<(), String> {
     let pass = secret::passcode()?;
     fsutil::write_atomic(&path, pass.as_bytes(), 0o600)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    println!("  vault passcode: made, in {} (root only).", path.display());
+    sulam_core::outln!("  vault passcode: made, in {} (root only).", path.display());
     Ok(())
 }
 
@@ -179,10 +181,10 @@ fn show_and_confirm(ctx: &mut Ctx, words: &secret::Words) -> Result<(), String> 
         });
         if ok {
             ctx.term.clear();
-            println!("  recovery words: confirmed.");
+            sulam_core::outln!("  recovery words: confirmed.");
             return Ok(());
         }
-        println!("  That does not match. Check what you wrote, then try again.");
+        sulam_core::outln!("  That does not match. Check what you wrote, then try again.");
     }
     ctx.term.clear();
     Err("the recovery words were not confirmed; nothing was made. \

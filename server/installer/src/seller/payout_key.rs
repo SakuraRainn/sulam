@@ -55,14 +55,14 @@ pub fn ensure(ctx: &mut Ctx) -> Result<String, String> {
     let address = eth::checksum(&key.address());
     drop(key);
     if made {
-        println!(
+        sulam_core::outln!(
             "  payout key: {address}, made, in {} (root only).",
             paths::PAYOUT_KEY
         );
     } else {
-        println!("  payout key: {address} (made earlier).");
+        sulam_core::outln!("  payout key: {address} (made earlier).");
     }
-    println!(
+    sulam_core::outln!(
         "  It sends the split's daily payout and only ever needs a little ETH for gas: \
          send some to {address}. It cannot move the revenue; the split pays only its \
          recipients."

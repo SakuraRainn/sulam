@@ -79,11 +79,11 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         .filter(|p| ctx.state.seller.published(&p.id).is_none())
         .collect();
     if new.is_empty() {
-        println!("  Every plan in sulam.toml is published already.");
+        sulam_core::outln!("  Every plan in sulam.toml is published already.");
         return Ok(());
     }
     let s = open(ctx)?;
-    println!("  Yearly plans (12 monthly installments) are not set up by the installer.");
+    sulam_core::outln!("  Yearly plans (12 monthly installments) are not set up by the installer.");
     for p in new {
         publish(ctx, &s, p)?;
     }
@@ -203,17 +203,17 @@ fn publish(ctx: &mut Ctx, s: &Session, p: &Plan) -> Result<(), String> {
         }
     };
 
-    println!(
+    sulam_core::outln!(
         "  Plan {} (Eravon product {id}) on {}:",
         p.id,
         ctx.state.network().name()
     );
-    println!("    {}: {} USDC", p.title, p.price);
-    println!(
+    sulam_core::outln!("    {}: {} USDC", p.title, p.price);
+    sulam_core::outln!(
         "    delivery within {} h; full refund on request for {CONFIRM_DAYS} days after delivery",
         p.delivery_hours
     );
-    println!(
+    sulam_core::outln!(
         "    refund levels a judge can rule: {}",
         LADDER.map(|(_, pct)| format!("{pct}%")).join(", ")
     );
@@ -233,7 +233,7 @@ fn publish(ctx: &mut Ctx, s: &Session, p: &Plan) -> Result<(), String> {
     if link.is_empty() || terms_hash.is_empty() {
         return Err("seller-product-publish: no link or termsHash in its answer".into());
     }
-    println!("  published: {link}");
+    sulam_core::outln!("  published: {link}");
     ctx.state.seller.plans.push(PublishedPlan {
         id: p.id.clone(),
         product: id,

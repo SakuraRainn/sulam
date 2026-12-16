@@ -126,7 +126,7 @@ pub struct DryRun;
 
 impl Runner for DryRun {
     fn run(&mut self, program: &str, args: &[&str]) -> Result<Output, String> {
-        println!("  would run: {}", command_line(program, args));
+        sulam_core::outln!("  would run: {}", command_line(program, args));
         Ok(Output {
             code: Some(0),
             stdout: String::new(),
@@ -135,7 +135,7 @@ impl Runner for DryRun {
     }
 
     fn run_input(&mut self, program: &str, args: &[&str], _input: &str) -> Result<Output, String> {
-        println!(
+        sulam_core::outln!(
             "  would run: {} (input on stdin)",
             command_line(program, args)
         );

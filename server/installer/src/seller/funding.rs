@@ -41,30 +41,34 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     s.call("seller-payways-set", &[("--fund-own", "true")])
         .map_err(|e| said("seller-payways-set", &e))?;
 
-    println!(
+    sulam_core::outln!(
         "  Send to the seller address {address} on {}:",
         network.name()
     );
-    println!(
+    sulam_core::outln!(
         "    at least {} ETH for gas, and {} USDC ({}) for judge fees and deposits.",
         decimal(need_wei, 18),
         decimal(need_usdc, USDC_DECIMALS),
         usdc(network)
     );
     if network == Network::Sepolia {
-        println!("  Sepolia faucets (test coins, no value):");
-        println!("    ETH:  https://cloud.google.com/application/web3/faucet/ethereum/sepolia");
-        println!("    ETH:  https://www.alchemy.com/faucets/ethereum-sepolia");
-        println!("    USDC: https://faucet.circle.com/ (Ethereum Sepolia)");
+        sulam_core::outln!("  Sepolia faucets (test coins, no value):");
+        sulam_core::outln!(
+            "    ETH:  https://cloud.google.com/application/web3/faucet/ethereum/sepolia"
+        );
+        sulam_core::outln!("    ETH:  https://www.alchemy.com/faucets/ethereum-sepolia");
+        sulam_core::outln!("    USDC: https://faucet.circle.com/ (Ethereum Sepolia)");
     }
-    println!("  Waiting for the funds. Ctrl-C stops; `sulam install --resume` waits again.");
+    sulam_core::outln!(
+        "  Waiting for the funds. Ctrl-C stops; `sulam install --resume` waits again."
+    );
 
     let mut last = None;
     loop {
         match read(&s, network) {
             Ok((wei, usdc_units)) => {
                 if wei >= need_wei && usdc_units >= need_usdc {
-                    println!(
+                    sulam_core::outln!(
                         "  funded: {} ETH, {} USDC.",
                         decimal(wei, 18),
                         decimal(usdc_units, USDC_DECIMALS)
@@ -72,7 +76,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
                     return Ok(());
                 }
                 if last != Some((wei, usdc_units)) {
-                    println!(
+                    sulam_core::outln!(
                         "  holds {} ETH and {} USDC; waiting…",
                         decimal(wei, 18),
                         decimal(usdc_units, USDC_DECIMALS)
@@ -80,7 +84,9 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
                     last = Some((wei, usdc_units));
                 }
             }
-            Err(Retry(e)) => println!("  could not read the balances ({e}); trying again…"),
+            Err(Retry(e)) => {
+                sulam_core::outln!("  could not read the balances ({e}); trying again…")
+            }
             Err(Stop(e)) => return Err(e),
         }
         std::thread::sleep(every);
