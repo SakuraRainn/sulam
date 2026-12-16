@@ -9,9 +9,14 @@
 //! this architecture, and
 //! install it into `/opt/sulam/bin` atomically. Nothing downloaded is run, and
 //! nothing reaches `/opt/sulam/bin` before its hash has matched.
+//!
+//! On Sepolia, `--binaries <dir>` takes Sulam's own programs from local
+//! builds instead (see `local.rs`); everything else is still downloaded and
+//! checked against its pin.
 
 mod deb;
 mod fetch;
+mod local;
 mod pins;
 mod tar;
 
@@ -23,6 +28,7 @@ use ureq::Agent;
 
 pub use fetch::sha256_file;
 use fetch::{MAX_SIZE, sha256};
+pub use local::{SEPOLIA_ONLY, check_state as check_local_builds};
 pub use pins::programs;
 use pins::{Arch, Kind, Pin, Pins, RELEASE_PINS, RecordCheck, ReleaseRecord, ZikaronRecord};
 
@@ -31,11 +37,46 @@ use crate::install::Ctx;
 use crate::paths;
 use crate::state::Installed;
 
+fn this_arch() -> Result<Arch, String> {
+    Arch::from_std(std::env::consts::ARCH)
+        .ok_or_else(|| format!("{} is not supported", std::env::consts::ARCH))
+}
+
 pub fn run(ctx: &mut Ctx) -> Result<(), String> {
-    let arch = Arch::from_std(std::env::consts::ARCH)
-        .ok_or_else(|| format!("{} is not supported", std::env::consts::ARCH))?;
-    let pins = Pins::parse(RELEASE_PINS)?.resolve(ctx.state.role(), arch)?;
-    install_all(ctx, &pins, &fetch::agent(), &ZikaronRecord)
+    let pins = Pins::parse(RELEASE_PINS)?;
+    run_with(ctx, &pins, this_arch()?, &fetch::agent(), &ZikaronRecord)
+}
+
+/// Step 1 with the given pins: Sulam's own programs from `--binaries`
+/// (or kept from an earlier run that used it), the rest downloaded.
+fn run_with(
+    ctx: &mut Ctx,
+    pins: &Pins,
+    arch: Arch,
+    agent: &Agent,
+    record: &dyn ReleaseRecord,
+) -> Result<(), String> {
+    let own = pins::own_programs(ctx.state.role());
+    let local = match ctx.binaries.clone() {
+        Some(dir) => {
+            local::require_sepolia(ctx.state.network())?;
+            println!("  {}", local::notice(&dir));
+            local::install(ctx, &dir, &own, arch)?;
+            own
+        }
+        None => local::kept(ctx, &own)?,
+    };
+    let pins = pins.resolve_except(ctx.state.role(), arch, &local)?;
+    install_all(ctx, &pins, agent, record)
+}
+
+/// On a later run, Sulam's own programs from `--binaries` again where they
+/// changed (see `local::refresh`). Does nothing before step 1 is done.
+pub fn refresh_local(ctx: &mut Ctx) -> Result<(), String> {
+    if ctx.binaries.is_none() && ctx.state.local_builds().is_empty() {
+        return Ok(());
+    }
+    local::refresh(ctx, this_arch()?)
 }
 
 fn install_all(
@@ -83,6 +124,7 @@ fn install_all(
                 version: pin.version.clone(),
                 download_sha256: pin.sha256.clone(),
                 sha256: sha256(&program),
+                local: false,
             },
         );
         ctx.save()?;
@@ -96,7 +138,8 @@ fn install_all(
 /// has the hash it was installed with.
 fn already_installed(ctx: &Ctx, pin: &Pin, dest: &Path) -> bool {
     ctx.state.components.get(&pin.name).is_some_and(|i| {
-        i.version == pin.version
+        !i.local
+            && i.version == pin.version
             && i.download_sha256 == pin.sha256
             && sha256_file(dest).is_ok_and(|h| h == i.sha256)
     })
@@ -829,5 +872,238 @@ mod tests {
         let mut v = elf(Arch::X86_64, b"");
         v[4] = 1; // 32-bit
         assert!(check_elf(&v, Arch::X86_64).is_err());
+    }
+
+    // --binaries <dir>: Sulam's own programs from local builds (Sepolia).
+
+    /// Writes `data` to `dir/name` with permission bits `mode`.
+    fn put(dir: &Path, name: &str, data: &[u8], mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join(name);
+        fs::write(&p, data).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// A test server: a folder of local builds of sulam-control and
+    /// sulam-node, and pins for the other programs of role all, served from
+    /// local files (the fetch is real, the release is not). Sulam's own
+    /// programs stay unpinned, as in the shipped file.
+    struct Bench {
+        t: TestDir,
+        builds: PathBuf,
+        pins: Pins,
+        third: Vec<(&'static str, Vec<u8>)>,
+    }
+
+    fn bench(tag: &str) -> Bench {
+        let t = TestDir::new(tag);
+        let builds = t.0.join("builds");
+        let served = t.0.join("served");
+        fs::create_dir_all(&builds).unwrap();
+        fs::create_dir_all(&served).unwrap();
+        put(
+            &builds,
+            "sulam-control",
+            &elf(Arch::X86_64, b"control v1"),
+            0o755,
+        );
+        put(&builds, "sulam-node", &elf(Arch::X86_64, b"node v1"), 0o755);
+        // A file named like a third-party program is never taken from here.
+        put(
+            &builds,
+            "xray",
+            &elf(Arch::X86_64, b"not the pinned xray"),
+            0o755,
+        );
+        let mut text = String::from(
+            "[sulam-control]\nversion = \"UNPINNED\"\nx86_64 = { url = \"\", sha256 = \"\" }\n\
+             [sulam-node]\nversion = \"UNPINNED\"\nx86_64 = { url = \"\", sha256 = \"\" }\n",
+        );
+        let mut third = Vec::new();
+        for name in ["eravon", "xray", "hysteria"] {
+            let data = elf(Arch::X86_64, format!("pinned {name}").as_bytes());
+            fs::write(served.join(name), &data).unwrap();
+            text.push_str(&format!(
+                "[{name}]\nversion = \"9\"\nx86_64 = {{ url = \"file://{}\", sha256 = \"{}\" }}\n",
+                served.join(name).display(),
+                sha256(&data)
+            ));
+            third.push((name, data));
+        }
+        Bench {
+            pins: Pins::parse(&text).unwrap(),
+            t,
+            builds,
+            third,
+        }
+    }
+
+    fn ctx_all<'a>(root: &'a crate::paths::Root, network: Network) -> Ctx<'a> {
+        let runner = Box::leak(Box::new(crate::runner::DryRun));
+        Ctx::for_test(root, State::new(Role::All, network, None), runner)
+    }
+
+    fn step1(ctx: &mut Ctx, b: &Bench) -> Result<(), String> {
+        run_with(ctx, &b.pins, Arch::X86_64, &fetch::agent(), &ZikaronRecord)
+    }
+
+    #[test]
+    fn sepolia_takes_sulams_programs_from_binaries_and_the_rest_from_pins() {
+        let b = bench("local-install");
+        let root = b.t.root();
+        let mut ctx = ctx_all(&root, Network::Sepolia);
+        ctx.binaries = Some(b.builds.clone());
+        step1(&mut ctx, &b).unwrap();
+
+        let bin = root.path(paths::BIN_DIR);
+        for name in ["sulam-control", "sulam-node"] {
+            let want = fs::read(b.builds.join(name)).unwrap();
+            assert_eq!(fs::read(bin.join(name)).unwrap(), want, "{name}");
+            assert_eq!(mode_of(&bin.join(name)).unwrap(), 0o755);
+            let rec = &ctx.state.components[name];
+            assert!(rec.local, "{name}");
+            assert_eq!(rec.version, "local");
+            assert_eq!(rec.sha256, sha256(&want));
+        }
+        for (name, data) in &b.third {
+            assert_eq!(&fs::read(bin.join(name)).unwrap(), data, "{name}");
+            let rec = &ctx.state.components[*name];
+            assert!(!rec.local, "{name}");
+            assert_eq!(rec.version, "9");
+        }
+        // Saved for the next run, with the marker.
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert_eq!(saved.local_builds(), ["sulam-control", "sulam-node"]);
+
+        // The same files again: nothing changes, nothing is fetched.
+        let before = ctx.state.components.clone();
+        step1(&mut ctx, &b).unwrap();
+        assert_eq!(ctx.state.components, before);
+    }
+
+    #[test]
+    fn without_binaries_sulams_programs_still_need_a_pinned_release() {
+        let b = bench("local-none");
+        let root = b.t.root();
+        let mut ctx = ctx_all(&root, Network::Sepolia);
+        let e = step1(&mut ctx, &b).unwrap_err();
+        assert!(e.contains("sulam-control: not pinned yet"), "{e}");
+        assert!(e.contains("sulam-node: not pinned yet"), "{e}");
+        assert!(ctx.state.components.is_empty());
+    }
+
+    #[test]
+    fn binaries_are_refused_off_sepolia_before_anything_is_installed() {
+        for network in [Network::OpMainnet, Network::EthereumMainnet] {
+            let b = bench("local-mainnet");
+            let root = b.t.root();
+            let mut ctx = ctx_all(&root, network);
+            ctx.binaries = Some(b.builds.clone());
+            let e = step1(&mut ctx, &b).unwrap_err();
+            assert_eq!(e, SEPOLIA_ONLY);
+            assert!(ctx.state.components.is_empty());
+            assert!(!root.path(paths::BIN_DIR).join("sulam-control").exists());
+        }
+    }
+
+    /// Spoils the build of sulam-node in a folder of builds.
+    type Spoil = fn(&Path);
+
+    #[test]
+    fn a_bad_build_is_named_and_nothing_is_installed() {
+        let cases: [(&str, Spoil); 4] = [
+            ("sulam-node: cannot read", |d| {
+                fs::remove_file(d.join("sulam-node")).unwrap()
+            }),
+            ("is not executable", |d| {
+                put(d, "sulam-node", &elf(Arch::X86_64, b"node"), 0o644)
+            }),
+            ("is not a regular file", |d| {
+                fs::remove_file(d.join("sulam-node")).unwrap();
+                fs::create_dir(d.join("sulam-node")).unwrap();
+            }),
+            ("built for aarch64, but this server is x86_64", |d| {
+                put(d, "sulam-node", &elf(Arch::Aarch64, b"node"), 0o755)
+            }),
+        ];
+        for (want, spoil) in cases {
+            let b = bench("local-bad");
+            spoil(&b.builds);
+            let root = b.t.root();
+            let mut ctx = ctx_all(&root, Network::Sepolia);
+            ctx.binaries = Some(b.builds.clone());
+            let e = step1(&mut ctx, &b).unwrap_err();
+            assert!(e.starts_with("sulam-node: "), "{e}");
+            assert!(e.contains(want), "{want}: {e}");
+            assert!(
+                e.contains(&b.builds.join("sulam-node").display().to_string()),
+                "{e}"
+            );
+            // sulam-control was fine, but every file is checked first.
+            assert!(!root.path(paths::BIN_DIR).join("sulam-control").exists());
+            assert!(ctx.state.components.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_later_run_installs_a_changed_build_and_reports_it() {
+        let b = bench("local-changed");
+        let root = b.t.root();
+        let mut ctx = ctx_all(&root, Network::Sepolia);
+        ctx.binaries = Some(b.builds.clone());
+        step1(&mut ctx, &b).unwrap();
+        ctx.state.mark_done(crate::state::Step::Download);
+        ctx.state.mark_done(crate::state::Step::System);
+        let control = ctx.state.components["sulam-control"].clone();
+
+        let v2 = elf(Arch::X86_64, b"node v2");
+        put(&b.builds, "sulam-node", &v2, 0o755);
+        local::refresh(&mut ctx, Arch::X86_64).unwrap();
+        let bin = root.path(paths::BIN_DIR);
+        assert_eq!(fs::read(bin.join("sulam-node")).unwrap(), v2);
+        assert_eq!(ctx.state.components["sulam-node"].sha256, sha256(&v2));
+        assert_eq!(ctx.state.components["sulam-control"], control);
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert_eq!(saved.components["sulam-node"].sha256, sha256(&v2));
+
+        // What `install` answers is what the run reports as changed.
+        put(&b.builds, "sulam-control", &elf(Arch::X86_64, b"c3"), 0o755);
+        let names = pins::own_programs(Role::All);
+        let replaced = local::install(&mut ctx, &b.builds, &names, Arch::X86_64).unwrap();
+        assert_eq!(replaced, ["sulam-control"]);
+        let replaced = local::install(&mut ctx, &b.builds, &names, Arch::X86_64).unwrap();
+        assert!(replaced.is_empty());
+
+        // Without --binaries a later run keeps them and installs nothing.
+        ctx.binaries = None;
+        let before = ctx.state.components.clone();
+        refresh_local(&mut ctx).unwrap();
+        assert_eq!(ctx.state.components, before);
+    }
+
+    #[test]
+    fn without_binaries_a_resumed_step_1_keeps_the_local_builds() {
+        let b = bench("local-kept");
+        let root = b.t.root();
+        let mut ctx = ctx_all(&root, Network::Sepolia);
+        ctx.binaries = Some(b.builds.clone());
+        step1(&mut ctx, &b).unwrap();
+        // Step 1 is run again (as by --resume) without --binaries.
+        ctx.binaries = None;
+        put(
+            &b.builds,
+            "sulam-node",
+            &elf(Arch::X86_64, b"ignored"),
+            0o755,
+        );
+        let before = ctx.state.components.clone();
+        step1(&mut ctx, &b).unwrap();
+        assert_eq!(ctx.state.components, before);
+
+        // A local build changed on disk since is not run unchecked.
+        fs::write(root.path(paths::BIN_DIR).join("sulam-node"), b"tampered").unwrap();
+        let e = step1(&mut ctx, &b).unwrap_err();
+        assert!(e.starts_with("sulam-node: the local build at"), "{e}");
+        assert!(e.contains("pass --binaries <dir>"), "{e}");
     }
 }

@@ -44,6 +44,9 @@ pub struct Ctx<'a> {
     /// The `eravon` program; `None` is the one step 1 installed. Tests
     /// point it at `tests/fake-eravon`.
     pub eravon_bin: Option<PathBuf>,
+    /// `--binaries <dir>`: Sulam's own programs built from source, taken
+    /// by step 1 instead of a pinned release (Sepolia only).
+    pub binaries: Option<PathBuf>,
 }
 
 impl<'a> Ctx<'a> {
@@ -57,6 +60,7 @@ impl<'a> Ctx<'a> {
             state_path: root.path(paths::STATE),
             term: Box::new(crate::term::Scripted::none()),
             eravon_bin: None,
+            binaries: None,
         }
     }
 
@@ -69,8 +73,27 @@ impl<'a> Ctx<'a> {
 /// Finds the state to work on: a new one, or the recorded one for `--resume`.
 /// Writes nothing; the state is first written once preflight has passed.
 pub fn prepare(start: &Start, root: &Root) -> Result<State, String> {
+    let state = prepare_state(start, root)?;
+    download::check_local_builds(&state)?;
+    Ok(state)
+}
+
+fn prepare_state(start: &Start, root: &Root) -> Result<State, String> {
     let path = root.path(paths::STATE);
     let recorded = State::load(&path)?;
+    if let (Start::Fresh { network, .. }, Some(s)) = (start, &recorded) {
+        let local = s.local_builds();
+        if *network != Network::Sepolia && !local.is_empty() {
+            return Err(format!(
+                "the install recorded in {} runs local builds of {} (--binaries) \
+                 and cannot move to {}. {}",
+                path.display(),
+                local.join(", "),
+                network.name(),
+                download::SEPOLIA_ONLY
+            ));
+        }
+    }
     match (start, recorded) {
         (Start::Resume, Some(s)) => Ok(s),
         (Start::Resume, None) => Err(format!(
@@ -104,6 +127,19 @@ pub fn prepare(start: &Start, root: &Root) -> Result<State, String> {
     }
 }
 
+/// Checks `--binaries <dir>` for the install `state` before anything runs:
+/// Sepolia only, and a folder that exists. Answers it as an absolute path.
+pub fn check_binaries(state: &State, dir: &Path) -> Result<PathBuf, String> {
+    if state.network() != Network::Sepolia {
+        return Err(download::SEPOLIA_ONLY.into());
+    }
+    let dir = absolute(dir).map_err(|e| format!("--binaries: {e}"))?;
+    if !dir.is_dir() {
+        return Err(format!("--binaries: {} is not a folder", dir.display()));
+    }
+    Ok(dir)
+}
+
 fn absolute(p: &Path) -> Result<PathBuf, String> {
     p.canonicalize()
         .map_err(|e| format!("cannot read {}: {e}", p.display()))
@@ -111,11 +147,36 @@ fn absolute(p: &Path) -> Result<PathBuf, String> {
 
 /// Runs the role's steps that are not done yet. `reapply` applies step 2's
 /// files again when step 2 is done ([`system::reapply`]); `steps` runs one
-/// step. Both are parameters so tests can run the loop with stand-ins.
+/// step. Both are parameters so tests can run the loop with stand-ins;
+/// `sulam install` itself calls [`run_with`].
+#[cfg(test)]
 pub fn run(
     state: State,
     root: &Root,
     runner: &mut dyn Runner,
+    reapply: impl FnOnce(&mut Ctx) -> Result<(), String>,
+    steps: impl FnMut(Step, &mut Ctx) -> Result<(), String>,
+) -> Result<(), String> {
+    run_with(
+        state,
+        root,
+        runner,
+        None,
+        download::refresh_local,
+        reapply,
+        steps,
+    )
+}
+
+/// [`run`] with `--binaries <dir>` (`binaries`), and with `refresh`, which
+/// installs Sulam's own local builds again on a run after step 1 is done
+/// ([`download::refresh_local`]), as a parameter for tests.
+pub fn run_with(
+    state: State,
+    root: &Root,
+    runner: &mut dyn Runner,
+    binaries: Option<PathBuf>,
+    refresh: impl FnOnce(&mut Ctx) -> Result<(), String>,
     reapply: impl FnOnce(&mut Ctx) -> Result<(), String>,
     mut steps: impl FnMut(Step, &mut Ctx) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -128,6 +189,7 @@ pub fn run(
         state_path: root.path(paths::STATE),
         term: Box::new(Tty),
         eravon_bin: None,
+        binaries,
     };
     // A state from before [[plans]] holds its one plan without an id.
     if ctx.state.seller.migrate_plans(&ctx.config)? {
@@ -135,6 +197,14 @@ pub fn run(
     }
     reopen_plans(&mut ctx.state, &ctx.config);
     ctx.save()?;
+    // Before step 2's files: the units run these programs.
+    refresh(&mut ctx).map_err(|e| {
+        format!(
+            "{} failed while installing local builds again: {e}\nFix the cause, then run \
+             `sulam install --resume --binaries <dir>`.",
+            Step::Download
+        )
+    })?;
     // After reopen_plans: it tells whether step 10 runs, which restarts
     // the control server anyway.
     reapply(&mut ctx).map_err(|e| {
@@ -392,6 +462,103 @@ mod tests {
             e.contains("role node on sepolia is already recorded"),
             "{e}"
         );
+    }
+
+    /// Records a Sepolia install of role all whose sulam-node is a local build.
+    fn with_local_build(root: &Root) {
+        let mut state = State::new(Role::All, Network::Sepolia, None);
+        state.components.insert(
+            "sulam-node".into(),
+            crate::state::Installed {
+                version: "local".into(),
+                download_sha256: "aa".into(),
+                sha256: "aa".into(),
+                local: true,
+            },
+        );
+        state.save(&root.path(paths::STATE)).unwrap();
+    }
+
+    #[test]
+    fn an_install_with_local_builds_cannot_move_off_sepolia() {
+        let t = TestDir::new("install-local-mainnet");
+        let root = t.root();
+        with_local_build(&root);
+        for network in [Network::OpMainnet, Network::EthereumMainnet] {
+            let start = Start::Fresh {
+                role: Role::All,
+                network,
+                config: None,
+            };
+            let e = prepare(&start, &root).unwrap_err();
+            assert!(e.contains("runs local builds of sulam-node"), "{e}");
+            assert!(e.ends_with(download::SEPOLIA_ONLY), "{e}");
+        }
+        // The same install on Sepolia carries on.
+        assert!(prepare(&fresh(Role::All), &root).is_ok());
+
+        // A state file edited to another network is refused too.
+        let path = root.path(paths::STATE);
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace("\"sepolia\"", "\"op-mainnet\"")).unwrap();
+        let e = prepare(&Start::Resume, &root).unwrap_err();
+        assert!(
+            e.contains("local builds of sulam-node on op-mainnet"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn binaries_are_checked_against_the_recorded_network_before_any_step() {
+        let t = TestDir::new("install-binaries-check");
+        let dir = t.0.join("builds");
+        std::fs::create_dir_all(&dir).unwrap();
+        let sepolia = State::new(Role::All, Network::Sepolia, None);
+        assert_eq!(
+            check_binaries(&sepolia, &dir),
+            Ok(dir.canonicalize().unwrap())
+        );
+        let e = check_binaries(&sepolia, &t.0.join("none")).unwrap_err();
+        assert!(e.starts_with("--binaries: cannot read"), "{e}");
+        std::fs::write(t.0.join("file"), "x").unwrap();
+        let e = check_binaries(&sepolia, &t.0.join("file")).unwrap_err();
+        assert!(e.contains("is not a folder"), "{e}");
+        // `--resume --binaries` of a mainnet install.
+        let op = State::new(Role::All, Network::OpMainnet, None);
+        assert_eq!(
+            check_binaries(&op, &dir),
+            Err(download::SEPOLIA_ONLY.into())
+        );
+    }
+
+    #[test]
+    fn a_later_run_hands_binaries_to_the_refresh_before_step_2_is_applied_again() {
+        let t = TestDir::new("install-refresh");
+        let root = t.root();
+        let state = prepare(&fresh(Role::Node), &root).unwrap();
+        let order = std::cell::RefCell::new(Vec::new());
+        run_with(
+            state,
+            &root,
+            &mut DryRun,
+            Some("/b".into()),
+            |ctx| {
+                assert_eq!(ctx.binaries.as_deref(), Some(Path::new("/b")));
+                order.borrow_mut().push("refresh");
+                Err("sulam-node: cannot read /b/sulam-node".into())
+            },
+            |_| {
+                order.borrow_mut().push("reapply");
+                Ok(())
+            },
+            |s, _| panic!("{s} ran"),
+        )
+        .map_err(|e| {
+            assert!(e.starts_with("Step 1 (Download and verify) failed"), "{e}");
+            assert!(e.contains("--binaries <dir>"), "{e}");
+        })
+        .unwrap_err();
+        assert_eq!(*order.borrow(), ["refresh"]);
     }
 
     #[test]

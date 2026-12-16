@@ -28,21 +28,30 @@ const USAGE: &str = "\
 Usage:
   sulam preflight [--role all|control|node]
   sulam install --role all|control|node [--network sepolia|op-mainnet|mainnet]
-                [--config sulam.toml] [--join <token>]
-  sulam install --resume [--join <token>]
+                [--config sulam.toml] [--join <token>] [--binaries <dir>]
+  sulam install --resume [--join <token>] [--binaries <dir>]
 
 preflight  Checks that this server can run Sulam. Changes nothing.
 install    Runs preflight, then sets up Sulam (docs/design/installer.md).
            --role node needs --join <token> from a control server.
            --network defaults to sepolia.
            --config answers the installer's questions from a file.
-           --resume continues a failed install from the step that failed.";
+           --resume continues a failed install from the step that failed.
+           --binaries takes Sulam's own programs (sulam-control,
+             sulam-node) from a folder of builds made from source,
+             instead of a pinned release. Sepolia only.";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Cmd {
     Help,
-    Preflight { role: Role },
-    Install { start: Start, join: Option<String> },
+    Preflight {
+        role: Role,
+    },
+    Install {
+        start: Start,
+        join: Option<String>,
+        binaries: Option<PathBuf>,
+    },
 }
 
 fn parse(args: &[String]) -> Result<Cmd, String> {
@@ -58,6 +67,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
     let mut join = None;
     let mut config = None;
     let mut resume = false;
+    let mut binaries = None;
     let mut it = rest.iter();
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -79,6 +89,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
             "--join" => join = Some(value()?.clone()),
             "--config" => config = Some(PathBuf::from(value()?)),
             "--resume" => resume = true,
+            "--binaries" => binaries = Some(PathBuf::from(value()?)),
             "--adopt" => {
                 return Err(format!("{flag} is not implemented yet"));
             }
@@ -88,7 +99,12 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
 
     match cmd.as_str() {
         "preflight" => {
-            if network.is_some() || join.is_some() || config.is_some() || resume {
+            if network.is_some()
+                || join.is_some()
+                || config.is_some()
+                || resume
+                || binaries.is_some()
+            {
                 return Err("preflight takes only --role".into());
             }
             Ok(Cmd::Preflight {
@@ -104,6 +120,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
             Ok(Cmd::Install {
                 start: Start::Resume,
                 join,
+                binaries,
             })
         }
         "install" => {
@@ -115,13 +132,19 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                 }
                 _ => {}
             }
+            let network = network.unwrap_or(Network::Sepolia);
+            // Before anything runs, not even preflight.
+            if binaries.is_some() && network != Network::Sepolia {
+                return Err(download::SEPOLIA_ONLY.into());
+            }
             Ok(Cmd::Install {
                 start: Start::Fresh {
                     role,
-                    network: network.unwrap_or(Network::Sepolia),
+                    network,
                     config,
                 },
                 join,
+                binaries,
             })
         }
         other => Err(format!("unknown command {other:?}")),
@@ -150,7 +173,11 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
-        Cmd::Install { start, join: _ } => match install(&start) {
+        Cmd::Install {
+            start,
+            join: _,
+            binaries,
+        } => match install(&start, binaries.as_deref()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("sulam: {e}");
@@ -170,7 +197,7 @@ fn preflight_passes(role: Role) -> bool {
     true
 }
 
-fn install(start: &Start) -> Result<(), String> {
+fn install(start: &Start, binaries: Option<&std::path::Path>) -> Result<(), String> {
     let root = Root::from_env();
     if !root.is_system() {
         println!(
@@ -180,6 +207,11 @@ fn install(start: &Start) -> Result<(), String> {
         );
     }
     let state = install::prepare(start, &root)?;
+    // With --resume the network is the one recorded: checked here, before
+    // preflight or any step.
+    let binaries = binaries
+        .map(|dir| install::check_binaries(&state, dir))
+        .transpose()?;
     let (role, network) = (state.role(), state.network());
     if let (Start::Resume, Some(next)) = (start, state.next_step()) {
         println!("Resuming the install (role {}) at {next}.", role.name());
@@ -194,12 +226,30 @@ fn install(start: &Start) -> Result<(), String> {
     } else {
         &mut dry
     };
-    install::run(state, &root, runner, system::reapply, install::step)?;
+    install::run_with(
+        state,
+        &root,
+        runner,
+        binaries,
+        download::refresh_local,
+        system::reapply,
+        install::step,
+    )?;
     println!(
         "Install for role {} on {}: all steps done.",
         role.name(),
         network.name()
     );
+    if let Some(s) = state::State::load(&root.path(paths::STATE))? {
+        let local = s.local_builds();
+        if !local.is_empty() {
+            println!(
+                "This install runs local builds of {} (built from source, not a pinned \
+                 release, not recorded in Zikaron). Sepolia only.",
+                local.join(", ")
+            );
+        }
+    }
     Ok(())
 }
 
@@ -248,7 +298,8 @@ mod tests {
                     network: Network::Sepolia,
                     config: None
                 },
-                join: None
+                join: None,
+                binaries: None
             })
         );
         assert_eq!(
@@ -259,7 +310,8 @@ mod tests {
                     network: Network::OpMainnet,
                     config: Some("sulam.toml".into())
                 },
-                join: None
+                join: None,
+                binaries: None
             })
         );
         assert_eq!(
@@ -270,7 +322,8 @@ mod tests {
                     network: Network::Sepolia,
                     config: None
                 },
-                join: Some("abc".into())
+                join: Some("abc".into()),
+                binaries: None
             })
         );
         assert!(p("install").is_err());
@@ -285,19 +338,60 @@ mod tests {
     }
 
     #[test]
+    fn binaries() {
+        assert_eq!(
+            p("install --role all --binaries /root/builds"),
+            Ok(Cmd::Install {
+                start: Start::Fresh {
+                    role: Role::All,
+                    network: Network::Sepolia,
+                    config: None
+                },
+                join: None,
+                binaries: Some("/root/builds".into())
+            })
+        );
+        assert_eq!(
+            p("install --resume --binaries b"),
+            Ok(Cmd::Install {
+                start: Start::Resume,
+                join: None,
+                binaries: Some("b".into())
+            })
+        );
+        // Refused before anything runs, preflight included.
+        for net in ["op-mainnet", "mainnet"] {
+            assert_eq!(
+                p(&format!("install --role all --network {net} --binaries b")),
+                Err(download::SEPOLIA_ONLY.into())
+            );
+            assert_eq!(
+                p(&format!(
+                    "install --role control --binaries b --network {net}"
+                )),
+                Err(download::SEPOLIA_ONLY.into())
+            );
+        }
+        assert!(p("install --role all --binaries").is_err());
+        assert!(p("preflight --binaries b").is_err());
+    }
+
+    #[test]
     fn resume() {
         assert_eq!(
             p("install --resume"),
             Ok(Cmd::Install {
                 start: Start::Resume,
-                join: None
+                join: None,
+                binaries: None
             })
         );
         assert_eq!(
             p("install --resume --join abc"),
             Ok(Cmd::Install {
                 start: Start::Resume,
-                join: Some("abc".into())
+                join: Some("abc".into()),
+                binaries: None
             })
         );
     }
