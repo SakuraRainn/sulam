@@ -50,7 +50,7 @@ One per service.
 
 ## Trial nodes
 
-From [The refund window](../proposal/mechanisms.md#plans-delivery-and-refunds-g5) (G5). Planned, not built.
+From [The refund window](../proposal/mechanisms.md#plans-delivery-and-refunds-g5) (G5). Built.
 
 - **Marking.** Each node has a `trial` flag and a `region` text, both set by the operator: `sulam-control node add --name <label> [--trial] [--region <text>]`, and later `sulam-control node set <node_id> [--trial on|off] [--region <text>]`. `node list` shows both. The flag lives only in the control server's state; the node itself does not know it.
 - **Which nodes a subscription lists.** For each request to `/sub/<token>`, the control server looks at the order's state:
@@ -63,6 +63,14 @@ From [The refund window](../proposal/mechanisms.md#plans-delivery-and-refunds-g5
 - **The order page and the dashboard** show the same node list as the subscription. After the cap lifts, the order page says that more nodes are now available and asks the buyer to refresh the subscription in their app. Apps refresh on a timer, often every few hours to a day.
 - **The shop page,** before payment, says: during the refund window the subscription uses trial nodes in <regions>, and after it, every node, in <regions>. The regions come from the nodes' `region` texts. A node with no region is counted but not named. With no trial nodes, the sentence is left out.
 - **Nothing new is stored about the buyer.** The list is worked out from the order's state on each request; nothing records which buyer saw which node.
+- **Released** means the order is `unlocked`. Every release ends there: the window passed (`completed`), Keep and unlock, or a ruling or settlement that gives the seller any share. A ruling that gives the seller nothing refunds the order and revokes the credential.
+- Yearly plans in installments are not built. Each monthly order releases on its own.
+- A removed node does not count as a trial node.
+- The region is one line of at most 40 characters, with no control or Unicode format characters. `--region ""` clears it. `node set` needs `--trial on|off` or `--region`.
+- With no node to list, each format stays a whole config and sends nothing unproxied: an empty base64 list; in sing-box one rule that rejects the TUN inbound; in Clash one group that is `REJECT`.
+- `sulam-control queue` and `node list` show `trial_nodes`: how many are marked, how many are up, and a warning when none is up.
+- The order page lists each node by the name the subscription gives it, and its region; never its address. The order JSON has `nodes` and `more_nodes`. The "more nodes" note shows whenever the order is unlocked and trial nodes are marked, because nothing records that the buyer saw it.
+- On the shop page, regions are de-duplicated and sorted. Nodes with no region are counted: "and 2 other locations", or "in 1 unnamed location".
 
 ## Disputes
 
