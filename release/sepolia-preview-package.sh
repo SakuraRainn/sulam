@@ -55,7 +55,7 @@ done
 # The nixpkgs the dev shell was built from, as flake.lock pins it (node is in the dev shell).
 # shellcheck disable=SC2016 # `${…}` below is JavaScript, not shell.
 nixpkgs=$(node -e '
-  const l = require("./flake.lock");
+  const l = JSON.parse(require("fs").readFileSync("flake.lock", "utf8"));
   const n = l.nodes[l.nodes.root.inputs.nixpkgs].locked;
   console.log(`${n.owner}/${n.repo} ${n.rev}`);
 ')
