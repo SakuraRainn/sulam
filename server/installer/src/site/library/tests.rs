@@ -10,10 +10,10 @@ use crate::fsutil::{TestDir, mode_of};
 
 /// URL → answer; records every request.
 #[derive(Default, Clone)]
-struct FakeWeb {
+pub(crate) struct FakeWeb {
     pages: BTreeMap<String, Got>,
     errors: BTreeMap<String, String>,
-    log: Vec<String>,
+    pub(crate) log: Vec<String>,
 }
 
 impl FakeWeb {
@@ -67,7 +67,7 @@ const GNU_PKGS: [&str; 12] = [
 /// A web with all four sources. GNU: 12 manuals with a tarball (some hold
 /// the GFDL, some name it, `m4` only has the old notice), 2 without, and
 /// old editions of `coreutils` and `fileutils`.
-fn web() -> FakeWeb {
+pub(crate) fn web() -> FakeWeb {
     let mut w = FakeWeb::default();
     let mut list = String::from("<dl>\n");
     for (i, pkg) in GNU_PKGS.iter().chain(["nolink", "gone"].iter()).enumerate() {

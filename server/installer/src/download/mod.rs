@@ -1130,6 +1130,8 @@ mod tests {
         assert!(ctx.state.restarts.is_empty());
         ctx.state.mark_done(crate::state::Step::Download);
         ctx.state.mark_done(crate::state::Step::System);
+        ctx.state.mark_done(crate::state::Step::Start);
+        ctx.state.mark_done(crate::state::Step::Done);
         ctx.save().unwrap();
         ctx.state
     }
@@ -1148,7 +1150,7 @@ mod tests {
             state,
             root,
             &mut r,
-            Some(b.builds.clone()),
+            (Some(b.builds.clone()), None),
             |ctx| local::refresh(ctx, Arch::X86_64),
             |_| Ok(()),
             |s, _| panic!("{s} ran again"),

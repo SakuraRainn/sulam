@@ -59,7 +59,9 @@ pub struct NodeSettings {
     /// is turned off (docs/design/protocol.md#decisions, 3).
     #[serde(default = "default_offline_limit_days")]
     pub offline_limit_days: u32,
-    /// Address the proxies bind to; all addresses when unset. Tests use `127.0.0.1`.
+    /// The one address VLESS, Hysteria and port 80 bind to (`--listen`),
+    /// when the shop has another address on the same server; all addresses
+    /// when unset. Tests use `127.0.0.1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listen: Option<String>,
     /// The node's own site (docs/design/node.md, "Looking like an ordinary

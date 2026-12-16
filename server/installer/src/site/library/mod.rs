@@ -1,5 +1,5 @@
 //! The library mirror: a node's public site built from free documentation
-//! (docs/design/node.md, "Looking like an ordinary website (planned)",
+//! (docs/design/node.md, "Looking like an ordinary website",
 //! "Library mirror").
 //!
 //! [`build`] picks 2 or 3 sources at random (GNU manuals, Python
@@ -12,7 +12,8 @@
 //! fetched again and must match its recorded hash. Nothing is checked against
 //! a list kept in Sulam.
 //!
-//! Not wired into `sulam install` yet; see [`build`] for the call.
+//! Step 10 of `sulam install` calls [`build`] for `[node] site = "library"`
+//! (`crate::service`).
 
 pub mod discover;
 pub mod net;
@@ -1019,4 +1020,4 @@ fn postgresql(ctx: &mut Ctx, src: &str) -> Result<Vec<Item>, String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

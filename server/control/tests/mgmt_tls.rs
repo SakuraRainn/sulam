@@ -376,6 +376,81 @@ async fn join_state_report_renew_remove_over_mutual_tls() {
     assert!(logged.contains(sulam_control::log::DROPPED));
 }
 
+/// A join request from a node that reports `host`.
+fn join_from(secret: &str, csr: &str, host: &str) -> String {
+    json!({"secret": secret, "csr": csr, "name": "n", "version": "0.0.0",
+        "endpoints": {"vless": {"host": host, "port": 443, "sni": host, "reality_public_key": "PK", "short_id": "ab"},
+                      "hy2": {"host": host, "port": 443, "sni": host}}})
+    .to_string()
+}
+
+/// docs/design/node.md, "Shop and nodes on separate IPs".
+#[tokio::test]
+async fn on_mainnet_a_node_on_the_shops_address_cannot_join() {
+    for (chain_id, web_listen, public_url, host, want) in [
+        // The shop's URL names its address.
+        (
+            10,
+            "0.0.0.0:0",
+            "https://203.0.113.7:8443",
+            "203.0.113.7",
+            403,
+        ),
+        // The shop listens on its own address.
+        (
+            1,
+            "203.0.113.7:0",
+            "https://shop.example:8443",
+            "203.0.113.7",
+            403,
+        ),
+        (
+            10,
+            "203.0.113.7:0",
+            "https://203.0.113.7:8443",
+            "[2a01:4f8::7]",
+            200,
+        ),
+        (
+            10,
+            "0.0.0.0:0",
+            "https://203.0.113.7:8443",
+            "203.0.113.8",
+            200,
+        ),
+        // Sepolia allows a shared address.
+        (
+            11_155_111,
+            "0.0.0.0:0",
+            "https://203.0.113.7:8443",
+            "203.0.113.7",
+            200,
+        ),
+    ] {
+        let mut env = Env::new("same-ip", true);
+        env.clock.set(sulam_control::util::real_now());
+        env.cfg.chain_id = chain_id;
+        env.cfg.web_listen = web_listen.into();
+        env.cfg.public_url = public_url.into();
+        let app = env.open();
+        let (port, _) = start(&app).await;
+        let token = mgmt::issue_token(&app, "n").await.unwrap();
+        let t = JoinToken::decode(&token).unwrap();
+        let node = Node::new();
+        let body = join_from(t.secret.expose(), &node.csr(), host);
+        let (s, v) = mtls(&app, port, None, "POST", "/v1/join", &body).await;
+        assert_eq!(s, want, "{chain_id} {host}: {v}");
+        if want == 403 {
+            assert_eq!(v["error"], "same_address_as_shop");
+            // The token stays unused: the same node, moved to its own
+            // address, can still join with it.
+            let body = join_from(t.secret.expose(), &node.csr(), "198.51.100.4");
+            let (s, v) = mtls(&app, port, None, "POST", "/v1/join", &body).await;
+            assert_eq!(s, 200, "{v}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn mgmt_listener_refuses_a_certificate_from_another_ca() {
     let env = Env::new("otherca", true);

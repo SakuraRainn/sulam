@@ -12,8 +12,6 @@ mod runner;
 mod secret;
 mod seller;
 mod service;
-// The library mirror is built but not yet called by `install`.
-#[allow(dead_code, unused_imports)]
 mod site;
 mod state;
 mod system;
@@ -37,7 +35,9 @@ Usage:
 
 preflight  Checks that this server can run Sulam. Changes nothing.
 install    Runs preflight, then sets up Sulam (docs/design/installer.md).
-           --role node needs --join <token> from a control server.
+           --role node needs --join <token> from a control server
+             (`sulam-control node add`); --join - reads it from the
+             first line of stdin, out of the process list.
            --network defaults to sepolia.
            --config answers the installer's questions from a file.
            --resume continues a failed install from the step that failed.
@@ -171,7 +171,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Cmd::Preflight { role } => {
-            if preflight_passes(role, false) {
+            if preflight_passes(role, false, &preflight::Addresses::default()) {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE
@@ -179,9 +179,9 @@ fn main() -> ExitCode {
         }
         Cmd::Install {
             start,
-            join: _,
+            join,
             binaries,
-        } => match install(&start, binaries.as_deref()) {
+        } => match join_token(join).and_then(|join| install(&start, binaries.as_deref(), join)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("sulam: {e}");
@@ -191,8 +191,31 @@ fn main() -> ExitCode {
     }
 }
 
-fn preflight_passes(role: Role, operator_serves_80: bool) -> bool {
-    let report = preflight::run(role, operator_serves_80);
+/// `--join -`: the token from the first line of stdin, so it is not in the
+/// process list or the shell's history. Any other value is the token.
+fn join_token(join: Option<String>) -> Result<Option<String>, String> {
+    match join.as_deref() {
+        Some("-") => {
+            let mut line = String::new();
+            std::io::stdin()
+                .read_line(&mut line)
+                .map_err(|e| format!("--join -: cannot read stdin: {e}"))?;
+            let t = line.trim();
+            if t.is_empty() {
+                return Err("--join -: no token on stdin".into());
+            }
+            Ok(Some(t.to_string()))
+        }
+        _ => Ok(join),
+    }
+}
+
+fn preflight_passes(
+    role: Role,
+    operator_serves_80: bool,
+    addresses: &preflight::Addresses,
+) -> bool {
+    let report = preflight::run(role, operator_serves_80, addresses);
     sulam_core::outln!("{report}");
     if report.failed() > 0 {
         eprintln!("sulam: fix the failed checks, then run this again.");
@@ -201,7 +224,11 @@ fn preflight_passes(role: Role, operator_serves_80: bool) -> bool {
     true
 }
 
-fn install(start: &Start, binaries: Option<&std::path::Path>) -> Result<(), String> {
+fn install(
+    start: &Start,
+    binaries: Option<&std::path::Path>,
+    join: Option<String>,
+) -> Result<(), String> {
     let root = Root::from_env();
     if !root.is_system() {
         sulam_core::outln!(
@@ -217,15 +244,23 @@ fn install(start: &Start, binaries: Option<&std::path::Path>) -> Result<(), Stri
         .map(|dir| install::check_binaries(&state, dir))
         .transpose()?;
     let (role, network) = (state.role(), state.network());
+    if join.is_some() && role != Role::Node {
+        return Err("--join is only for --role node".into());
+    }
     if let (Start::Resume, Some(next)) = (start, state.next_step()) {
         sulam_core::outln!("Resuming the install (role {}) at {next}.", role.name());
     }
+    let config = config::Config::load(state.config.as_deref())?;
     // With `[node] site_target` the operator's web server holds port 80.
-    let operator_serves_80 = config::Config::load(state.config.as_deref())?
-        .node
-        .site_target
-        .is_some();
-    if !preflight_passes(role, operator_serves_80) {
+    let operator_serves_80 = config.node.site_target.is_some();
+    let addresses = preflight::Addresses {
+        network: Some(network),
+        shop: config.server.ip,
+        node: config.node.ip,
+        shop_domain: config.server.domain.clone(),
+        node_domain: config.node.domain.clone(),
+    };
+    if !preflight_passes(role, operator_serves_80, &addresses) {
         return Err("preflight failed".into());
     }
     let mut system = runner::System;
@@ -239,7 +274,7 @@ fn install(start: &Start, binaries: Option<&std::path::Path>) -> Result<(), Stri
         state,
         &root,
         runner,
-        binaries,
+        (binaries, join),
         download::refresh_local,
         system::reapply,
         install::step,

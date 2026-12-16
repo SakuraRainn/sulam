@@ -69,6 +69,7 @@ pub fn reapply(ctx: &mut Ctx) -> Result<(), String> {
             role,
             &ctx.config.limits,
             crate::nodesite::upstream(&ctx.config.node),
+            nft::Listen::of(&ctx.config),
         ),
     )?;
     let mut unit_changes = Vec::new();
@@ -525,7 +526,7 @@ mod tests {
         let (t, state) = set_up(
             "reapply-install",
             Role::Node,
-            &[Step::Download, Step::System],
+            &[Step::Download, Step::System, Step::Start, Step::Done],
         );
         let root = t.root();
         state.save(&root.path(paths::STATE)).unwrap();

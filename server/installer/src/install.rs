@@ -47,6 +47,10 @@ pub struct Ctx<'a> {
     /// `--binaries <dir>`: Sulam's own programs built from source, taken
     /// by step 1 instead of a pinned release (Sepolia only).
     pub binaries: Option<PathBuf>,
+    /// `--join <token>` (`--role node`): the join token step 10 hands to
+    /// `sulam-node join` on its stdin. A secret: never saved, printed or
+    /// put on a command line.
+    pub join: Option<String>,
 }
 
 impl<'a> Ctx<'a> {
@@ -61,6 +65,7 @@ impl<'a> Ctx<'a> {
             term: Box::new(crate::term::Scripted::none()),
             eravon_bin: None,
             binaries: None,
+            join: None,
         }
     }
 
@@ -161,21 +166,22 @@ pub fn run(
         state,
         root,
         runner,
-        None,
+        (None, None),
         download::refresh_local,
         reapply,
         steps,
     )
 }
 
-/// [`run`] with `--binaries <dir>` (`binaries`), and with `refresh`, which
-/// installs Sulam's own local builds again on a run after step 1 is done
-/// ([`download::refresh_local`]), as a parameter for tests.
+/// [`run`] with `--binaries <dir>` and `--join <token>` (`binaries`,
+/// `join`), and with `refresh`, which installs Sulam's own local builds
+/// again on a run after step 1 is done ([`download::refresh_local`]), as a
+/// parameter for tests.
 pub fn run_with(
     state: State,
     root: &Root,
     runner: &mut dyn Runner,
-    binaries: Option<PathBuf>,
+    (binaries, join): (Option<PathBuf>, Option<String>),
     refresh: impl FnOnce(&mut Ctx) -> Result<(), String>,
     reapply: impl FnOnce(&mut Ctx) -> Result<(), String>,
     mut steps: impl FnMut(Step, &mut Ctx) -> Result<(), String>,
@@ -190,6 +196,7 @@ pub fn run_with(
         term: Box::new(Tty),
         eravon_bin: None,
         binaries,
+        join,
     };
     // A state from before [[plans]] holds its one plan without an id.
     if ctx.state.seller.migrate_plans(&ctx.config)? {
@@ -455,8 +462,9 @@ mod tests {
         let t = TestDir::new("reopen-node");
         let root = t.root();
         let mut state = prepare(&fresh(Role::Node), &root).unwrap();
-        state.mark_done(Step::Download);
-        state.mark_done(Step::System);
+        for s in [Step::Download, Step::System, Step::Start, Step::Done] {
+            state.mark_done(s);
+        }
         run(state, &root, &mut DryRun, no_reapply, |s, _| {
             panic!("{s} ran again")
         })
@@ -576,7 +584,7 @@ mod tests {
             state,
             &root,
             &mut DryRun,
-            Some("/b".into()),
+            (Some("/b".into()), None),
             |ctx| {
                 assert_eq!(ctx.binaries.as_deref(), Some(Path::new("/b")));
                 order.borrow_mut().push("refresh");

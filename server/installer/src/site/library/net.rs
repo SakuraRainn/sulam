@@ -47,6 +47,7 @@ impl Default for Politeness {
 
 impl Politeness {
     /// No pause at all (for tests against a local server).
+    #[cfg(test)]
     pub fn none() -> Politeness {
         Politeness {
             default_gap: Duration::ZERO,

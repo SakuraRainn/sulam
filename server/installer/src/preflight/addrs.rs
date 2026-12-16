@@ -8,7 +8,9 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use super::{Check, Status};
+use sulam_core::Network;
+
+use super::{Check, Role, Status};
 
 pub fn check_public_ip(fib_trie: &str, if_inet6: &str) -> Check {
     let name = "Address";
@@ -54,6 +56,137 @@ pub fn public_addrs(fib_trie: &str, if_inet6: &str) -> Vec<IpAddr> {
         .filter(|a| is_public_v6(*a))
         .map(IpAddr::V6);
     v4.chain(v6).collect()
+}
+
+/// Every address on this server's interfaces: IPv4 (loopback and private
+/// ones included) and global IPv6.
+pub fn local_addrs(fib_trie: &str, if_inet6: &str) -> Vec<IpAddr> {
+    let v4 = local_ipv4(fib_trie).into_iter().map(IpAddr::V4);
+    v4.chain(global_ipv6(if_inet6).into_iter().map(IpAddr::V6))
+        .collect()
+}
+
+/// What the install's preflight knows from sulam.toml about the addresses
+/// the shop and the node listen on (docs/design/node.md, "Shop and nodes on
+/// separate IPs"). `sulam preflight` alone has no network or sulam.toml:
+/// then nothing is set and no check below is made.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Addresses {
+    pub network: Option<Network>,
+    /// `[server] ip`.
+    pub shop: Option<IpAddr>,
+    /// `[node] ip`.
+    pub node: Option<IpAddr>,
+    /// `[server] domain`, if set.
+    pub shop_domain: Option<String>,
+    /// `[node] domain`, if set.
+    pub node_domain: Option<String>,
+}
+
+/// The checks of the shop's and the node's own addresses:
+///
+/// - `--role all` on mainnet needs both, so the shop (8443/tcp) does not
+///   name the service on the node's IP; on Sepolia one shared IP is still
+///   allowed. One without the other is refused on any network.
+/// - Each address set must be on this server (`local`); a private one is
+///   only a warning.
+/// - Each domain set should resolve to its own address: a warning if not.
+///   This asks the system's resolver (`resolve`), which is the only lookup
+///   preflight makes, and only for a domain sulam.toml names next to an
+///   address.
+pub fn check_addresses(
+    role: Role,
+    a: &Addresses,
+    local: &[IpAddr],
+    resolve: &mut dyn FnMut(&str) -> Option<Vec<IpAddr>>,
+) -> Vec<Check> {
+    let name = "Two IPs";
+    let (shop, node) = match role {
+        Role::All => (a.shop, a.node),
+        Role::Control => (a.shop, None),
+        Role::Node => (None, a.node),
+    };
+    let mut out = Vec::new();
+    if role == Role::All {
+        match (shop, node, a.network) {
+            (None, None, Some(Network::Sepolia)) => out.push(Check::new(
+                name,
+                Status::Ok,
+                "the shop and the node share this server's address (Sepolia only)",
+            )),
+            (None, None, Some(net)) => out.push(Check::new(
+                name,
+                Status::Fail,
+                format!(
+                    "on {} the shop and the node must not share a public IP: anyone who \
+                     scans the node would find the shop's 8443/tcp. Give this server a \
+                     second public IP and set [server] ip and [node] ip in sulam.toml \
+                     (docs/design/node.md, \"Shop and nodes on separate IPs\"). One IP is \
+                     allowed on Sepolia only",
+                    net.name()
+                ),
+            )),
+            (Some(_), None, _) | (None, Some(_), _) => out.push(Check::new(
+                name,
+                Status::Fail,
+                "set both [server] ip and [node] ip in sulam.toml, or neither",
+            )),
+            _ => {}
+        }
+    }
+    for (what, setting, ip, domain) in [
+        ("shop", "server.ip", shop, &a.shop_domain),
+        ("node", "node.ip", node, &a.node_domain),
+    ] {
+        let Some(ip) = ip else { continue };
+        let public = match ip {
+            IpAddr::V4(v4) => is_public_v4(v4),
+            IpAddr::V6(v6) => is_public_v6(v6),
+        };
+        out.push(if !local.contains(&ip) {
+            Check::new(
+                name,
+                Status::Fail,
+                format!(
+                    "{setting} {ip} is not an address of this server; the {what} must \
+                     listen on it"
+                ),
+            )
+        } else if !public {
+            Check::new(
+                name,
+                Status::Warn,
+                format!("{setting} {ip} is not a public address; buyers may not reach the {what}"),
+            )
+        } else {
+            Check::new(name, Status::Ok, format!("the {what} listens on {ip} only"))
+        });
+        let Some(d) = domain else { continue };
+        match resolve(d) {
+            Some(r) if r.contains(&ip) => {}
+            Some(r) => out.push(Check::new(
+                "DNS",
+                Status::Warn,
+                format!(
+                    "{d} resolves to {}, not to the {what}'s address {ip} ({setting})",
+                    if r.is_empty() {
+                        "nothing".to_string()
+                    } else {
+                        r.iter()
+                            .map(IpAddr::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    }
+                ),
+            )),
+            None => out.push(Check::new(
+                "DNS",
+                Status::Warn,
+                format!("{d} does not resolve yet; point it at {ip} ({setting})"),
+            )),
+        }
+    }
+    out
 }
 
 /// The addresses of this host in `/proc/net/fib_trie`: each `|-- <addr>` line
@@ -225,6 +358,145 @@ fe800000000000005400004ffe1a2b3c 02 40 20 80     eth0
             ["45.77.10.5", "2a01:0:3e10::1"].map(|s| s.parse::<IpAddr>().unwrap())
         );
         assert!(public_addrs(TRIE_PRIVATE, INET6_LOCAL).is_empty());
+    }
+
+    #[test]
+    fn local_addrs_include_private_and_loopback() {
+        assert_eq!(
+            local_addrs(TRIE_VPS, INET6_PUBLIC),
+            ["45.77.10.5", "127.0.0.1", "2a01:0:3e10::1"].map(|s| s.parse::<IpAddr>().unwrap())
+        );
+    }
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    /// What the system resolver answers in these tests.
+    fn dns(name: &str) -> Option<Vec<IpAddr>> {
+        match name {
+            "shop.example.com" => Some(vec![ip("45.77.10.5")]),
+            "notes.example.net" => Some(vec![ip("45.77.10.6")]),
+            "wrong.example.net" => Some(vec![ip("45.77.10.5")]),
+            _ => None,
+        }
+    }
+
+    const LOCAL: [&str; 4] = ["45.77.10.5", "45.77.10.6", "10.0.0.2", "127.0.0.1"];
+
+    fn run(role: Role, a: &Addresses) -> Vec<(Status, String)> {
+        let local: Vec<IpAddr> = LOCAL.iter().map(|s| ip(s)).collect();
+        let mut asked = Vec::new();
+        let out = check_addresses(role, a, &local, &mut |d| {
+            asked.push(d.to_string());
+            dns(d)
+        });
+        if a.shop_domain.is_none() && a.node_domain.is_none() {
+            assert!(asked.is_empty());
+        }
+        out.into_iter().map(|c| (c.status, c.detail)).collect()
+    }
+
+    #[test]
+    fn one_ip_for_shop_and_node_is_refused_on_mainnet_only() {
+        for net in [Network::OpMainnet, Network::EthereumMainnet] {
+            let a = Addresses {
+                network: Some(net),
+                ..Addresses::default()
+            };
+            let c = run(Role::All, &a);
+            assert_eq!(c.len(), 1);
+            assert_eq!(c[0].0, Status::Fail);
+            assert!(c[0].1.contains("must not share a public IP"), "{}", c[0].1);
+            assert!(c[0].1.contains("[server] ip and [node] ip"), "{}", c[0].1);
+            // A control server or a node alone has no such rule.
+            assert!(run(Role::Control, &a).is_empty());
+            assert!(run(Role::Node, &a).is_empty());
+        }
+        let sepolia = Addresses {
+            network: Some(Network::Sepolia),
+            ..Addresses::default()
+        };
+        assert_eq!(run(Role::All, &sepolia)[0].0, Status::Ok);
+        // `sulam preflight` alone: nothing known, nothing said.
+        assert!(run(Role::All, &Addresses::default()).is_empty());
+    }
+
+    #[test]
+    fn two_ips_must_both_be_on_this_server() {
+        let two = Addresses {
+            network: Some(Network::OpMainnet),
+            shop: Some(ip("45.77.10.5")),
+            node: Some(ip("45.77.10.6")),
+            ..Addresses::default()
+        };
+        let c = run(Role::All, &two);
+        assert_eq!(
+            c,
+            [
+                (Status::Ok, "the shop listens on 45.77.10.5 only".into()),
+                (Status::Ok, "the node listens on 45.77.10.6 only".into())
+            ]
+        );
+        let half = Addresses {
+            node: None,
+            ..two.clone()
+        };
+        let c = run(Role::All, &half);
+        assert_eq!(c[0].0, Status::Fail);
+        assert!(c[0].1.contains("or neither"));
+        let away = Addresses {
+            node: Some(ip("45.77.10.9")),
+            ..two.clone()
+        };
+        let c = run(Role::All, &away);
+        assert_eq!(c[1].0, Status::Fail);
+        assert!(
+            c[1].1
+                .contains("node.ip 45.77.10.9 is not an address of this server")
+        );
+        let private = Addresses {
+            shop: Some(ip("10.0.0.2")),
+            ..two.clone()
+        };
+        assert_eq!(run(Role::All, &private)[0].0, Status::Warn);
+        // A node alone checks only its own; the control server only the shop's.
+        assert_eq!(run(Role::Node, &away).len(), 1);
+        assert_eq!(run(Role::Node, &away)[0].0, Status::Fail);
+        assert_eq!(run(Role::Control, &away)[0].0, Status::Ok);
+    }
+
+    #[test]
+    fn each_domain_should_point_at_its_own_address() {
+        let a = Addresses {
+            network: Some(Network::OpMainnet),
+            shop: Some(ip("45.77.10.5")),
+            node: Some(ip("45.77.10.6")),
+            shop_domain: Some("shop.example.com".into()),
+            node_domain: Some("notes.example.net".into()),
+        };
+        assert!(run(Role::All, &a).iter().all(|(s, _)| *s == Status::Ok));
+        let wrong = Addresses {
+            node_domain: Some("wrong.example.net".into()),
+            ..a.clone()
+        };
+        let c = run(Role::All, &wrong);
+        assert_eq!(c.len(), 3);
+        assert_eq!(c[2].0, Status::Warn);
+        assert_eq!(
+            c[2].1,
+            "wrong.example.net resolves to 45.77.10.5, not to the node's address 45.77.10.6 (node.ip)"
+        );
+        let missing = Addresses {
+            shop_domain: Some("new.example.org".into()),
+            ..a
+        };
+        let c = run(Role::All, &missing);
+        assert_eq!(c[1].0, Status::Warn);
+        assert!(
+            c[1].1
+                .contains("does not resolve yet; point it at 45.77.10.5")
+        );
     }
 
     #[test]

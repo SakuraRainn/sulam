@@ -6,6 +6,10 @@
 //! name = "Night Owl"           # shown on the buyer pages; default: the domain
 //! domain = "vpn.example.com"   # default: <public-ip>.sslip.io, for testing
 //! public_ip = "203.0.113.7"    # when the server is behind 1:1 NAT
+//! # ip = "203.0.113.7"         # the shop's own address on this server; the
+//!                              # shop (8443/tcp, its port 80) listens only
+//!                              # there. With [node] ip, for --role all on
+//!                              # two public IPs (needed on mainnet).
 //!
 //! [acme]
 //! directory = "production"     # or "staging", or an ACME directory URL
@@ -76,11 +80,17 @@
 //! [node]                       # the node's own site (docs/design/node.md)
 //! domain = "notes.example.net" # required on mainnet; not under the shop's
 //!                              # domain; default on Sepolia: <ip>.sslip.io
-//! site = "/srv/www"            # a folder of static files, or
+//! site = "/srv/www"            # a folder of static files, or "library" (a
+//!                              # mirror of free documentation, built at
+//!                              # install), or
 //! # site_target = "127.0.0.1:8444"  # your own HTTPS server on loopback
 //!                              # (it then serves port 80 too). Mainnet needs
-//!                              # one of the two; Sepolia shows a placeholder.
-//! site_name = "Field Notes"    # the placeholder's title; default the domain
+//!                              # one of the three; Sepolia shows a placeholder.
+//! site_name = "Field Notes"    # the library's or placeholder's title;
+//!                              # default the domain
+//! # ip = "198.51.100.4"        # the node's own address on this server;
+//!                              # 443/tcp, 443/udp and its port 80 listen
+//!                              # only there (see [server] ip)
 //! ```
 
 use std::fs;
@@ -130,14 +140,20 @@ pub struct Node {
     /// The node's own domain. Required on mainnet; on Sepolia the default
     /// is the sslip.io name of the server's public address.
     pub domain: Option<String>,
-    /// A folder of static files to serve, or `"library"` (a mirror of GNU
-    /// manuals; not available yet).
+    /// A folder of static files to serve, or `"library"` (a mirror of free
+    /// documentation that step 10 builds; `crate::site::library`).
     pub site: Option<String>,
     /// The loopback `host:port` of the operator's own HTTPS server, instead
     /// of `site`. That server then also serves port 80.
     pub site_target: Option<String>,
-    /// The site's name (the placeholder page's title); default the domain.
+    /// The site's name (the library's index or the placeholder page's
+    /// title); default the domain.
     pub site_name: Option<String>,
+    /// The node's own address on this server: VLESS, Hysteria and the
+    /// node's port 80 listen only there. With `[server] ip`, the shop and
+    /// the node have separate public IPs (docs/design/node.md, "Shop and
+    /// nodes on separate IPs"); `--role all` on mainnet needs both.
+    pub ip: Option<IpAddr>,
 }
 
 /// How the install runs.
@@ -573,6 +589,20 @@ pub struct Server {
     pub domain: Option<String>,
     /// The server's public address, when its interfaces don't show it.
     pub public_ip: Option<IpAddr>,
+    /// The shop's own address on this server: the control server's 8443/tcp
+    /// and step 3's port 80 listen only there. See [`Node::ip`].
+    pub ip: Option<IpAddr>,
+}
+
+/// Checks an address the shop or the node listens on (`at` names it).
+fn check_listen_ip(at: &str, ip: IpAddr) -> Result<(), String> {
+    if ip.is_unspecified() || ip.is_loopback() || ip.is_multicast() {
+        return Err(format!(
+            "{at} {ip}: give one public address of this server, not a loopback, \
+             wildcard or multicast one"
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -667,7 +697,34 @@ impl Config {
             check_rpc_url(u).map_err(|e| format!("control.rpc_urls: {e}"))?;
         }
         crate::nodesite::check_static(&c.node)?;
+        c.check_ips()?;
         Ok(c)
+    }
+
+    /// `[server] ip` and `[node] ip`: real addresses, not the same one, and
+    /// `[server] ip` not with `public_ip` (that one names an address the
+    /// server does not have, behind 1:1 NAT; `ip` must be on the server).
+    fn check_ips(&self) -> Result<(), String> {
+        if let Some(ip) = self.server.ip {
+            check_listen_ip("server.ip", ip)?;
+            if self.server.public_ip.is_some() {
+                return Err("server.ip and server.public_ip are both set: keep one. \
+                            public_ip is for a server behind 1:1 NAT; ip is an address \
+                            on this server that the shop listens on"
+                    .into());
+            }
+        }
+        if let Some(ip) = self.node.ip {
+            check_listen_ip("node.ip", ip)?;
+            if self.server.ip == Some(ip) {
+                return Err(format!(
+                    "server.ip and node.ip are both {ip}: the shop and the node need \
+                     separate addresses (docs/design/node.md, \"Shop and nodes on \
+                     separate IPs\")"
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// The plans of step 9, in file order: `[[plans]]`, or else the single
@@ -1027,6 +1084,32 @@ price = "5"
         assert_eq!(decimal(12_500_000, 6), "12.5");
         assert_eq!(decimal(5_000_000, 6), "5");
         assert_eq!(decimal(1, 18), "0.000000000000000001");
+    }
+
+    #[test]
+    fn the_shop_and_the_node_may_each_name_their_own_address() {
+        let c =
+            Config::parse("[server]\nip = \"45.77.10.5\"\n[node]\nip = \"2a01:4f8::7\"\n").unwrap();
+        assert_eq!(c.server.ip, Some("45.77.10.5".parse().unwrap()));
+        assert_eq!(c.node.ip, Some("2a01:4f8::7".parse().unwrap()));
+        assert_eq!(Config::parse("").unwrap().node.ip, None);
+        for (toml, says) in [
+            (
+                "[server]\nip = \"45.77.10.5\"\n[node]\nip = \"45.77.10.5\"\n",
+                "separate",
+            ),
+            ("[server]\nip = \"0.0.0.0\"\n", "server.ip 0.0.0.0"),
+            ("[node]\nip = \"127.0.0.1\"\n", "node.ip 127.0.0.1"),
+            ("[node]\nip = \"::\"\n", "node.ip ::"),
+            (
+                "[server]\nip = \"45.77.10.5\"\npublic_ip = \"45.77.10.6\"\n",
+                "keep one",
+            ),
+            ("[node]\nip = \"node.example\"\n", "invalid IP address"),
+        ] {
+            let e = Config::parse(toml).unwrap_err();
+            assert!(e.contains(says), "{toml}: {e}");
+        }
     }
 
     #[test]

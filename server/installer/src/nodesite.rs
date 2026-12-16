@@ -14,9 +14,9 @@
 //!   of the operator's own HTTPS server (`site_target`), which then serves
 //!   port 80 too. On mainnet one of the two is required. On Sepolia the node
 //!   shows a plain placeholder page when neither is set.
-//!   `site = "library"` (a mirror of GNU manuals) is not built yet: on
-//!   Sepolia the placeholder is used and the installer says so; on mainnet
-//!   it stops.
+//!   `site = "library"` is the library mirror: step 10 builds it from free
+//!   documentation into [`crate::paths::LIBRARY_SITE`] (`crate::site::library`),
+//!   and sulam-node serves that folder.
 //!
 //! The installer hands these to sulam-node as `sulam-node join` or
 //! `sulam-node configure` options (step 10, [`NodeSite::args`]).
@@ -32,8 +32,8 @@ use crate::tls::domain;
 /// sulam-node's site port on 127.0.0.1 (server/node/src/settings.rs,
 /// `DEFAULT_SITE_PORT`): Reality's target and Hysteria's masquerade.
 pub const SITE_PORT: u16 = 62792;
-/// `site = "library"`: the GNU manual mirror, built by another installer
-/// module (not yet).
+/// `site = "library"`: the library mirror (`crate::site::library`), built
+/// by step 10.
 pub const LIBRARY: &str = "library";
 /// Loopback ports a `site_target` may not use: sulam-node's and Hysteria's
 /// own, and the control server's management port.
@@ -48,6 +48,9 @@ pub enum Content {
     Folder(String),
     /// The operator's own HTTPS server on loopback.
     Target(SocketAddr),
+    /// The library mirror, built by step 10 into
+    /// [`crate::paths::LIBRARY_SITE`].
+    Library,
     /// The placeholder page (Sepolia only).
     Placeholder,
 }
@@ -68,6 +71,7 @@ impl NodeSite {
         let mut v = vec!["--domain".to_string(), self.domain.clone()];
         match &self.content {
             Content::Folder(f) => v.extend(["--site".into(), f.clone()]),
+            Content::Library => v.extend(["--site".into(), crate::paths::LIBRARY_SITE.into()]),
             Content::Target(t) => v.extend(["--site-target".into(), t.to_string()]),
             Content::Placeholder => {}
         }
@@ -224,22 +228,7 @@ pub fn plan(
     }
     let content = match (&n.site, &n.site_target) {
         (_, Some(t)) => Content::Target(target(t)?),
-        (Some(s), None) if s == LIBRARY => {
-            if mainnet {
-                return Err(format!(
-                    "node.site = \"{LIBRARY}\": the library mirror is not available yet. On \
-                     {} give a folder of your own (site = \"/srv/www\") or your web server \
-                     (site_target)",
-                    network.name()
-                ));
-            }
-            notes.push(
-                "note: the library mirror is not built yet; the node shows a plain \
-                 placeholder page for now."
-                    .into(),
-            );
-            Content::Placeholder
-        }
+        (Some(s), None) if s == LIBRARY => Content::Library,
         (Some(s), None) => {
             if HIDDEN
                 .iter()
@@ -315,6 +304,7 @@ mod tests {
             site: site.map(Into::into),
             site_target: target.map(Into::into),
             site_name: None,
+            ip: None,
         }
     }
 
@@ -456,14 +446,26 @@ mod tests {
     }
 
     #[test]
-    fn the_library_is_not_available_yet() {
+    fn the_library_is_served_from_its_own_folder() {
         let n = node(Some("notes.example.net"), Some("library"), None);
-        let e = plan(&n, Network::EthereumMainnet, None, IP, ok_folder).unwrap_err();
-        assert!(e.contains("not available yet"), "{e}");
-        let p = plan(&n, Network::Sepolia, None, IP, ok_folder).unwrap();
-        assert_eq!(p.content, Content::Placeholder);
-        assert_eq!(p.notes.len(), 1);
-        assert!(p.notes[0].contains("library mirror is not built yet"));
+        for net in [
+            Network::EthereumMainnet,
+            Network::OpMainnet,
+            Network::Sepolia,
+        ] {
+            let p = plan(&n, net, None, IP, |_| panic!("no folder to check")).unwrap();
+            assert_eq!(p.content, Content::Library);
+            assert!(p.notes.is_empty(), "{:?}", p.notes);
+            assert_eq!(
+                p.args("https://acme.test/dir", true)[..4],
+                [
+                    "--domain",
+                    "notes.example.net",
+                    "--site",
+                    "/var/lib/sulam/library/site"
+                ]
+            );
+        }
     }
 
     #[test]
