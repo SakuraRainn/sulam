@@ -38,7 +38,7 @@ One per service.
 - Sending (`--send true`) is off until installer step 10 turns it on ([Setup flow](installer.md#setup-flow)). The operator can turn it off again; orders that need a transaction then wait in the console.
 - A buyer reaches their order with a checkout secret carried in the return address; only its SHA-256 is stored. Wallet sign-in is not built yet.
 - A buyer whom Eravon does not bring back can paste the receipt on the order page (in the Eravon app: Orders, the order, **Copy receipt** on its Overview). The form posts to `/order/receipt` and runs the same checks as the return page and `POST /api/receipt`; a receipt whose order belongs to another checkout is refused. The form is shown only while no paid order is bound to the checkout.
-- An unbound checkout is kept for Eravon's open window plus 1 day (3 days), then deleted. Until then a receipt pasted for it is still accepted. It holds only the secret's SHA-256, the plan and the time.
+- An unbound checkout is kept for its plan's open window plus 1 day, then deleted. The window is the one in the plan's published offer, which the installer records (3 days for a plan with the 2 days step 7 sets). For a plan whose window is not recorded, it is kept for 3 days. Until then a receipt pasted for it is still accepted. It holds only the secret's SHA-256, the plan and the time.
 
 ## Plans
 

@@ -53,3 +53,4 @@ Sulam 通过 Eravon 托管收款。每个运营者用自己的 Eravon 卖家密�
 3. 为订单付款的地址，使筛查核对真正的付款人（[制裁筛查](../proposal/operator-duties.zh.md#制裁筛查)）。2026-12-15 已答复：没有命令报告这些地址，Eravon 只把资金当作余额读取。Sulam 自行读取转入预算地址的 USDC `Transfer` 日志（[制裁名单](control.zh.md#制裁名单)）。退款总是退到 `buyerPayout`。
 4. 在 `seller-order-list` 的每一行加上 `termsHash`，以便把订单对应到套餐。尚待答复。
 5. 一个用某个席位的密钥、从 initcode 文件部署合约的命令，与其他发送一样防止重复发送。安装程序要用卖家密钥部署 sulam-split（[安装流程](installer.zh.md#安装流程)）；目前没有命令能做到（`seller-wallet-send` 只发送代币）。2026-12-14 提出。尚待答复。
+6. 一个报告已发布商品 `openWindow` 和 `expiry` 的卖家命令，例如放在 `seller-product-show` 里。在此之前，安装程序在卖家数据目录上用 `buyer-open --link` 读取它们；没有买家密钥时，这个命令只读（[安装流程](installer.zh.md#安装流程)）。2026-12-15 提出。尚待答复。
