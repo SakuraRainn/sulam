@@ -11,6 +11,7 @@ One per service.
 - Order watcher: also follows the operator's Eravon orders on chain, so a buyer who doesn't come back is still served.
 - Screening queue and provisioning: creates credentials on nodes once an order is opened ([Control ↔ node protocol](protocol.md)).
 - Serves the web app and its API (behind wallet sign-in).
+- `name` (optional): the service's name, shown in the header of the buyer pages. From `[server] name` in sulam.toml; one line of 1 to 60 characters. Absent: the pages show the host of `public_url`. The address where buyers get the Eravon app is fixed in the code (Eravon's releases page), not a setting.
 - Subscription endpoint: the URL proxy apps (Clash, sing-box, v2rayN) fetch configs from.
 - Stores only what [Data retention](../proposal/operator-duties.md#data-retention) allows. The link between a buyer's wallet and their subscription is kept only until the subscription expires.
 
@@ -20,6 +21,12 @@ One per service.
 - The step that is running, and its `eravon` run, finish and are recorded. The server waits at most one run's timeout (`eravon.timeout_secs`) plus 15 seconds, then exits. A step cut short runs again at the next start; every step is safe to run again.
 - The unit sends SIGTERM to the server only (`KillMode=mixed`), so the `eravon` run is not signalled. Its `TimeoutStopSec` is longer than the server's wait ([Setup flow](installer.md#setup-flow)).
 - The log says only "stopping" and "stopped".
+
+## Admin commands
+
+- The operator runs them as root: `sudo sulam-control queue`. `--config` defaults to `/etc/sulam/control/control.json`.
+- The admin socket (`/var/lib/sulam/control/admin/control.sock`, 0600 in a 0700 folder) and the state belong to the `sulam` user. Run as root, `sulam-control` starts itself again as `sulam`, with the same arguments and without root's groups; nothing in the state directory becomes root's. Any other account gets one line: run it as root or as `sulam`.
+- `serve` and `payout` are not switched. Their units run them as `sulam`, and only the payout's unit gets the payout key (`LoadCredential=`). Run as root, they refuse and name the unit to start (`systemctl start sulam-control.service`, `systemctl start sulam-payout.service`).
 
 ## Storage and access
 

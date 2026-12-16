@@ -6,6 +6,12 @@ Part of [DESIGN.md](../../DESIGN.md).
 
 Served by the control server. One app, two views, same wallet sign-in.
 
+**Buyer pages (served now)**
+
+- Until `apps/web` exists, the control server serves plain buyer pages: the shop (`/`), the order page (`/order?c=…`), the refund confirmation (`/order/refund`) and the return page's errors (`/paid`). They are HTML with one stylesheet (`/style.css`) and one script that only adds Copy buttons (`/copy.js`). Both are named by a hash of their content and cached. Nothing loads from another site. They work without JavaScript and follow the system's light or dark setting.
+- Language: `?lang=en|zh` in the address, else the browser's `Accept-Language`, else English; no cookie. Links and forms keep the language, and the header has a switch.
+- The order page's heading is the order's state in plain words. The page shows the subscription link (with a QR code drawn on the server), traffic against the cap, the refund window and time left, Refund and Keep and unlock, and the order number as the Eravon app shows it (`<chain> · 0x<8 hex>…<4 hex>` of the order contract), with the full address to paste into the app's Orders search. It never shows a buyer's address or the refund transaction (G1). The header shows the service's `name`, else its host.
+
 **Sign-in**
 
 1. **Connect:** the buyer connects their wallet. This is enough to show public, on-chain data (orders, escrow state, refunds).

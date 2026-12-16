@@ -11,6 +11,7 @@
 - 订单监视：同时跟踪运营者在链上的 Eravon 订单，即使买家没有返回，也照样为其开通服务。
 - 筛查队列与开通：订单开启后，在节点上创建凭证（[控制服务器 ↔ 节点协议](protocol.zh.md)）。
 - 提供网页应用及其 API（需钱包登录）。
+- `name`（可选）：机场名称，显示在买家页面的页头。来自 sulam.toml 的 `[server] name`；一行，1 到 60 个字符。未设置时，页面显示 `public_url` 的主机名。买家获取 Eravon 应用的地址写在代码里（Eravon 的发布页），不是配置项。
 - 订阅端点：代理客户端（Clash、sing-box、v2rayN）获取配置的 URL。
 - 只保存[数据保留](../proposal/operator-duties.zh.md#数据保留) 允许的数据。买家钱包与其订阅之间的关联只保留到订阅到期为止。
 
@@ -20,6 +21,12 @@
 - 正在进行的步骤及其 `eravon` 运行会完成并被记录。服务器最多等待一次运行的超时（`eravon.timeout_secs`）再加 15 秒，然后退出。被中断的步骤在下次启动时重新运行；每个步骤都可以安全地重新运行。
 - 服务单元只向服务器发送 SIGTERM（`KillMode=mixed`），因此 `eravon` 运行不会收到该信号。其 `TimeoutStopSec` 长于服务器的等待时间（[安装流程](installer.zh.md#安装流程)）。
 - 日志只写 "stopping" 和 "stopped"。
+
+## 管理命令
+
+- 运营者以 root 身份运行：`sudo sulam-control queue`。`--config` 默认为 `/etc/sulam/control/control.json`。
+- 管理套接字（`/var/lib/sulam/control/admin/control.sock`，0600，位于 0700 的目录中）和状态都属于 `sulam` 用户。以 root 运行时，`sulam-control` 以 `sulam` 身份、用相同参数重新启动自己，不带 root 的附加组；状态目录中不会出现属于 root 的文件。其他账户只会看到一行提示：请以 root 或 `sulam` 身份运行。
+- `serve` 和 `payout` 不切换用户。它们的服务单元以 `sulam` 运行它们，且只有提取服务的单元能拿到提取密钥（`LoadCredential=`）。以 root 运行时，它们拒绝执行，并说明应启动的服务（`systemctl start sulam-control.service`、`systemctl start sulam-payout.service`）。
 
 ## 存储与访问
 
