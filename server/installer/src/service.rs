@@ -147,6 +147,8 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     ctx.runner
         .run_ok("systemctl", &["try-restart", unit::CONTROL])?;
     println!("  control server: restarted with the config just written (if it was running).");
+    // That restart also runs a program step 1 replaced.
+    system::restart::restarted(ctx, unit::CONTROL)?;
     ctx.runner.run_ok(
         "systemctl",
         &["enable", "--now", unit::FIREWALL, unit::CONTROL],
@@ -954,6 +956,20 @@ mod tests {
         res.unwrap();
         assert!(!control_config(&t)["payout"].is_null());
         order(&r);
+    }
+
+    #[test]
+    fn step_10s_restart_counts_for_a_changed_control_program() {
+        // Step 1 replaced sulam-control in this run: the restart of step 10
+        // is the one restart, and the state no longer asks for it.
+        let t = TestDir::new("restart-program");
+        let (res, r, st) = run_in(&t, Role::All, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.state.restarts = vec![unit::CONTROL.into(), unit::NODE.into()];
+        });
+        res.unwrap();
+        let restarts: Vec<_> = r.calls.iter().filter(|c| c.contains("restart")).collect();
+        assert_eq!(restarts, ["systemctl try-restart sulam-control.service"]);
+        assert_eq!(st.restarts, [unit::NODE]);
     }
 
     #[test]

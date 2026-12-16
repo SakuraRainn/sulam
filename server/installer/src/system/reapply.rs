@@ -10,8 +10,9 @@
 //! daemon-reload`; Sulam's firewall table loaded again (the new script is
 //! checked with `nft -c` before it replaces the old one; loading it replaces
 //! table inet sulam and nothing else); and `systemctl try-restart` of each
-//! changed unit, which restarts it only if it is running. With nothing
-//! changed it prints nothing and restarts nothing.
+//! changed unit, which restarts it only if it is running, together with
+//! the services whose program step 1 replaced (`restart.rs`), once each.
+//! With nothing changed it prints nothing and restarts nothing.
 //!
 //! sulam-control is left to step 10 when step 10 runs in this same run: it
 //! restarts the control server anyway, after writing its config.
@@ -143,22 +144,14 @@ fn apply(
         r.run_ok("systemctl", &["reload-or-restart", units::FIREWALL])?;
         r.run_ok(nft, &["list", "table", "inet", "sulam"])?;
     }
-    // Step 10 restarts the control server itself when it runs in this run.
-    let step_10_runs =
-        Step::for_role(ctx.state.role()).contains(&Step::Start) && !ctx.state.is_done(Step::Start);
-    for (name, _) in unit_changes {
-        match *name {
-            units::FIREWALL => {}
-            units::CONTROL if step_10_runs => {
-                println!("Updated {name}; step 10 restarts it.");
-            }
-            _ => {
-                println!("Updated {name}; restarting it if it is running.");
-                r.run_ok("systemctl", &["try-restart", name])?;
-            }
-        }
-    }
-    Ok(())
+    // With the services whose program changed, once each; step 10
+    // restarts the control server itself when it runs in this run.
+    let changed: Vec<&str> = unit_changes
+        .iter()
+        .map(|(n, _)| *n)
+        .filter(|n| *n != units::FIREWALL)
+        .collect();
+    super::restart::run(ctx, &changed)
 }
 
 /// The change to `path` if `new` differs from what is there.
@@ -409,6 +402,54 @@ mod tests {
                 "systemctl try-restart sulam-control.service",
             ]
         );
+    }
+
+    #[test]
+    fn a_changed_unit_and_program_restart_the_service_once() {
+        let (t, mut state) = set_up("reapply-program", Role::All, Step::for_role(Role::All));
+        state.restarts = vec![units::NODE.into(), units::CONTROL.into()];
+        age(
+            &unit_path(&t, units::NODE),
+            "Group=sulam-node",
+            "Group=sulam",
+        );
+        let root = t.root();
+        let mut r = Script::new(installed);
+        let mut ctx = Ctx::for_test(&root, state, &mut r);
+        reapply(&mut ctx).unwrap();
+        // The pass after reapply finds nothing left to restart.
+        crate::system::restart::pending(&mut ctx).unwrap();
+        assert!(ctx.state.restarts.is_empty());
+        drop(ctx);
+        assert_eq!(
+            effects(&r),
+            [
+                "systemctl daemon-reload",
+                "systemctl try-restart sulam-node.service",
+                "systemctl try-restart sulam-control.service",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_changed_control_unit_and_program_wait_for_step_10() {
+        let not_10: Vec<Step> = Step::for_role(Role::All)
+            .iter()
+            .copied()
+            .filter(|s| !matches!(s, Step::Start | Step::Done))
+            .collect();
+        let (t, mut state) = set_up("reapply-program-10", Role::All, &not_10);
+        state.restarts = vec![units::CONTROL.into()];
+        age(&unit_path(&t, units::CONTROL), "KillMode=mixed\n", "");
+        let root = t.root();
+        let mut r = Script::new(installed);
+        let mut ctx = Ctx::for_test(&root, state, &mut r);
+        reapply(&mut ctx).unwrap();
+        crate::system::restart::pending(&mut ctx).unwrap();
+        // Left for step 10, which takes it out when it restarts it.
+        assert_eq!(ctx.state.restarts, [units::CONTROL]);
+        drop(ctx);
+        assert_eq!(effects(&r), ["systemctl daemon-reload"]);
     }
 
     #[test]

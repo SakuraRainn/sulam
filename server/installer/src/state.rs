@@ -350,6 +350,12 @@ pub struct State {
     pub tls: Option<Tls>,
     #[serde(default)]
     pub seller: Seller,
+    /// Services to restart because step 1 replaced their program
+    /// (system/restart.rs). Recorded before the file is replaced and
+    /// cleared once restarted, so a failed restart is tried again on the
+    /// next run. Absent in a state written before this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restarts: Vec<String>,
 }
 
 impl State {
@@ -363,6 +369,7 @@ impl State {
             components: BTreeMap::new(),
             tls: None,
             seller: Seller::default(),
+            restarts: Vec::new(),
         }
     }
 

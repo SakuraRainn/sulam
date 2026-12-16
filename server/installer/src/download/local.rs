@@ -23,6 +23,7 @@ use crate::fsutil;
 use crate::install::Ctx;
 use crate::paths;
 use crate::state::{Installed, State, Step};
+use crate::system::restart;
 
 /// The version recorded for a local build.
 pub const VERSION: &str = "local";
@@ -113,6 +114,10 @@ pub fn install(
             println!("  {name} (local build, SHA-256 {hash}): installed earlier.");
             continue;
         }
+        // Recorded before the file is replaced: see system/restart.rs.
+        if on_disk.as_ref().is_some_and(|h| *h != hash) {
+            restart::note_program(ctx, name)?;
+        }
         fsutil::write_atomic(&dest, &data, 0o755)
             .map_err(|e| format!("{}: {e}", dest.display()))?;
         ctx.state.components.insert(
@@ -170,7 +175,8 @@ pub fn kept(ctx: &Ctx, names: &[&'static str]) -> Result<Vec<&'static str>, Stri
 }
 
 /// On a run after step 1 is done: with `--binaries`, installs Sulam's own
-/// programs again where the files changed, and says what to restart;
+/// programs again where the files changed (the services that run them are
+/// restarted once step 2's files are in place: system/restart.rs);
 /// without, says that the local builds are kept. Step 1 itself does both
 /// when it runs.
 pub fn refresh(ctx: &mut Ctx, arch: Arch) -> Result<(), String> {
@@ -190,20 +196,6 @@ pub fn refresh(ctx: &mut Ctx, arch: Arch) -> Result<(), String> {
     };
     require_sepolia(ctx.state.network())?;
     println!("{}", notice(&dir));
-    let replaced = install(ctx, &dir, &names, arch)?;
-    let step_10_runs =
-        !ctx.state.is_done(Step::Start) && Step::for_role(ctx.state.role()).contains(&Step::Start);
-    for name in replaced {
-        if !ctx.state.is_done(Step::System) {
-            continue;
-        }
-        if name == "sulam-control" && step_10_runs {
-            println!("  sulam-control: step 10 restarts it in this run.");
-        } else {
-            // The installer restarts a service for a changed unit or
-            // config, not yet for a changed program.
-            println!("  {name}: restart it to run the new build: systemctl restart {name}.service");
-        }
-    }
+    install(ctx, &dir, &names, arch)?;
     Ok(())
 }
