@@ -274,4 +274,19 @@ mod tests {
         assert_eq!(percent_decode(&percent_encode("a b/c:d")), "a b/c:d");
         assert_eq!(percent_decode("bad%zz%"), "bad%zz%");
     }
+
+    #[test]
+    fn percent_encode_makes_a_safe_query_value() {
+        // Everything a query value or fragment may not hold as is.
+        assert_eq!(
+            percent_encode("a:/?=&#% +b"),
+            "a%3A%2F%3F%3D%26%23%25%20%2Bb"
+        );
+        // Non-ASCII as its UTF-8 bytes.
+        assert_eq!(percent_encode("夜é"), "%E5%A4%9C%C3%A9");
+        // Unreserved characters stay.
+        assert_eq!(percent_encode("Az09-_.~"), "Az09-_.~");
+        let s = "https://h.example:8443/sub/x?format=clash&n=夜 #%";
+        assert_eq!(percent_decode(&percent_encode(s)), s);
+    }
 }
