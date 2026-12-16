@@ -10,6 +10,7 @@ import { pageHref } from '../../lib/wiki';
   toc={[
     { id: 'status', label: '目前进展' },
     { id: 'need', label: '需要准备什么' },
+    { id: 'get', label: '获取 Sulam' },
     { id: 'config', label: '设置文件' },
     { id: 'run', label: '运行安装程序' },
     { id: 'steps', label: '各个步骤' },
@@ -31,8 +32,8 @@ import { pageHref } from '../../lib/wiki';
       Sepolia 上接受。
     </p>
     <p>
-      <strong>尚无正式发布。</strong>Sulam 自己的程序还没有固定到已发布的版本，所以在发布之前，第
-      1 步会停下。本指南描述的是已经写好的安装程序。
+      <strong>尚无正式发布。</strong>Sulam 自己的程序还没有作为固定版本发布。在此之前，请从源代码构建（见<a
+      href="#get">获取 Sulam</a>），并用 <code>--binaries</code> 交给安装程序。这只适用于 Sepolia。
     </p>
   </div>
 
@@ -79,6 +80,34 @@ import { pageHref } from '../../lib/wiki';
     </div>
   </dl>
 
+  <h2 id="get">获取 Sulam</h2>
+  <p>
+    Sulam 目前还没有正式发布。请在任意 x86_64 Linux 机器上（Ubuntu 22.04 或 24.04、Debian
+    12）以 root 或 sudo 从源代码构建：
+  </p>
+  <div class="cmd">
+    <code>{`apt-get update
+apt-get install -y --no-install-recommends ca-certificates curl build-essential musl-tools git
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+. "$HOME/.cargo/env"
+git clone https://github.com/SakuraRainn/sulam.git && cd sulam
+rustup toolchain install
+rustup target add x86_64-unknown-linux-musl
+cargo build --release --locked --target x86_64-unknown-linux-musl -p sulam-installer -p sulam-control -p sulam-node`}</code>
+  </div>
+  <p>
+    这需要几分钟和约 2 GB 磁盘空间，可以在服务器本机或另一台机器上进行。程序位于{' '}
+    <code>target/x86_64-unknown-linux-musl/release/</code>：<code>sulam</code>、<code>sulam-control</code>{' '}
+    和 <code>sulam-node</code>。把它们复制到服务器上的同一个文件夹，例如{' '}
+    <code>/root/sulam-bin/</code>，并用 <code>--binaries</code> 把该文件夹交给安装程序。如果你使用
+    Nix，用同样的参数运行 <code>nix develop -c cargo build …</code> 即可得到固定的构建环境。
+  </p>
+  <p>
+    这些构建不是固定的发布版本，也没有记录在 <b class="zk">Zikaron</b>{' '}
+    中。安装程序会说明这一点，并在主网上拒绝它们。<b class="zk">Eravon</b>{' '}
+    命令行、Xray 和 Hysteria 仍由安装程序下载并核验。
+  </p>
+
   <h2 id="config">设置文件</h2>
   <p>
     安装程序提出的每个问题，也都可以在文件里回答。建议从一开始就用文件：有些答案只能在文件里给出，而续装时也会重新读取同一个文件。Sepolia
@@ -104,11 +133,19 @@ bps = 9700
 address = "<judge-address>"
 label = "Judge"
 
-[plan]                         # 默认值
+[[plans]]                      # 默认值
+id = "p100"
 title = "100 GB / 30 days"
 gb = 100
 days = 30
-price = "5"                    # USDC`}</code>
+price = "5"                    # USDC
+
+[[plans]]
+id = "p1"
+title = "1 GB / 30 days"
+gb = 1
+days = 30
+price = "5"`}</code>
   </div>
   <p>
     上游维护者的收款地址没有默认值，在提案中仍待确定。Sepolia 测试时，请使用你自己控制的地址。
@@ -117,11 +154,11 @@ price = "5"                    # USDC`}</code>
   <h2 id="run">运行安装程序</h2>
   <p>以 root 身份，先检查服务器。这一步不做任何改动：</p>
   <div class="cmd">
-    <code>sulam preflight --role all</code>
+    <code>/root/sulam-bin/sulam preflight --role all</code>
   </div>
   <p>然后把控制服务器和一个节点装在同一台服务器上：</p>
   <div class="cmd">
-    <code>sulam install --role all --network sepolia --config /root/sulam.toml</code>
+    <code>/root/sulam-bin/sulam install --role all --network sepolia --config /root/sulam.toml --binaries /root/sulam-bin</code>
   </div>
   <p>
     每一步都把进度记在 <code>/var/lib/sulam/install-state.json</code>{' '}
@@ -175,8 +212,8 @@ price = "5"                    # USDC`}</code>
       <strong>判官。</strong>添加文件里列出的判官和行会，或询问一位判官的地址和名称。
     </li>
     <li>
-      <strong>第一个套餐。</strong>把套餐发布为 <b class="zk">Eravon</b>{' '}
-      商品：1 小时交付期限、3 天确认期限，退款档位为 0%、25%、50%、75% 和 100%。1 GB 为
+      <strong>套餐。</strong>把文件中的每个套餐发布为 <b class="zk">Eravon</b>{' '}
+      商品，每个都先征得你的同意：1 小时交付期限、3 天确认期限，退款档位为 0%、25%、50%、75% 和 100%。1 GB 为
       1024³ 字节，即代理软件显示的单位。安装程序不设置年付套餐。
     </li>
     <li>
@@ -239,8 +276,7 @@ price = "5"                    # USDC`}</code>
 
   <h2 id="daily">日常命令</h2>
   <p>
-    以 root 身份运行。程序位于 <code>/opt/sulam/bin/sulam-control</code>，输出为
-    JSON。任何输出都不含买家地址。
+    以 root 身份运行，例如 <code>sudo sulam-control queue</code>。输出为 JSON。任何输出都不含买家地址。
   </p>
   <dl>
     <div>
