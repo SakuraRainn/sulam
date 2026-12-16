@@ -455,6 +455,28 @@ mod tests {
         assert!(!text.contains("127.0.0.1"));
     }
 
+    /// Without a listen address (one IP, the Sepolia default) the config is
+    /// written byte for byte as before. The golden files were made by the
+    /// code before the node bound its outgoing traffic to `listen`.
+    #[test]
+    fn unchanged_without_a_listen_address() {
+        let key = RealityKey {
+            private: "PRIVATE".into(),
+            public: "PUBLIC".into(),
+        };
+        for (s, want) in [
+            (sample(), include_str!("testdata/xray-plain.json")),
+            (
+                crate::settings::tests::site_sample(),
+                include_str!("testdata/xray-site.json"),
+            ),
+        ] {
+            assert_eq!(s.listen, None);
+            let c = config(&s, &key, Path::new(SOCK), &users(), &TestHooks::default());
+            assert_eq!(c.to_string(), want);
+        }
+    }
+
     #[test]
     fn xray_user_refusals() {
         // As Xray v26.11.9 sends them: status 2 and the validator's text,

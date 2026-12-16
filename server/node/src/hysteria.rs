@@ -338,6 +338,24 @@ mod tests {
         assert!(!shown.contains("SECRET"), "{shown}");
     }
 
+    /// Without a listen address (one IP, the Sepolia default) the config is
+    /// written byte for byte as before. The golden files were made by the
+    /// code before the node bound its outgoing traffic to `listen`.
+    #[test]
+    fn unchanged_without_a_listen_address() {
+        for (s, want) in [
+            (sample(), include_str!("testdata/hysteria-plain.json")),
+            (
+                crate::settings::tests::site_sample(),
+                include_str!("testdata/hysteria-site.json"),
+            ),
+        ] {
+            assert_eq!(s.listen, None);
+            let c = config(&s, "/c.crt", "/c.key", "SECRET", &TestHooks::default());
+            assert_eq!(c.to_string(), want);
+        }
+    }
+
     #[test]
     fn with_its_own_site_hysteria_masquerades_as_it() {
         let s = crate::settings::tests::site_sample();
