@@ -5,7 +5,15 @@
 //! (docs/design/protocol.md#messages).
 //!
 //! VLESS runs over TCP with Reality; the flow comes from the node's
-//! `endpoints.vless.flow`. Hysteria 2 uses the node's self-signed
+//! `endpoints.vless.flow`. Every server name comes from the node:
+//! `endpoints.vless.sni` and `endpoints.hy2.sni`. A node with its own site
+//! (docs/design/node.md, "Looking like an ordinary website") sends its own
+//! domain in both, and an empty `pin_sha256`: its Hysteria certificate is
+//! from Let's Encrypt, so every format verifies it as usual, with no pin
+//! and no `insecure`. An older node sends the Reality target's name and a
+//! pin; both kinds keep working, since nothing in the protocol changed.
+//!
+//! Without its own site, Hysteria 2 uses the node's self-signed
 //! certificate, pinned by `endpoints.hy2.pin_sha256` (SHA-256 of the
 //! certificate DER, lowercase hex) in every format:
 //!
@@ -450,6 +458,49 @@ mod tests {
                 "{line}"
             );
         }
+    }
+
+    /// A node with its own site: its domain is the server name of both
+    /// protocols, and Hysteria's Let's Encrypt certificate is verified as
+    /// usual in all three formats (no pin, nothing insecure).
+    #[test]
+    fn a_node_with_its_own_site_is_verified_by_its_domain() {
+        let mut d = Data::default();
+        let id = d.create_credential(1000, 99);
+        let c = d.credentials[&id].clone();
+        let mut n = pinned("", "");
+        n.endpoints.vless.sni = "notes.example.net".into();
+        n.endpoints.hy2.sni = "notes.example.net".into();
+
+        let v = vless_uri(&c, &n, "p");
+        assert!(
+            v.contains("&security=reality&sni=notes.example.net&"),
+            "{v}"
+        );
+        let h = hy2_uri(&c, &n, "p");
+        assert!(h.contains("/?sni=notes.example.net#p"), "{h}");
+        assert!(!h.contains("pinSHA256") && !h.contains("insecure"), "{h}");
+
+        let sb = sing_box(&c, &[&n]);
+        assert_eq!(
+            sb["outbounds"][2]["tls"]["server_name"],
+            "notes.example.net"
+        );
+        let tls = &sb["outbounds"][3]["tls"];
+        assert_eq!(tls["server_name"], "notes.example.net");
+        assert_eq!(tls["enabled"], true);
+        assert!(tls.get("certificate_sha256").is_none());
+        assert!(tls.get("insecure").is_none());
+
+        let y = clash(&c, &[&n]);
+        let vl = y.lines().find(|l| l.contains("type: vless")).unwrap();
+        assert!(vl.contains("servername: \"notes.example.net\""), "{vl}");
+        let hl = y.lines().find(|l| l.contains("type: hysteria2")).unwrap();
+        assert!(hl.contains("sni: \"notes.example.net\""), "{hl}");
+        assert!(
+            !hl.contains("fingerprint:") && !hl.contains("skip-cert-verify"),
+            "{hl}"
+        );
     }
 
     #[test]

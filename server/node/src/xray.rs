@@ -25,6 +25,16 @@
 //!   users without a restart (app/proxyman/command/command.go). Removing a
 //!   user does not close its open connections (proxy/vless/inbound/inbound.go),
 //!   see [`crate::core::xray_lingering`].
+//! - Reality's `target` (the older name `dest` is read too) is a
+//!   `host:port`, a bare port, or a Unix socket path; `serverNames` lists
+//!   the names clients may send (infra/conf/transport_security.go:27-52,
+//!   59-96). With the node's own site, the target is that site on
+//!   `127.0.0.1:<site port>` (or the operator's `site_target`) and the only
+//!   server name is the node's domain. REALITY (XTLS/REALITY 4bb46b2,
+//!   tls.go:336-376) accepts a target whose Server Hello is TLS 1.3 with an
+//!   X25519 or X25519MLKEM768 key share, followed by a Change Cipher Spec
+//!   record; rustls, which serves the local site, sends both (its
+//!   `emit_fake_ccs`, server/tls13.rs, outside QUIC).
 //! - freedom blocks private and loopback destinations by default for VLESS
 //!   inbounds (proxy/freedom/freedom.go `getDefaultFinalRule`). The config
 //!   still lists [`crate::blocklist`] in `finalRules`, so the coverage does
@@ -96,9 +106,9 @@ pub fn config(
             "security": "reality",
             "realitySettings": {
                 "show": false,
-                "target": s.reality_target,
+                "target": s.reality_target(),
                 "xver": 0,
-                "serverNames": [s.reality_server_name],
+                "serverNames": [s.reality_server_name()],
                 "privateKey": reality.private,
                 "shortIds": [s.reality_short_id],
             },
@@ -533,6 +543,30 @@ mod tests {
         let text = c.to_string();
         assert!(!text.contains("0.0.0.0:"));
         assert!(!text.contains("\"0.0.0.0\""));
+    }
+
+    #[test]
+    fn reality_imitates_the_nodes_own_site() {
+        let key = RealityKey::generate().unwrap();
+        let reality = |s: &NodeSettings| {
+            config(s, &key, Path::new(SOCK), &users(), &TestHooks::default())["inbounds"][0]
+                ["streamSettings"]["realitySettings"]
+                .clone()
+        };
+        // An older node without a site: the configured target.
+        let r = reality(&sample());
+        assert_eq!(r["target"], "www.example.com:443");
+        assert_eq!(r["serverNames"], json!(["www.example.com"]));
+        assert!(r.get("dest").is_none());
+        // With its own site: the local site, named by the node's domain.
+        let s = crate::settings::tests::site_sample();
+        let r = reality(&s);
+        assert_eq!(r["target"], "127.0.0.1:62792");
+        assert_eq!(r["serverNames"], json!(["n1.example.org"]));
+        // With the operator's own web server.
+        let mut t = s.clone();
+        t.site.as_mut().unwrap().target = Some("127.0.0.1:8444".into());
+        assert_eq!(reality(&t)["target"], "127.0.0.1:8444");
     }
 
     fn blocked_ips(s: &NodeSettings, hooks: &TestHooks) -> (Vec<Value>, Vec<String>) {

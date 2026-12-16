@@ -25,17 +25,29 @@
 //!    (`sulam-control sanctions-fetch` as `sulam`). A failed fetch is said
 //!    plainly and the step goes on: paid orders wait for the operator until
 //!    a list is in place (docs/design/control.md#sanctions-list).
-//! 4. `--role all`: `sulam-control node add` prints a join token, which goes
-//!    on the stdin of `sulam-node join --host <domain> -` (both as `sulam`),
-//!    then `sulam-node` is enabled and started. Never on a command line, in
-//!    the environment, a log or the state. Skipped once the node has joined
+//! 4. `--role all`: the node's own site (`[node]`, crate::nodesite) is
+//!    checked, with its notes shown, and the operator's agreement to the
+//!    ACME server's terms is taken from step 3's record, else asked (as in
+//!    step 3). `sulam-control node add` prints a join token, which goes on
+//!    the stdin of `sulam-node join --host <node domain> <site options> -`
+//!    (both as `sulam`). Never on a command line, in the environment, a log
+//!    or the state. A node that joined earlier
 //!    (`/etc/sulam/node/control.toml` and `node.crt`, as `sulam-node join`
-//!    itself checks).
-//! 5. Self-check: VLESS on 443/tcp and Hysteria on 443/udp listen
-//!    (`ss`, `--role all`), the subscription URL answers (`/sub/<unknown>`
-//!    gives 404 over TLS), and the seller seat reads its orders from the chain
-//!    (`eravon seller-order-list`, as the order watcher does; it answers
-//!    `unscanned` when no chain node answers, CLI-SCHEMA.md §5).
+//!    itself checks) gets the same settings from `sulam-node configure`
+//!    instead, and is restarted when they changed. Then `sulam-node` is
+//!    enabled and started.
+//! 5. Self-check: `--role all`: the node's certificate is in
+//!    `/etc/sulam/node/tls/fullchain.pem` for its domain (sulam-node gets it
+//!    from Let's Encrypt and starts the proxies only then, so this waits up
+//!    to [`CERT_TRIES`] s); VLESS on 443/tcp and Hysteria on 443/udp listen
+//!    (`ss`); the site answers on `https://127.0.0.1:62792/` with its
+//!    `Alt-Svc` header, and `http://127.0.0.1/` redirects to
+//!    `https://<node domain>/` (both skipped with `site_target`: the
+//!    operator's own server serves them). Then the subscription URL answers
+//!    (`/sub/<unknown>` gives 404 over TLS), and the seller seat reads its
+//!    orders from the chain (`eravon seller-order-list`, as the order
+//!    watcher does; it answers `unscanned` when no chain node answers,
+//!    CLI-SCHEMA.md §5).
 //! 6. Only then: shows the seller address, says this server now signs with
 //!    its key, turns on the daily split payout (`sulam-payout.timer`, once
 //!    step 6 has recorded the split and the payout key), and turns sending
@@ -43,18 +55,21 @@
 //!
 //! Step 11 prints where everything is.
 
-use std::time::Duration;
+use std::net::IpAddr;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
 use crate::config::{USDC_DECIMALS, check_rpc_url, units};
 use crate::fsutil;
 use crate::install::Ctx;
+use crate::nodesite::{self, Content, NodeSite};
 use crate::paths;
 use crate::preflight::Role;
 use crate::seller;
 use crate::state::PublishedPlan;
 use crate::system::{self, units as unit};
+use crate::tls::{acme, cert};
 
 /// The web listener: dashboard, return page, subscriptions.
 const WEB_PORT: u16 = 8443;
@@ -62,11 +77,28 @@ const WEB_PORT: u16 = 8443;
 pub(crate) const MGMT_PORT: u16 = 9443;
 /// How long to wait for a service to come up, in tries one second apart.
 const TRIES: u32 = 30;
+/// How long to wait for the node's certificate, in tries one second apart:
+/// the order and Let's Encrypt's check of port 80 take a while.
+const CERT_TRIES: u32 = 180;
+
+/// The answer to a GET whose redirects are not followed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reply {
+    pub status: u16,
+    pub alt_svc: Option<String>,
+    pub location: Option<String>,
+}
 
 /// What the self-check reaches over the network. Tests answer it.
 pub trait Probe {
     /// The HTTP status of a GET of `url`.
     fn status(&mut self, url: &str) -> Result<u16, String>;
+    /// A GET of `url` on this server's loopback, redirects not followed and
+    /// any certificate taken: the node's names its domain, not 127.0.0.1,
+    /// and its file is checked on its own first.
+    fn local(&mut self, url: &str) -> Result<Reply, String>;
+    /// This server's public addresses: the Sepolia default node domain.
+    fn public_addrs(&mut self) -> Vec<IpAddr>;
     /// Waits between tries.
     fn pause(&mut self);
 }
@@ -88,6 +120,39 @@ impl Probe for Net {
             .call()
             .map(|r| r.status().as_u16())
             .map_err(|e| e.to_string())
+    }
+
+    fn local(&mut self, url: &str) -> Result<Reply, String> {
+        use ureq::tls::TlsConfig;
+        let tls = TlsConfig::builder().disable_verification(true).build();
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .tls_config(tls)
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .timeout_global(Some(Duration::from_secs(5)))
+            .build()
+            .into();
+        agent
+            .get(url)
+            .call()
+            .map(|r| {
+                let header = |name: &str| {
+                    r.headers()
+                        .get(name)
+                        .and_then(|v| v.to_str().ok())
+                        .map(String::from)
+                };
+                Reply {
+                    status: r.status().as_u16(),
+                    alt_svc: header("alt-svc"),
+                    location: header("location"),
+                }
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    fn public_addrs(&mut self) -> Vec<IpAddr> {
+        crate::preflight::public_addrs()
     }
 
     fn pause(&mut self) {
@@ -166,9 +231,12 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     sanctions_list(ctx)?;
 
     if role == Role::All {
-        join_node(ctx, &domain)?;
+        let site = node_site(ctx, probe, &domain)?;
+        let args = node_site_args(ctx, &site)?;
+        join_node(ctx, &site, &args)?;
         ctx.runner
             .run_ok("systemctl", &["enable", "--now", unit::NODE])?;
+        node_certificate(ctx, probe, &site)?;
         for (proto, flag) in [("VLESS 443/tcp", "-Htlnp"), ("Hysteria 443/udp", "-Hulnp")] {
             wait(ctx, probe, proto, |ctx, _| {
                 ctx.runner
@@ -177,6 +245,7 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
             })?;
             sulam_core::outln!("  {proto}: listening.");
         }
+        node_site_answers(ctx, probe, &site)?;
     }
 
     let sub = format!("https://{domain}:{WEB_PORT}/sub/{}", unknown_token()?);
@@ -319,17 +388,28 @@ fn wait(
     ctx: &mut Ctx,
     probe: &mut dyn Probe,
     what: &str,
+    ok: impl FnMut(&mut Ctx, &mut dyn Probe) -> bool,
+) -> Result<(), String> {
+    wait_n(ctx, probe, TRIES, what, ok)
+}
+
+/// Tries `ok` up to `tries` times.
+fn wait_n(
+    ctx: &mut Ctx,
+    probe: &mut dyn Probe,
+    tries: u32,
+    what: &str,
     mut ok: impl FnMut(&mut Ctx, &mut dyn Probe) -> bool,
 ) -> Result<(), String> {
-    for i in 0..TRIES {
+    for i in 0..tries {
         if ok(ctx, probe) {
             return Ok(());
         }
-        if i + 1 < TRIES {
+        if i + 1 < tries {
             probe.pause();
         }
     }
-    Err(format!("{what}: not up after {TRIES} s"))
+    Err(format!("{what}: not up after {tries} s"))
 }
 
 fn control_bin() -> String {
@@ -347,10 +427,69 @@ fn as_sulam(ctx: &mut Ctx, program: &str, args: &[&str]) -> Result<String, Strin
     Ok(ctx.runner.run_ok("runuser", &all)?.stdout)
 }
 
-fn join_node(ctx: &mut Ctx, domain: &str) -> Result<(), String> {
+/// The node's site for this install, `[node]` in sulam.toml checked
+/// against the shop's `domain`; its notes are shown.
+fn node_site(ctx: &mut Ctx, probe: &mut dyn Probe, shop: &str) -> Result<NodeSite, String> {
+    let public_ip = ctx
+        .config
+        .server
+        .public_ip
+        .or_else(|| probe.public_addrs().first().copied());
+    let root = ctx.root;
+    let site = nodesite::plan(
+        &ctx.config.node,
+        ctx.state.network(),
+        Some(shop),
+        public_ip,
+        |p| nodesite::check_folder(&root.path(&p.to_string_lossy())),
+    )?;
+    sulam_core::outln!("  node domain: {}", site.domain);
+    for note in &site.notes {
+        sulam_core::outln!("  {note}");
+    }
+    Ok(site)
+}
+
+/// The site options for `sulam-node join` and `configure`. They carry the
+/// operator's agreement to the ACME server's terms: step 3's, for the same
+/// directory, else asked now as step 3 asks. Without a yes the step stops:
+/// sulam-node would get no certificate and start no proxy.
+fn node_site_args(ctx: &mut Ctx, site: &NodeSite) -> Result<Vec<String>, String> {
+    let directory = acme::directory_url(ctx.config.acme.directory.as_deref())?;
+    if acme::agreed_earlier(ctx.state.tls.as_ref(), &directory).is_none() {
+        let accept = ctx.config.acme.accept_terms;
+        let interactive = ctx.term.interactive();
+        let term = &mut ctx.term;
+        acme::agree(accept, interactive, |p| term.ask(p))?;
+        if let Some(t) = ctx.state.tls.as_mut().filter(|t| t.directory == directory) {
+            t.terms_agreed = true;
+            ctx.save()?;
+        }
+    }
+    Ok(site.args(&directory, true))
+}
+
+/// Joins the node to the control server with its site settings; a node
+/// that joined earlier gets them from `sulam-node configure`.
+fn join_node(ctx: &mut Ctx, site: &NodeSite, site_args: &[String]) -> Result<(), String> {
+    let program = node_bin();
+    let host = site.domain.as_str();
     let etc = ctx.root.path(paths::ETC_NODE);
     if etc.join("control.toml").exists() && etc.join("node.crt").exists() {
-        sulam_core::outln!("  node: joined earlier.");
+        let mut args = vec!["configure", "--host", host];
+        args.extend(site_args.iter().map(String::as_str));
+        let said = as_sulam(ctx, &program, &args)?;
+        if said.trim() == "changed" {
+            // `try-restart` does nothing when it is not running; `enable
+            // --now` then starts it.
+            ctx.runner
+                .run_ok("systemctl", &["try-restart", unit::NODE])?;
+            sulam_core::outln!(
+                "  node: joined earlier; its site settings changed, so it was restarted."
+            );
+        } else {
+            sulam_core::outln!("  node: joined earlier; its site settings are unchanged.");
+        }
         return Ok(());
     }
     let token = as_sulam(
@@ -362,28 +501,115 @@ fn join_node(ctx: &mut Ctx, domain: &str) -> Result<(), String> {
             "node",
             "add",
             "--name",
-            domain,
+            host,
         ],
     )?;
     let token = token.trim();
     if token.is_empty() {
         return Err("sulam-control node add printed no token".into());
     }
-    let program = node_bin();
-    let args = [
-        "-u",
-        system::USER,
-        "--",
-        &program,
-        "join",
-        "--host",
-        domain,
-        "-",
-    ];
+    let mut args = vec!["-u", system::USER, "--", &program, "join", "--host", host];
+    args.extend(site_args.iter().map(String::as_str));
+    args.push("-");
     // The token goes on stdin only; an error shows stderr, never the input.
     ctx.runner.run_input_ok("runuser", &args, token)?;
     sulam_core::outln!("  node: joined the control server.");
     Ok(())
+}
+
+/// Waits until sulam-node has its certificate: it names the node's domain
+/// and has not expired.
+fn node_certificate(ctx: &mut Ctx, probe: &mut dyn Probe, site: &NodeSite) -> Result<(), String> {
+    let path = ctx.root.path(paths::NODE_SITE_TLS).join("fullchain.pem");
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_secs();
+    let now = i64::try_from(now).map_err(|_| "the clock is out of range".to_string())?;
+    wait_n(ctx, probe, CERT_TRIES, "the node's certificate", |_, _| {
+        std::fs::read(&path)
+            .ok()
+            .and_then(|pem| cert::read(&pem).ok())
+            .is_some_and(|c| c.names.contains(&site.domain) && c.not_after > now)
+    })
+    .map_err(|e| {
+        let port80 = match site.content {
+            Content::Target(_) => format!(
+                "your web server serves {} at http://{}/.well-known/acme-challenge/",
+                paths::ACME_CHALLENGE,
+                site.domain
+            ),
+            _ => "port 80/tcp is open, also in the provider's firewall".into(),
+        };
+        format!(
+            "{e}. sulam-node asks Let's Encrypt for it and starts the proxies only once it \
+             has it. Check that {} points to this server and that {port80}; `systemctl \
+             status sulam-node` shows why it waits. Then run `sulam install --resume`",
+            site.domain
+        )
+    })?;
+    sulam_core::outln!(
+        "  node certificate: in {} for {}.",
+        paths::NODE_SITE_TLS,
+        site.domain
+    );
+    Ok(())
+}
+
+/// The site answers on loopback (Reality's target, Hysteria's
+/// masquerade), and port 80 redirects to it. Not with `site_target`: the
+/// operator's own server answers both.
+fn node_site_answers(ctx: &mut Ctx, probe: &mut dyn Probe, site: &NodeSite) -> Result<(), String> {
+    if let Content::Target(t) = site.content {
+        sulam_core::outln!(
+            "  node site: your web server at {t} (Reality and Hysteria pass probes to it; \
+             not checked here)."
+        );
+        return Ok(());
+    }
+    let https = format!("https://127.0.0.1:{}/", nodesite::SITE_PORT);
+    let mut last = String::new();
+    wait(ctx, probe, "the node's site on loopback", |_, p| {
+        match p.local(&https) {
+            Ok(r) if r.status < 500 && r.alt_svc.as_deref().is_some_and(is_h3_443) => true,
+            Ok(r) => {
+                last = format!("HTTP {}, Alt-Svc {:?}", r.status, r.alt_svc);
+                false
+            }
+            Err(e) => {
+                last = e;
+                false
+            }
+        }
+    })
+    .map_err(|e| format!("{e} (last: {last})"))?;
+    sulam_core::outln!("  node site: answers on {https}.");
+
+    let plain = "http://127.0.0.1/";
+    let want = format!("https://{}/", site.domain);
+    let mut last = String::new();
+    wait(ctx, probe, "the node's port 80", |_, p| {
+        match p.local(plain) {
+            Ok(r) if r.status == 301 && r.location.as_deref() == Some(want.as_str()) => true,
+            Ok(r) => {
+                last = format!("HTTP {}, Location {:?}", r.status, r.location);
+                false
+            }
+            Err(e) => {
+                last = e;
+                false
+            }
+        }
+    })
+    .map_err(|e| format!("{e} (last: {last})"))?;
+    sulam_core::outln!("  port 80: redirects to {want}.");
+    Ok(())
+}
+
+/// `Alt-Svc` naming HTTP/3 on port 443, as sulam-node sends it.
+fn is_h3_443(v: &str) -> bool {
+    v.split(',')
+        .any(|alt| alt.trim().starts_with("h3=\":443\""))
 }
 
 /// A random subscription token no buyer has: the server must answer 404.
@@ -596,26 +822,85 @@ mod tests {
     use crate::state::{PlanSettings, PublishedPlan, State, Tls};
     use sulam_core::Network;
 
+    /// The node's domain in these tests: the sslip.io name of the address
+    /// [`Fixed`] gives.
+    const NODE: &str = "45-77-10-5.sslip.io";
+
     struct Fixed {
         status: u16,
         pauses: u32,
+        /// The node's site and port 80 answer as sulam-node does.
+        site: bool,
+    }
+
+    impl Fixed {
+        fn new(status: u16) -> Fixed {
+            Fixed {
+                status,
+                pauses: 0,
+                site: true,
+            }
+        }
     }
 
     impl Probe for Fixed {
         fn status(&mut self, _: &str) -> Result<u16, String> {
             Ok(self.status)
         }
+        fn local(&mut self, url: &str) -> Result<Reply, String> {
+            if !self.site {
+                return Err("connection refused".into());
+            }
+            Ok(if url == "https://127.0.0.1:62792/" {
+                Reply {
+                    status: 200,
+                    alt_svc: Some("h3=\":443\"; ma=86400".into()),
+                    location: None,
+                }
+            } else {
+                assert_eq!(url, "http://127.0.0.1/");
+                Reply {
+                    status: 301,
+                    alt_svc: None,
+                    location: Some(format!("https://{NODE}/")),
+                }
+            })
+        }
+        fn public_addrs(&mut self) -> Vec<IpAddr> {
+            vec!["45.77.10.5".parse().unwrap()]
+        }
         fn pause(&mut self) {
             self.pauses += 1;
         }
+    }
+
+    /// The certificate sulam-node got for [`NODE`].
+    fn node_cert(root: &crate::paths::Root) {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let (chain, _) = cert::tests::make(&[NODE], now - 86_400, now + 89 * 86_400);
+        let dir = root.path(paths::NODE_SITE_TLS);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("fullchain.pem"), chain).unwrap();
+    }
+
+    /// A node that joined earlier.
+    fn joined(root: &crate::paths::Root) {
+        let etc = root.path(paths::ETC_NODE);
+        std::fs::create_dir_all(&etc).unwrap();
+        std::fs::write(etc.join("control.toml"), "").unwrap();
+        std::fs::write(etc.join("node.crt"), "").unwrap();
     }
 
     fn state(role: Role) -> State {
         let mut s = State::new(role, Network::Sepolia, None);
         s.tls = Some(Tls {
             domain: "vpn.example.org".into(),
-            directory: "x".into(),
+            directory: acme::directory_url(None).unwrap(),
             not_after: 0,
+            terms_agreed: true,
         });
         s.seller.address = Some(SELLER.into());
         s.seller.plans = vec![PublishedPlan {
@@ -660,6 +945,7 @@ mod tests {
             "getent passwd sulam" => Output::code(0, &me_passwd()),
             c if c.ends_with(" init") => Output::code(0, "AB:CD\n"),
             c if c.contains(" node add ") => Output::code(0, &format!("{TOKEN}\n")),
+            c if c.contains("/sulam-node configure ") => Output::code(0, "unchanged\n"),
             c if c.starts_with("ss ") => {
                 Output::code(0, "UNCONN 0 0 *:443 *:* users:((\"hysteria\"))\n")
             }
@@ -685,10 +971,24 @@ mod tests {
         role: Role,
         status: u16,
         order_list: &str,
+        r: Script,
+        setup: impl FnOnce(&mut Ctx),
+    ) -> (Result<(), String>, Script, State) {
+        run_probe(t, role, Fixed::new(status), order_list, r, setup)
+    }
+
+    /// [`run_in`] with `probe`; sulam-node has its certificate unless
+    /// `setup` removes it.
+    fn run_probe(
+        t: &TestDir,
+        role: Role,
+        mut probe: Fixed,
+        order_list: &str,
         mut r: Script,
         setup: impl FnOnce(&mut Ctx),
     ) -> (Result<(), String>, Script, State) {
         let root = t.root();
+        node_cert(&root);
         let fake = Fake::new(&t.0);
         std::fs::create_dir_all(root.path(paths::UNIT_DIR)).unwrap();
         std::fs::create_dir_all(root.path(paths::ETC_CONTROL)).unwrap();
@@ -698,7 +998,6 @@ mod tests {
             let mut ctx = Ctx::for_test(&root, state(role), &mut r);
             ctx.eravon_bin = Some(fake.seat.bin.clone());
             setup(&mut ctx);
-            let mut probe = Fixed { status, pauses: 0 };
             let res = start_with(&mut ctx, &mut probe);
             (res, ctx.state)
         };
@@ -839,7 +1138,13 @@ mod tests {
             pos(" init")
                 < pos("systemctl enable --now sulam-firewall.service sulam-control.service")
         );
-        assert!(pos("node add") < pos("sulam-node join --host vpn.example.org -"));
+        // The node joins under its own domain, with its site settings and
+        // the agreement step 3 recorded.
+        let join = format!(
+            "sulam-node join --host {NODE} --domain {NODE} --acme-directory \
+             https://acme-v02.api.letsencrypt.org/directory --acme-agreed -"
+        );
+        assert!(pos(&format!("node add --name {NODE}")) < pos(&join));
         assert!(pos("join --host") < pos("systemctl enable --now sulam-node.service"));
         assert!(pos("ss -Hulnp") < pos("send on"));
         assert!(calls.lines().last().unwrap().ends_with("send on"));
@@ -982,6 +1287,134 @@ mod tests {
         let restarts: Vec<_> = r.calls.iter().filter(|c| c.contains("restart")).collect();
         assert_eq!(restarts, ["systemctl try-restart sulam-control.service"]);
         assert_eq!(st.restarts, [unit::NODE]);
+    }
+
+    /// A node that joined earlier gets its site settings through
+    /// `sulam-node configure`; it is restarted only when they changed.
+    #[test]
+    fn a_joined_node_is_configured_and_restarted_only_on_a_change() {
+        for (said, restarted) in [("unchanged\n", false), ("changed\n", true)] {
+            let t = TestDir::new("node-configure");
+            joined(&t.root());
+            let r = Script::new(move |cmd| match cmd {
+                c if c.contains("/sulam-node configure ") => Output::code(0, said),
+                c => runner_answer(c),
+            });
+            let (res, r, _) = run_in(&t, Role::All, 404, r#"{"ok":true}"#, r, |_| {});
+            res.unwrap();
+            let calls = r.calls.join("\n");
+            assert!(
+                calls.contains(&format!(
+                    "runuser -u sulam -- /opt/sulam/bin/sulam-node configure --host {NODE} \
+                     --domain {NODE} --acme-directory"
+                )),
+                "{calls}"
+            );
+            assert!(!calls.contains("node add"), "{calls}");
+            assert!(!calls.contains("sulam-node join"), "{calls}");
+            assert_eq!(
+                calls.contains("systemctl try-restart sulam-node.service"),
+                restarted,
+                "{said}: {calls}"
+            );
+        }
+    }
+
+    /// Without a recorded yes, the terms are asked as in step 3; with no
+    /// terminal and no `accept_terms`, the node is not joined.
+    #[test]
+    fn without_the_agreement_the_node_is_not_joined() {
+        let t = TestDir::new("node-terms");
+        let (res, r, _) = run_in(&t, Role::All, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.state.tls.as_mut().unwrap().terms_agreed = false;
+        });
+        let e = res.unwrap_err();
+        assert!(e.contains("acme.accept_terms = true"), "{e}");
+        assert!(!r.calls.iter().any(|c| c.contains("sulam-node")));
+
+        // `accept_terms = true` answers, and the yes is recorded.
+        let t = TestDir::new("node-terms-yes");
+        let (res, r, st) = run_in(&t, Role::All, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.state.tls.as_mut().unwrap().terms_agreed = false;
+            ctx.config.acme.accept_terms = Some(true);
+        });
+        res.unwrap();
+        assert!(r.calls.iter().any(|c| c.contains("--acme-agreed -")));
+        assert!(st.tls.unwrap().terms_agreed);
+    }
+
+    #[test]
+    fn without_the_nodes_certificate_sending_stays_off() {
+        let t = TestDir::new("node-nocert");
+        let (res, r, _) = run_in(&t, Role::All, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            std::fs::remove_dir_all(ctx.root.path(paths::NODE_SITE_TLS)).unwrap();
+        });
+        let e = res.unwrap_err();
+        assert!(
+            e.contains("the node's certificate: not up after 180 s"),
+            "{e}"
+        );
+        assert!(e.contains("port 80/tcp is open"), "{e}");
+        assert!(!r.calls.iter().any(|c| c.ends_with("send on")));
+    }
+
+    #[test]
+    fn a_silent_site_leaves_sending_off() {
+        let t = TestDir::new("node-nosite");
+        let mut probe = Fixed::new(404);
+        probe.site = false;
+        let (res, r, _) = run_probe(&t, Role::All, probe, r#"{"ok":true}"#, runner(), |_| {});
+        let e = res.unwrap_err();
+        assert!(e.contains("the node's site on loopback"), "{e}");
+        assert!(e.contains("connection refused"), "{e}");
+        assert!(!r.calls.iter().any(|c| c.ends_with("send on")));
+    }
+
+    /// With `site_target` the operator's server answers the site and port
+    /// 80: not checked here, and the node is told the target.
+    #[test]
+    fn with_a_site_target_only_the_certificate_is_checked() {
+        let t = TestDir::new("node-target");
+        let mut probe = Fixed::new(404);
+        probe.site = false;
+        let (res, r, _) = run_probe(&t, Role::All, probe, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.config.node.site_target = Some("127.0.0.1:8444".into());
+        });
+        res.unwrap();
+        let calls = r.calls.join("\n");
+        assert!(
+            calls.contains(&format!(
+                "join --host {NODE} --domain {NODE} --site-target 127.0.0.1:8444 "
+            )),
+            "{calls}"
+        );
+    }
+
+    #[test]
+    fn a_site_folder_is_checked_on_this_server() {
+        let t = TestDir::new("node-folder");
+        let (res, r, _) = run_in(&t, Role::All, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.config.node.site = Some("/srv/missing".into());
+        });
+        assert!(res.unwrap_err().contains("node.site"));
+        assert!(!r.calls.iter().any(|c| c.contains("sulam-node")));
+
+        let t = TestDir::new("node-folder-ok");
+        std::fs::create_dir_all(t.root().path("/srv/www")).unwrap();
+        std::fs::write(t.root().path("/srv/www/index.html"), "<p>hi</p>").unwrap();
+        let (res, r, _) = run_in(&t, Role::All, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.config.node.site = Some("/srv/www".into());
+        });
+        res.unwrap();
+        assert!(r.calls.iter().any(|c| c.contains("--site /srv/www ")));
+    }
+
+    #[test]
+    fn h3_alt_svc() {
+        assert!(is_h3_443("h3=\":443\"; ma=86400"));
+        assert!(is_h3_443("h2=\":443\", h3=\":443\""));
+        assert!(!is_h3_443("h3=\":8443\""));
+        assert!(!is_h3_443(""));
     }
 
     #[test]
@@ -1192,6 +1625,7 @@ price = "5"
             r#"{"ok":true,"chainId":11155111,"openWindow":172800,"expiry":4000000000,"termsHash":"0xnew","stored":""}"#,
             0,
         );
+        node_cert(&root);
         let before = fake.calls().len();
         let mut ran = Vec::new();
         let mut r = runner();
@@ -1206,13 +1640,7 @@ price = "5"
                 ctx.term = Box::new(crate::term::Scripted::new(&["yes"]));
                 match step {
                     Step::Plan => seller::plan::run(ctx),
-                    Step::Start => start_with(
-                        ctx,
-                        &mut Fixed {
-                            status: 404,
-                            pauses: 0,
-                        },
-                    ),
+                    Step::Start => start_with(ctx, &mut Fixed::new(404)),
                     Step::Done => done(ctx),
                     s => Err(format!("{s} ran again")),
                 }

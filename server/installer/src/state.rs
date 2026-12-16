@@ -132,6 +132,12 @@ pub struct Tls {
     pub directory: String,
     /// Expiry, seconds since the Unix epoch.
     pub not_after: i64,
+    /// The operator agreed to this ACME directory's terms in step 3, so
+    /// step 10 may ask it for the node's certificate (`--role all`) without
+    /// asking again. Absent, and so false, in a state written before this
+    /// field or when step 3 kept a certificate without asking.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terms_agreed: bool,
 }
 
 /// What steps 4–10 made: public facts only, no secret.

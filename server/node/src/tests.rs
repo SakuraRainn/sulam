@@ -286,6 +286,101 @@ fn renewal_finishes_after_a_crash() {
     assert_eq!(std::fs::read(&key).unwrap(), b"new key");
 }
 
+/// Sends one plain HTTP/1.1 request to `127.0.0.1:port`; the raw answer.
+async fn plain_get(port: u16, path: &str) -> String {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    s.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out).await;
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A node with its own site (docs/design/node.md, "Looking like an ordinary
+/// website"): without a certificate, and without the operator's agreement
+/// to get one, port 80 answers but Xray and Hysteria are not started; with
+/// a certificate in place they start, on it, imitating the local site. Its
+/// endpoints name its domain and carry no pin.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_with_its_own_site_starts_the_proxies_only_with_a_certificate() {
+    let ctl = TestControl::start().await;
+    let root = temp_root("own-site");
+    let mut args = loopback_args();
+    let mut site = settings::tests::site_sample().site.unwrap();
+    site.folder = None;
+    site.acme_terms_agreed = false;
+    site.port = free_port();
+    site.http_port = free_port();
+    args.host = site.domain.clone();
+    args.site = Some(site.clone());
+    join::join(&root, &ctl.token(), &args).await.unwrap();
+    use_free_internal_ports(&root);
+    let at_join = ctl.state.lock().unwrap().join_endpoints.clone().unwrap();
+    assert_eq!(at_join.hy2.pin_sha256, "");
+    assert_eq!(at_join.hy2.sni, "n1.example.org");
+    assert_eq!(at_join.vless.sni, "n1.example.org");
+
+    let r2 = root.clone();
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let node = tokio::spawn(async move {
+        run::run(fast(&r2), async {
+            let _ = stop_rx.await;
+        })
+        .await
+    });
+    assert!(wait_for(10, || ctl.reports().len() >= 2).await);
+    let redirect = plain_get(site.http_port, "/docs?a=1").await;
+    assert!(redirect.starts_with("HTTP/1.1 301"), "{redirect}");
+    assert!(
+        redirect
+            .to_ascii_lowercase()
+            .contains("\r\nlocation: https://n1.example.org/docs?a=1\r\n"),
+        "{redirect}"
+    );
+    assert!(!root.path(paths::XRAY_CONFIG).exists());
+    assert!(!root.path(paths::HYSTERIA_CONFIG).exists());
+    assert!(!root.path(paths::SITE_TLS_DIR).exists());
+    for r in ctl.reports() {
+        assert_eq!(r.health.endpoints.hy2.pin_sha256, "");
+        assert_eq!(r.health.endpoints.vless.sni, "n1.example.org");
+    }
+    // Stopped, so its site and port 80 close.
+    stop_tx.send(()).unwrap();
+    assert_eq!(node.await.unwrap(), Ok(Outcome::Stopped));
+
+    // A certificate in place (as if Let's Encrypt had issued it).
+    let (chain, key) = site_cert("n1.example.org");
+    crate::fsutil::write_private(&root.path(paths::SITE_KEY), key.as_bytes()).unwrap();
+    crate::fsutil::write_private(&root.path(paths::SITE_CHAIN), chain.as_bytes()).unwrap();
+    let r2 = root.clone();
+    let node = tokio::spawn(async move { run::run(fast(&r2), std::future::pending()).await });
+    let (xc, hc) = (
+        root.path(paths::XRAY_CONFIG),
+        root.path(paths::HYSTERIA_CONFIG),
+    );
+    assert!(wait_for(10, || xc.exists() && hc.exists()).await);
+    node.abort();
+    let x: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&xc).unwrap()).unwrap();
+    let reality = &x["inbounds"][0]["streamSettings"]["realitySettings"];
+    assert_eq!(reality["target"], format!("127.0.0.1:{}", site.port));
+    assert_eq!(reality["serverNames"][0], "n1.example.org");
+    let h: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&hc).unwrap()).unwrap();
+    assert_eq!(
+        h["tls"]["cert"],
+        root.path(paths::SITE_CHAIN).display().to_string()
+    );
+    assert_eq!(
+        h["masquerade"]["proxy"]["url"],
+        format!("https://127.0.0.1:{}/", site.port)
+    );
+}
+
 /// The endpoints the node sends, at join and in its reports, carry the
 /// SHA-256 of its own Hysteria certificate and the flow its Xray config uses.
 #[tokio::test(flavor = "multi_thread")]

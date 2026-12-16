@@ -17,14 +17,19 @@
 //! `acme.directory = "staging"` is for testing the installer itself, where
 //! repeated installs would hit production's rate limits.
 //!
+//! Port 80 is held only while the certificate is requested. On `--role all`
+//! sulam-node holds it once it runs (step 10), so a later run that renews
+//! the certificate writes the challenge into `/var/lib/sulam/acme-challenge`
+//! instead, which sulam-node serves (acme::obtain).
+//!
 //! A new certificate is requested only after the operator agrees to Let's
 //! Encrypt's Subscriber Agreement: `acme.accept_terms = true` in sulam.toml,
 //! or "y" at the prompt on a terminal. Without that yes the step stops,
 //! writes nothing and is not recorded as done, so `--resume` asks again.
 
-mod acme;
-mod cert;
-mod domain;
+pub(crate) mod acme;
+pub(crate) mod cert;
+pub(crate) mod domain;
 
 use std::fs;
 use std::io::{self, IsTerminal};
@@ -99,6 +104,7 @@ type Obtain = fn(
     &str,
     Option<acme::StoredAccount>,
     &[SocketAddr],
+    Option<&Path>,
 ) -> Result<acme::Issued, String>;
 
 /// Keeps a good certificate, or gets a new one with `obtain` and writes it.
@@ -135,7 +141,13 @@ fn ensure_cert(
         Decision::Keep { days_left } => {
             sulam_core::outln!("  certificate: kept ({days_left} days left).");
             let not_after = existing.map_or(0, |c| c.not_after);
-            record(ctx, domain, directory, not_after)?;
+            // An earlier yes for this directory still holds.
+            let agreed = ctx
+                .state
+                .tls
+                .as_ref()
+                .is_some_and(|t| t.terms_agreed && t.directory == directory);
+            record(ctx, domain, directory, not_after, agreed)?;
             return Ok(());
         }
         Decision::Obtain(reason) => reason,
@@ -157,7 +169,10 @@ fn ensure_cert(
     let stored = fs::read(&account_path)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok());
-    let issued = obtain(agreed, domain, directory, stored, listen)?;
+    // When port 80 is taken (by sulam-node on `--role all`), the challenge
+    // goes into the folder it serves.
+    let shared = ctx.root.path(paths::ACME_CHALLENGE);
+    let issued = obtain(agreed, domain, directory, stored, listen, Some(&shared))?;
 
     if let Some(account) = &issued.new_account {
         let json = serde_json::to_vec_pretty(account).map_err(|e| e.to_string())?;
@@ -170,7 +185,7 @@ fn ensure_cert(
     write_owned(&key_path, issued.key_pem.as_bytes(), 0o600, owner)?;
     write_owned(&chain_path, issued.chain_pem.as_bytes(), 0o644, owner)?;
     set_owner(&dir, owner)?;
-    record(ctx, domain, directory, info.not_after)?;
+    record(ctx, domain, directory, info.not_after, true)?;
     sulam_core::outln!(
         "  certificate: saved in {} (valid for {} days).",
         paths::TLS_DIR,
@@ -179,11 +194,18 @@ fn ensure_cert(
     Ok(())
 }
 
-fn record(ctx: &mut Ctx, domain: &str, directory: &str, not_after: i64) -> Result<(), String> {
+fn record(
+    ctx: &mut Ctx,
+    domain: &str,
+    directory: &str,
+    not_after: i64,
+    terms_agreed: bool,
+) -> Result<(), String> {
     ctx.state.tls = Some(state::Tls {
         domain: domain.into(),
         directory: directory.into(),
         not_after,
+        terms_agreed,
     });
     ctx.save()
 }
@@ -269,6 +291,7 @@ mod tests {
         directory: &str,
         stored: Option<acme::StoredAccount>,
         _listen: &[SocketAddr],
+        _shared: Option<&Path>,
     ) -> Result<acme::Issued, String> {
         assert_eq!(directory, DIR);
         let (chain_pem, key_pem) = cert::tests::make(&[domain], NOW - DAY, NOW + 90 * DAY);
@@ -293,6 +316,7 @@ mod tests {
         _: &str,
         _: Option<acme::StoredAccount>,
         _: &[SocketAddr],
+        _: Option<&Path>,
     ) -> Result<acme::Issued, String> {
         panic!("asked the ACME server although the certificate is good")
     }
@@ -305,9 +329,10 @@ mod tests {
         directory: &str,
         stored: Option<acme::StoredAccount>,
         listen: &[SocketAddr],
+        shared: Option<&Path>,
     ) -> Result<acme::Issued, String> {
         ASKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        fake_obtain(agreed, domain, directory, stored, listen)
+        fake_obtain(agreed, domain, directory, stored, listen, shared)
     }
 
     fn yes() -> Result<acme::TermsAgreed, String> {
@@ -409,6 +434,27 @@ mod tests {
         let mut ctx = Ctx::for_test(&root, state(), &mut dry);
         let mut refuse = || -> Result<acme::TermsAgreed, String> { panic!("asked") };
         ensure_cert(&mut ctx, DOMAIN, DIR, NOW + DAY, &[], &mut refuse, never).unwrap();
+        // No yes was given in this run, and none recorded before it.
+        assert!(!ctx.state.tls.as_ref().unwrap().terms_agreed);
+        assert!(acme::agreed_earlier(ctx.state.tls.as_ref(), DIR).is_none());
+    }
+
+    /// A yes recorded with the certificate survives a run that keeps it, for
+    /// that directory only: step 10 then needs no second question.
+    #[test]
+    fn an_earlier_yes_is_kept_with_the_certificate() {
+        let t = TestDir::new("tls-keep-yes");
+        let root = t.root();
+        let mut runner = getent_me();
+        let mut ctx = Ctx::for_test(&root, state(), &mut runner);
+        ensure_cert(&mut ctx, DOMAIN, DIR, NOW, &[], &mut yes, fake_obtain).unwrap();
+        let mut refuse = || -> Result<acme::TermsAgreed, String> { panic!("asked") };
+        ensure_cert(&mut ctx, DOMAIN, DIR, NOW + DAY, &[], &mut refuse, never).unwrap();
+        let tls = ctx.state.tls.clone();
+        assert!(tls.as_ref().unwrap().terms_agreed);
+        assert!(acme::agreed_earlier(tls.as_ref(), DIR).is_some());
+        assert!(acme::agreed_earlier(tls.as_ref(), "https://other.test/dir").is_none());
+        assert!(acme::agreed_earlier(None, DIR).is_none());
     }
 
     #[test]
@@ -427,6 +473,7 @@ mod tests {
         let tls = st.tls.unwrap();
         assert_eq!((tls.domain.as_str(), tls.directory.as_str()), (DOMAIN, DIR));
         assert_eq!(tls.not_after, NOW + 90 * DAY);
+        assert!(tls.terms_agreed);
 
         // A day later: the certificate is good, nothing is requested.
         ensure(&root, &mut getent_me(), NOW + DAY, never).unwrap();

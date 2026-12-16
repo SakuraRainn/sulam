@@ -30,6 +30,27 @@
 //! dashboard's key in `/etc/sulam/tls`; and no Certificate Transparency log
 //! lists the node's name. This needs a `pin_sha256` field in the `hy2`
 //! endpoint (packages/core; not changed here).
+//!
+//! **A node with its own site** (docs/design/node.md, "Looking like an
+//! ordinary website") uses the Let's Encrypt certificate of its domain
+//! instead ([`crate::acme`]), sends no pin, and passes HTTP/3 requests that
+//! are not valid clients to its site:
+//! - `masquerade.type: proxy` with `proxy.url`, `rewriteHost`,
+//!   `xForwarded` and `insecure` (app/cmd/server.go:287-296, 1523-1580).
+//!   `insecure` skips the check of the upstream's certificate: the upstream
+//!   is on loopback and its certificate names the domain, not `127.0.0.1`.
+//!   Non-client requests reach the masquerade at core/server/server.go:236-244.
+//!   Its error handler logs at `error` without the request (server.go:1545-1548);
+//!   its per-request line is at `debug` (server.go:1858-1865), below the level
+//!   Hysteria runs at.
+//! - `tls.sniGuard: disable` (server.go:124-129, 962-973): the default
+//!   refuses a handshake for a name the certificate does not hold, which an
+//!   ordinary server does not.
+//! - Hysteria reloads the certificate files by itself: it serves through
+//!   `GetCertificate` (server.go:998-1000), which loads them again when
+//!   either file's modification time changes, and keeps the old pair while
+//!   the new one does not load (app/internal/utils/certloader.go:50-151).
+//!   So a renewal needs no restart.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -107,9 +128,28 @@ pub fn config(
         Some(l) => format!("{l}:{}", s.hy2_port),
         None => format!(":{}", s.hy2_port),
     };
-    json!({
+    let mut tls = json!({"cert": cert_path, "key": key_path});
+    let mut cfg_masquerade = Value::Null;
+    if let Some(site) = &s.site {
+        // An ordinary server answers whatever name a probe asks for.
+        tls["sniGuard"] = json!("disable");
+        // HTTP/3 requests that are not valid clients go to the same site
+        // Reality passes probes to. Loopback, so the certificate (for the
+        // domain, not for 127.0.0.1) is not checked; the Host header stays
+        // the client's.
+        cfg_masquerade = json!({
+            "type": "proxy",
+            "proxy": {
+                "url": format!("https://{}/", site.upstream()),
+                "rewriteHost": false,
+                "xForwarded": false,
+                "insecure": true,
+            },
+        });
+    }
+    let mut cfg = json!({
         "listen": listen,
-        "tls": {"cert": cert_path, "key": key_path},
+        "tls": tls,
         "auth": {
             "type": "http",
             "http": {"url": format!("http://127.0.0.1:{}/auth", s.auth_port)},
@@ -120,7 +160,11 @@ pub fn config(
         },
         "acl": {"inline": acl},
         "speedTest": false,
-    })
+    });
+    if !cfg_masquerade.is_null() {
+        cfg["masquerade"] = cfg_masquerade;
+    }
+    cfg
 }
 
 #[derive(Deserialize)]
@@ -292,6 +336,33 @@ mod tests {
         let shown = format!("{api:?}");
         assert!(shown.contains("9999"), "{shown}");
         assert!(!shown.contains("SECRET"), "{shown}");
+    }
+
+    #[test]
+    fn with_its_own_site_hysteria_masquerades_as_it() {
+        let s = crate::settings::tests::site_sample();
+        let c = config(
+            &s,
+            "/t/fullchain.pem",
+            "/t/key.pem",
+            "S",
+            &TestHooks::default(),
+        );
+        assert_eq!(c["tls"]["cert"], "/t/fullchain.pem");
+        assert_eq!(c["tls"]["key"], "/t/key.pem");
+        assert_eq!(c["tls"]["sniGuard"], "disable");
+        let m = &c["masquerade"];
+        assert_eq!(m["type"], "proxy");
+        assert_eq!(m["proxy"]["url"], "https://127.0.0.1:62792/");
+        assert_eq!(m["proxy"]["rewriteHost"], false);
+        assert_eq!(m["proxy"]["xForwarded"], false);
+        assert_eq!(m["proxy"]["insecure"], true);
+        // Not on any public port of its own: Xray holds 443/tcp.
+        assert!(m.get("listenHTTP").is_none() && m.get("listenHTTPS").is_none());
+        let mut t = s.clone();
+        t.site.as_mut().unwrap().target = Some("[::1]:8444".into());
+        let c = config(&t, "/a", "/b", "S", &TestHooks::default());
+        assert_eq!(c["masquerade"]["proxy"]["url"], "https://[::1]:8444/");
     }
 
     #[test]

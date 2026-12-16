@@ -289,6 +289,7 @@ pub fn node() -> String {
     let bin = paths::BIN_DIR;
     let group = super::nft::NODE_GROUP;
     let (etc_node, var_node) = (paths::ETC_NODE, paths::VAR_NODE);
+    let challenge = paths::ACME_CHALLENGE;
     format!(
         "\
 # Written by `sulam install` (step 2). sulam-node (docs/design/node.md);
@@ -313,8 +314,13 @@ RestartSec=5s
 StateDirectory=sulam/node
 StateDirectoryMode=0700
 WorkingDirectory={var_node}
-# Renews node.key and node.crt in place (node.*.new, then rename).
+# Renews node.key and node.crt in place (node.*.new, then rename), and the
+# certificate of the node's own domain in {etc_node}/tls.
 ReadWritePaths={etc_node}
+# ACME challenge files: with [node] site_target sulam-node writes its own
+# there, for the operator's web server on port 80 to serve. `-`: a missing
+# folder does not stop the unit (step 2 makes it).
+ReadWritePaths=-{challenge}
 LimitNOFILE=1048576
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
@@ -365,6 +371,19 @@ mod tests {
             &"ExecStart=/opt/sulam/bin/sulam-control --config /etc/sulam/control/control.json serve"
         ));
         assert!(keys(&node()).contains(&"ExecStart=/opt/sulam/bin/sulam-node run"));
+        // The node writes only its own folder and the challenge folder.
+        let n = node();
+        let rw: Vec<&str> = keys(&n)
+            .into_iter()
+            .filter(|l| l.starts_with("ReadWritePaths="))
+            .collect();
+        assert_eq!(
+            rw,
+            [
+                "ReadWritePaths=/etc/sulam/node",
+                "ReadWritePaths=-/var/lib/sulam/acme-challenge"
+            ]
+        );
     }
 
     #[test]

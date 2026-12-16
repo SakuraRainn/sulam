@@ -1,7 +1,10 @@
 //! `sulam-node run`: the node's main loop (docs/design/protocol.md).
 //!
 //! Tasks:
-//! - Xray and Hysteria, each kept running by [`crate::supervise`];
+//! - Xray and Hysteria, each kept running by [`crate::supervise`]; with the
+//!   node's own site, only once it has a certificate for its domain;
+//! - with the node's own site ([`crate::site`]): the HTTPS site on
+//!   `127.0.0.1`, port 80, and the certificate's renewal ([`crate::acme`]);
 //! - the Hysteria auth endpoint on `127.0.0.1`;
 //! - the long poll of `GET /v1/state`, with backoff and jitter;
 //! - every 5 s: read and reset both programs' counters, add them to
@@ -26,13 +29,15 @@ use sulam_core::protocol::{
 };
 use tokio::sync::{Notify, watch};
 
+use crate::acme::{self, Answer, Challenges, ObtainError};
 use crate::control::{CallError, Control};
 use crate::core::{self, Core, Delta};
 use crate::hysteria::{self, AuthTable};
 use crate::join::{self, VERSION};
 use crate::keys::{self, RealityKey};
 use crate::paths::{self, Root};
-use crate::settings::{self, ControlSettings, NodeSettings};
+use crate::settings::{self, ControlSettings, NodeSettings, Site};
+use crate::site::{self, CertStore, Content};
 use crate::store;
 use crate::supervise::{self, BeforeStart, Program};
 use crate::xray;
@@ -194,22 +199,13 @@ pub async fn run(
         listener,
         node.auth.clone(),
     )));
-    let children = vec![
-        tokio::spawn(supervise::supervise(
-            node.xray_program(),
-            node.clone().xray_before_start(),
-            node.xray_running.clone(),
-            node.xray_restart.clone(),
-            stop_rx.clone(),
-        )),
-        tokio::spawn(supervise::supervise(
-            node.hysteria_program(),
-            node.clone().hysteria_before_start(),
-            node.hy_running.clone(),
-            Arc::new(Notify::new()),
-            stop_rx.clone(),
-        )),
-    ];
+    // The node's own site and its certificate. Xray and Hysteria start only
+    // once there is a certificate (at once for a node without a site).
+    let (ready_tx, ready_rx) = watch::channel(node.settings.site.is_none());
+    if let Some(site) = node.settings.site.clone() {
+        tasks.extend(start_site(&root, &site, node.settings.listen.as_deref(), ready_tx).await?);
+    }
+    let children = vec![tokio::spawn(run_proxies(node.clone(), ready_rx, stop_rx))];
     tasks.push(tokio::spawn(node.clone().tick_loop()));
     tasks.push(tokio::spawn(node.clone().poll_loop()));
     tasks.push(tokio::spawn(node.clone().report_loop()));
@@ -237,6 +233,165 @@ pub async fn run(
         info!("stopped");
     }
     Ok(outcome)
+}
+
+/// Xray and Hysteria, each under its supervisor, once `ready` (the node has
+/// a certificate for its own site, or needs none). Ends when `stop` is set.
+async fn run_proxies(
+    node: Arc<Node>,
+    mut ready: watch::Receiver<bool>,
+    mut stop: watch::Receiver<bool>,
+) {
+    let stop_rx = stop.clone();
+    tokio::select! {
+        r = ready.wait_for(|r| *r) => if r.is_err() { return },
+        _ = stop.wait_for(|s| *s) => return,
+    }
+    let xray = supervise::supervise(
+        node.xray_program(),
+        node.clone().xray_before_start(),
+        node.xray_running.clone(),
+        node.xray_restart.clone(),
+        stop_rx.clone(),
+    );
+    let hy = supervise::supervise(
+        node.hysteria_program(),
+        node.clone().hysteria_before_start(),
+        node.hy_running.clone(),
+        Arc::new(Notify::new()),
+        stop_rx,
+    );
+    tokio::join!(xray, hy);
+}
+
+/// Starts the node's own site (docs/design/node.md, "Looking like an
+/// ordinary website"): the HTTPS site on loopback and port 80, unless the
+/// operator's own web server serves them (`site_target`), and the task that
+/// keeps the certificate. Returns the tasks.
+async fn start_site(
+    root: &Root,
+    site: &Site,
+    listen: Option<&str>,
+    ready: watch::Sender<bool>,
+) -> Result<Vec<tokio::task::JoinHandle<()>>, String> {
+    let certs = Arc::new(CertStore::default());
+    let challenges = Challenges::default();
+    let mut tasks = Vec::new();
+    let answer = if site.serves_itself() {
+        let content = Content::new(site.folder.as_deref(), site.display_name())?;
+        let https = site::bind_https(site.port)
+            .await
+            .map_err(|e| format!("cannot open the site on loopback port {}: {e}", site.port))?;
+        let plain = site::bind_plain(listen, site.http_port)
+            .await
+            .map_err(|e| format!("cannot listen on port {}: {e}", site.http_port))?;
+        let tls = site::server_config(certs.clone())?;
+        tasks.push(tokio::spawn(site::serve_https(
+            https,
+            tls,
+            Arc::new(content),
+        )));
+        tasks.push(tokio::spawn(site::serve_plain(
+            plain,
+            site.domain.clone(),
+            challenges.clone(),
+            root.path(paths::ACME_CHALLENGE_DIR),
+        )));
+        Answer::InProcess(challenges)
+    } else {
+        Answer::Folder(root.path(paths::ACME_CHALLENGE_DIR))
+    };
+    tasks.push(tokio::spawn(keep_certificate(
+        root.clone(),
+        site.clone(),
+        answer,
+        certs,
+        ready,
+    )));
+    Ok(tasks)
+}
+
+/// Keeps a certificate for the node's domain: loads the one on disk,
+/// requests one when there is none or under 30 days are left, and hands
+/// each new one to the local site at once. Hysteria loads new certificate
+/// files by itself ([`crate::hysteria`]). Xray's Reality shows the site's
+/// certificate, not one of its own.
+async fn keep_certificate(
+    root: Root,
+    site: Site,
+    answer: Answer,
+    certs: Arc<CertStore>,
+    ready: watch::Sender<bool>,
+) {
+    let mut failures: u32 = 0;
+    let mut loaded: Option<i64> = None;
+    let mut said_no_agreement = false;
+    loop {
+        let now = util::now_unix();
+        let held = acme::held(&root, &site.domain, now);
+        if let Some(h) = &held {
+            if loaded != Some(h.not_after) {
+                match certs.set_pem(&h.chain_pem, &h.key_pem) {
+                    Ok(()) => loaded = Some(h.not_after),
+                    Err(e) => warn!("the site certificate does not load: {e}"),
+                }
+            }
+            ready.send_replace(true);
+            if !acme::needs_renewal(h.not_after, now) {
+                tokio::time::sleep(acme::next_check(h.not_after, now)).await;
+                continue;
+            }
+        }
+        match acme::obtain(&root, &site, &answer).await {
+            Ok(h) => {
+                failures = 0;
+                match certs.set_pem(&h.chain_pem, &h.key_pem) {
+                    Ok(()) => loaded = Some(h.not_after),
+                    Err(e) => warn!("the new site certificate does not load: {e}"),
+                }
+                ready.send_replace(true);
+                info!(
+                    "got a certificate for the node's domain, valid for {} days",
+                    (h.not_after - util::now_unix()) / 86_400
+                );
+            }
+            Err(ObtainError::NoAgreement) => {
+                if !said_no_agreement {
+                    said_no_agreement = true;
+                    if held.is_none() {
+                        warn!(
+                            "no certificate for the node's domain, so Xray and Hysteria stay \
+                             stopped: {}",
+                            ObtainError::NoAgreement
+                        );
+                    } else {
+                        warn!(
+                            "the certificate for the node's domain cannot be renewed: {}",
+                            ObtainError::NoAgreement
+                        );
+                    }
+                }
+                tokio::time::sleep(Duration::from_secs(3600)).await;
+            }
+            Err(ObtainError::Failed(e)) => {
+                let wait = acme::retry_after(failures);
+                failures = failures.saturating_add(1);
+                // The first line always reaches the journal; the second is
+                // withheld if it holds a domain or an address.
+                warn!(
+                    "cannot get a certificate for the node's domain{}; trying again in {} minutes",
+                    if held.is_none() {
+                        " (Xray and Hysteria stay stopped until there is one)"
+                    } else {
+                        ""
+                    },
+                    wait.as_secs() / 60
+                );
+                warn!("certificate request: {e}");
+                tokio::time::sleep(wait).await;
+            }
+        }
+    }
 }
 
 /// A renewal that crashed between writing the new files and renaming them
@@ -341,10 +496,17 @@ impl Node {
         Box::new(move || {
             let node = self.clone();
             Box::pin(async move {
+                // The node's own certificate when it has a site; else the
+                // self-signed one made at join.
+                let (crt, key) = if node.settings.site.is_some() {
+                    (paths::SITE_CHAIN, paths::SITE_KEY)
+                } else {
+                    (paths::HY2_CRT, paths::HY2_KEY)
+                };
                 let cfg = hysteria::config(
                     &node.settings,
-                    &node.root.path(paths::HY2_CRT).display().to_string(),
-                    &node.root.path(paths::HY2_KEY).display().to_string(),
+                    &node.root.path(crt).display().to_string(),
+                    &node.root.path(key).display().to_string(),
                     node.hy_api.secret.expose(),
                     &node.opts.hy_hooks,
                 );

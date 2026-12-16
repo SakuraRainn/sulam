@@ -3,10 +3,13 @@
 //!
 //! The challenge server answers only `GET /.well-known/acme-challenge/<token>`
 //! for the tokens of this order and 404 to everything else. It records
-//! nothing about who connects.
+//! nothing about who connects. When port 80 is taken (on `--role all` by
+//! sulam-node), the answers go as files into a shared folder instead, which
+//! sulam-node serves.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -97,20 +100,83 @@ pub struct Issued {
     pub new_account: Option<StoredAccount>,
 }
 
+/// The operator's agreement as an earlier run recorded it (step 3 got a yes
+/// for this ACME directory): `--role all` asks for the node's certificate
+/// at step 10 without asking again.
+pub fn agreed_earlier(tls: Option<&crate::state::Tls>, directory: &str) -> Option<TermsAgreed> {
+    tls.filter(|t| t.terms_agreed && t.directory == directory)
+        .map(|_| TermsAgreed(()))
+}
+
 /// Requests a certificate for `domain`, answering the HTTP-01 challenge on
-/// `listen` (port 80 in an install).
+/// `listen` (port 80 in an install). When port 80 is taken and `shared` is
+/// a folder, the key authorizations are written there instead: on `--role
+/// all` sulam-node holds port 80 once it runs and serves that folder's
+/// files (server/node/src/site.rs, `answer_plain`); with `[node]
+/// site_target` the operator's web server holds it and must serve the
+/// folder at `/.well-known/acme-challenge/`.
 pub fn obtain(
     agreed: TermsAgreed,
     domain: &str,
     directory: &str,
     stored: Option<StoredAccount>,
     listen: &[SocketAddr],
+    shared: Option<&Path>,
 ) -> Result<Issued, String> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|e| format!("cannot start the async runtime: {e}"))?;
-    rt.block_on(obtain_async(agreed, domain, directory, stored, listen))
+    rt.block_on(obtain_async(
+        agreed, domain, directory, stored, listen, shared,
+    ))
+}
+
+/// Where this run answers challenges.
+enum Answering {
+    /// Its own server on port 80.
+    Port80(tokio::task::JoinHandle<()>),
+    /// Files in the shared folder.
+    Folder(PathBuf),
+}
+
+/// Port 80 if it can be bound, else the shared folder if there is one.
+async fn answering(
+    listen: &[SocketAddr],
+    shared: Option<&Path>,
+    tokens: &Tokens,
+) -> Result<Answering, String> {
+    match bind(listen).await {
+        Ok(listener) => Ok(Answering::Port80(tokio::spawn(serve(
+            listener,
+            tokens.clone(),
+        )))),
+        Err(e) => match shared.filter(|d| d.is_dir()) {
+            Some(dir) => {
+                sulam_core::outln!(
+                    "  port 80 is taken (by sulam-node, or by your own web server with \
+                     [node] site_target); the challenge goes into {} for it to serve.",
+                    dir.display()
+                );
+                Ok(Answering::Folder(dir.to_path_buf()))
+            }
+            None => Err(e),
+        },
+    }
+}
+
+/// Writes `dir/<token>` (0644: the ACME server fetches it in plain HTTP).
+pub fn write_challenge(dir: &Path, token: &str, auth: &str) -> Result<(), String> {
+    let ok = !token.is_empty()
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if !ok {
+        return Err("the ACME server sent a token that is not base64url".into());
+    }
+    let path = dir.join(token);
+    crate::fsutil::write_atomic(&path, auth.as_bytes(), 0o644)
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 async fn obtain_async(
@@ -119,13 +185,32 @@ async fn obtain_async(
     directory: &str,
     stored: Option<StoredAccount>,
     listen: &[SocketAddr],
+    shared: Option<&Path>,
+) -> Result<Issued, String> {
+    let tokens: Tokens = Arc::new(Mutex::new(HashMap::new()));
+    // Port 80 (or the shared folder) first: if neither works, fail before
+    // asking for anything.
+    let answering = answering(listen, shared, &tokens).await?;
+    let result = order(domain, directory, stored, &tokens, &answering).await;
+    match &answering {
+        Answering::Port80(server) => server.abort(),
+        Answering::Folder(dir) => {
+            for t in tokens.lock().expect("tokens lock").keys() {
+                let _ = std::fs::remove_file(dir.join(t));
+            }
+        }
+    }
+    result
+}
+
+async fn order(
+    domain: &str,
+    directory: &str,
+    stored: Option<StoredAccount>,
+    tokens: &Tokens,
+    answering: &Answering,
 ) -> Result<Issued, String> {
     let acme = |e: instant_acme::Error| format!("ACME ({directory}): {e}");
-
-    // Bind port 80 first: if it is taken, fail before asking for anything.
-    let tokens: Tokens = Arc::new(Mutex::new(HashMap::new()));
-    let listener = bind(listen).await?;
-    let server = tokio::spawn(serve(listener, tokens.clone()));
 
     let builder = Account::builder().map_err(acme)?;
     let (account, new_account) = match stored.filter(|s| s.directory == directory) {
@@ -178,14 +263,16 @@ async fn obtain_async(
         tokens
             .lock()
             .expect("tokens lock")
-            .insert(challenge.token.clone(), key_auth);
+            .insert(challenge.token.clone(), key_auth.clone());
+        if let Answering::Folder(dir) = answering {
+            write_challenge(dir, &challenge.token, &key_auth)?;
+        }
         challenge.set_ready().await.map_err(acme)?;
     }
 
     let retry = RetryPolicy::new().timeout(Duration::from_secs(120));
     let status = order.poll_ready(&retry).await.map_err(acme)?;
     if status != OrderStatus::Ready {
-        server.abort();
         return Err(format!(
             "the ACME server could not check http://{domain}/.well-known/acme-challenge/ \
              (order {status:?}). Check that {domain} points to this server and that \
@@ -194,7 +281,6 @@ async fn obtain_async(
     }
     let key_pem = order.finalize().await.map_err(acme)?;
     let chain_pem = order.poll_certificate(&retry).await.map_err(acme)?;
-    server.abort();
     Ok(Issued {
         chain_pem,
         key_pem,
@@ -382,6 +468,58 @@ mod tests {
         let missing = fetch("/.well-known/acme-challenge/nope");
         assert!(missing.starts_with("HTTP/1.1 404"), "{missing}");
         drop(handle);
+    }
+
+    /// Port 80 taken: with the shared folder the challenge goes there;
+    /// without it, the error names the port.
+    #[test]
+    fn a_taken_port_falls_back_to_the_shared_folder() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = held.local_addr().unwrap();
+        let tokens: Tokens = Arc::new(Mutex::new(HashMap::new()));
+        let t = crate::fsutil::TestDir::new("acme-shared");
+        let dir = t.root().path("/shared");
+        std::fs::create_dir_all(&dir).unwrap();
+        match rt.block_on(answering(&[addr], Some(&dir), &tokens)) {
+            Ok(Answering::Folder(d)) => assert_eq!(d, dir),
+            _ => panic!("expected the shared folder"),
+        }
+        // A folder that does not exist is no fallback.
+        let missing = t.root().path("/missing");
+        let e = match rt.block_on(answering(&[addr], Some(&missing), &tokens)) {
+            Err(e) => e,
+            Ok(_) => panic!("expected an error"),
+        };
+        assert!(e.contains(&format!("cannot listen on {addr}")), "{e}");
+        // A free port is used first, even with a folder.
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let free_addr = free.local_addr().unwrap();
+        drop(free);
+        match rt.block_on(answering(&[free_addr], Some(&dir), &tokens)) {
+            Ok(Answering::Port80(h)) => h.abort(),
+            _ => panic!("expected its own server"),
+        }
+    }
+
+    #[test]
+    fn challenge_files_are_world_readable_and_tokens_checked() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = crate::fsutil::TestDir::new("acme-write");
+        let dir = t.root().path("/shared");
+        std::fs::create_dir_all(&dir).unwrap();
+        write_challenge(&dir, "Ab-_9", "Ab-_9.thumb").unwrap();
+        let path = dir.join("Ab-_9");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "Ab-_9.thumb");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+        for bad in ["", "../x", "a/b", "a.b", "a b"] {
+            assert!(write_challenge(&dir, bad, "x").is_err(), "{bad:?}");
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     }
 
     #[test]

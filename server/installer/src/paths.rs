@@ -22,6 +22,14 @@ pub const ETC: &str = "/etc/sulam";
 /// sulam-node's key, certificates and control address (written by
 /// `sulam-node join`, renewed in place by sulam-node).
 pub const ETC_NODE: &str = "/etc/sulam/node";
+/// The node's own certificate (`fullchain.pem`, `key.pem`), written by
+/// sulam-node (server/node/src/paths.rs, `SITE_TLS_DIR`).
+pub const NODE_SITE_TLS: &str = "/etc/sulam/node/tls";
+/// HTTP-01 challenge files shared by whoever needs port 80 while another
+/// program holds it (server/node/src/paths.rs, `ACME_CHALLENGE_DIR`): step 3
+/// writes the dashboard's there when sulam-node (or, with `[node]
+/// site_target`, the operator's web server) holds port 80.
+pub const ACME_CHALLENGE: &str = "/var/lib/sulam/acme-challenge";
 /// sulam-node's state (`state.json`, `counters.json`); its unit's StateDirectory.
 pub const VAR_NODE: &str = "/var/lib/sulam/node";
 /// sulam-control's state directory (its unit's StateDirectory=) and HOME.

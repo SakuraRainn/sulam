@@ -54,14 +54,30 @@ impl Role {
     }
 
     /// Ports the role needs free (docs/design/installer.md, "Setup flow", "Ports").
+    /// A node serves 80/tcp too: ACME challenges and the redirect of its own
+    /// site (docs/design/node.md, "Looking like an ordinary website").
     pub fn ports(self) -> Vec<Port> {
         let node = [Port::new(443, Proto::Tcp), Port::new(443, Proto::Udp)];
-        let control = [Port::new(80, Proto::Tcp), Port::new(8443, Proto::Tcp)];
+        let http = Port::new(80, Proto::Tcp);
+        let control = [http, Port::new(8443, Proto::Tcp)];
         match self {
             Role::All => node.into_iter().chain(control).collect(),
             Role::Control => control.to_vec(),
-            Role::Node => node.to_vec(),
+            Role::Node => node.into_iter().chain([http]).collect(),
         }
+    }
+
+    /// The ports preflight checks are free: all of [`Role::ports`], except
+    /// 80/tcp on a node when the operator's own web server serves it
+    /// (`[node] site_target`). That server then also serves the shared
+    /// challenge folder, which step 3 uses when port 80 is taken
+    /// (`tls::acme`).
+    pub fn free_ports(self, operator_serves_80: bool) -> Vec<Port> {
+        let mut v = self.ports();
+        if operator_serves_80 && self != Role::Control {
+            v.retain(|p| *p != Port::new(80, Proto::Tcp));
+        }
+        v
     }
 }
 
@@ -131,8 +147,10 @@ impl fmt::Display for Report {
     }
 }
 
-/// Runs every check on this server.
-pub fn run(role: Role) -> Report {
+/// Runs every check on this server. `operator_serves_80`: see
+/// [`Role::free_ports`].
+pub fn run(role: Role, operator_serves_80: bool) -> Report {
+    let ports = role.free_ports(operator_serves_80);
     let mut checks = vec![
         os::check_platform(std::env::consts::OS, std::env::consts::ARCH),
         os::check_systemd(Path::new("/run/systemd/system").is_dir()),
@@ -141,7 +159,7 @@ pub fn run(role: Role) -> Report {
         os::check_root(&read("/proc/self/status")),
         addrs::check_public_ip(&read("/proc/net/fib_trie"), &read("/proc/net/if_inet6")),
     ];
-    checks.extend(ports::check_ports(&role.ports()));
+    checks.extend(ports::check_ports(&ports));
     // Every role: step 2 loads Sulam's firewall table with nft.
     checks.push(os::check_nft(
         NFT_PATHS.iter().copied().find(|p| Path::new(p).exists()),
@@ -153,7 +171,7 @@ pub fn run(role: Role) -> Report {
     checks.push(os::check_firewall(&managers));
     checks.push(firewall::check_rules(
         output("nft", &["list", "ruleset"]).as_deref(),
-        &role.ports(),
+        &ports,
         &rule_loaders(),
     ));
     if role.needs_eravon() {
@@ -239,7 +257,7 @@ mod tests {
             ["443/tcp", "443/udp", "80/tcp", "8443/tcp"]
         );
         assert_eq!(names(Role::Control), ["80/tcp", "8443/tcp"]);
-        assert_eq!(names(Role::Node), ["443/tcp", "443/udp"]);
+        assert_eq!(names(Role::Node), ["443/tcp", "443/udp", "80/tcp"]);
     }
 
     #[test]

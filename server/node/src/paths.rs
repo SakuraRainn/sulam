@@ -24,6 +24,23 @@ pub const REALITY_KEY: &str = "/etc/sulam/node/reality.key";
 pub const HY2_KEY: &str = "/etc/sulam/node/hy2.key";
 pub const HY2_CRT: &str = "/etc/sulam/node/hy2.crt";
 
+/// The Let's Encrypt certificate of the node's own domain, its key and the
+/// ACME account (docs/design/node.md, "Looking like an ordinary website").
+/// All `0600`: Hysteria, which reads them, runs as the same user.
+pub const SITE_TLS_DIR: &str = "/etc/sulam/node/tls";
+pub const SITE_CHAIN: &str = "/etc/sulam/node/tls/fullchain.pem";
+pub const SITE_KEY: &str = "/etc/sulam/node/tls/key.pem";
+pub const SITE_ACCOUNT: &str = "/etc/sulam/node/tls/acme-account.json";
+
+/// HTTP-01 challenge files, one per token, shared by whoever needs port 80
+/// while someone else holds it: the installer writes its own there when it
+/// renews the dashboard's certificate while sulam-node holds port 80
+/// (`--role all`), and sulam-node writes its own there when the operator's
+/// web server holds port 80 (`[node] site_target`). `0755`, files `0644`:
+/// a key authorization is no secret (the ACME server fetches it in plain
+/// HTTP).
+pub const ACME_CHALLENGE_DIR: &str = "/var/lib/sulam/acme-challenge";
+
 /// The node's state directory (systemd `StateDirectory=sulam/node`).
 pub const VAR_NODE: &str = "/var/lib/sulam/node";
 pub const STATE: &str = "/var/lib/sulam/node/state.json";
