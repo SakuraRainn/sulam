@@ -1,3 +1,7 @@
+# Release builds hold no paths of the machine that built them (docs/design/release.md).
+[build]
+rustc-wrapper = ".cargo/remap-paths.sh"
+
 # Link the musl targets with rust-lld and Rust's own self-contained musl, in every build
 # (in `nix develop` and with rustup alike): rust-lld ships with the Rust toolchain, and
 # rustc finds it there. `cargo build --release --target <arch>-unknown-linux-musl`.
