@@ -29,10 +29,18 @@
 //!    it, and the terms take the product's own window, else the home's
 //!    (../eravon/crates/eravon-goods/src/opening.rs `of`). The control
 //!    server keeps a plan's unbound checkouts for this window plus a day.
-//!    Run on the seller's data root, which has no buyer key, `buyer-open`
-//!    only reads and stores nothing (../eravon/crates/eravon-cli/src/buyer/
-//!    order.rs `open`, `storedWhy`). With no buyer key it has no nodes of
-//!    its own, so it gets those `seller-chain-list` lists for the chain, in
+//!    `buyer-open` stores the listing in its data root when that root has
+//!    a buyer key or it is given `--address`
+//!    (../eravon/crates/eravon-cli/src/buyer/order.rs `open`; with neither
+//!    it only reads, `storedWhy`). So it never runs on the seller's data
+//!    root: each read gets a fresh, empty data root of its own, a 0700
+//!    folder in the step's 0700 folder, owned by `sulam` and removed when
+//!    the read ends, also on an error. No passcode, no `--address`. An
+//!    empty root has no key, so the verb finds no registry there and takes
+//!    the read-only branch (../eravon/crates/eravon-vault/src/accounts.rs
+//!    `active`, register.rs `read`: the registry is per data root). With
+//!    no key it has no nodes of its own either, so it gets those
+//!    `seller-chain-list` lists for the chain, in
 //!    an endpoint table file (`eravon.chain.endpoints/1`,
 //!    ../eravon/crates/eravon-chain/src/table.rs `Table::open`) in the
 //!    step's 0700 folder: a node URL may carry an access key, and a file
@@ -186,9 +194,12 @@ impl Windows {
             .map(|t| t.path().to_string_lossy().into_owned())
             .unwrap_or_default();
         let chain = chain(ctx);
-        // No passcode: the verb reads only.
+        // A fresh, empty data root, never the seller's; removed when this
+        // returns, whatever the outcome. No passcode, no `--address`.
+        let scratch = s.dir.scratch("open-root")?;
         let out = s
             .seat
+            .with_data(scratch.path().to_path_buf())
             .call(
                 "buyer-open",
                 &[
@@ -681,8 +692,81 @@ price = "5"
             "{calls:?}"
         );
         assert!(!calls[4].contains("--passcode-file"), "{calls:?}");
+        assert!(!calls[4].contains("--address"), "{calls:?}");
+        // On a fresh, empty, private data root of its own; every other
+        // verb on the seller's.
+        let roots = w.fake.data_roots();
+        let seller = w.fake.seat.data.display().to_string();
+        for (verb, data, mode, n) in &roots {
+            if verb == "buyer-open" {
+                assert_eq!(data, &open_root(&w).display().to_string());
+                assert_eq!((mode.as_str(), *n), ("700", 0), "{roots:?}");
+            } else {
+                assert_eq!(data, &seller, "{verb}");
+            }
+        }
+        assert!(!open_root(&w).exists());
         assert_eq!(p.open_window_secs, Some(172_800));
         assert_eq!(saved(&w).seller.plans[0].open_window_secs, Some(172_800));
+    }
+
+    /// Where `buyer-open`'s own data root is made.
+    fn open_root(w: &World) -> std::path::PathBuf {
+        w.t.root().path(crate::paths::SECRETS).join("open-root")
+    }
+
+    fn recorded(id: &str, n: u32) -> PublishedPlan {
+        PublishedPlan {
+            id: id.into(),
+            product: format!("pd{n}"),
+            link: format!("eravon://open?e=L{n}"),
+            terms_hash: format!("0x0{n}"),
+            settings: PlanSettings::of(&Plan::default()),
+            from_file: false,
+            open_window_secs: None,
+        }
+    }
+
+    /// The read's data root is gone as soon as the read ends, while the
+    /// step goes on: after an answer, after a refusal, and after a call
+    /// that was misuse. A leftover from a killed run is not reused.
+    #[test]
+    fn the_reads_own_data_root_is_removed_after_each_read() {
+        let w = World::new("plan-open-root", true);
+        window_answer(&w, 1, "0x01", 172_800);
+        w.fake.answer(
+            "buyer-open.2",
+            r#"{"ok":false,"reason":"E_V_DOWN","downToken":"E_LINK_UNPOSTED"}"#,
+            1,
+        );
+        let root = w.t.root();
+        let mut r = runner();
+        let mut ctx = Ctx::for_test(&root, w.state(true), &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        let s = open(&mut ctx).unwrap();
+        std::fs::create_dir_all(open_root(&w).join("left")).unwrap();
+        let mut windows = Windows::default();
+        assert_eq!(windows.read(&ctx, &s, &recorded("p100", 1)), Ok(172_800));
+        assert!(!open_root(&w).exists());
+        let e = windows.read(&ctx, &s, &recorded("p100", 1)).unwrap_err();
+        assert!(e.contains("E_LINK_UNPOSTED"), "{e}");
+        assert!(!open_root(&w).exists());
+        // No answer at all (misuse).
+        windows.read(&ctx, &s, &recorded("p100", 1)).unwrap_err();
+        assert!(!open_root(&w).exists());
+        // The step's folder is still there, with the node table in it.
+        assert!(
+            root.path(crate::paths::SECRETS)
+                .join("endpoints.json")
+                .exists()
+        );
+        let roots = w.fake.data_roots();
+        let opens: Vec<_> = roots.iter().filter(|r| r.0 == "buyer-open").collect();
+        assert_eq!(opens.len(), 3);
+        for (_, data, mode, n) in opens {
+            assert_eq!(data, &open_root(&w).display().to_string());
+            assert_eq!((mode.as_str(), *n), ("700", 0), "{roots:?}");
+        }
     }
 
     /// A plan whose offer was published with another window (here 7 days)
@@ -715,6 +799,7 @@ price = "5"
         assert!(e.contains("E_LINK_UNPOSTED"), "{e}");
         assert_eq!(saved(&w).seller.plans[0].open_window_secs, None);
         assert_eq!(saved(&w).seller.plans[0].terms_hash, "0x01");
+        assert!(!open_root(&w).exists());
 
         window_answer(&w, 2, "0x01", 172_800);
         let (res, state, asked) = run_on(&w, state, "", &[]);
@@ -753,15 +838,7 @@ price = "5"
     fn recorded_plans_without_a_window_are_read() {
         let w = World::new("plan-window-old", true);
         let mut s = w.state(true);
-        let rec = |id: &str, n: u32| PublishedPlan {
-            id: id.into(),
-            product: format!("pd{n}"),
-            link: format!("eravon://open?e=L{n}"),
-            terms_hash: format!("0x0{n}"),
-            settings: PlanSettings::of(&Plan::default()),
-            from_file: false,
-            open_window_secs: None,
-        };
+        let rec = recorded;
         s.seller.plans = vec![rec("p50", 1), rec("p100", 2)];
         window_answer(&w, 1, "0x01", 172_800);
         w.fake.answer(
