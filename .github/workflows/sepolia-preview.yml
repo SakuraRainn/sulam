@@ -1,0 +1,143 @@
+# Sepolia preview: test binaries for Sepolia, published as a GitHub pre-release.
+# Runs only when the user pushes a `sepolia-preview-YYYY-MM-DD` tag, or starts it by hand
+# for such a tag that already exists. It never creates tags. Not a release recorded in Zikaron.
+name: Sepolia preview
+
+on:
+  push:
+    tags:
+      - "sepolia-preview-*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing tag named sepolia-preview-YYYY-MM-DD"
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+
+concurrency:
+  group: sepolia-preview-${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - name: Check the tag name
+        run: |
+          if ! [[ $TAG =~ ^sepolia-preview-[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+            echo "::error::$TAG is not sepolia-preview-YYYY-MM-DD"
+            exit 1
+          fi
+          date -d "${TAG#sepolia-preview-}" +%F >/dev/null
+
+      - name: Checkout the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+
+      - name: Record the commit
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          github_access_token: ${{ github.token }}
+
+      - name: Format
+        run: nix develop -c cargo fmt --check
+
+      - name: Clippy
+        run: nix develop -c cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: nix develop -c cargo test --workspace --locked
+
+  build:
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the checked commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          github_access_token: ${{ github.token }}
+
+      - name: Build
+        run: nix develop -c cargo build --release --locked --target x86_64-unknown-linux-musl -p sulam-installer -p sulam-control -p sulam-node
+
+      - name: Package, hash and smoke test
+        env:
+          COMMIT: ${{ needs.check.outputs.sha }}
+        run: |
+          nix develop -c bash release/sepolia-preview-package.sh "$TAG" "$COMMIT" out/assets
+          sed "s/@TAG@/$TAG/g" release/sepolia-preview-notes.md > out/notes.md
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sepolia-preview
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sepolia-preview
+          path: out
+
+      - name: Check the tag still names the built commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.check.outputs.sha }}
+        run: |
+          now=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          if [ "$now" != "$COMMIT" ]; then
+            echo "::error::$TAG now names $now, not the built commit $COMMIT"
+            exit 1
+          fi
+
+      - name: Verify the hashes
+        working-directory: out/assets
+        run: sha256sum -c SHA256SUMS
+
+      - name: Create the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --prerelease \
+            --latest=false \
+            --title "Sepolia preview ${TAG#sepolia-preview-} — not for mainnet" \
+            --notes-file out/notes.md \
+            out/assets/sulam \
+            out/assets/sulam-control \
+            out/assets/sulam-node \
+            out/assets/SHA256SUMS \
+            out/assets/BUILD-INFO.txt
