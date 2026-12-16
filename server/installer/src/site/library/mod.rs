@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::fsutil;
-pub use net::{Fetcher, Got, HttpFetcher};
+pub use net::{Fetcher, Got, HttpFetcher, Politeness};
 pub use rng::{OsRng, Rng};
 use rng::{between, pick, shuffle};
 use unpack::{Caps, sha256, tree, unpack};
@@ -46,8 +46,10 @@ const LISTING_MAX: u64 = 8 << 20;
 const GNU_LIST: &str = "https://www.gnu.org/manual/manual.html";
 const OLD_GNU: &str = "https://ftp.gnu.org/old-gnu/Manuals/";
 const PY_CURRENT: &str = "https://docs.python.org/3/archives/";
-/// The first minor version with HTML zips for every release.
-const PY_FIRST_MINOR: u32 = 8;
+/// Per-release HTML zips exist from 3.8 on, but docs.python.org's
+/// robots.txt disallows `/3.8/` to `/3.10/` (checked 2026-12-16), so
+/// those are neither listed nor fetched.
+pub const PY_FIRST_MINOR: u32 = 11;
 const PG_SOURCE: &str = "https://ftp.postgresql.org/pub/source/";
 /// `postgresql-X.Y-docs.tar.gz` is published from 17.0 on (checked
 /// 2026-12-16: none for 10.0 to 16.x).

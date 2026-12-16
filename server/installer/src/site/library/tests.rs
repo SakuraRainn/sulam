@@ -153,9 +153,9 @@ fn web() -> FakeWeb {
 
     w.put(
         PY_CURRENT,
-        "<a href=\"python-3.9-docs-html.zip\">a</a><a href=\"python-3.10-docs-html.zip\">b</a>",
+        "<a href=\"python-3.12-docs-html.zip\">a</a><a href=\"python-3.13-docs-html.zip\">b</a>",
     );
-    for minor in [8, 9, 10] {
+    for minor in [8, 9, 10, 11, 12, 13] {
         let mut listing = String::new();
         for patch in [0, 1] {
             let v = format!("3.{minor}.{patch}");
@@ -325,6 +325,38 @@ fn gnu_versions_and_licenses() {
 }
 
 #[test]
+fn python_before_3_11_is_never_listed_or_fetched() {
+    // The fake web serves 3.8 to 3.10 too; robots.txt disallows them.
+    let limits = Limits {
+        sources: vec![Kind::Python, Kind::Postgresql],
+        ..Limits::default()
+    };
+    let mut minors_seen = std::collections::BTreeSet::new();
+    for seed in 0..20 {
+        let t = TestDir::new("library-py");
+        let mut w = web();
+        let b = run(&t, &mut w, seed, &limits).unwrap();
+        for url in &w.log {
+            for old in ["/3.8/", "/3.9/", "/3.10/"] {
+                assert!(!url.contains(old), "{seed}: {url}");
+            }
+        }
+        let py = b
+            .manifest
+            .sources
+            .iter()
+            .find(|s| s.kind == Kind::Python)
+            .unwrap();
+        for i in &py.items {
+            let minor: u32 = i.version.split('.').nth(1).unwrap().parse().unwrap();
+            assert!(minor >= PY_FIRST_MINOR, "{seed}: {}", i.version);
+            minors_seen.insert(minor);
+        }
+    }
+    assert_eq!(minors_seen.into_iter().collect::<Vec<_>>(), [11, 12, 13]);
+}
+
+#[test]
 fn a_rerun_reuses_the_manifest_without_downloading() {
     let t = TestDir::new("library-rerun");
     let first = run(&t, &mut web(), 3, &Limits::default()).unwrap();
@@ -408,7 +440,7 @@ fn a_pick_over_the_size_cap_is_dropped_for_another() {
     let mut w = web();
     // Every Python release is now 3 MB unpacked.
     let big = vec![b'x'; 3_000_000];
-    for minor in [8, 9, 10] {
+    for minor in [8, 9, 10, 11, 12, 13] {
         for patch in [0, 1] {
             let top = format!("python-3.{minor}.{patch}-docs-html");
             w.put(
@@ -559,7 +591,7 @@ fn entry_pages() {
 #[ignore]
 fn live_library_build() {
     let t = TestDir::new("library-live");
-    let mut f = HttpFetcher::new(std::time::Duration::from_secs(2));
+    let mut f = HttpFetcher::new(Politeness::default());
     let limits = Limits {
         max_bytes: 120_000_000,
         ..Limits::default()
