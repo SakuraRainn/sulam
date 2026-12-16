@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 
 use crate::config::{BYTES_PER_GB, CHECKOUT_TTL_SECS, Plan, TRIAL_CAP_PERCENT};
 use crate::import::ImportApp;
-use crate::store::OrderStatus;
+use crate::store::{NodePlaces, OrderStatus, Places};
 use crate::util;
 
 /// The stylesheet, served at `/style.css`.
@@ -326,7 +326,13 @@ impl Site<'_> {
     // Shop
     // -----------------------------------------------------------------
 
-    pub fn shop<'p>(&self, plans: impl Iterator<Item = &'p Plan>) -> String {
+    /// The shop. `places`: where the trial nodes and all nodes are, when
+    /// trial nodes are marked (docs/design/control.md#trial-nodes).
+    pub fn shop<'p>(
+        &self,
+        plans: impl Iterator<Item = &'p Plan>,
+        places: Option<&NodePlaces>,
+    ) -> String {
         let mut b = format!(
             "<h1>{}</h1>\n<p class=\"lead\">{}</p>\n<ul class=\"plans\">\n",
             self.t("Plans", "套餐"),
@@ -350,7 +356,7 @@ impl Site<'_> {
         let chain = esc(&chain_label(self.chain_id, self.lang));
         let pct = TRIAL_CAP_PERCENT;
         b.push_str(&format!(
-            "</ul>\n<h2>{every}</h2>\n<dl class=\"terms\">\n{refund}{keep}{pay}{disputes}{logs}{privacy}</dl>\n\
+            "</ul>\n<h2>{every}</h2>\n<dl class=\"terms\">\n{refund}{nodes}{keep}{pay}{disputes}{logs}{privacy}</dl>\n\
              <p class=\"mut\">{need} <a href=\"{app}\">{get}</a> · <a href=\"{inst}\">{how}</a></p>",
             every = self.t("Every plan", "每个套餐都包括"),
             refund = match self.lang {
@@ -361,6 +367,7 @@ impl Site<'_> {
                     "<dt>退款</dt><dd>交付后 3 天内可无条件全额退款。这 3 天里流量上限为套餐的 {pct}%。</dd>\n"
                 ),
             },
+            nodes = places.map_or(String::new(), |p| self.trial_term(p)),
             keep = self.t(
                 "<dt>Keep early</dt><dd>Confirm the order in the Eravon app to lift the cap early. This gives up the refund.</dd>\n",
                 "<dt>提前保留</dt><dd>在 Eravon 应用中确认订单，可提前解除上限，但这样就放弃了退款。</dd>\n"
@@ -391,6 +398,80 @@ impl Site<'_> {
             inst = ERAVON_INSTALL_URL,
             how = self.t("How to install", "安装说明"),
         ));
+        b
+    }
+
+    /// The shop's "Nodes" term: during the refund window only trial
+    /// nodes, after it every node, with where they are.
+    fn trial_term(&self, p: &NodePlaces) -> String {
+        let (trial, all) = (self.places(&p.trial), self.places(&p.all));
+        match self.lang {
+            Lang::En => format!(
+                "<dt>Nodes</dt><dd>During the refund window, the subscription uses trial nodes{trial}; after it, every node{all}.</dd>\n"
+            ),
+            Lang::Zh => format!(
+                "<dt>节点</dt><dd>退款期限内，订阅只使用试用节点{trial}；期限过后使用全部节点{all}。</dd>\n"
+            ),
+        }
+    }
+
+    /// Where a set of nodes is, escaped, to follow "trial nodes" or "every
+    /// node": ", in A and B", with nodes without a region counted, not
+    /// named; empty when there is nothing to say.
+    fn places(&self, p: &Places) -> String {
+        let named: Vec<String> = p.regions.iter().map(|r| esc(r)).collect();
+        let n = p.unnamed;
+        match self.lang {
+            Lang::En => {
+                let other = if n == 1 { "location" } else { "locations" };
+                match (named.as_slice(), n) {
+                    ([], 0) => String::new(),
+                    ([], n) => format!(", in {n} unnamed {other}"),
+                    ([one], 0) => format!(", in {one}"),
+                    ([rest @ .., last], 0) => format!(", in {} and {last}", rest.join(", ")),
+                    (all, n) => format!(", in {} and {n} other {other}", all.join(", ")),
+                }
+            }
+            Lang::Zh => {
+                let list = named.join("、");
+                match (list.is_empty(), n) {
+                    (true, 0) => String::new(),
+                    (false, 0) => format!("（位于 {list}）"),
+                    (true, n) => format!("（位于 {n} 个未注明的地点）"),
+                    (false, n) => format!("（位于 {list} 及另外 {n} 个地点）"),
+                }
+            }
+        }
+    }
+
+    /// The nodes the subscription lists now, by name and region.
+    fn node_list(&self, v: &OrderView) -> String {
+        if v.sub_url.is_none() {
+            return String::new();
+        }
+        let mut b = format!("<h2>{}</h2>\n", self.t("Nodes", "节点"));
+        if v.nodes.is_empty() {
+            b.push_str(&format!(
+                "<p class=\"mut\">{}</p>\n",
+                self.t(
+                    "No node is up right now. Your app gets the nodes again at its next refresh.",
+                    "现在没有可用的节点。应用下次更新订阅时会重新拿到节点。"
+                )
+            ));
+            return b;
+        }
+        b.push_str("<ul class=\"nodes\">");
+        for n in &v.nodes {
+            match &n.region {
+                Some(r) => b.push_str(&format!(
+                    "<li>{} <span class=\"mut\">{}</span></li>",
+                    esc(&n.name),
+                    esc(r)
+                )),
+                None => b.push_str(&format!("<li>{}</li>", esc(&n.name))),
+            }
+        }
+        b.push_str("</ul>\n");
         b
     }
 
@@ -554,6 +635,7 @@ impl Site<'_> {
                     "After the ruling, the cap follows the share of the price the operator is paid: all of it, part of it, or none (then the order is refunded).",
                     "裁决之后，上限随运营者分得的货款比例而定：全部、部分，或没有（此时订单退款）。"
                 ))));
+                b.push_str(&self.node_list(v));
                 b.push_str(&order_h2);
                 b.push_str(&self.facts(v, true, None));
                 (false, b)
@@ -581,6 +663,7 @@ impl Site<'_> {
                 b.push_str(&self.bookmark());
                 b.push_str(&self.link_block(v, false));
                 b.push_str(&self.traffic(v, None));
+                b.push_str(&self.node_list(v));
                 b.push_str(&order_h2);
                 b.push_str(&self.facts(v, true, None));
                 (false, b)
@@ -604,8 +687,20 @@ impl Site<'_> {
                         }
                     });
                 }
+                // The cap lifted and with it the trial-node limit: the
+                // app has the trial nodes only until it refreshes.
+                if v.more_nodes {
+                    b.push_str(&format!(
+                        "<p class=\"note\">{}</p>\n",
+                        self.t(
+                            "More nodes are now available. Refresh the subscription in your app to get them.",
+                            "现在有更多节点可用。请在应用中更新订阅以获取它们。"
+                        )
+                    ));
+                }
                 b.push_str(&self.link_block(v, false));
                 b.push_str(&self.traffic(v, None));
+                b.push_str(&self.node_list(v));
                 b.push_str(&order_h2);
                 let ended = v.refund_until.map(|t| match self.lang {
                     Lang::En => format!("Ended {}", date(t)),
@@ -727,6 +822,7 @@ impl Site<'_> {
             _ => None,
         };
         b.push_str(&self.traffic(v, note.as_deref()));
+        b.push_str(&self.node_list(v));
 
         b.push_str(&format!(
             "<h2>{}</h2>\n",
@@ -1063,6 +1159,20 @@ pub struct OrderView {
     pub chain_id: u64,
     /// The order contract, as Eravon gave it; empty if not known.
     pub instance: String,
+    /// The nodes the subscription lists now, in its order
+    /// (docs/design/control.md#trial-nodes).
+    pub nodes: Vec<NodeLine>,
+    /// Trial nodes are marked and the payment is released: the subscription
+    /// lists every node now, and the app should refresh it.
+    pub more_nodes: bool,
+}
+
+/// A node as the order page lists it: the name the subscription gives it,
+/// and its region if the operator set one. Never its address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeLine {
+    pub name: String,
+    pub region: Option<String>,
 }
 
 #[cfg(test)]
@@ -1147,6 +1257,8 @@ mod tests {
             eravon_state: String::new(),
             chain_id: 11_155_111,
             instance: "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9f0e".into(),
+            nodes: Vec::new(),
+            more_nodes: false,
         }
     }
 
@@ -1237,5 +1349,55 @@ mod tests {
         );
         assert_eq!(with_lang("/order?c=x", Lang::Zh), "/order?c=x&lang=zh");
         assert_eq!(with_lang("/", Lang::En), "/?lang=en");
+    }
+
+    #[test]
+    fn places_name_regions_and_count_the_rest() {
+        let site = |lang| Site {
+            lang,
+            name: "s",
+            chain_id: 1,
+            import_apps: Vec::new(),
+        };
+        let p = |r: &[&str], unnamed| Places {
+            regions: r.iter().map(|s| s.to_string()).collect(),
+            unnamed,
+        };
+        let (en, zh) = (site(Lang::En), site(Lang::Zh));
+        assert_eq!(en.places(&p(&[], 0)), "");
+        assert_eq!(en.places(&p(&["Tokyo"], 0)), ", in Tokyo");
+        assert_eq!(
+            en.places(&p(&["Osaka", "Tokyo"], 0)),
+            ", in Osaka and Tokyo"
+        );
+        assert_eq!(en.places(&p(&["A", "B", "C"], 0)), ", in A, B and C");
+        assert_eq!(
+            en.places(&p(&["A", "B"], 2)),
+            ", in A, B and 2 other locations"
+        );
+        assert_eq!(en.places(&p(&[], 1)), ", in 1 unnamed location");
+        assert_eq!(en.places(&p(&["<x>"], 0)), ", in &lt;x&gt;");
+        assert_eq!(zh.places(&p(&[], 0)), "");
+        assert_eq!(zh.places(&p(&["A", "B"], 0)), "（位于 A、B）");
+        assert_eq!(zh.places(&p(&["A"], 3)), "（位于 A 及另外 3 个地点）");
+        assert_eq!(zh.places(&p(&[], 2)), "（位于 2 个未注明的地点）");
+        // No trial node, no sentence: the shop is as before.
+        let plans: Vec<Plan> = Vec::new();
+        let none = en.shop(plans.iter(), None);
+        assert!(!none.contains("<dt>Nodes</dt>"));
+        let with = en.shop(
+            plans.iter(),
+            Some(&NodePlaces {
+                trial: p(&["Tokyo"], 0),
+                all: p(&["Osaka", "Tokyo"], 0),
+            }),
+        );
+        assert!(with.contains(
+            "<dt>Nodes</dt><dd>During the refund window, the subscription uses trial nodes, in Tokyo; after it, every node, in Osaka and Tokyo.</dd>"
+        ));
+        assert_eq!(none, with.replace(
+            "<dt>Nodes</dt><dd>During the refund window, the subscription uses trial nodes, in Tokyo; after it, every node, in Osaka and Tokyo.</dd>\n",
+            ""
+        ));
     }
 }

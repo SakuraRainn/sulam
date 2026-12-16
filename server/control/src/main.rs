@@ -3,7 +3,11 @@
 //! ```text
 //! sulam-control init   [--config <path>]      make the CA, listener certificate and store
 //! sulam-control serve  [--config <path>]      run the server
-//! sulam-control node add [--name <label>]     print a join token
+//! sulam-control node add [--name <label>] [--trial] [--region <text>]
+//!                                             print a join token
+//! sulam-control node set <node_id> [--trial on|off] [--region <text>]
+//!                                             mark a trial node, set its region
+//!                                             (`--region ""` clears it)
 //! sulam-control node tokens | revoke-token <handle> | remove <node_id> | list
 //! sulam-control queue                         orders waiting for a screening decision,
 //!                                             and the sanctions list's and payout's state
@@ -31,7 +35,7 @@ use sulam_control::{admin, http, log, mgmt, orders, web};
 /// Where the config is when `--config` is not given.
 const DEFAULT_CONFIG: &str = sulam_core::CONTROL_CONFIG;
 
-const USAGE: &str = "usage: sulam-control [--config <path>] init | serve | node add [--name <label>] | node tokens | node revoke-token <handle> | node remove <node_id> | node list | queue | sanctions-fetch | payout | approve <order> [--plan <id>] | reject <order> | orders | suspend <order> | reinstate <order> | tick | send [on|off]";
+const USAGE: &str = "usage: sulam-control [--config <path>] init | serve | node add [--name <label>] [--trial] [--region <text>] | node set <node_id> [--trial on|off] [--region <text>] | node tokens | node revoke-token <handle> | node remove <node_id> | node list | queue | sanctions-fetch | payout | approve <order> [--plan <id>] | reject <order> | orders | suspend <order> | reinstate <order> | tick | send [on|off]";
 
 fn usage() -> ! {
     eprintln!("{USAGE}");
@@ -107,6 +111,8 @@ fn parse(mut args: Vec<String>) -> Option<(PathBuf, Cmd)> {
     let config = take_flag(&mut args, "--config")?.unwrap_or_else(|| DEFAULT_CONFIG.into());
     let name = take_flag(&mut args, "--name")?.unwrap_or_default();
     let plan = take_flag(&mut args, "--plan")?;
+    let region = take_flag(&mut args, "--region")?;
+    let trial = take_trial(&mut args)?;
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let admin = |v: Value| Some(Cmd::Admin(v));
     let cmd = match words.as_slice() {
@@ -114,7 +120,23 @@ fn parse(mut args: Vec<String>) -> Option<(PathBuf, Cmd)> {
         ["serve"] => Some(Cmd::Serve),
         ["sanctions-fetch"] => Some(Cmd::SanctionsFetch),
         ["payout"] => Some(Cmd::Payout),
-        ["node", "add"] => admin(json!({"cmd": "node_add", "name": name})),
+        ["node", "add"] => admin(json!({
+            "cmd": "node_add", "name": name,
+            "trial": trial != Trial::Absent && trial != Trial::Set(false),
+            "region": region,
+        })),
+        ["node", "set", id] => {
+            let trial = match trial {
+                Trial::Absent => None,
+                Trial::Set(on) => Some(on),
+                // `node set` needs on or off.
+                Trial::Bare => return None,
+            };
+            if trial.is_none() && region.is_none() {
+                return None;
+            }
+            admin(json!({"cmd": "node_set", "node_id": id, "trial": trial, "region": region}))
+        }
         ["node", "tokens"] => admin(json!({"cmd": "node_tokens"})),
         ["node", "revoke-token", h] => admin(json!({"cmd": "node_revoke_token", "handle": h})),
         ["node", "remove", id] => admin(json!({"cmd": "node_remove", "node_id": id})),
@@ -148,6 +170,29 @@ fn take_flag(args: &mut Vec<String>, name: &str) -> Option<Option<String>> {
     let v = args.remove(i + 1);
     args.remove(i);
     Some(Some(v))
+}
+
+/// `--trial` as given: absent, bare (`node add --trial`), or with `on`/`off`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trial {
+    Absent,
+    Bare,
+    Set(bool),
+}
+
+/// Takes `--trial [on|off]` out of `args`; `None` if it is there twice.
+fn take_trial(args: &mut Vec<String>) -> Option<Trial> {
+    let Some(i) = args.iter().position(|a| a == "--trial") else {
+        return Some(Trial::Absent);
+    };
+    args.remove(i);
+    let t = match args.get(i).map(String::as_str) {
+        Some("on") => Trial::Set(true),
+        Some("off") => Trial::Set(false),
+        _ => return (!args.iter().any(|a| a == "--trial")).then_some(Trial::Bare),
+    };
+    args.remove(i);
+    (!args.iter().any(|a| a == "--trial")).then_some(t)
 }
 
 fn init(cfg: Config) -> i32 {
@@ -343,6 +388,9 @@ mod tests {
             "send on",
             "send off",
             "node add --name a",
+            "node add --name a --trial --region Tokyo",
+            "node set n --trial on",
+            "node set n --region x",
             "node tokens",
             "node revoke-token h",
             "node remove n",
@@ -379,9 +427,71 @@ mod tests {
             Cmd::Admin(json!({"cmd": "decide", "order": "0xab", "approve": true, "plan": "p1"}))
         );
         let (_, cmd) = parse(args("node add")).unwrap();
-        assert_eq!(cmd, Cmd::Admin(json!({"cmd": "node_add", "name": ""})));
+        assert_eq!(
+            cmd,
+            Cmd::Admin(json!({"cmd": "node_add", "name": "", "trial": false, "region": null}))
+        );
         for bad in ["", "queue --config", "frobnicate", "send maybe", "approve"] {
             assert!(parse(args(bad)).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn node_marks_on_the_command_line() {
+        let cmd = |v: Vec<String>| parse(v).map(|(_, c)| c);
+        let words = |s: &str| args(s);
+        let with = |mut a: Vec<String>, rest: &[&str]| {
+            a.extend(rest.iter().map(|s| s.to_string()));
+            a
+        };
+        assert_eq!(
+            cmd(words("node add --name t1 --trial --region Tokyo")),
+            Some(Cmd::Admin(
+                json!({"cmd": "node_add", "name": "t1", "trial": true, "region": "Tokyo"})
+            ))
+        );
+        // The flag may come first, and a region may hold spaces.
+        assert_eq!(
+            cmd(with(words("node add --trial --region"), &["Hong Kong"])),
+            Some(Cmd::Admin(
+                json!({"cmd": "node_add", "name": "", "trial": true, "region": "Hong Kong"})
+            ))
+        );
+        assert_eq!(
+            cmd(words("node add --trial off")),
+            Some(Cmd::Admin(
+                json!({"cmd": "node_add", "name": "", "trial": false, "region": null})
+            ))
+        );
+        assert_eq!(
+            cmd(words("node set n1 --trial on")),
+            Some(Cmd::Admin(
+                json!({"cmd": "node_set", "node_id": "n1", "trial": true, "region": null})
+            ))
+        );
+        assert_eq!(
+            cmd(words("node set --trial off n1 --region Osaka")),
+            Some(Cmd::Admin(
+                json!({"cmd": "node_set", "node_id": "n1", "trial": false, "region": "Osaka"})
+            ))
+        );
+        // `--region ""` clears the region.
+        assert_eq!(
+            cmd(with(words("node set n1 --region"), &[""])),
+            Some(Cmd::Admin(
+                json!({"cmd": "node_set", "node_id": "n1", "trial": null, "region": ""})
+            ))
+        );
+        for bad in [
+            "node set n1",
+            "node set n1 --trial",
+            "node set n1 --trial maybe",
+            "node set --trial on",
+            "node set n1 --region",
+            "node add --trial --trial",
+            "node set n1 --trial on --trial off",
+        ] {
+            assert!(cmd(words(bad)).is_none(), "{bad}");
         }
     }
 }

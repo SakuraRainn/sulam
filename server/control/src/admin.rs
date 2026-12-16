@@ -16,7 +16,7 @@ use tokio::net::UnixListener;
 
 use crate::app::App;
 use crate::orders::{self, FlowError};
-use crate::store::{Data, OrderStatus};
+use crate::store::{Data, OrderStatus, clean_region};
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -24,6 +24,19 @@ pub enum Cmd {
     NodeAdd {
         #[serde(default)]
         name: String,
+        #[serde(default)]
+        trial: bool,
+        #[serde(default)]
+        region: Option<String>,
+    },
+    /// Changes a node's trial mark or region (docs/design/control.md#trial-nodes).
+    /// An empty `region` clears it.
+    NodeSet {
+        node_id: String,
+        #[serde(default)]
+        trial: Option<bool>,
+        #[serde(default)]
+        region: Option<String>,
     },
     NodeTokens,
     NodeRevokeToken {
@@ -58,10 +71,44 @@ pub enum Cmd {
 pub async fn run(app: &App, cmd: Cmd) -> Value {
     let now = app.now();
     match cmd {
-        Cmd::NodeAdd { name } => match crate::mgmt::issue_token(app, &name).await {
-            Ok(t) => json!({"ok": true, "token": t}),
-            Err(e) => json!({"ok": false, "error": e}),
-        },
+        Cmd::NodeAdd {
+            name,
+            trial,
+            region,
+        } => {
+            let region = match region.as_deref().map(clean_region).transpose() {
+                Ok(r) => r.flatten(),
+                Err(e) => return json!({"ok": false, "error": e}),
+            };
+            match crate::mgmt::issue_marked_token(app, &name, trial, region).await {
+                Ok(t) => json!({"ok": true, "token": t}),
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
+        Cmd::NodeSet {
+            node_id,
+            trial,
+            region,
+        } => {
+            let region = match region.as_deref().map(clean_region).transpose() {
+                Ok(r) => r,
+                Err(e) => return json!({"ok": false, "error": e}),
+            };
+            if trial.is_none() && region.is_none() {
+                return json!({"ok": false, "error": "nothing_to_set"});
+            }
+            match app
+                .write(|d| d.set_node_marks(&node_id, trial, region))
+                .await
+            {
+                Ok(true) => {
+                    crate::log::line("node marks changed");
+                    json!({"ok": true})
+                }
+                Ok(false) => json!({"ok": false, "error": "no_such_node"}),
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
         Cmd::NodeTokens => {
             let list = app
                 .read(|d| {
@@ -82,8 +129,8 @@ pub async fn run(app: &App, cmd: Cmd) -> Value {
             Err(e) => json!({"ok": false, "error": e}),
         },
         Cmd::NodeList => {
-            let list = app.read(|d| nodes(d, now)).await;
-            json!({"ok": true, "nodes": list})
+            let (list, trial) = app.read(|d| (nodes(d, now), trial_status(d, now))).await;
+            json!({"ok": true, "nodes": list, "trial_nodes": trial})
         }
         Cmd::Queue => {
             let list = app
@@ -101,6 +148,7 @@ pub async fn run(app: &App, cmd: Cmd) -> Value {
                 "sanctions_list": crate::sanctions::status(&app.cfg, now),
                 "payout": crate::payout::status(&app.cfg, now),
                 "orders": list,
+                "trial_nodes": app.read(|d| trial_status(d, now)).await,
             })
         }
         Cmd::Decide {
@@ -178,11 +226,28 @@ fn nodes(d: &Data, now: i64) -> Vec<Value> {
                 "up": Data::node_up(n, now), "version": n.version,
                 "last_report_at": n.last_report_at, "applied_rev": n.applied_rev, "rev": d.rev,
                 "cert_expires_at": n.cert_expires_at, "refused_totals": n.refused_totals,
-                "health": n.health,
+                "health": n.health, "trial": n.trial, "region": n.region,
             })
         })
         .collect()
 }
+
+/// The trial nodes for the console: how many are marked and up, and a
+/// warning when some are marked and none is up, so subscriptions in the
+/// refund window list no node (docs/design/control.md#trial-nodes).
+fn trial_status(d: &Data, now: i64) -> Value {
+    let marked = d.active_nodes().filter(|n| n.trial).count();
+    let up = d.serving_nodes(now).iter().filter(|n| n.trial).count();
+    let mut v = json!({"marked": marked, "up": up});
+    if d.trial_nodes_down(now) {
+        v["warning"] = json!(TRIAL_NODES_DOWN);
+    }
+    v
+}
+
+/// The console's warning when no trial node is up.
+pub const TRIAL_NODES_DOWN: &str =
+    "no trial node is up: subscriptions in the refund window list no node until one is back";
 
 /// Serves the admin socket until the server stops; then takes no new
 /// connection and removes the socket. Commands already read go on.

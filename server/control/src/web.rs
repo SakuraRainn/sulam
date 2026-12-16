@@ -20,7 +20,7 @@ use crate::app::App;
 use crate::config::REFUND_WINDOW_SECS;
 use crate::http::{Req, Resp};
 use crate::orders::{self, FlowError};
-use crate::page::{self, Lang, Msg, OrderView, Shown, Site};
+use crate::page::{self, Lang, Msg, NodeLine, OrderView, Shown, Site};
 use crate::store::{CheckoutRec, Data, OrderRec, OrderStatus};
 use crate::subscription::{self, Format};
 use crate::util;
@@ -31,7 +31,7 @@ pub async fn handle(app: Arc<App>, req: Req) -> Resp {
     let path = req.path.clone();
     let segs: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let r = match (req.method.as_str(), segs.as_slice()) {
-        ("GET", [""]) => home(&app, &req),
+        ("GET", [""]) => home(&app, &req).await,
         ("GET", ["style.css"]) => asset("text/css; charset=utf-8", page::STYLE),
         ("GET", ["copy.js"]) => asset("text/javascript; charset=utf-8", page::COPY_JS),
         ("GET", ["api", "plans"]) => plans(&app),
@@ -122,12 +122,18 @@ fn keep_lang(path: &str, named: Option<&str>) -> String {
     }
 }
 
-fn home(app: &App, req: &Req) -> Resp {
+async fn home(app: &App, req: &Req) -> Resp {
     let s = site(app, req_lang(req));
     let title = s.lang.t("Plans", "套餐");
+    let places = app.read(|d| d.node_places()).await;
     html(
         200,
-        s.doc(title, "/", false, &s.shop(app.cfg.plans_for_sale())),
+        s.doc(
+            title,
+            "/",
+            false,
+            &s.shop(app.cfg.plans_for_sale(), places.as_ref()),
+        ),
     )
 }
 
@@ -391,6 +397,20 @@ fn view(app: &App, d: &Data, o: &OrderRec) -> OrderView {
         eravon_state: o.eravon_state.clone(),
         chain_id: o.chain_id,
         instance: o.instance.clone(),
+        // The same list as the subscription, worked out the same way.
+        nodes: cred
+            .map(|c| {
+                d.sub_nodes(&c.id, now)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, n)| NodeLine {
+                        name: subscription::node_label(i, n),
+                        region: n.region.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        more_nodes: d.trial_marked() && cred.is_some_and(|c| d.released(&c.id)),
     }
 }
 
@@ -409,6 +429,8 @@ fn view_json(v: &OrderView) -> serde_json::Value {
         "in_dispute": v.in_dispute,
         "dispute_closed": v.dispute_closed,
         "suspended": v.suspended,
+        "nodes": v.nodes.iter().map(|n| json!({"name": n.name, "region": n.region})).collect::<Vec<_>>(),
+        "more_nodes": v.more_nodes,
     })
 }
 
@@ -619,7 +641,9 @@ async fn sub(app: &App, token: &str, req: &Req) -> Resp {
             if c.suspended || c.expires_at <= now {
                 return None;
             }
-            let nodes = d.serving_nodes(now);
+            // Only trial nodes until the payment is released
+            // (docs/design/control.md#trial-nodes); worked out per request.
+            let nodes = d.sub_nodes(&c.id, now);
             let f = Format::pick(req.q("format"), &req.user_agent);
             let (ct, body) = match f {
                 Format::V2rayN => ("text/plain; charset=utf-8", subscription::v2rayn(c, &nodes)),
