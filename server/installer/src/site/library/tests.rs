@@ -205,27 +205,6 @@ fn web() -> FakeWeb {
         );
     }
 
-    w.put(
-        FREEBSD_TGZ,
-        tgz(&[
-            ("public/", b'5', b""),
-            (
-                "public/en/books/handbook/index.html",
-                b'0',
-                b"<p>Handbook. Last modified on : June 17, 2026 by Someone</p>",
-            ),
-            (
-                "public/en/books/handbook/basics/index.html",
-                b'0',
-                b"<p>basics</p>",
-            ),
-            ("public/css/x.css", b'0', b"p{}"),
-        ]),
-    );
-    w.put(
-        FREEBSD_LICENSE,
-        "<p>Redistribution and use in source (AsciiDoc) and 'compiled' forms</p>",
-    );
     w
 }
 
@@ -250,7 +229,7 @@ fn builds_within_the_picking_rules() {
         let m = &b.manifest;
         assert!(!b.reused);
         assert!(
-            (2..=4).contains(&m.sources.len()),
+            (2..=3).contains(&m.sources.len()),
             "{seed}: {}",
             m.sources.len()
         );
@@ -261,7 +240,6 @@ fn builds_within_the_picking_rules() {
             match s.kind {
                 Kind::Gnu => assert!((3..=8).contains(&n), "{seed}: {n} GNU manuals"),
                 Kind::Python | Kind::Postgresql => assert!((1..=2).contains(&n)),
-                Kind::Freebsd => assert_eq!(n, 1),
             }
             assert!(site.join(&s.dir).join("index.html").is_file());
             for i in &s.items {
@@ -301,7 +279,7 @@ fn builds_within_the_picking_rules() {
         seen.dedup();
         assert_eq!(seen.len(), w.log.len());
     }
-    assert_eq!(kinds_seen.len(), 4, "every source comes up: {kinds_seen:?}");
+    assert_eq!(kinds_seen.len(), 3, "every source comes up: {kinds_seen:?}");
 }
 
 #[test]
@@ -445,7 +423,7 @@ fn a_pick_over_the_size_cap_is_dropped_for_another() {
     }
     let limits = Limits {
         max_bytes: 1_000_000,
-        sources: vec![Kind::Python, Kind::Postgresql, Kind::Freebsd],
+        sources: vec![Kind::Python, Kind::Postgresql, Kind::Gnu],
         ..Limits::default()
     };
     for seed in 0..6 {
@@ -474,19 +452,24 @@ fn a_pick_over_the_size_cap_is_dropped_for_another() {
 
 #[test]
 fn a_failing_source_is_replaced_and_fewer_than_two_is_an_error() {
+    // GNU unreachable (as in the live run): Python and PostgreSQL suffice.
     let mut w = web();
-    w.errors.insert(PY_CURRENT.into(), "HTTP 503".into());
-    w.errors.insert(PG_SOURCE.into(), "timed out".into());
-    let t = TestDir::new("library-fail");
-    let b = run(&t, &mut w, 8, &Limits::default()).unwrap();
-    let kinds: Vec<Kind> = b.manifest.sources.iter().map(|s| s.kind).collect();
-    assert_eq!(kinds.len(), 2);
-    assert!(
-        kinds.contains(&Kind::Gnu) && kinds.contains(&Kind::Freebsd),
-        "{kinds:?}"
-    );
+    w.errors
+        .insert(GNU_LIST.into(), "Network is unreachable".into());
+    w.errors
+        .insert(OLD_GNU.into(), "Network is unreachable".into());
+    for seed in 0..8 {
+        let t = TestDir::new("library-fail");
+        let b = run(&t, &mut w.clone(), seed, &Limits::default()).unwrap();
+        let kinds: Vec<Kind> = b.manifest.sources.iter().map(|s| s.kind).collect();
+        assert_eq!(kinds.len(), 2, "{seed}");
+        assert!(
+            kinds.contains(&Kind::Python) && kinds.contains(&Kind::Postgresql),
+            "{seed}: {kinds:?}"
+        );
+    }
 
-    w.pages.remove(FREEBSD_TGZ);
+    w.errors.insert(PG_SOURCE.into(), "timed out".into());
     let t = TestDir::new("library-fail2");
     let e = run(&t, &mut w, 8, &Limits::default()).unwrap_err();
     assert!(e.contains("only 1 source(s)"), "{e}");
@@ -513,7 +496,7 @@ fn a_site_name_with_a_trademark_leaves_that_source_out() {
     for seed in 0..8 {
         let t = TestDir::new("library-mark");
         let b = build(
-            "freebsd-docs.example",
+            "python-docs.example",
             &t.0.join("site"),
             &t.0.join("state"),
             &mut SplitMix64(seed),
@@ -521,7 +504,9 @@ fn a_site_name_with_a_trademark_leaves_that_source_out() {
             &Limits::default(),
         )
         .unwrap();
-        assert!(b.manifest.sources.iter().all(|s| s.kind != Kind::Freebsd));
+        let kinds: Vec<Kind> = b.manifest.sources.iter().map(|s| s.kind).collect();
+        assert_eq!(kinds.len(), 2);
+        assert!(!kinds.contains(&Kind::Python), "{kinds:?}");
     }
 }
 
@@ -566,15 +551,6 @@ fn entry_pages() {
         Some("a.html")
     );
     assert_eq!(f(&["x.css"]), None);
-}
-
-#[test]
-fn last_modified_dates() {
-    assert_eq!(
-        last_modified("Search. Last modified on : June 17, 2026 by A Person Home").as_deref(),
-        Some("June 17, 2026")
-    );
-    assert_eq!(last_modified("nothing"), None);
 }
 
 /// A real build against the projects' sites, with a small cap. Run with

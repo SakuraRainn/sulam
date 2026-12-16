@@ -8,8 +8,7 @@
 //! - The words "unofficial mirror", a link to each original, and a line that
 //!   the projects do not endorse the site.
 //! - Trademarks as adjectives ("Python® documentation"), with ® on the first
-//!   mention for Python, PostgreSQL and FreeBSD, and "FreeBSD" linked to
-//!   www.freebsd.org.
+//!   mention for Python and PostgreSQL.
 //! - A trademark line per source, without "used with permission" (no
 //!   permission was asked; this is nominative use).
 //! - No logos and nothing else added to the copied pages.
@@ -83,13 +82,12 @@ fn page(seed: u64, title: &str, body: &str) -> String {
     )
 }
 
-/// The source's name as a heading, trademark marked (HTML).
+/// The source's name as a heading, trademark marked.
 fn heading(kind: Kind) -> &'static str {
     match kind {
         Kind::Gnu => "GNU manuals",
         Kind::Python => "Python® documentation",
         Kind::Postgresql => "PostgreSQL® documentation",
-        Kind::Freebsd => "<a href=\"https://www.freebsd.org\">FreeBSD®</a> Handbook",
     }
 }
 
@@ -99,7 +97,6 @@ fn home(kind: Kind) -> &'static str {
         Kind::Gnu => "https://www.gnu.org/manual/",
         Kind::Python => "https://docs.python.org/",
         Kind::Postgresql => "https://www.postgresql.org/docs/",
-        Kind::Freebsd => "https://docs.freebsd.org/en/books/handbook/",
     }
 }
 
@@ -110,7 +107,6 @@ fn trademark(kind: Kind) -> &'static str {
         Kind::Postgresql => {
             "PostgreSQL is a registered trademark of the PostgreSQL Community Association of Canada."
         }
-        Kind::Freebsd => "FreeBSD is a registered trademark of The FreeBSD Foundation.",
     }
 }
 
@@ -121,7 +117,6 @@ fn label(kind: Kind, item: &Item) -> String {
         Kind::Gnu if item.older && !v.is_empty() => format!("{} {v} (older edition)", item.title),
         Kind::Gnu if item.older => format!("{} (older edition)", item.title),
         Kind::Gnu if v.is_empty() => format!("{} (current edition)", item.title),
-        Kind::Freebsd if !v.is_empty() => format!("{}, edition of {v}", item.title),
         _ if v.is_empty() => item.title.clone(),
         _ => format!("{} {v}", item.title),
     }
@@ -182,7 +177,7 @@ fn index(m: &Manifest) -> String {
         let link = format!(
             "<a href=\"{}/\">{}</a> (<a href=\"{}\">{original}</a>)",
             esc(&s.dir),
-            heading_text(s.kind),
+            heading(s.kind),
             home(s.kind)
         );
         if use_dl {
@@ -197,14 +192,6 @@ fn index(m: &Manifest) -> String {
         &m.sources.iter().map(|s| s.kind).collect::<Vec<_>>(),
     ));
     page(m.page_seed, &m.site_name, &body)
-}
-
-/// The heading without a link inside (it sits inside a link on the index).
-fn heading_text(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Freebsd => "FreeBSD® Handbook",
-        k => heading(k),
-    }
 }
 
 fn footer(p: &mut Pick, kinds: &[Kind]) -> String {
@@ -250,13 +237,12 @@ fn source_page(m: &Manifest, i: usize) -> String {
     let mut items: Vec<&Item> = s.items.iter().collect();
     shuffle(&mut p.0, &mut items);
 
-    let title = format!("{} – {}", heading_text(s.kind), m.site_name);
+    let title = format!("{} – {}", heading(s.kind), m.site_name);
     let mut body = format!("<h1>{}</h1>\n", heading(s.kind));
     let what = match s.kind {
         Kind::Gnu => "GNU manuals",
         Kind::Python => "Python documentation",
         Kind::Postgresql => "PostgreSQL documentation",
-        Kind::Freebsd => "FreeBSD Handbook",
     };
     body.push_str(&format!(
         "<p class=\"note\">{} {what}. {orig_word} <a href=\"{h}\">{h}</a>. \
@@ -339,9 +325,12 @@ mod tests {
                     items: vec![item("python/3.12.2", "Python documentation", "3.12.2")],
                 },
                 Source {
-                    kind: Kind::Freebsd,
-                    dir: "handbook".into(),
-                    items: vec![item("handbook/en", "FreeBSD Handbook", "June 17, 2026")],
+                    kind: Kind::Postgresql,
+                    dir: "pgsql".into(),
+                    items: vec![
+                        item("pgsql/17.10", "PostgreSQL documentation", "17.10"),
+                        item("pgsql/19.0", "PostgreSQL documentation", "19.0"),
+                    ],
                 },
                 Source {
                     kind: Kind::Gnu,
@@ -375,7 +364,7 @@ mod tests {
                 if path == "index.html" {
                     for h in [
                         "https://docs.python.org/",
-                        "https://docs.freebsd.org/en/books/handbook/",
+                        "https://www.postgresql.org/docs/",
                         "https://www.gnu.org/manual/",
                         "href=\"python/3.12.2/index.html\"",
                         "href=\"manuals/\"",
@@ -383,8 +372,11 @@ mod tests {
                         assert!(html.contains(h), "{seed}: {h}");
                     }
                     assert!(html.contains("<title>Example &lt;Docs&gt;</title>"));
-                    assert!(html.contains("Python®") && html.contains("FreeBSD®"));
-                    assert!(html.contains("registered trademark of The FreeBSD Foundation"));
+                    assert!(html.contains("Python®") && html.contains("PostgreSQL®"));
+                    assert!(html.contains(
+                        "registered trademark of the PostgreSQL Community Association of Canada"
+                    ));
+                    assert!(!lower.contains("freebsd"));
                 } else {
                     assert!(html.contains("https://example.org/original/"), "{path}");
                     assert!(html.contains("href=\"../\""), "{path}");
@@ -393,8 +385,9 @@ mod tests {
             let gnu = &render(&m)[3].1;
             assert!(gnu.contains("Coreutils 4.5.4 (older edition)"));
             assert!(gnu.contains("href=\"coreutils-4.5.4/license.html\""));
-            let bsd = &render(&m)[2].1;
-            assert!(bsd.contains("<a href=\"https://www.freebsd.org\">FreeBSD®</a>"));
+            let pg = &render(&m)[2].1;
+            assert!(pg.contains("PostgreSQL documentation 19.0"));
+            assert!(pg.contains("href=\"17.10/index.html\""));
         }
     }
 

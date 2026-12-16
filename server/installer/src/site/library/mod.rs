@@ -2,8 +2,8 @@
 //! (docs/design/node.md, "Looking like an ordinary website (planned)",
 //! "Library mirror").
 //!
-//! [`build`] picks 2 to 4 sources at random (GNU manuals, Python
-//! documentation, PostgreSQL documentation, the FreeBSD Handbook), downloads
+//! [`build`] picks 2 or 3 sources at random (GNU manuals, Python
+//! documentation, PostgreSQL documentation), downloads
 //! each copy from the project's own download point, unpacks it unchanged
 //! with its license, and writes an index page and one entry page per source.
 //! It records the SHA-256 of every file it fetched in a manifest in the state
@@ -52,9 +52,6 @@ const PG_SOURCE: &str = "https://ftp.postgresql.org/pub/source/";
 /// `postgresql-X.Y-docs.tar.gz` is published from 17.0 on (checked
 /// 2026-12-16: none for 10.0 to 16.x).
 const PG_FIRST_MAJOR: u32 = 17;
-const FREEBSD_TGZ: &str = "https://download.freebsd.org/doc/en/books/handbook/handbook_en.tar.gz";
-/// The FreeBSD Documentation License; the tarball only links to it.
-const FREEBSD_LICENSE: &str = "https://www.freebsd.org/copyright/freebsd-doc-license/";
 
 /// A source of documentation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -63,21 +60,19 @@ pub enum Kind {
     Gnu,
     Python,
     Postgresql,
-    Freebsd,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Gnu, Kind::Python, Kind::Postgresql, Kind::Freebsd];
+    pub const ALL: [Kind; 3] = [Kind::Gnu, Kind::Python, Kind::Postgresql];
 
-    /// The trademark in this source's name, lower case. The PSF, PostgreSQL
-    /// and FreeBSD policies forbid their marks in a domain name, so a site
-    /// name holding one does not get that source.
+    /// The trademark in this source's name, lower case. The PSF and
+    /// PostgreSQL policies forbid their marks in a domain name, so a site
+    /// name holding one does not get that source (GNU too, to be safe).
     fn mark(self) -> &'static str {
         match self {
             Kind::Gnu => "gnu",
             Kind::Python => "python",
             Kind::Postgresql => "postgres",
-            Kind::Freebsd => "freebsd",
         }
     }
 
@@ -87,7 +82,6 @@ impl Kind {
             Kind::Gnu => &["manuals", "gnu", "gnu-manuals", "texinfo"],
             Kind::Python => &["python", "python-docs", "py"],
             Kind::Postgresql => &["postgresql", "pgsql", "pg-docs"],
-            Kind::Freebsd => &["freebsd", "handbook", "freebsd-handbook"],
         }
     }
 }
@@ -136,10 +130,10 @@ pub struct Source {
 /// One copy: a manual edition or a release's documentation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
-    /// `coreutils`, `python`, `postgresql`, `handbook`.
+    /// `coreutils`, `python`, `postgresql`.
     pub name: String,
     pub title: String,
-    /// `9.5`, `3.12.2`, `17.0`, a date for the Handbook; may be empty.
+    /// `9.5`, `3.12.2`, `17.0`; may be empty.
     pub version: String,
     /// An older GNU edition (from `old-gnu/Manuals`).
     pub older: bool,
@@ -402,7 +396,7 @@ fn fresh(ctx: &mut Ctx, site_name: &str, limits: &Limits) -> Result<Manifest, St
     if kinds.len() < 2 {
         return Err("fewer than 2 sources may be used".into());
     }
-    let target = between(ctx.rng, 2, kinds.len().min(4));
+    let target = between(ctx.rng, 2, kinds.len());
     shuffle(ctx.rng, &mut kinds);
     let mut sources = Vec::new();
     for kind in kinds {
@@ -417,7 +411,6 @@ fn fresh(ctx: &mut Ctx, site_name: &str, limits: &Limits) -> Result<Manifest, St
             Kind::Gnu => gnu(ctx, &dir),
             Kind::Python => python(ctx, &dir),
             Kind::Postgresql => postgresql(ctx, &dir),
-            Kind::Freebsd => freebsd(ctx, &dir),
         };
         match built {
             Ok(items) => sources.push(Source { kind, dir, items }),
@@ -599,11 +592,7 @@ fn add_item(ctx: &mut Ctx, spec: Spec) -> Result<Item, String> {
         if version.is_empty() {
             let html = fs::read(stage.join(&entry)).unwrap_or_default();
             let text = discover::text(&String::from_utf8_lossy(&html));
-            version = match spec.kind {
-                Kind::Freebsd => last_modified(&text),
-                _ => discover::version_in(&text),
-            }
-            .unwrap_or_default();
+            version = discover::version_in(&text).unwrap_or_default();
         }
         let t = tree(&stage)?;
         if t.bytes > ctx.left {
@@ -636,15 +625,6 @@ fn add_item(ctx: &mut Ctx, spec: Spec) -> Result<Item, String> {
         let _ = fs::remove_dir_all(&stage);
     }
     result
-}
-
-/// "Last modified on : June 17, 2026 by ..." → "June 17, 2026".
-fn last_modified(text: &str) -> Option<String> {
-    let i = text.find("Last modified on")?;
-    let rest = text[i + 16..].trim_start_matches([' ', ':']);
-    let end = rest.find(" by ").unwrap_or(rest.len().min(30));
-    let d = rest[..end].trim();
-    (!d.is_empty() && d.len() <= 30).then(|| d.to_string())
 }
 
 /// The page to open first: the shallowest `index.html`, else a texi2html
@@ -703,17 +683,6 @@ fn license_for(
             .min_by_key(|p| p.len())
             .map(|p| (in_archive("PostgreSQL License", p), vec![]))
             .ok_or_else(|| "no legalnotice.html in the PostgreSQL documentation".into()),
-        Kind::Freebsd => {
-            let path = "LICENSE.html";
-            fetch_license(
-                ctx,
-                stage,
-                FREEBSD_LICENSE,
-                path,
-                "FreeBSD Documentation License",
-                |t| t.contains("Redistribution and use"),
-            )
-        }
         Kind::Gnu => gnu_license(ctx, stage, files),
     }
 }
@@ -1045,24 +1014,6 @@ fn postgresql(ctx: &mut Ctx, src: &str) -> Result<Vec<Item>, String> {
         return Err("no PostgreSQL release could be fetched".into());
     }
     Ok(items)
-}
-
-fn freebsd(ctx: &mut Ctx, src: &str) -> Result<Vec<Item>, String> {
-    let sub = pick(ctx.rng, &["current", "en", "latest", "book"])
-        .copied()
-        .unwrap_or("en");
-    let spec = Spec {
-        kind: Kind::Freebsd,
-        name: "handbook".into(),
-        title: "FreeBSD Handbook".into(),
-        version: String::new(),
-        older: false,
-        dir: format!("{src}/{sub}"),
-        url: FREEBSD_TGZ.into(),
-        format: Format::TarGz,
-        original: "https://docs.freebsd.org/en/books/handbook/".into(),
-    };
-    Ok(vec![add_item(ctx, spec)?])
 }
 
 #[cfg(test)]
