@@ -269,6 +269,15 @@ pub struct PublishedPlan {
     /// yet; step 9 does that first.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_file: bool,
+    /// The open window of the published offer, in seconds: `openWindow` as
+    /// `eravon buyer-open` reads it from the posted listing (step 9). Each
+    /// order keeps the window of the offer the buyer signed, so a plan
+    /// published before step 7 set 2 days keeps its own
+    /// (../eravon/crates/eravon-cli/src/shared.rs `open_by_at`). `None`:
+    /// not read yet (a plan published by an earlier installer, or a read
+    /// that failed); step 9 reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_window_secs: Option<u64>,
 }
 
 impl Seller {
@@ -312,6 +321,7 @@ impl Seller {
                     // with Eravon's product.
                     settings: PlanSettings::of(p),
                     from_file: true,
+                    open_window_secs: None,
                 });
             }
             // The old draft id is the product just moved.
@@ -421,6 +431,19 @@ impl State {
             .clone()
             .unwrap_or_else(|| self.seller.plans.iter().map(|p| p.id.clone()).collect());
         written != file
+    }
+
+    /// Whether a plan of sulam.toml is published with no open window
+    /// recorded (an install from before step 9 read it): steps 9–11 run
+    /// again to read it and write it into the control config. A plan taken
+    /// out of the file does not count: step 9 tries it, but a failed read
+    /// does not reopen the steps on every run.
+    pub fn windows_unread(&self, config: &Config) -> bool {
+        config.plans().iter().any(|p| {
+            self.seller
+                .published(&p.id)
+                .is_some_and(|d| d.open_window_secs.is_none())
+        })
     }
 
     /// The first step of the role not done yet.

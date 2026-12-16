@@ -239,16 +239,25 @@ pub fn run_with(
 
 /// Steps 9–11 again when the plans in sulam.toml changed since they ran
 /// (docs/design/installer.md#setup-flow, step 9: "On a later run, only
-/// plans not yet published are published"). Nothing else is reopened.
+/// plans not yet published are published"), and when a plan for sale has
+/// no open window recorded (step 9 reads it, step 10 writes it into the
+/// control config). Nothing else is reopened.
 fn reopen_plans(state: &mut State, config: &Config) {
     const AGAIN: [Step; 3] = [Step::Plan, Step::Start, Step::Done];
     if !Step::for_role(state.role()).contains(&Step::Plan)
         || !AGAIN.iter().any(|s| state.is_done(*s))
-        || !state.plans_changed(config)
     {
         return;
     }
-    sulam_core::outln!("Plans changed in sulam.toml: running steps 9–11 again.");
+    if state.plans_changed(config) {
+        sulam_core::outln!("Plans changed in sulam.toml: running steps 9–11 again.");
+    } else if state.windows_unread(config) {
+        sulam_core::outln!(
+            "The open window of a published plan is not recorded: running steps 9–11 again."
+        );
+    } else {
+        return;
+    }
     for s in AGAIN {
         state.unmark_done(s);
     }
@@ -355,6 +364,7 @@ mod tests {
                 terms_hash: "0x01".into(),
                 settings: PlanSettings::of(&crate::config::Plan::default()),
                 from_file: false,
+                open_window_secs: Some(172_800),
             })
             .collect();
         state.seller.for_sale = Some(ids.iter().map(|s| s.to_string()).collect());
@@ -404,6 +414,24 @@ mod tests {
             published(s, &["p1", "p100"]);
         });
         assert_eq!(ran, [Step::Plan, Step::Start, Step::Done]);
+    }
+
+    /// An install from before step 9 recorded each plan's open window:
+    /// steps 9–11 run again for a plan for sale without one, not for a plan
+    /// taken out of the file.
+    #[test]
+    fn a_plan_for_sale_without_its_open_window_reopens_steps_9_to_11() {
+        let ran = rerun_finished("reopen-window", "", |s| {
+            published(s, &["p100"]);
+            s.seller.plans[0].open_window_secs = None;
+        });
+        assert_eq!(ran, [Step::Plan, Step::Start, Step::Done]);
+        let ran = rerun_finished("reopen-window-retired", "", |s| {
+            published(s, &["p100", "p1"]);
+            s.seller.for_sale = Some(vec!["p100".into()]);
+            s.seller.plans[1].open_window_secs = None;
+        });
+        assert!(ran.is_empty(), "{ran:?}");
     }
 
     #[test]
