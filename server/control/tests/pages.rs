@@ -520,6 +520,8 @@ async fn the_order_json_keeps_its_fields() {
             "dispute_closed",
             "expires_at",
             "in_dispute",
+            "more_nodes",
+            "nodes",
             "plan",
             "refund_until",
             "status",
