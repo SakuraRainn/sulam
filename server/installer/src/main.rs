@@ -171,7 +171,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Cmd::Preflight { role } => {
-            if preflight_passes(role, false) {
+            if preflight_passes(role, false, &preflight::Addresses::default()) {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE
@@ -210,8 +210,12 @@ fn join_token(join: Option<String>) -> Result<Option<String>, String> {
     }
 }
 
-fn preflight_passes(role: Role, operator_serves_80: bool) -> bool {
-    let report = preflight::run(role, operator_serves_80);
+fn preflight_passes(
+    role: Role,
+    operator_serves_80: bool,
+    addresses: &preflight::Addresses,
+) -> bool {
+    let report = preflight::run(role, operator_serves_80, addresses);
     sulam_core::outln!("{report}");
     if report.failed() > 0 {
         eprintln!("sulam: fix the failed checks, then run this again.");
@@ -246,12 +250,17 @@ fn install(
     if let (Start::Resume, Some(next)) = (start, state.next_step()) {
         sulam_core::outln!("Resuming the install (role {}) at {next}.", role.name());
     }
+    let config = config::Config::load(state.config.as_deref())?;
     // With `[node] site_target` the operator's web server holds port 80.
-    let operator_serves_80 = config::Config::load(state.config.as_deref())?
-        .node
-        .site_target
-        .is_some();
-    if !preflight_passes(role, operator_serves_80) {
+    let operator_serves_80 = config.node.site_target.is_some();
+    let addresses = preflight::Addresses {
+        network: Some(network),
+        shop: config.server.ip,
+        node: config.node.ip,
+        shop_domain: config.server.domain.clone(),
+        node_domain: config.node.domain.clone(),
+    };
+    if !preflight_passes(role, operator_serves_80, &addresses) {
         return Err("preflight failed".into());
     }
     let mut system = runner::System;

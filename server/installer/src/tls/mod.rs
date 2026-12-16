@@ -18,9 +18,12 @@
 //! repeated installs would hit production's rate limits.
 //!
 //! Port 80 is held only while the certificate is requested. On `--role all`
-//! sulam-node holds it once it runs (step 10), so a later run that renews
-//! the certificate writes the challenge into `/var/lib/sulam/acme-challenge`
-//! instead, which sulam-node serves (acme::obtain).
+//! with one IP, sulam-node holds it once it runs (step 10), so a later run
+//! that renews the certificate writes the challenge into
+//! `/var/lib/sulam/acme-challenge` instead, which sulam-node serves
+//! (acme::obtain). With `[server] ip` the shop has an address of its own:
+//! port 80 is taken only on that address, nothing else holds it there, and
+//! the shared folder is not used.
 //!
 //! A new certificate is requested only after the operator agrees to Let's
 //! Encrypt's Subscriber Agreement: `acme.accept_terms = true` in sulam.toml,
@@ -55,8 +58,16 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     let addrs = preflight::public_addrs();
     let (domain, source) = domain::choose(&ctx.config.server, &addrs)?;
     sulam_core::outln!("  domain: {domain} ({})", source.describe());
-    let mut ours = addrs.clone();
-    ours.extend(ctx.config.server.public_ip);
+    // With its own address, the shop's domain must point there and nowhere
+    // else (not at the node's address).
+    let ours = match ctx.config.server.ip {
+        Some(ip) => vec![ip],
+        None => {
+            let mut v = addrs.clone();
+            v.extend(ctx.config.server.public_ip);
+            v
+        }
+    };
     if let Some(warning) = dns_warning(&domain, resolve(&domain), &ours) {
         sulam_core::outln!("  warning: {warning}");
     }
@@ -73,7 +84,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         &domain,
         &directory,
         now,
-        &listen_addrs(80),
+        &listen_addrs(ctx.config.server.ip, 80),
         &mut agree,
         acme::obtain,
     )
@@ -89,13 +100,17 @@ fn ask_stdin(prompt: &str) -> Option<String> {
     }
 }
 
-/// Port 80 on every address: IPv6 (which also takes IPv4 on Linux unless
-/// `bindv6only` is set), else IPv4 only.
-fn listen_addrs(port: u16) -> Vec<SocketAddr> {
-    vec![
-        SocketAddr::from(([0u16; 8], port)),
-        SocketAddr::from(([0u8; 4], port)),
-    ]
+/// Port 80 on the shop's own address (`[server] ip`), else on every
+/// address: IPv6 (which also takes IPv4 on Linux unless `bindv6only` is
+/// set), else IPv4 only.
+fn listen_addrs(shop: Option<IpAddr>, port: u16) -> Vec<SocketAddr> {
+    match shop {
+        Some(ip) => vec![SocketAddr::new(ip, port)],
+        None => vec![
+            SocketAddr::from(([0u16; 8], port)),
+            SocketAddr::from(([0u8; 4], port)),
+        ],
+    }
 }
 
 type Obtain = fn(
@@ -169,10 +184,12 @@ fn ensure_cert(
     let stored = fs::read(&account_path)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok());
-    // When port 80 is taken (by sulam-node on `--role all`), the challenge
-    // goes into the folder it serves.
+    // When port 80 is taken (by sulam-node on `--role all` with one IP),
+    // the challenge goes into the folder it serves. With the shop on its
+    // own address, port 80 there is not shared.
     let shared = ctx.root.path(paths::ACME_CHALLENGE);
-    let issued = obtain(agreed, domain, directory, stored, listen, Some(&shared))?;
+    let shared = ctx.config.server.ip.is_none().then_some(shared.as_path());
+    let issued = obtain(agreed, domain, directory, stored, listen, shared)?;
 
     if let Some(account) = &issued.new_account {
         let json = serde_json::to_vec_pretty(account).map_err(|e| e.to_string())?;
@@ -220,7 +237,7 @@ fn set_owner(path: &Path, (uid, gid): (u32, u32)) -> Result<(), String> {
 }
 
 /// The addresses `domain` resolves to, through the system resolver.
-fn resolve(domain: &str) -> Option<Vec<IpAddr>> {
+pub(crate) fn resolve(domain: &str) -> Option<Vec<IpAddr>> {
     (domain, 80)
         .to_socket_addrs()
         .ok()
@@ -308,6 +325,36 @@ mod tests {
             key_pem,
             new_account,
         })
+    }
+
+    /// [`fake_obtain`] for a shop on its own address: port 80 there only,
+    /// and no shared challenge folder.
+    fn own_address(
+        agreed: acme::TermsAgreed,
+        domain: &str,
+        directory: &str,
+        stored: Option<acme::StoredAccount>,
+        listen: &[SocketAddr],
+        shared: Option<&Path>,
+    ) -> Result<acme::Issued, String> {
+        assert_eq!(listen, ["45.77.10.5:80".parse::<SocketAddr>().unwrap()]);
+        assert_eq!(shared, None);
+        fake_obtain(agreed, domain, directory, stored, listen, shared)
+    }
+
+    #[test]
+    fn a_shop_on_its_own_address_holds_port_80_there_only_and_shares_nothing() {
+        let ip: IpAddr = "45.77.10.5".parse().unwrap();
+        assert_eq!(listen_addrs(Some(ip), 80), [SocketAddr::new(ip, 80)]);
+        assert_eq!(listen_addrs(None, 80).len(), 2);
+        let t = TestDir::new("tls-own-ip");
+        let root = t.root();
+        let mut r = getent_me();
+        let mut ctx = Ctx::for_test(&root, state(), &mut r);
+        ctx.config.server.ip = Some(ip);
+        let listen = listen_addrs(ctx.config.server.ip, 80);
+        ensure_cert(&mut ctx, DOMAIN, DIR, NOW, &listen, &mut yes, own_address).unwrap();
+        assert!(ctx.state.tls.is_some());
     }
 
     fn never(

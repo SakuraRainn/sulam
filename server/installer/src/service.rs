@@ -66,7 +66,7 @@
 //!
 //! Step 11 prints where everything is.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -468,8 +468,9 @@ fn as_sulam(ctx: &mut Ctx, program: &str, args: &[&str]) -> Result<String, Strin
 fn node_site(ctx: &mut Ctx, probe: &mut dyn Probe, shop: Option<&str>) -> Result<NodeSite, String> {
     let public_ip = ctx
         .config
-        .server
-        .public_ip
+        .node
+        .ip
+        .or(ctx.config.server.public_ip)
         .or_else(|| probe.public_addrs().first().copied());
     let root = ctx.root;
     let site = nodesite::plan(
@@ -574,7 +575,14 @@ fn node_site_args(ctx: &mut Ctx, site: &NodeSite) -> Result<Vec<String>, String>
         }
         ctx.save()?;
     }
-    Ok(site.args(&directory, true))
+    // The node's own address, when the shop has another one: VLESS,
+    // Hysteria and port 80 listen there only.
+    let mut args = match ctx.config.node.ip {
+        Some(ip) => vec!["--listen".to_string(), ip.to_string()],
+        None => Vec::new(),
+    };
+    args.extend(site.args(&directory, true));
+    Ok(args)
 }
 
 /// Joins the node to the control server with its site settings; a node
@@ -701,7 +709,13 @@ fn node_site_answers(ctx: &mut Ctx, probe: &mut dyn Probe, site: &NodeSite) -> R
     .map_err(|e| format!("{e} (last: {last})"))?;
     sulam_core::outln!("  node site: answers on {https}.");
 
-    let plain = "http://127.0.0.1/";
+    // sulam-node's port 80 is on the node's own address when it has one.
+    let plain = match ctx.config.node.ip {
+        Some(IpAddr::V4(a)) => format!("http://{a}/"),
+        Some(IpAddr::V6(a)) => format!("http://[{a}]/"),
+        None => "http://127.0.0.1/".to_string(),
+    };
+    let plain = plain.as_str();
     let want = format!("https://{}/", site.domain);
     let mut last = String::new();
     wait(ctx, probe, "the node's port 80", |_, p| {
@@ -758,13 +772,20 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
     let role = ctx.state.role();
     let network = ctx.state.network();
     let plans = control_plans(ctx)?;
+    // The shop's own address (`[server] ip`), else every IPv4 address, as
+    // before.
+    let shop_ip = ctx
+        .config
+        .server
+        .ip
+        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     let (mgmt_listen, mgmt_addr) = match role {
         Role::All => {
             let a = format!("127.0.0.1:{MGMT_PORT}");
             (a.clone(), a)
         }
         _ => (
-            format!("0.0.0.0:{MGMT_PORT}"),
+            SocketAddr::new(shop_ip, MGMT_PORT).to_string(),
             format!("{domain}:{MGMT_PORT}"),
         ),
     };
@@ -775,7 +796,8 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
         "pki_dir": paths::CONTROL_PKI,
         "mgmt_listen": mgmt_listen,
         "mgmt_addr": mgmt_addr,
-        "web_listen": format!("0.0.0.0:{WEB_PORT}"),
+        // The shop's own address (`[server] ip`), else every address.
+        "web_listen": SocketAddr::new(shop_ip, WEB_PORT).to_string(),
         "web_tls": {
             "cert": format!("{}/fullchain.pem", paths::TLS_DIR),
             "key": format!("{}/key.pem", paths::TLS_DIR),
@@ -996,6 +1018,8 @@ mod tests {
         /// The web the library mirror is built from, shared with the test
         /// so it can read what was asked; `None`: no request may be made.
         web: Option<Rc<RefCell<FakeWeb>>>,
+        /// Where the node's port 80 is asked.
+        plain: &'static str,
     }
 
     impl Fixed {
@@ -1005,6 +1029,7 @@ mod tests {
                 pauses: 0,
                 site: true,
                 web: None,
+                plain: "http://127.0.0.1/",
             }
         }
     }
@@ -1036,7 +1061,7 @@ mod tests {
                     location: None,
                 }
             } else {
-                assert_eq!(url, "http://127.0.0.1/");
+                assert_eq!(url, self.plain);
                 Reply {
                     status: 301,
                     alt_svc: None,
@@ -1604,6 +1629,103 @@ mod tests {
         ))));
         assert!(r.inputs.is_empty());
         assert_eq!(st2.node_terms_agreed, st.node_terms_agreed);
+    }
+
+    #[test]
+    fn with_two_ips_the_shop_and_the_node_each_listen_on_their_own() {
+        let t = TestDir::new("two-ips");
+        let probe = Fixed {
+            plain: "http://[2a01:4f8::7]/",
+            ..Fixed::new(404)
+        };
+        let (res, r, _) = run_probe(&t, Role::All, probe, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.config.server.ip = Some("45.77.10.5".parse().unwrap());
+            ctx.config.node.ip = Some("2a01:4f8::7".parse().unwrap());
+            ctx.config.node.domain = Some(NODE.into());
+        });
+        res.unwrap();
+        let cfg = control_config(&t);
+        assert_eq!(cfg["web_listen"], "45.77.10.5:8443");
+        // Nodes on this server reach the control server on loopback.
+        assert_eq!(cfg["mgmt_listen"], "127.0.0.1:9443");
+        let join = r
+            .calls
+            .iter()
+            .find(|c| c.contains("sulam-node join"))
+            .unwrap();
+        assert!(
+            join.contains(&format!(
+                "join --host {NODE} --listen 2a01:4f8::7 --domain {NODE} "
+            )),
+            "{join}"
+        );
+
+        // A rerun configures the same address; without one it is cleared.
+        joined(&t.root());
+        let probe = Fixed {
+            plain: "http://[2a01:4f8::7]/",
+            ..Fixed::new(404)
+        };
+        let (res, r, _) = run_probe(&t, Role::All, probe, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.config.server.ip = Some("45.77.10.5".parse().unwrap());
+            ctx.config.node.ip = Some("2a01:4f8::7".parse().unwrap());
+            ctx.config.node.domain = Some(NODE.into());
+        });
+        res.unwrap();
+        assert!(r.calls.iter().any(|c| c.contains(&format!(
+            "sulam-node configure --host {NODE} --listen 2a01:4f8::7 --domain {NODE}"
+        ))));
+        let (res, r, _) = run_in(&t, Role::All, 404, r#"{"ok":true}"#, runner(), |_| {});
+        res.unwrap();
+        assert!(
+            r.calls
+                .iter()
+                .any(|c| c.contains("sulam-node configure") && !c.contains("--listen"))
+        );
+        assert_eq!(control_config(&t)["web_listen"], "0.0.0.0:8443");
+    }
+
+    #[test]
+    fn a_control_server_on_its_own_address_listens_only_there() {
+        let t = TestDir::new("control-ip");
+        let (res, r, _) = run_in(&t, Role::Control, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.config.server.ip = Some("45.77.10.5".parse().unwrap());
+        });
+        res.unwrap();
+        let cfg = control_config(&t);
+        assert_eq!(cfg["web_listen"], "45.77.10.5:8443");
+        assert_eq!(cfg["mgmt_listen"], "45.77.10.5:9443");
+        assert_eq!(cfg["mgmt_addr"], "vpn.example.org:9443");
+        assert!(!r.calls.iter().any(|c| c.contains("sulam-node")));
+    }
+
+    #[test]
+    fn a_node_alone_on_its_own_address_is_named_by_it_on_sepolia() {
+        let t = TestDir::new("node-only-ip");
+        let setup = node_only(Some("tok"));
+        let probe = Fixed {
+            plain: "http://45.77.10.6/",
+            ..Fixed::new(404)
+        };
+        let (res, r, _) = run_probe(&t, Role::Node, probe, "", runner(), |ctx| {
+            setup(ctx);
+            ctx.config.acme.accept_terms = Some(true);
+            ctx.config.node.ip = Some("45.77.10.6".parse().unwrap());
+        });
+        // The certificate the test gives names NODE, not this address.
+        let e = res.unwrap_err();
+        assert!(e.contains("the node's certificate"), "{e}");
+        let join = r
+            .calls
+            .iter()
+            .find(|c| c.contains("sulam-node join"))
+            .unwrap();
+        assert!(
+            join.contains(
+                "--host 45-77-10-6.sslip.io --listen 45.77.10.6 --domain 45-77-10-6.sslip.io"
+            ),
+            "{join}"
+        );
     }
 
     #[test]

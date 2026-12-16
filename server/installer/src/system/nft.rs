@@ -9,6 +9,11 @@
 //! table: some providers' own rules must stay (Oracle's `InstanceServices`
 //! chain protects the boot volume and the metadata service).
 //!
+//! When the shop and the node each have an address of their own (`[server]
+//! ip`, `[node] ip`), the input chain opens the shop's ports (80/tcp,
+//! 8443/tcp) on the shop's address and the node's (443/tcp, 443/udp,
+//! 80/tcp) on the node's; the services themselves listen only there.
+//!
 //! Denial-of-service limits (`[limits]` in sulam.toml) keep no history of
 //! who connected: there is no `log` and no `counter` anywhere in the table.
 //! The SYN rate limit keeps, per source, only a token bucket in a set whose
@@ -63,20 +68,44 @@ const SET_SIZE: u32 = 65_536;
 /// The table's family and name, as nft writes them.
 pub const TABLE: &str = "inet sulam";
 
+/// The addresses the shop and the node listen on, when each has its own
+/// (`[server] ip`, `[node] ip`; docs/design/node.md, "Shop and nodes on
+/// separate IPs"). `None`: every address of this server.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Listen {
+    pub shop: Option<IpAddr>,
+    pub node: Option<IpAddr>,
+}
+
+impl Listen {
+    pub fn of(config: &crate::config::Config) -> Listen {
+        Listen {
+            shop: config.server.ip,
+            node: config.node.ip,
+        }
+    }
+}
+
+/// The ports of `role`, of `proto`, sorted, as text.
+fn ports_of(role: Role, proto: Proto) -> Vec<String> {
+    let mut v: Vec<u16> = role
+        .ports()
+        .iter()
+        .filter(|p| p.proto == proto)
+        .map(|p| p.num)
+        .collect();
+    v.sort_unstable();
+    v.dedup();
+    v.iter().map(u16::to_string).collect()
+}
+
 /// The script for `role`. `site` is the loopback address of the node's own
 /// site (`127.0.0.1:62792`, or `[node] site_target`), which the proxies
-/// may reach; it is not used for the control role.
-pub fn script(role: Role, limits: &Limits, site: SocketAddr) -> String {
-    let ports = |proto: Proto| -> Vec<String> {
-        let mut v: Vec<u16> = role
-            .ports()
-            .iter()
-            .filter(|p| p.proto == proto)
-            .map(|p| p.num)
-            .collect();
-        v.sort_unstable();
-        v.iter().map(u16::to_string).collect()
-    };
+/// may reach; it is not used for the control role. With `listen`, the
+/// ports of the shop and of the node are each opened on their own address
+/// only.
+pub fn script(role: Role, limits: &Limits, site: SocketAddr, listen: Listen) -> String {
+    let ports = |proto: Proto| ports_of(role, proto);
     let set = |v: Vec<String>| match v.len() {
         1 => v[0].clone(),
         _ => format!("{{ {} }}", v.join(", ")),
@@ -96,7 +125,7 @@ delete table inet sulam
 table inet sulam {
 ",
     );
-    let (tcp, udp) = (ports(Proto::Tcp), ports(Proto::Udp));
+    let tcp = ports(Proto::Tcp);
     let syn_limit = limits.syn_per_second > 0 && !tcp.is_empty();
     let conn_limit = limits.connections_per_source > 0
         && role
@@ -162,11 +191,35 @@ table inet sulam {
             );
         }
     }
-    if !tcp.is_empty() {
-        let _ = writeln!(s, "\t\ttcp dport {} accept", set(tcp));
-    }
-    if !udp.is_empty() {
-        let _ = writeln!(s, "\t\tudp dport {} accept", set(udp));
+    // Each service's ports, on its own address when it has one.
+    let services: Vec<(Role, Option<IpAddr>)> = match role {
+        Role::All if listen.shop.is_some() || listen.node.is_some() => {
+            vec![(Role::Control, listen.shop), (Role::Node, listen.node)]
+        }
+        Role::All => vec![(Role::All, None)],
+        Role::Control => vec![(Role::Control, listen.shop)],
+        Role::Node => vec![(Role::Node, listen.node)],
+    };
+    for (service, addr) in services {
+        let daddr = match addr {
+            Some(IpAddr::V4(a)) => format!("ip daddr {a} "),
+            Some(IpAddr::V6(a)) => format!("ip6 daddr {a} "),
+            None => String::new(),
+        };
+        if let Some(a) = addr {
+            let what = if service == Role::Control {
+                "shop"
+            } else {
+                "node"
+            };
+            let _ = writeln!(s, "\t\t# The {what} listens on {a} only.");
+        }
+        for (proto, name) in [(Proto::Tcp, "tcp"), (Proto::Udp, "udp")] {
+            let p = ports_of(service, proto);
+            if !p.is_empty() {
+                let _ = writeln!(s, "\t\t{daddr}{name} dport {} accept", set(p));
+            }
+        }
     }
     s.push_str(
         "\t}
@@ -267,7 +320,7 @@ mod tests {
     #[test]
     fn the_proxies_may_reach_the_nodes_own_site_only() {
         let g = "meta skgid \"sulam-node\" ct state new";
-        let node = script(Role::Node, &Limits::default(), site());
+        let node = script(Role::Node, &Limits::default(), site(), Listen::default());
         assert!(
             output_chain(&node).contains(
                 &format!("{g} ip daddr 127.0.0.1 tcp dport {{ 62790, 62791, 62792 }} accept")
@@ -276,7 +329,12 @@ mod tests {
             "{node}"
         );
         // The operator's own web server on another loopback address.
-        let v6 = script(Role::All, &Limits::default(), "[::1]:8444".parse().unwrap());
+        let v6 = script(
+            Role::All,
+            &Limits::default(),
+            "[::1]:8444".parse().unwrap(),
+            Listen::default(),
+        );
         let out = output_chain(&v6);
         assert!(
             out.contains(
@@ -293,6 +351,7 @@ mod tests {
             Role::Node,
             &Limits::default(),
             "127.0.0.2:8444".parse().unwrap(),
+            Listen::default(),
         );
         assert!(
             output_chain(&v4)
@@ -303,6 +362,7 @@ mod tests {
             Role::Node,
             &Limits::default(),
             "127.0.0.1:8444".parse().unwrap(),
+            Listen::default(),
         );
         assert!(
             output_chain(&same).contains(
@@ -320,7 +380,7 @@ mod tests {
             );
         }
         // A control server runs no proxy: no exception at all.
-        let control = script(Role::Control, &Limits::default(), site());
+        let control = script(Role::Control, &Limits::default(), site(), Listen::default());
         assert!(!control.contains("62792"), "{control}");
     }
 
@@ -335,7 +395,7 @@ mod tests {
     #[test]
     fn never_flushes_and_names_no_other_table() {
         for role in [Role::All, Role::Control, Role::Node] {
-            let s = script(role, &Limits::default(), site());
+            let s = script(role, &Limits::default(), site(), Listen::default());
             for line in code(&s) {
                 assert!(!line.contains("flush"), "{role:?}: {line}");
                 assert!(!line.contains("ruleset"), "{role:?}: {line}");
@@ -356,7 +416,7 @@ mod tests {
     #[test]
     fn dos_limits_keep_no_history() {
         for role in [Role::All, Role::Control, Role::Node] {
-            let s = script(role, &Limits::default(), site());
+            let s = script(role, &Limits::default(), site(), Listen::default());
             let c = code(&s);
             for line in &c {
                 let words: Vec<&str> = line.split_whitespace().collect();
@@ -390,7 +450,7 @@ mod tests {
 
     #[test]
     fn dos_limits_follow_the_role_and_config() {
-        let all = script(Role::All, &Limits::default(), site());
+        let all = script(Role::All, &Limits::default(), site(), Listen::default());
         assert!(all.contains("tcp dport { 80, 443, 8443 } tcp flags & (fin | syn | rst | ack) == syn add @syn_v4 { ip saddr limit rate over 50/second burst 200 packets } drop"), "{all}");
         assert!(
             all.contains(
@@ -416,7 +476,7 @@ mod tests {
         );
 
         // A control server has no 443/tcp: no connection limit, but SYN limits.
-        let control = script(Role::Control, &Limits::default(), site());
+        let control = script(Role::Control, &Limits::default(), site(), Listen::default());
         assert!(!control.contains("ct count"), "{control}");
         assert!(
             control.contains("tcp dport { 80, 8443 } tcp flags"),
@@ -428,7 +488,7 @@ mod tests {
             syn_burst: 20,
             connections_per_source: 0,
         };
-        let node = script(Role::Node, &custom, site());
+        let node = script(Role::Node, &custom, site(), Listen::default());
         assert!(
             node.contains("limit rate over 10/second burst 20 packets"),
             "{node}"
@@ -443,7 +503,7 @@ mod tests {
             syn_burst: 1,
             connections_per_source: 0,
         };
-        let node = script(Role::Node, &off, site());
+        let node = script(Role::Node, &off, site(), Listen::default());
         assert!(
             !node.contains("	set ") && !node.contains("limit rate"),
             "{node}"
@@ -452,7 +512,7 @@ mod tests {
 
     #[test]
     fn replaces_the_table_in_one_file() {
-        let s = script(Role::All, &Limits::default(), site());
+        let s = script(Role::All, &Limits::default(), site(), Listen::default());
         let c = code(&s);
         assert_eq!(
             &c[..3],
@@ -466,16 +526,34 @@ mod tests {
 
     #[test]
     fn opens_the_role_ports() {
-        let all = code(&script(Role::All, &Limits::default(), site())).join("\n");
+        let all = code(&script(
+            Role::All,
+            &Limits::default(),
+            site(),
+            Listen::default(),
+        ))
+        .join("\n");
         assert!(all.contains("tcp dport { 80, 443, 8443 } accept"), "{all}");
         assert!(all.contains("udp dport 443 accept"), "{all}");
 
-        let node = code(&script(Role::Node, &Limits::default(), site())).join("\n");
+        let node = code(&script(
+            Role::Node,
+            &Limits::default(),
+            site(),
+            Listen::default(),
+        ))
+        .join("\n");
         assert!(node.contains("tcp dport { 80, 443 } accept"), "{node}");
         assert!(node.contains("udp dport 443 accept"), "{node}");
         assert!(!node.contains("8443"));
 
-        let control = code(&script(Role::Control, &Limits::default(), site())).join("\n");
+        let control = code(&script(
+            Role::Control,
+            &Limits::default(),
+            site(),
+            Listen::default(),
+        ))
+        .join("\n");
         assert!(
             control.contains("tcp dport { 80, 8443 } accept"),
             "{control}"
@@ -484,9 +562,46 @@ mod tests {
     }
 
     #[test]
+    fn with_two_ips_each_service_is_opened_on_its_own_address() {
+        let two = Listen {
+            shop: Some("45.77.10.5".parse().unwrap()),
+            node: Some("2a01:4f8::7".parse().unwrap()),
+        };
+        let text = script(Role::All, &Limits::default(), site(), two);
+        let all = code(&text);
+        let accepts: Vec<&str> = all
+            .iter()
+            .copied()
+            .filter(|l| l.ends_with("accept") && !l.contains("skgid"))
+            .collect();
+        assert_eq!(
+            accepts,
+            [
+                "ip daddr 45.77.10.5 tcp dport { 80, 8443 } accept",
+                "ip6 daddr 2a01:4f8::7 tcp dport { 80, 443 } accept",
+                "ip6 daddr 2a01:4f8::7 udp dport 443 accept",
+            ]
+        );
+        assert!(text.contains("# The shop listens on 45.77.10.5 only."));
+        assert!(text.contains("# The node listens on 2a01:4f8::7 only."));
+        // The limits stay as they are: they key on the source.
+        assert!(
+            all.iter()
+                .any(|l| l.starts_with("tcp dport { 80, 443, 8443 } tcp flags"))
+        );
+        // A node alone, or a control server alone, with its own address.
+        let node = code(&script(Role::Node, &Limits::default(), site(), two)).join("\n");
+        assert!(node.contains("ip6 daddr 2a01:4f8::7 tcp dport { 80, 443 } accept"));
+        assert!(!node.contains("45.77.10.5"), "{node}");
+        let control = code(&script(Role::Control, &Limits::default(), site(), two)).join("\n");
+        assert!(control.contains("ip daddr 45.77.10.5 tcp dport { 80, 8443 } accept"));
+        assert!(!control.contains("2a01"), "{control}");
+    }
+
+    #[test]
     fn only_port_forwarded_traffic_is_dropped() {
         for role in [Role::All, Role::Control, Role::Node] {
-            let s = script(role, &Limits::default(), site());
+            let s = script(role, &Limits::default(), site(), Listen::default());
             let c = code(&s);
             assert!(
                 c.contains(&"type filter hook forward priority filter; policy accept;"),
@@ -504,7 +619,7 @@ mod tests {
         // Decided by the user: port 25 stays blocked on every role, the
         // control server included.
         for role in [Role::Control, Role::Node, Role::All] {
-            let s = script(role, &Limits::default(), site());
+            let s = script(role, &Limits::default(), site(), Listen::default());
             let output = s
                 .split("chain output {")
                 .nth(1)
@@ -534,7 +649,7 @@ mod tests {
     fn the_proxies_cannot_reach_this_server() {
         let g = "meta skgid \"sulam-node\" ct state new";
         for role in [Role::All, Role::Node] {
-            let s = script(role, &Limits::default(), site());
+            let s = script(role, &Limits::default(), site(), Listen::default());
             let out = output_chain(&s);
             // Any address of this host, IPv4 and IPv6, loopback included.
             let last = format!("{g} fib daddr type local reject");
@@ -552,7 +667,7 @@ mod tests {
         }
         // sulam-node reaches the control server on 127.0.0.1:9443 only when
         // both run on this server.
-        let all = script(Role::All, &Limits::default(), site());
+        let all = script(Role::All, &Limits::default(), site(), Listen::default());
         assert!(
             output_chain(&all).contains(
                 &format!("{g} ip daddr 127.0.0.1 tcp dport {{ 9443, 62790, 62791, 62792 }} accept")
@@ -560,7 +675,7 @@ mod tests {
             ),
             "{all}"
         );
-        let node = script(Role::Node, &Limits::default(), site());
+        let node = script(Role::Node, &Limits::default(), site(), Listen::default());
         assert!(
             output_chain(&node).contains(
                 &format!("{g} ip daddr 127.0.0.1 tcp dport {{ 62790, 62791, 62792 }} accept")
@@ -569,7 +684,7 @@ mod tests {
             "{node}"
         );
         // A control server runs no proxy.
-        let control = script(Role::Control, &Limits::default(), site());
+        let control = script(Role::Control, &Limits::default(), site(), Listen::default());
         assert!(
             !control.contains("skgid") && !control.contains("fib"),
             "{control}"
@@ -583,7 +698,7 @@ mod tests {
         // and the sanctions fetch (group sulam), replies to connections made
         // to sulam-node, and other programs on the server are not touched.
         for role in [Role::All, Role::Node] {
-            let s = script(role, &Limits::default(), site());
+            let s = script(role, &Limits::default(), site(), Listen::default());
             for line in code(&s) {
                 if line.contains("daddr 127.")
                     || line.contains("daddr ::1")
@@ -613,8 +728,11 @@ mod tests {
     #[test]
     fn the_script_is_the_same_each_time() {
         for role in [Role::All, Role::Control, Role::Node] {
-            let a = script(role, &Limits::default(), site());
-            assert_eq!(a, script(role, &Limits::default(), site()));
+            let a = script(role, &Limits::default(), site(), Listen::default());
+            assert_eq!(
+                a,
+                script(role, &Limits::default(), site(), Listen::default())
+            );
             // Braces balance, so the output chain and the table are closed.
             assert_eq!(a.matches('{').count(), a.matches('}').count(), "{a}");
         }
@@ -623,7 +741,7 @@ mod tests {
     #[test]
     fn network_defaults_for_every_role() {
         for role in [Role::All, Role::Control, Role::Node] {
-            let c = code(&script(role, &Limits::default(), site())).join("\n");
+            let c = code(&script(role, &Limits::default(), site(), Listen::default())).join("\n");
             assert!(
                 c.contains("type filter hook input priority filter; policy accept;"),
                 "input must not lock out SSH: {c}"

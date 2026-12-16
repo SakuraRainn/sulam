@@ -19,6 +19,8 @@ pub enum Source {
     Config,
     /// From `server.public_ip` in the config.
     ConfigIp,
+    /// From `server.ip`, the shop's own address.
+    ShopIp,
     /// From the public address on this server's interfaces.
     Interface,
 }
@@ -28,17 +30,21 @@ impl Source {
         match self {
             Source::Config => "from the config",
             Source::ConfigIp => "sslip.io name for server.public_ip, for testing",
+            Source::ShopIp => "sslip.io name for server.ip, for testing",
             Source::Interface => "sslip.io name for this server's public address, for testing",
         }
     }
 }
 
 /// The domain to use: `server.domain`, else an sslip.io name for
-/// `server.public_ip`, else for the first public address on the interfaces
-/// (IPv4 before IPv6).
+/// `server.ip` (the shop's own address), else for `server.public_ip`, else
+/// for the first public address on the interfaces (IPv4 before IPv6).
 pub fn choose(server: &Server, interface_addrs: &[IpAddr]) -> Result<(String, Source), String> {
     if let Some(d) = &server.domain {
         return Ok((check(d)?, Source::Config));
+    }
+    if let Some(ip) = server.ip {
+        return Ok((sslip_name(ip), Source::ShopIp));
     }
     if let Some(ip) = server.public_ip {
         return Ok((sslip_name(ip), Source::ConfigIp));
@@ -139,6 +145,13 @@ mod tests {
         assert_eq!(
             choose(&s, &addrs),
             Ok(("8-8-4-4.sslip.io".into(), Source::ConfigIp))
+        );
+        // The shop's own address comes first (config parsing refuses it
+        // together with public_ip; here both only show the order).
+        s.ip = Some(ip("45.77.10.6"));
+        assert_eq!(
+            choose(&s, &addrs),
+            Ok(("45-77-10-6.sslip.io".into(), Source::ShopIp))
         );
         s.domain = Some("VPN.Example.com.".into());
         assert_eq!(

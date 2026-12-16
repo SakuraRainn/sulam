@@ -61,6 +61,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
             role,
             &ctx.config.limits,
             crate::nodesite::upstream(&ctx.config.node),
+            nft::Listen::of(&ctx.config),
         ),
     )?;
     if matches!(role, Role::All | Role::Node) {
@@ -350,7 +351,8 @@ mod tests {
             nft::script(
                 Role::All,
                 &Default::default(),
-                crate::nodesite::upstream(&Default::default())
+                crate::nodesite::upstream(&Default::default()),
+                nft::Listen::default()
             )
         );
         for unit in [

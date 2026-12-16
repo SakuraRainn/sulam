@@ -69,6 +69,7 @@ pub fn reapply(ctx: &mut Ctx) -> Result<(), String> {
             role,
             &ctx.config.limits,
             crate::nodesite::upstream(&ctx.config.node),
+            nft::Listen::of(&ctx.config),
         ),
     )?;
     let mut unit_changes = Vec::new();

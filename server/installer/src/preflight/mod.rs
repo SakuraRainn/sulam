@@ -2,6 +2,9 @@
 //!
 //! Preflight only reads the system. It changes nothing and contacts no one,
 //! so it is safe to run any number of times, before or after an install.
+//! The one exception: when sulam.toml gives the shop or the node an address
+//! of its own and a domain, the install's preflight asks the system's
+//! resolver where that domain points (`addrs::check_addresses`).
 //! Each check is a pure function over text read from `/proc`, `/etc`,
 //! `systemctl`, `nft` and `df`, so it can be tested with fixed inputs.
 
@@ -16,6 +19,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+pub use addrs::Addresses;
 pub use os::NFT_PATHS;
 pub use ports::{Port, Proto};
 
@@ -148,8 +152,10 @@ impl fmt::Display for Report {
 }
 
 /// Runs every check on this server. `operator_serves_80`: see
-/// [`Role::free_ports`].
-pub fn run(role: Role, operator_serves_80: bool) -> Report {
+/// [`Role::free_ports`]. `addresses`: the shop's and the node's own
+/// addresses, from sulam.toml (`Addresses::default()` for `sulam
+/// preflight` alone).
+pub fn run(role: Role, operator_serves_80: bool, addresses: &Addresses) -> Report {
     let ports = role.free_ports(operator_serves_80);
     let mut checks = vec![
         os::check_platform(std::env::consts::OS, std::env::consts::ARCH),
@@ -159,6 +165,12 @@ pub fn run(role: Role, operator_serves_80: bool) -> Report {
         os::check_root(&read("/proc/self/status")),
         addrs::check_public_ip(&read("/proc/net/fib_trie"), &read("/proc/net/if_inet6")),
     ];
+    checks.extend(addrs::check_addresses(
+        role,
+        addresses,
+        &addrs::local_addrs(&read("/proc/net/fib_trie"), &read("/proc/net/if_inet6")),
+        &mut |d| crate::tls::resolve(d),
+    ));
     checks.extend(ports::check_ports(&ports));
     // Every role: step 2 loads Sulam's firewall table with nft.
     checks.push(os::check_nft(

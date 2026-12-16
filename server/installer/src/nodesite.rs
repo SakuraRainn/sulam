@@ -304,6 +304,7 @@ mod tests {
             site: site.map(Into::into),
             site_target: target.map(Into::into),
             site_name: None,
+            ip: None,
         }
     }
 
