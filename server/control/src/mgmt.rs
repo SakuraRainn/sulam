@@ -5,13 +5,25 @@
 //! The node is known only by its certificate's `urn:sulam:node:<id>`; the
 //! node table is checked on every request, so a removed node gets
 //! `403 {"error":"node_removed"}` at once. Request bodies are never logged.
+//!
+//! On mainnet a node may not share the shop's public address
+//! (docs/design/node.md, "Shop and nodes on separate IPs"): a join whose
+//! reported host is, or resolves to, an address of the shop is refused
+//! with `403 {"error":"same_address_as_shop"}` and the token stays unused.
+//! The shop's addresses are its web listener's, when it has one of its
+//! own, and those its public URL's host resolves to. When either side
+//! cannot be resolved, the join is refused with `503
+//! {"error":"address_check_failed"}`, to be tried again. Sepolia allows a
+//! shared address.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use sulam_core::Network;
 use sulam_core::protocol::{
-    ERROR_NODE_REMOVED, JoinRequest, JoinResponse, JoinToken, PATH_JOIN, PATH_RENEW, PATH_REPORT,
-    PATH_STATE, RenewRequest, RenewResponse, Report, StateResponse,
+    ERROR_NODE_REMOVED, Endpoints, JoinRequest, JoinResponse, JoinToken, PATH_JOIN, PATH_RENEW,
+    PATH_REPORT, PATH_STATE, RenewRequest, RenewResponse, Report, StateResponse,
 };
 
 use crate::app::App;
@@ -134,6 +146,10 @@ async fn join(app: &App, body: &[u8]) -> Resp {
         Ok(TokenCheck::Repeat(j)) => return Resp::json(200, &j),
         Ok(TokenCheck::Fresh) => {}
     }
+    // Only for a valid token: nobody else makes this server resolve names.
+    if let Err(r) = separate_address(app, &r.endpoints).await {
+        return r;
+    }
     let node_id = util::uuid_v4();
     let signed = match app.pki.sign_node_csr(&r.csr, &node_id, now) {
         Ok(s) => s,
@@ -195,6 +211,75 @@ async fn join(app: &App, body: &[u8]) -> Resp {
         Ok(Err(r)) => r,
         Err(_) => Resp::error(503, "store_unavailable"),
     }
+}
+
+/// On mainnet, refuses a node whose host is one of the shop's addresses
+/// (see the module docs). Sepolia: always fine.
+async fn separate_address(app: &App, e: &Endpoints) -> Result<(), Resp> {
+    if app.cfg.chain_id == Network::Sepolia.chain_id() {
+        return Ok(());
+    }
+    let mut shop: Vec<IpAddr> = own_listen_ip(&app.cfg.web_listen).into_iter().collect();
+    let shop_host = url_host(&app.cfg.public_url);
+    let resolved = match shop_host {
+        Some(h) => resolve(h).await,
+        None => None,
+    };
+    shop.extend(resolved.unwrap_or_default());
+    let mut node = Vec::new();
+    for host in [&e.vless.host, &e.hy2.host] {
+        match resolve(host).await {
+            Some(a) => node.extend(a),
+            None => return Err(Resp::error(503, "address_check_failed")),
+        }
+    }
+    if shop.is_empty() {
+        return Err(Resp::error(503, "address_check_failed"));
+    }
+    if shares_address(&shop, &node) {
+        crate::log::line("node join refused: it reports the shop's own address (mainnet)");
+        return Err(Resp::error(403, "same_address_as_shop"));
+    }
+    Ok(())
+}
+
+/// True if any of `node`'s addresses is one of `shop`'s.
+pub fn shares_address(shop: &[IpAddr], node: &[IpAddr]) -> bool {
+    node.iter().any(|a| shop.contains(a))
+}
+
+/// The address of a `host:port` listener, when it is one address (not a
+/// wildcard or loopback).
+pub fn own_listen_ip(listen: &str) -> Option<IpAddr> {
+    let ip = listen.parse::<std::net::SocketAddr>().ok()?.ip();
+    (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
+}
+
+/// The host of an `https://host[:port][/…]` URL, brackets of an IPv6
+/// address removed.
+pub fn url_host(url: &str) -> Option<&str> {
+    let rest = url.split_once("://")?.1;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next()?,
+        None => authority.rsplit_once(':').map_or(authority, |(h, _)| h),
+    };
+    (!host.is_empty()).then_some(host)
+}
+
+/// The addresses `host` names: itself when it is an address, else what the
+/// system resolver answers. `None` when it does not resolve.
+async fn resolve(host: &str) -> Option<Vec<IpAddr>> {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Some(vec![ip]);
+    }
+    let found: Vec<IpAddr> = tokio::net::lookup_host((host, 0))
+        .await
+        .ok()?
+        .map(|a| a.ip())
+        .collect();
+    (!found.is_empty()).then_some(found)
 }
 
 async fn renew(app: &App, node: &str, body: &[u8]) -> Resp {
@@ -304,4 +389,48 @@ pub async fn remove_node(app: &App, node_id: &str) -> Result<bool, String> {
         crate::log::line(&format!("node {node_id} removed"));
     }
     Ok(hit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn the_shops_url_host_and_listen_address() {
+        assert_eq!(url_host("https://shop.example:8443"), Some("shop.example"));
+        assert_eq!(url_host("https://shop.example/x"), Some("shop.example"));
+        assert_eq!(url_host("https://[2a01:4f8::7]:8443/"), Some("2a01:4f8::7"));
+        assert_eq!(url_host("https://203.0.113.7:8443"), Some("203.0.113.7"));
+        assert_eq!(url_host("shop.example"), None);
+        assert_eq!(own_listen_ip("203.0.113.7:8443"), Some(ip("203.0.113.7")));
+        assert_eq!(own_listen_ip("[2a01:4f8::7]:8443"), Some(ip("2a01:4f8::7")));
+        for any in ["0.0.0.0:8443", "[::]:8443", "127.0.0.1:0", "nonsense"] {
+            assert_eq!(own_listen_ip(any), None, "{any}");
+        }
+    }
+
+    #[test]
+    fn a_shared_address_is_any_in_common() {
+        let shop = [ip("203.0.113.7"), ip("2a01:4f8::7")];
+        assert!(shares_address(&shop, &[ip("2a01:4f8::7")]));
+        assert!(shares_address(
+            &shop,
+            &[ip("198.51.100.1"), ip("203.0.113.7")]
+        ));
+        assert!(!shares_address(&shop, &[ip("203.0.113.8")]));
+        assert!(!shares_address(&shop, &[]));
+    }
+
+    #[tokio::test]
+    async fn an_address_resolves_to_itself() {
+        assert_eq!(resolve("203.0.113.7").await, Some(vec![ip("203.0.113.7")]));
+        assert_eq!(
+            resolve("[2a01:4f8::7]").await,
+            Some(vec![ip("2a01:4f8::7")])
+        );
+    }
 }
