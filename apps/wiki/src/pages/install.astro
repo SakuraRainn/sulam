@@ -10,6 +10,7 @@ import { pageHref } from '../lib/wiki';
   toc={[
     { id: 'status', label: 'Where things stand' },
     { id: 'need', label: 'What you need' },
+    { id: 'get', label: 'Get Sulam' },
     { id: 'config', label: 'The settings file' },
     { id: 'run', label: 'Run the installer' },
     { id: 'steps', label: 'The steps' },
@@ -33,9 +34,10 @@ import { pageHref } from '../lib/wiki';
       seller key, and deploying it yourself is accepted on Sepolia only.
     </p>
     <p>
-      <strong>No release yet.</strong> Sulam’s own programs are not yet pinned
-      to a published release, so step 1 stops until one is. This guide
-      describes the installer as it is built.
+      <strong>No release yet.</strong> Sulam’s own programs are not yet
+      published as a pinned release. Until they are, build them from source (see{' '}
+      <a href="#get">Get Sulam</a>) and pass them to the installer with{' '}
+      <code>--binaries</code>. This works on Sepolia only.
     </p>
   </div>
 
@@ -88,6 +90,38 @@ import { pageHref } from '../lib/wiki';
     </div>
   </dl>
 
+  <h2 id="get">Get Sulam</h2>
+  <p>
+    There is no Sulam release yet. Build the programs from source on any x86_64
+    Linux machine (Ubuntu 22.04 or 24.04, Debian 12), as root or with sudo:
+  </p>
+  <div class="cmd">
+    <code>{`apt-get update
+apt-get install -y --no-install-recommends ca-certificates curl build-essential musl-tools git
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+. "$HOME/.cargo/env"
+git clone https://github.com/SakuraRainn/sulam.git && cd sulam
+rustup toolchain install
+rustup target add x86_64-unknown-linux-musl
+cargo build --release --locked --target x86_64-unknown-linux-musl -p sulam-installer -p sulam-control -p sulam-node`}</code>
+  </div>
+  <p>
+    This takes a few minutes and about 2 GB of disk. It can run on the server
+    itself or on another machine. The programs are in{' '}
+    <code>target/x86_64-unknown-linux-musl/release/</code>: <code>sulam</code>,{' '}
+    <code>sulam-control</code> and <code>sulam-node</code>. Copy them into one
+    folder on the server, for example <code>/root/sulam-bin/</code>, and pass
+    that folder to the installer with <code>--binaries</code>. If you use Nix,{' '}
+    <code>nix develop -c cargo build …</code> with the same arguments gives the
+    pinned build environment.
+  </p>
+  <p>
+    These builds are not a pinned release and are not recorded in{' '}
+    <b class="zk">Zikaron</b>. The installer says so, and refuses them on
+    mainnet. <b class="zk">Eravon</b>’s command line, Xray and Hysteria are
+    still downloaded and checked by the installer.
+  </p>
+
   <h2 id="config">The settings file</h2>
   <p>
     Every question the installer asks can also be answered in a file. Start
@@ -114,11 +148,19 @@ bps = 9700
 address = "<judge-address>"
 label = "Judge"
 
-[plan]                         # the defaults
+[[plans]]                      # the defaults
+id = "p100"
 title = "100 GB / 30 days"
 gb = 100
 days = 30
-price = "5"                    # USDC`}</code>
+price = "5"                    # USDC
+
+[[plans]]
+id = "p1"
+title = "1 GB / 30 days"
+gb = 1
+days = 30
+price = "5"`}</code>
   </div>
   <p>
     The maintainers’ receiving addresses are not set by default; they are
@@ -128,11 +170,11 @@ price = "5"                    # USDC`}</code>
   <h2 id="run">Run the installer</h2>
   <p>As root, check the server first. This changes nothing:</p>
   <div class="cmd">
-    <code>sulam preflight --role all</code>
+    <code>/root/sulam-bin/sulam preflight --role all</code>
   </div>
   <p>Then install the control server and one node on the same server:</p>
   <div class="cmd">
-    <code>sulam install --role all --network sepolia --config /root/sulam.toml</code>
+    <code>/root/sulam-bin/sulam install --role all --network sepolia --config /root/sulam.toml --binaries /root/sulam-bin</code>
   </div>
   <p>
     Each step records its progress in{' '}
@@ -204,8 +246,8 @@ price = "5"                    # USDC`}</code>
       for a judge’s address and a name for it.
     </li>
     <li>
-      <strong>First plan.</strong> Publishes the plan as an{' '}
-      <b class="zk">Eravon</b> product: a 1-hour delivery window, a 3-day
+      <strong>Plans.</strong> Publishes each plan in the file as an{' '}
+      <b class="zk">Eravon</b> product, each after its own yes: a 1-hour delivery window, a 3-day
       confirmation window, and refund levels of 0%, 25%, 50%, 75% and 100%. A
       GB is 1024³ bytes, the unit proxy apps show. Yearly plans are not set up
       by the installer.
@@ -295,8 +337,8 @@ price = "5"                    # USDC`}</code>
 
   <h2 id="daily">Day-to-day commands</h2>
   <p>
-    Run these as root. The program is{' '}
-    <code>/opt/sulam/bin/sulam-control</code>. Each answers in JSON. No answer
+    Run these as root, for example <code>sudo sulam-control queue</code>.
+    Each answers in JSON. No answer
     holds a buyer’s address.
   </p>
   <dl>
