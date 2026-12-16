@@ -12,6 +12,21 @@ Served by the control server. One app, two views, same wallet sign-in.
 - Language: `?lang=en|zh` in the address, else the browser's `Accept-Language`, else English; no cookie. Links and forms keep the language, and the header has a switch.
 - The order page's heading is the order's state in plain words. The page shows the subscription link (with a QR code drawn on the server), traffic against the cap, the refund window and time left, Refund and Keep and unlock, and the order number as the Eravon app shows it (`<chain> · 0x<8 hex>…<4 hex>` of the order contract), with the full address to paste into the app's Orders search. It never shows a buyer's address or the refund transaction (G1). The header shows the service's `name`, else its host.
 
+**Adding the subscription to an app (planned)**
+
+- The order page shows, next to the subscription link, one button per app family. Each button is a plain link that opens the app with the subscription filled in, so it works without JavaScript:
+  - Clash family (Clash Verge Rev, FlClash, mihomo-based apps): `clash://install-config?url=<sub URL with ?format=clash>&name=<name>` (Clash Verge Rev guide, "URL schemes"; older versions on macOS ignore it).
+  - sing-box (SFA, SFI, SFM): `sing-box://import-remote-profile?url=<sub URL with ?format=sing-box>#<name>` (sing-box docs, "Clients › General").
+  - v2rayNG (Android): `v2rayng://install-sub?url=<sub URL with ?format=v2rayn>` (v2rayNG `UrlSchemeViewModel.kt`).
+  - Hiddify: `hiddify://install-sub?url=<sub URL>#<name>` (hiddify.com, "URL scheme"). Which format suits Hiddify best is to be tried before release.
+
+  The URL inside is always percent-encoded. `<name>` is the service's `name`, else its host; never "Sulam".
+- Below the buttons, a short guide per app and device, folded by default: where to get the app, the one-click way, and the manual way (copy the link, or scan the QR code). The "get the app" links go only to each project's own release page (for example its GitHub Releases), never to download mirrors: many unofficial mirror sites sell nodes or repackage apps.
+- For apps with no import link (desktop v2rayN, Shadowrocket until its link format is checked), the guide shows the manual way only.
+- The subscription link stays a secret. It goes only from the page to an app on the buyer's own device. No button sends it to another site, such as a public subscription converter.
+- Both languages, like the other buyer pages.
+- Each button and guide is tried in the real app before it is shown. Until then it is left out.
+
 **Sign-in**
 
 1. **Connect:** the buyer connects their wallet. This is enough to show public, on-chain data (orders, escrow state, refunds).

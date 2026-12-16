@@ -12,6 +12,21 @@
 - 语言：地址里的 `?lang=en|zh`，否则浏览器的 `Accept-Language`，否则英文；不用 cookie。链接和表单保持所选语言，页头有切换。
 - 订单页的标题用直白的话说明订单状态。页面显示订阅链接（附服务器生成的二维码）、相对上限的流量、退款期限和剩余时间、退款与保留并解锁，以及与 Eravon 应用一致的订单号（订单合约的 `<链> · 0x<前 8 位>…<后 4 位>`），并给出完整地址，供粘贴到应用的订单搜索框。页面从不显示买家的地址或退款交易（G1）。页头显示机场的 `name`，没有则显示主机名。
 
+**把订阅添加到应用（计划中）**
+
+- 订单页在订阅链接旁边，为每类应用显示一个按钮。每个按钮都是普通链接，打开应用并填好订阅，因此不需要 JavaScript：
+  - Clash 系（Clash Verge Rev、FlClash、基于 mihomo 的应用）：`clash://install-config?url=<带 ?format=clash 的订阅地址>&name=<名称>`（Clash Verge Rev 指南“URL schemes”；macOS 上的旧版本不响应）。
+  - sing-box（SFA、SFI、SFM）：`sing-box://import-remote-profile?url=<带 ?format=sing-box 的订阅地址>#<名称>`（sing-box 文档“Clients › General”）。
+  - v2rayNG（安卓）：`v2rayng://install-sub?url=<带 ?format=v2rayn 的订阅地址>`（v2rayNG `UrlSchemeViewModel.kt`）。
+  - Hiddify：`hiddify://install-sub?url=<订阅地址>#<名称>`（hiddify.com“URL scheme”）。哪种格式最适合 Hiddify，发布前要试过。
+
+  其中的地址一律做百分号编码。`<名称>` 是服务的 `name`，否则是其主机名；从不写“Sulam”。
+- 按钮下方，按应用和设备各有一段简短说明，默认折叠：去哪里获取应用、一键方式和手动方式（复制链接或扫描二维码）。“获取应用”的链接只指向各项目自己的发布页（例如其 GitHub Releases），从不指向下载镜像：许多非官方镜像站在卖节点或重新打包应用。
+- 没有导入链接的应用（桌面版 v2rayN，以及在核实链接格式之前的 Shadowrocket），说明只给手动方式。
+- 订阅链接仍是机密。它只从页面交给买家自己设备上的应用。没有任何按钮把它发送到别的网站，例如公共订阅转换服务。
+- 与其他买家页面一样提供两种语言。
+- 每个按钮和说明在真实应用中试过后才显示。在此之前不显示。
+
 **登录**
 
 1. **连接：** 买家连接钱包。这足以显示公开的链上数据（订单、托管状态、退款）。
