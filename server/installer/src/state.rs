@@ -110,11 +110,18 @@ impl fmt::Display for Step {
 /// A program installed by step 1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Installed {
+    /// The pinned version, or `local` for a local build.
     pub version: String,
-    /// SHA-256 of the downloaded file, as pinned.
+    /// SHA-256 of the downloaded file, as pinned; for a local build, of the
+    /// file it was copied from (the program itself).
     pub download_sha256: String,
     /// SHA-256 of the installed program (differs when it came out of an archive).
     pub sha256: String,
+    /// Built from source and copied from `sulam install --binaries <dir>`
+    /// (Sepolia only): not a pinned release and not recorded in Zikaron.
+    /// Absent, and so false, in a state written before this field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local: bool,
 }
 
 /// The certificate step 3 obtained.
@@ -367,6 +374,15 @@ impl State {
         Network::from_name(&self.network).expect("checked in load")
     }
 
+    /// The programs installed from local builds (`--binaries`), by name.
+    pub fn local_builds(&self) -> Vec<&str> {
+        self.components
+            .iter()
+            .filter(|(_, i)| i.local)
+            .map(|(n, _)| n.as_str())
+            .collect()
+    }
+
     pub fn is_done(&self, step: Step) -> bool {
         self.done.contains(&step)
     }
@@ -478,6 +494,38 @@ mod tests {
     }
 
     #[test]
+    fn an_older_state_without_the_local_field_reads_as_pinned() {
+        let t = TestDir::new("state-old-components");
+        let path = t.0.join("s.json");
+        fs::write(
+            &path,
+            r#"{"schema":1,"role":"all","network":"sepolia","config":null,"done":["download"],
+               "components":{"xray":{"version":"v26.11.9","download_sha256":"aa","sha256":"bb"}}}"#,
+        )
+        .unwrap();
+        let s = State::load(&path).unwrap().unwrap();
+        assert!(!s.components["xray"].local);
+        assert!(s.local_builds().is_empty());
+
+        // A local build round-trips with its marker.
+        let mut s = s;
+        s.components.insert(
+            "sulam-node".into(),
+            Installed {
+                version: "local".into(),
+                download_sha256: "cc".into(),
+                sha256: "cc".into(),
+                local: true,
+            },
+        );
+        s.save(&path).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"local\": true"), "{text}");
+        let back = State::load(&path).unwrap().unwrap();
+        assert_eq!(back.local_builds(), ["sulam-node"]);
+    }
+
+    #[test]
     fn the_state_holds_no_secret_fields() {
         let mut s = State::new(Role::All, Network::Sepolia, None);
         s.seller.address = Some("0x00000000000000000000000000000000000000a1".into());
@@ -522,9 +570,12 @@ mod tests {
                 version: "1".into(),
                 download_sha256: "aa".into(),
                 sha256: "bb".into(),
+                local: false,
             },
         );
         s.save(&path).unwrap();
+        // A program from a pinned release writes no `local` field.
+        assert!(!fs::read_to_string(&path).unwrap().contains("local"));
         assert_eq!(mode_of(&path).unwrap(), 0o600);
 
         let back = State::load(&path).unwrap().unwrap();
