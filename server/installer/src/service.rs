@@ -498,7 +498,7 @@ fn control_plan(done: &PublishedPlan, for_sale: bool) -> Result<Value, String> {
     let bytes = p
         .bytes()
         .ok_or_else(|| format!("plan {}: gb too large", p.id))?;
-    Ok(json!({
+    let mut plan = json!({
         "id": p.id,
         "title": p.title,
         "bytes": bytes,
@@ -507,7 +507,14 @@ fn control_plan(done: &PublishedPlan, for_sale: bool) -> Result<Value, String> {
         "link": done.link,
         "terms_hashes": [done.terms_hash],
         "for_sale": for_sale,
-    }))
+    });
+    // The published offer's open window (step 9): the control server keeps
+    // the plan's unbound checkouts for it plus a day. Not read: left out,
+    // and the server keeps them for step 7's window plus a day.
+    if let Some(w) = done.open_window_secs {
+        plan["open_window_secs"] = json!(w);
+    }
+    Ok(plan)
 }
 
 /// The daily payout's settings (docs/design/split.md, "Payout"): the split
@@ -618,6 +625,7 @@ mod tests {
             terms_hash: "0x12".into(),
             settings: PlanSettings::of(&crate::config::Plan::default()),
             from_file: false,
+            open_window_secs: Some(172_800),
         }];
         s
     }
@@ -1037,8 +1045,13 @@ price = "5"
                 delivery_hours: 1,
             },
             from_file: false,
+            open_window_secs: Some(172_800),
         };
         ctx.state.seller.plans = vec![rec("p50", 50, 1), rec("p1", 1, 2), rec("p100", 100, 3)];
+        // p100 was published before step 7 set 2 days; p50's window was
+        // never read.
+        ctx.state.seller.plans[2].open_window_secs = Some(7 * 86_400);
+        ctx.state.seller.plans[0].open_window_secs = None;
         ctx.config = crate::config::Config::parse(TWO_PLANS).unwrap();
     }
 
@@ -1078,6 +1091,10 @@ price = "5"
         assert_eq!(cfg["plans"][1]["bytes"], 1_073_741_824u64);
         assert_eq!(cfg["plans"][2]["link"], "eravon://open?e=L1");
         assert_eq!(cfg["plans"][2]["price"], "5 USDC");
+        // Each plan's own open window, as step 9 read it; none when unread.
+        assert_eq!(cfg["plans"][0]["open_window_secs"], 604_800);
+        assert_eq!(cfg["plans"][1]["open_window_secs"], 172_800);
+        assert!(cfg["plans"][2].get("open_window_secs").is_none());
 
         // The summary shows the links of the plans for sale only.
         let lines = summary(&st, &crate::config::Config::parse(TWO_PLANS).unwrap());
@@ -1134,6 +1151,7 @@ price = "5"
                     terms_hash: format!("0x{id}"),
                     settings: PlanSettings::of(&p),
                     from_file: false,
+                    open_window_secs: Some(172_800),
                 }
             })
             .collect();
@@ -1161,6 +1179,17 @@ price = "5"
         fake.answer(
             "seller-product-publish@send",
             r#"{"ok":true,"sent":true,"link":"eravon://open?e=NEW","termsHash":"0xnew","postedTx":"0x34"}"#,
+            0,
+        );
+        fake.answer(
+            "seller-chain-list",
+            r#"{"ok":true,"chains":[{"chainId":11155111,"nodes":["https://n1"]}]}"#,
+            0,
+        );
+        // A test may answer the first read itself (`buyer-open.1`).
+        fake.answer(
+            "buyer-open",
+            r#"{"ok":true,"chainId":11155111,"openWindow":172800,"termsHash":"0xnew","stored":""}"#,
             0,
         );
         let before = fake.calls().len();
@@ -1236,6 +1265,38 @@ price = "5"
             Some(vec!["p100".into(), "p1".into()])
         );
         // And then nothing changed: nothing runs.
+        let (ran, calls, _) = rerun(&t, saved);
+        assert!(ran.is_empty() && calls.is_empty(), "{ran:?} {calls:?}");
+    }
+
+    /// A finished install from before step 9 recorded open windows: the
+    /// next run reads p100's from its published offer, writes it into the
+    /// control config, and publishes nothing. Then nothing runs.
+    #[test]
+    fn a_plan_without_its_open_window_gets_it_on_the_next_run() {
+        use crate::state::Step;
+        let t = TestDir::new("rerun-window");
+        let mut state = finished(&t, RPC, &["p100"]);
+        state.seller.plans[0].open_window_secs = None;
+        let fake = Fake::new(&t.0);
+        fake.answer(
+            "buyer-open.1",
+            r#"{"ok":true,"chainId":11155111,"openWindow":604800,"termsHash":"0xP100","stored":""}"#,
+            0,
+        );
+        let (ran, calls, saved) = rerun(&t, state);
+        assert_eq!(ran, [Step::Plan, Step::Start, Step::Done]);
+        assert_eq!(verbs(&calls, "seller-product-publish"), 0);
+        assert_eq!(verbs(&calls, "buyer-open"), 1);
+        let read = calls.iter().find(|c| c.starts_with("buyer-open ")).unwrap();
+        assert!(
+            read.contains("--link eravon://open?e=p100 --chain 11155111 --table "),
+            "{read}"
+        );
+        assert!(!read.contains("--passcode-file"), "{read}");
+        assert!(!read.contains("https://n1"), "the nodes go by file: {read}");
+        assert_eq!(saved.seller.plans[0].open_window_secs, Some(604_800));
+        assert_eq!(control_config(&t)["plans"][0]["open_window_secs"], 604_800);
         let (ran, calls, _) = rerun(&t, saved);
         assert!(ran.is_empty() && calls.is_empty(), "{ran:?} {calls:?}");
     }

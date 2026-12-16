@@ -18,6 +18,28 @@
 //!    `seller-product-publish --id <id> --send true`: terms, signed offers,
 //!    and the listing posted on the chain's board (answers `link`,
 //!    `termsHash`, `sent`, `why`, `postedTx`).
+//! 3. Reads the published offer's open window and records it with the
+//!    plan: `buyer-open --link <link> --chain <id> --table <file>`
+//!    (CLI-SCHEMA.md §5 `buyer-open`: reads the listing posted on the board
+//!    and answers `openWindow`, `termsHash` among the offer facts). Each
+//!    order's open-by time is `min(expiry, signing + openWindow)` of the
+//!    offer the buyer signed (../eravon/crates/eravon-cli/src/shared.rs
+//!    `open_by_at`), not the seller's current setting: step 7's
+//!    `seller-payways-set --open-window` reaches only offers published after
+//!    it, and the terms take the product's own window, else the home's
+//!    (../eravon/crates/eravon-goods/src/opening.rs `of`). The control
+//!    server keeps a plan's unbound checkouts for this window plus a day.
+//!    Run on the seller's data root, which has no buyer key, `buyer-open`
+//!    only reads and stores nothing (../eravon/crates/eravon-cli/src/buyer/
+//!    order.rs `open`, `storedWhy`). With no buyer key it has no nodes of
+//!    its own, so it gets those `seller-chain-list` lists for the chain, in
+//!    an endpoint table file (`eravon.chain.endpoints/1`,
+//!    ../eravon/crates/eravon-chain/src/table.rs `Table::open`) in the
+//!    step's 0700 folder: a node URL may carry an access key, and a file
+//!    keeps it off the command line. A plan published by an earlier
+//!    installer, or whose read failed, is read on the next run. A read that
+//!    fails stops the step for a plan in sulam.toml; for a plan taken out
+//!    of it, the step says so and goes on.
 //!
 //! The draft file's form is `Draft::open` in
 //! ../eravon/crates/eravon-goods/src/draft.rs (`v` = `eravon.goods.draft/1`;
@@ -39,9 +61,10 @@ use serde_json::{Value, json};
 use crate::config::{Plan, USDC_DECIMALS, units};
 use crate::eravon::str_of;
 use crate::install::Ctx;
+use crate::secret::SecretFile;
 use crate::state::{Draft, PlanSettings, PublishedPlan};
 
-use super::{Session, chain, confirm_send, open, said};
+use super::{Session, chain, confirm_send, nodes_of, open, said};
 
 /// The confirmation (refund) window: 3 days (G5).
 const CONFIRM_DAYS: u32 = 3;
@@ -78,16 +101,158 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         .iter()
         .filter(|p| ctx.state.seller.published(&p.id).is_none())
         .collect();
-    if new.is_empty() {
+    let unread = ctx
+        .state
+        .seller
+        .plans
+        .iter()
+        .any(|p| p.open_window_secs.is_none());
+    if new.is_empty() && !unread {
         sulam_core::outln!("  Every plan in sulam.toml is published already.");
         return Ok(());
     }
     let s = open(ctx)?;
+    let mut windows = Windows::default();
+    if unread {
+        read_windows(ctx, &s, &mut windows)?;
+    }
+    if new.is_empty() {
+        sulam_core::outln!("  Every plan in sulam.toml is published already.");
+        return Ok(());
+    }
     sulam_core::outln!("  Yearly plans (12 monthly installments) are not set up by the installer.");
     for p in new {
-        publish(ctx, &s, p)?;
+        publish(ctx, &s, &mut windows, p)?;
     }
     Ok(())
+}
+
+/// Reads the open window of each published plan that has none recorded,
+/// and records it at once. A read that fails stops the step for a plan in
+/// sulam.toml; for a plan taken out of it, the step says so and goes on.
+fn read_windows(ctx: &mut Ctx, s: &Session, windows: &mut Windows) -> Result<(), String> {
+    let in_file: Vec<String> = ctx.config.plans().into_iter().map(|p| p.id).collect();
+    for i in 0..ctx.state.seller.plans.len() {
+        let rec = ctx.state.seller.plans[i].clone();
+        if rec.open_window_secs.is_some() {
+            continue;
+        }
+        match windows.read(ctx, s, &rec) {
+            Ok(w) => {
+                ctx.state.seller.plans[i].open_window_secs = Some(w);
+                ctx.save()?;
+                sulam_core::outln!(
+                    "  Plan {}: its published offer's open window is {}.",
+                    rec.id,
+                    span(w)
+                );
+            }
+            Err(e) if in_file.contains(&rec.id) => {
+                return Err(format!(
+                    "plan {}: cannot read the open window of its published offer: {e}",
+                    rec.id
+                ));
+            }
+            Err(e) => sulam_core::outln!(
+                "  Plan {} (not for sale): its open window was not read ({e}); the control \
+                 server keeps its checkouts for step 7's window plus a day.",
+                rec.id
+            ),
+        }
+    }
+    Ok(())
+}
+
+/// Reads published offers with `buyer-open`, through the nodes Eravon's
+/// home lists for the chain, written once per step into an endpoint table
+/// file.
+#[derive(Default)]
+struct Windows {
+    table: Option<SecretFile>,
+}
+
+impl Windows {
+    /// The open window of `rec`'s published offer, in seconds.
+    fn read(&mut self, ctx: &Ctx, s: &Session, rec: &PublishedPlan) -> Result<u64, String> {
+        if rec.link.is_empty() {
+            return Err("no payment link recorded".into());
+        }
+        if self.table.is_none() {
+            self.table = Some(table(ctx, s)?);
+        }
+        let path = self
+            .table
+            .as_ref()
+            .map(|t| t.path().to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let chain = chain(ctx);
+        // No passcode: the verb reads only.
+        let out = s
+            .seat
+            .call(
+                "buyer-open",
+                &[
+                    ("--link", &rec.link),
+                    ("--chain", &chain),
+                    ("--table", &path),
+                ],
+                None,
+            )
+            .map_err(|e| said("buyer-open", &e))?;
+        window_of(&out, &rec.terms_hash)
+    }
+}
+
+/// The endpoint table file for `buyer-open`: the nodes `seller-chain-list`
+/// lists for the install's chain.
+fn table(ctx: &Ctx, s: &Session) -> Result<SecretFile, String> {
+    let network = ctx.state.network();
+    let listed = s
+        .call("seller-chain-list", &[])
+        .map_err(|e| said("seller-chain-list", &e))?;
+    let nodes = nodes_of(&listed, network.chain_id());
+    if nodes.is_empty() {
+        return Err(format!(
+            "Eravon's home lists no node for {} (seller-chain-list)",
+            network.name()
+        ));
+    }
+    s.dir
+        .write("endpoints.json", &endpoint_table(&nodes).to_string())
+}
+
+/// An endpoint table file's content
+/// (../eravon/crates/eravon-chain/src/table.rs `V_TABLE`, `Table::open`).
+fn endpoint_table(nodes: &[String]) -> Value {
+    json!({"v": "eravon.chain.endpoints/1", "endpoints": nodes})
+}
+
+/// `openWindow` of a `buyer-open` answer, after checking that the posted
+/// listing is the one published (`termsHash`). Eravon takes 1 second to
+/// `u32::MAX` (../eravon/crates/eravon-payways/src/ways.rs `open_window`).
+fn window_of(out: &Value, terms_hash: &str) -> Result<u64, String> {
+    let got = str_of(out, "termsHash");
+    if !got.eq_ignore_ascii_case(terms_hash) {
+        return Err(format!(
+            "buyer-open: the link's terms hash {got:?} is not the one published ({terms_hash})"
+        ));
+    }
+    match out.get("openWindow").and_then(Value::as_u64) {
+        Some(w) if (1..=u64::from(u32::MAX)).contains(&w) => Ok(w),
+        _ => Err(format!(
+            "buyer-open: no openWindow of 1 to {} seconds in its answer",
+            u32::MAX
+        )),
+    }
+}
+
+/// A window in days and hours, as the operator reads it.
+fn span(secs: u64) -> String {
+    let (d, h, rest) = (secs / 86_400, secs % 86_400 / 3_600, secs % 3_600);
+    match (d, h, rest) {
+        (d, 0, 0) => format!("{d} days ({secs} s)"),
+        _ => format!("{d} d {h} h ({secs} s)"),
+    }
 }
 
 /// Compares each migrated record with its product as Eravon stored it
@@ -176,7 +341,7 @@ fn shown(p: &Plan) -> String {
 
 /// Drafts (once), shows, asks and publishes one plan, then records it at
 /// once, so a failure on a later plan does not publish this one again.
-fn publish(ctx: &mut Ctx, s: &Session, p: &Plan) -> Result<(), String> {
+fn publish(ctx: &mut Ctx, s: &Session, windows: &mut Windows, p: &Plan) -> Result<(), String> {
     let settings = PlanSettings::of(p);
     // A product saved by an earlier run is used again, unless the plan's
     // settings changed since: then it is drafted afresh.
@@ -234,16 +399,32 @@ fn publish(ctx: &mut Ctx, s: &Session, p: &Plan) -> Result<(), String> {
         return Err("seller-product-publish: no link or termsHash in its answer".into());
     }
     sulam_core::outln!("  published: {link}");
-    ctx.state.seller.plans.push(PublishedPlan {
+    let rec = PublishedPlan {
         id: p.id.clone(),
         product: id,
         link: link.into(),
         terms_hash: terms_hash.into(),
         settings,
         from_file: false,
-    });
+        open_window_secs: None,
+    };
+    ctx.state.seller.plans.push(rec.clone());
     ctx.state.seller.drafts.remove(&p.id);
-    ctx.save()
+    ctx.save()?;
+    // Recorded as published first: a failed read is retried on the next
+    // run, which publishes nothing again.
+    let w = windows.read(ctx, s, &rec).map_err(|e| {
+        format!(
+            "plan {} is published, but the open window of its offer could not be read: {e}",
+            p.id
+        )
+    })?;
+    if let Some(last) = ctx.state.seller.plans.last_mut() {
+        last.open_window_secs = Some(w);
+    }
+    ctx.save()?;
+    sulam_core::outln!("  open window: {} after the buyer signs.", span(w));
+    Ok(())
 }
 
 /// Saves the plan's draft; answers the product id.
@@ -426,9 +607,28 @@ price = "5"
         w.fake.answer("seller-candidate-list", r#"{"ok":true,"candidates":[{"address":"0x4444444444444444444444444444444444444444"}]}"#, 0);
     }
 
-    /// Answers for the n-th draft and publish: product `pd<n>`, link
-    /// `eravon://open?e=L<n>`, terms hash `0x0<n>`.
+    /// Eravon's Sepolia nodes, and the n-th `buyer-open`'s answer: terms
+    /// hash `terms`, open window `window`.
+    fn window_answer(w: &World, n: u32, terms: &str, window: u64) {
+        w.fake.answer(
+            "seller-chain-list",
+            r#"{"ok":true,"chains":[{"chainId":1,"nodes":["https://m"]},{"chainId":11155111,"nodes":["https://n1","https://n2"]}]}"#,
+            0,
+        );
+        w.fake.answer(
+            &format!("buyer-open.{n}"),
+            &json!({"ok": true, "chainId": 11155111, "openWindow": window,
+                "termsHash": terms, "expiry": 1_800_000_000u64,
+                "stored": "", "storedWhy": "no buyer key"})
+            .to_string(),
+            0,
+        );
+    }
+
+    /// Answers for the n-th draft, publish and window read: product
+    /// `pd<n>`, link `eravon://open?e=L<n>`, terms hash `0x0<n>`, 2 days.
     fn answers_for(w: &World, n: u32) {
+        window_answer(w, n, &format!("0x0{n}"), 172_800);
         w.fake.answer(
             &format!("seller-product-new.{n}"),
             &format!(r#"{{"ok":true,"id":"pd{n}","missing":[],"fees":[]}}"#),
@@ -473,6 +673,125 @@ price = "5"
         assert!(calls[1].contains("--draft-file"));
         assert!(calls[1].contains("--chain 11155111"));
         assert!(calls[2].contains("--id pd1 --send true"));
+        // Then the published offer's open window is read and recorded.
+        assert!(calls[3].starts_with("seller-chain-list "), "{calls:?}");
+        assert!(calls[4].starts_with("buyer-open "), "{calls:?}");
+        assert!(
+            calls[4].contains("--link eravon://open?e=L1 --chain 11155111 --table "),
+            "{calls:?}"
+        );
+        assert!(!calls[4].contains("--passcode-file"), "{calls:?}");
+        assert_eq!(p.open_window_secs, Some(172_800));
+        assert_eq!(saved(&w).seller.plans[0].open_window_secs, Some(172_800));
+    }
+
+    /// A plan whose offer was published with another window (here 7 days)
+    /// records that window, not step 7's 2 days.
+    #[test]
+    fn the_published_offers_own_window_is_recorded() {
+        let w = World::new("plan-window", true);
+        answers(&w);
+        window_answer(&w, 1, "0x01", 7 * 86_400);
+        let (res, state, _) = run_on(&w, w.state(true), "", &["yes"]);
+        res.unwrap();
+        assert_eq!(state.seller.plans[0].open_window_secs, Some(604_800));
+    }
+
+    /// A window that cannot be read after publishing: the plan stays
+    /// recorded as published (with no window) and the step stops; the next
+    /// run publishes nothing and reads the window only.
+    #[test]
+    fn a_failed_window_read_is_retried_without_publishing_again() {
+        let w = World::new("plan-window-fail", true);
+        answers(&w);
+        w.fake.answer(
+            "buyer-open.1",
+            r#"{"ok":false,"reason":"E_V_DOWN","downToken":"E_LINK_UNPOSTED"}"#,
+            1,
+        );
+        let (res, state, _) = run_on(&w, w.state(true), "", &["yes"]);
+        let e = res.unwrap_err();
+        assert!(e.contains("plan p100 is published"), "{e}");
+        assert!(e.contains("E_LINK_UNPOSTED"), "{e}");
+        assert_eq!(saved(&w).seller.plans[0].open_window_secs, None);
+        assert_eq!(saved(&w).seller.plans[0].terms_hash, "0x01");
+
+        window_answer(&w, 2, "0x01", 172_800);
+        let (res, state, asked) = run_on(&w, state, "", &[]);
+        res.unwrap();
+        assert!(asked.is_empty());
+        assert_eq!(count(&w, "seller-product-publish"), 1);
+        assert_eq!(count(&w, "buyer-open"), 2);
+        assert_eq!(state.seller.plans[0].open_window_secs, Some(172_800));
+    }
+
+    /// The listing behind the link must be the one published.
+    #[test]
+    fn a_window_from_other_terms_or_out_of_range_is_refused() {
+        let ok = json!({"ok": true, "termsHash": "0xAB", "openWindow": 172_800});
+        assert_eq!(window_of(&ok, "0xab"), Ok(172_800));
+        let e = window_of(&ok, "0xcd").unwrap_err();
+        assert!(e.contains("not the one published"), "{e}");
+        for bad in [json!(0), json!(u64::from(u32::MAX) + 1), json!("172800")] {
+            let v = json!({"ok": true, "termsHash": "0xab", "openWindow": bad});
+            assert!(window_of(&v, "0xab").is_err(), "{v}");
+        }
+        assert!(window_of(&json!({"ok": true, "termsHash": "0xab"}), "0xab").is_err());
+        assert_eq!(
+            endpoint_table(&["https://n1".into(), "https://n2".into()]),
+            json!({"v": "eravon.chain.endpoints/1", "endpoints": ["https://n1", "https://n2"]})
+        );
+        assert_eq!(span(172_800), "2 days (172800 s)");
+        assert_eq!(span(90_000), "1 d 1 h (90000 s)");
+    }
+
+    /// A plan published by an earlier installer, with no window recorded:
+    /// step 9 reads it even when nothing is new. A plan taken out of
+    /// sulam.toml whose read fails does not stop the step; one in the file
+    /// does.
+    #[test]
+    fn recorded_plans_without_a_window_are_read() {
+        let w = World::new("plan-window-old", true);
+        let mut s = w.state(true);
+        let rec = |id: &str, n: u32| PublishedPlan {
+            id: id.into(),
+            product: format!("pd{n}"),
+            link: format!("eravon://open?e=L{n}"),
+            terms_hash: format!("0x0{n}"),
+            settings: PlanSettings::of(&Plan::default()),
+            from_file: false,
+            open_window_secs: None,
+        };
+        s.seller.plans = vec![rec("p50", 1), rec("p100", 2)];
+        window_answer(&w, 1, "0x01", 172_800);
+        w.fake.answer(
+            "buyer-open.1",
+            r#"{"ok":false,"reason":"E_V_DOWN","downToken":"E_LINK_UNPOSTED"}"#,
+            1,
+        );
+        window_answer(&w, 2, "0x02", 5 * 86_400);
+        let (res, state, asked) = run_on(&w, s, "", &[]);
+        res.unwrap();
+        assert!(asked.is_empty());
+        assert_eq!(count(&w, "seller-product-publish"), 0);
+        assert_eq!(count(&w, "seller-chain-list"), 1, "nodes read once");
+        assert_eq!(
+            state.seller.plans[0].open_window_secs, None,
+            "p50: not for sale"
+        );
+        assert_eq!(state.seller.plans[1].open_window_secs, Some(432_000));
+
+        // p100 in the file, unreadable: the step stops.
+        w.fake.answer(
+            "buyer-open.3",
+            r#"{"ok":false,"reason":"E_V_DOWN","downToken":"E_LINK_UNPOSTED"}"#,
+            1,
+        );
+        let mut s = w.state(true);
+        s.seller.plans = vec![rec("p100", 2)];
+        let (res, _, _) = run_on(&w, s, "", &[]);
+        let e = res.unwrap_err();
+        assert!(e.contains("plan p100: cannot read the open window"), "{e}");
     }
 
     #[test]
@@ -557,6 +876,7 @@ price = "5"
         assert_eq!(s.seller.drafts["p1"].product, "pd2");
 
         // The resume publishes only p1, from its saved draft.
+        window_answer(&w, 2, "0x03", 172_800);
         w.fake.answer(
             "seller-product-publish@send.3",
             r#"{"ok":true,"sent":true,"link":"eravon://open?e=L3","termsHash":"0x03","postedTx":"0x35"}"#,
@@ -655,12 +975,16 @@ price = "5"
             "{json}"
         );
 
-        // Step 9 first compares the migrated record with Eravon's product.
+        // Step 9 first compares the migrated record with Eravon's product,
+        // then reads its offer's window: published before step 7 set 2
+        // days, it has 7.
         w.fake.answer(
             "seller-product-live",
             &live("100 GB / 30 days", "5", 100, 30),
             0,
         );
+        window_answer(&w, 1, "0xold", 7 * 86_400);
+        window_answer(&w, 2, "0x01", 172_800);
         let (res, state, asked) = run_on(&w, old, TWO_PLANS, &["yes"]);
         res.unwrap();
         assert_eq!(asked.len(), 1);
@@ -683,6 +1007,13 @@ price = "5"
         );
         assert!(!state.seller.plans[0].from_file);
         assert!(!saved(&w).seller.plans[0].from_file);
+        let windows: Vec<_> = state
+            .seller
+            .plans
+            .iter()
+            .map(|p| p.open_window_secs)
+            .collect();
+        assert_eq!(windows, [Some(604_800), Some(172_800)]);
     }
 
     /// `seller-product-live`'s answer for a product step 9 drafted.
@@ -736,6 +1067,8 @@ price = "5"
             &live("100 GB / 30 days", "5.0", 100, 30),
             0,
         );
+        window_answer(&w, 1, "0xold", 172_800);
+        window_answer(&w, 2, "0x01", 172_800);
         let (res, state, _) = run_on(&w, migrated(&w), TWO_PLANS, &["yes"]);
         res.unwrap();
         assert!(!state.seller.plans[0].from_file);

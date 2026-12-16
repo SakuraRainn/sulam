@@ -1024,8 +1024,10 @@ async fn payment_not_confirmed_says_where_the_receipt_is() {
     );
 }
 
-/// An unbound checkout lives for Eravon's open window plus a day (3 days):
-/// until then housekeeping keeps it and a receipt is still accepted.
+/// An unbound checkout of a plan whose open window is not recorded (a
+/// control.json from before `open_window_secs`) lives for the window step 7
+/// sets plus a day (3 days): until then housekeeping keeps it and a receipt
+/// is still accepted.
 #[tokio::test]
 async fn unbound_checkout_is_kept_for_the_open_window_plus_a_day() {
     assert_eq!(
@@ -1033,6 +1035,7 @@ async fn unbound_checkout_is_kept_for_the_open_window_plus_a_day() {
         sulam_core::ERAVON_OPEN_WINDOW_SECS as i64 + 86_400
     );
     let env = Env::new("ttl-kept", true);
+    assert_eq!(env.cfg.plans[0].open_window_secs, None);
     env.order_ready(BUYER);
     let app = env.open();
     let c = checkout(&app).await;
@@ -1076,6 +1079,60 @@ async fn unbound_checkout_is_deleted_after_the_open_window_plus_a_day() {
     assert!(!app.read(|d| d.checkouts.contains_key(&h)).await, "deleted");
     let (s, _, _) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
     assert_eq!(s, 404);
+}
+
+/// A plan published with a longer open window (7 days, recorded by the
+/// installer as `open_window_secs`) keeps its unbound checkouts for that
+/// window plus a day: a buyer who signed on day 6 can still paste the
+/// receipt on day 7, long after the 3 days of the fallback. The API and the
+/// order page say so.
+#[tokio::test]
+async fn unbound_checkout_is_kept_for_its_plans_own_open_window() {
+    let mut env = Env::new("ttl-plan", true);
+    env.cfg.plans[0].open_window_secs = Some(7 * 86_400);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let (s, v, _) = call(&app, "POST", "/api/checkout", &json!({"plan": "p100"})).await;
+    assert_eq!(s, 200);
+    assert_eq!(v["expires_in_secs"], json!(8 * 86_400));
+    let c = v["checkout"].as_str().unwrap().to_string();
+    let h = sulam_control::util::sha256_hex(c.as_bytes());
+    let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert!(page.contains("deleted after 8 days"), "{page}");
+    env.clock.set(T0 + 7 * 86_400);
+    orders::tick_all(&app).await;
+    assert!(app.read(|d| d.checkouts.contains_key(&h)).await, "kept");
+    let (s, location, page) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(
+        (s, location.as_str()),
+        (303, format!("/order?c={c}").as_str()),
+        "{page}"
+    );
+
+    // Past 8 days a fresh checkout of the same plan is deleted.
+    let c = checkout(&app).await;
+    let h = sulam_control::util::sha256_hex(c.as_bytes());
+    env.clock.set(T0 + 15 * 86_400 + 1);
+    orders::tick_all(&app).await;
+    assert!(!app.read(|d| d.checkouts.contains_key(&h)).await, "deleted");
+}
+
+/// A shorter window shortens the lifetime too: a checkout of a plan whose
+/// offer has a 1-hour window is gone after 25 hours, and a receipt for it
+/// is refused.
+#[tokio::test]
+async fn unbound_checkout_of_a_short_window_plan_is_deleted_sooner() {
+    let mut env = Env::new("ttl-short", true);
+    env.cfg.plans[0].open_window_secs = Some(3_600);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = checkout(&app).await;
+    let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert!(page.contains("deleted after 25 hours"), "{page}");
+    env.clock.set(T0 + 25 * 3_600 + 1);
+    let (s, _, page) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 404, "{page}");
+    assert!(app.read(|d| d.orders.is_empty()).await);
 }
 
 #[tokio::test]
@@ -1257,6 +1314,7 @@ async fn a_plan_no_longer_for_sale_is_not_sold_but_its_orders_are_served() {
         link: "eravon://open?e=BBBB".into(),
         terms_hashes: vec![format!("0x{}", "bb".repeat(32))],
         for_sale: true,
+        open_window_secs: None,
     });
     env.cfg.plans.push(Plan {
         id: "p2".into(),
@@ -1267,6 +1325,7 @@ async fn a_plan_no_longer_for_sale_is_not_sold_but_its_orders_are_served() {
         link: "eravon://open?e=CCCC".into(),
         terms_hashes: vec![format!("0x{}", "dd".repeat(32))],
         for_sale: true,
+        open_window_secs: None,
     });
     // A buyer pressed Buy while p100 was for sale ...
     let c = checkout(&env.open()).await;

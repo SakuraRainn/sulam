@@ -11,9 +11,12 @@
 //! 2. `seller-payways-set --auto-open false --fund-own true --open-window
 //!    <secs>`: "Open on payment" off, so every paid order waits for
 //!    screening (docs/proposal/operator-duties.md, "Sanctions screening"),
-//!    and the open window set to [`ERAVON_OPEN_WINDOW_SECS`] (2 days), which
-//!    the control server's checkout lifetime counts on (CLI-SCHEMA.md §5;
-//!    ../eravon crates/eravon-cli/src/seller/desk.rs). Local; it sends
+//!    and the open window set to [`ERAVON_OPEN_WINDOW_SECS`] (2 days)
+//!    (CLI-SCHEMA.md §5; ../eravon crates/eravon-cli/src/seller/desk.rs).
+//!    The window reaches only offers published after this: an order keeps
+//!    the window of the offer the buyer signed, so a plan published before
+//!    keeps its own. Step 9 reads each plan's window from its published
+//!    offer for the control server's checkout lifetime. Local; it sends
 //!    nothing, and setting the same values again is harmless.
 
 use serde_json::Value;

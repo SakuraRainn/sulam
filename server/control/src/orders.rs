@@ -27,7 +27,7 @@
 //! that failed or crashed half way is simply tried at the next pass.
 
 use crate::app::App;
-use crate::config::{CHECKOUT_TTL_SECS, REFUND_WINDOW_SECS};
+use crate::config::REFUND_WINDOW_SECS;
 use crate::eravon::{EravonError, OrderRow, ReceiptPeek, STOPPING};
 use crate::note::Note;
 use crate::screening;
@@ -85,7 +85,8 @@ pub async fn accept_receipt(
         let ok = app
             .read(|d| {
                 d.checkouts.get(h).is_some_and(|c| {
-                    now - c.created_at <= CHECKOUT_TTL_SECS || c.order_id.is_some()
+                    now - c.created_at <= app.cfg.checkout_ttl_secs(&c.plan_id)
+                        || c.order_id.is_some()
                 })
             })
             .await;
@@ -1149,15 +1150,20 @@ pub async fn expire(app: &App) {
     }
 }
 
-/// Old checkouts, tombstones and tokens.
+/// Old checkouts, tombstones and tokens. An unbound checkout lives for its
+/// plan's open window plus a day (`Config::checkout_ttl_secs`).
 async fn housekeeping(app: &App) {
     let now = app.now();
+    let cfg = &app.cfg;
     let _ = app
         .write(|d| {
             let orders = &d.orders;
             d.checkouts.retain(
                 |_, c| match c.order_id.as_ref().and_then(|o| orders.get(o)) {
-                    None => c.order_id.is_none() && now - c.created_at <= CHECKOUT_TTL_SECS,
+                    None => {
+                        c.order_id.is_none()
+                            && now - c.created_at <= cfg.checkout_ttl_secs(&c.plan_id)
+                    }
                     Some(o) => !o.status.terminal() || now - o.updated_at <= ENDED_CHECKOUT_SECS,
                 },
             );

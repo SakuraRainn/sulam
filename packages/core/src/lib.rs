@@ -7,8 +7,12 @@ pub mod protocol;
 /// Eravon's open window, in seconds: how long after the buyer signs the
 /// seller may still open the case (`openWindow`,
 /// ../eravon base/docs/eravon-terms-v1.md §5.5). The installer sets it with
-/// `seller-payways-set --open-window` (step 7); the control server keeps an
-/// unbound checkout for this plus a day. 2 days, Eravon's default
+/// `seller-payways-set --open-window` (step 7); it applies to offers
+/// published after that, and each order keeps the window of the offer the
+/// buyer signed (../eravon/crates/eravon-cli/src/shared.rs `open_by_at`).
+/// The control server keeps an unbound checkout for its plan's own window
+/// plus a day, and for this plus a day when the plan's window is not
+/// recorded. 2 days, Eravon's default
 /// (../eravon crates/eravon-payways/src/ways.rs `OPEN_WINDOW_DEFAULT`).
 pub const ERAVON_OPEN_WINDOW_SECS: u64 = 2 * 86_400;
 

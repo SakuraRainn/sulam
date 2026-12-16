@@ -139,6 +139,20 @@ pub fn chain(ctx: &Ctx) -> String {
     ctx.state.network().chain_id().to_string()
 }
 
+/// The nodes Eravon's home lists for chain `id` in a `seller-chain-list`
+/// answer (CLI-SCHEMA.md, `<seat>-chain-list`): `chains[].nodes` of the
+/// entry whose `chainId` is `id`.
+pub fn nodes_of(listed: &Value, id: u64) -> Vec<String> {
+    listed["chains"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["chainId"].as_u64() == Some(id))
+        .flat_map(|c| c["nodes"].as_array().cloned().unwrap_or_default())
+        .filter_map(|n| n.as_str().map(str::to_string))
+        .collect()
+}
+
 /// Asks yes or no before an on-chain transaction (AGENTS.md, "Do" 7).
 /// `what` has already been shown. With `install.confirm_transactions =
 /// false` it says so and goes on.

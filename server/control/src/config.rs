@@ -22,11 +22,15 @@ pub const TOKEN_TTL_SECS: i64 = 3_600;
 pub const NODE_CERT_DAYS: i64 = 90;
 /// docs/design/protocol.md#messages: a long poll answers after 30 s without change.
 pub const LONG_POLL_SECS: u64 = 30;
-/// A checkout that never got a paid order is forgotten after Eravon's open
-/// window (set by the installer, step 7) plus a day: 3 days. A buyer who
-/// signs within a day of pressing Buy can still paste the receipt until
-/// their order can no longer be opened. The checkout holds only the
-/// secret's SHA-256, the plan and the time.
+/// A checkout that never got a paid order is forgotten after its plan's
+/// open window plus a day ([`Plan::checkout_ttl_secs`]). A buyer who signs
+/// within a day of pressing Buy can still paste the receipt until their
+/// order can no longer be opened. The checkout holds only the secret's
+/// SHA-256, the plan and the time.
+///
+/// This is the lifetime when the plan's window is not known (a config
+/// written before `open_window_secs`, or a checkout for a plan no longer in
+/// the config): the window the installer sets at step 7 plus a day, 3 days.
 pub const CHECKOUT_TTL_SECS: i64 = {
     let window = sulam_core::ERAVON_OPEN_WINDOW_SECS;
     // Checked when building: the window fits in i64 with the day added.
@@ -151,10 +155,36 @@ pub struct Plan {
     /// config written before this field still loads.
     #[serde(default = "for_sale_default")]
     pub for_sale: bool,
+    /// The open window of the plan's published offer, in seconds
+    /// (`openWindow`, read by the installer at step 9 with
+    /// `eravon buyer-open`). Eravon fixes each order's open-by time from the
+    /// offer the buyer signs, not from the seller's current setting
+    /// (../eravon/crates/eravon-cli/src/shared.rs `open_by_at`). Absent: not
+    /// known (a config written before this field), and
+    /// [`CHECKOUT_TTL_SECS`] holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_window_secs: Option<u64>,
 }
 
 fn for_sale_default() -> bool {
     true
+}
+
+/// The longest open window Eravon takes: a `u32` of seconds
+/// (../eravon/crates/eravon-payways/src/ways.rs `open_window`).
+pub const OPEN_WINDOW_MAX_SECS: u64 = u32::MAX as u64;
+
+impl Plan {
+    /// How long an unbound checkout for this plan is kept: the plan's open
+    /// window plus a day, or [`CHECKOUT_TTL_SECS`] when the window is not
+    /// known.
+    pub fn checkout_ttl_secs(&self) -> i64 {
+        match self.open_window_secs {
+            // At most u32::MAX seconds: fits in i64 with the day added.
+            Some(w) => (w.min(OPEN_WINDOW_MAX_SECS)).cast_signed() + 86_400,
+            None => CHECKOUT_TTL_SECS,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -256,6 +286,14 @@ impl Config {
             if p.bytes == 0 || p.days == 0 {
                 return Err(format!("plan {}: bytes and days must be above 0", p.id));
             }
+            if p.open_window_secs
+                .is_some_and(|w| w == 0 || w > OPEN_WINDOW_MAX_SECS)
+            {
+                return Err(format!(
+                    "plan {}: open_window_secs must be 1 to {OPEN_WINDOW_MAX_SECS}",
+                    p.id
+                ));
+            }
         }
         Ok(())
     }
@@ -264,6 +302,14 @@ impl Config {
     /// no longer for sale is still served until it ends.
     pub fn plan(&self, id: &str) -> Option<&Plan> {
         self.plans.iter().find(|p| p.id == id)
+    }
+
+    /// How long an unbound checkout for plan `id` is kept
+    /// ([`Plan::checkout_ttl_secs`]); [`CHECKOUT_TTL_SECS`] for a plan not
+    /// in the config.
+    pub fn checkout_ttl_secs(&self, id: &str) -> i64 {
+        self.plan(id)
+            .map_or(CHECKOUT_TTL_SECS, Plan::checkout_ttl_secs)
     }
 
     /// The plan `id` if it is for sale: what a new checkout may take.
@@ -334,5 +380,74 @@ mod tests {
         )
         .unwrap();
         assert!(!p.for_sale);
+    }
+
+    fn plan(window: Option<u64>) -> Plan {
+        Plan {
+            id: "p1".into(),
+            title: "t".into(),
+            bytes: 1,
+            days: 30,
+            price: "5 USDC".into(),
+            link: "eravon://open?e=A".into(),
+            terms_hashes: vec![],
+            for_sale: true,
+            open_window_secs: window,
+        }
+    }
+
+    #[test]
+    fn a_plan_without_its_open_window_keeps_checkouts_3_days() {
+        // A control.json written before the installer recorded windows.
+        let p: Plan = serde_json::from_str(
+            r#"{"id":"p100","title":"100 GB / 30 days","bytes":1,"days":30,
+                "price":"5 USDC","link":"eravon://open?e=A","terms_hashes":["0xaa"]}"#,
+        )
+        .unwrap();
+        assert_eq!(p.open_window_secs, None);
+        assert_eq!(p.checkout_ttl_secs(), CHECKOUT_TTL_SECS);
+        assert_eq!(CHECKOUT_TTL_SECS, 3 * 86_400);
+        assert!(!serde_json::to_string(&p).unwrap().contains("open_window"));
+    }
+
+    #[test]
+    fn each_plan_keeps_checkouts_for_its_own_open_window_plus_a_day() {
+        let p: Plan = serde_json::from_str(
+            r#"{"id":"p100","title":"t","bytes":1,"days":30,"price":"5 USDC",
+                "link":"eravon://open?e=A","terms_hashes":[],"open_window_secs":604800}"#,
+        )
+        .unwrap();
+        assert_eq!(p.open_window_secs, Some(7 * 86_400));
+        assert_eq!(p.checkout_ttl_secs(), 8 * 86_400);
+        assert_eq!(plan(Some(172_800)).checkout_ttl_secs(), 3 * 86_400);
+        assert_eq!(plan(Some(3_600)).checkout_ttl_secs(), 86_400 + 3_600);
+        assert_eq!(
+            plan(Some(OPEN_WINDOW_MAX_SECS)).checkout_ttl_secs(),
+            i64::from(u32::MAX) + 86_400
+        );
+    }
+
+    #[test]
+    fn an_open_window_out_of_eravons_range_is_refused() {
+        let mut cfg: Config = serde_json::from_value(serde_json::json!({
+            "state_dir": "/s", "pki_dir": "/p", "web_listen": "127.0.0.1:0",
+            "public_url": "https://x", "admin_socket": "/a", "chain_id": 1,
+            "eravon": {"bin": "/e", "data": "/d"},
+        }))
+        .unwrap();
+        for (w, ok) in [
+            (None, true),
+            (Some(1), true),
+            (Some(OPEN_WINDOW_MAX_SECS), true),
+            (Some(0), false),
+            (Some(OPEN_WINDOW_MAX_SECS + 1), false),
+        ] {
+            cfg.plans = vec![plan(w)];
+            assert_eq!(cfg.check().is_ok(), ok, "{w:?}");
+        }
+        // A plan not in the config: the fallback.
+        cfg.plans = vec![plan(Some(86_400))];
+        assert_eq!(cfg.checkout_ttl_secs("p1"), 2 * 86_400);
+        assert_eq!(cfg.checkout_ttl_secs("gone"), CHECKOUT_TTL_SECS);
     }
 }

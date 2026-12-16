@@ -18,7 +18,7 @@ use crate::install::Ctx;
 
 use super::chain::{ChainRead, Rpc};
 use super::split::{RUNTIME_HASH, hex, keccak256};
-use super::{open, said};
+use super::{nodes_of, open, said};
 
 /// Why the stopgap is Sepolia only, for the refusal off Sepolia.
 pub fn off_sepolia(network: Network) -> String {
@@ -40,14 +40,7 @@ pub fn endpoints(ctx: &mut Ctx) -> Result<Vec<String>, String> {
     let listed = s.call("seller-chain-list", &[]);
     drop(s);
     let nodes: Vec<String> = match &listed {
-        Ok(v) => v["chains"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|c| c["chainId"].as_u64() == Some(id))
-            .flat_map(|c| c["nodes"].as_array().cloned().unwrap_or_default())
-            .filter_map(|n| n.as_str().map(str::to_string))
-            .collect(),
+        Ok(v) => nodes_of(v, id),
         Err(_) => Vec::new(),
     };
     if !nodes.is_empty() {

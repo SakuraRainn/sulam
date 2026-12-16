@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::app::App;
-use crate::config::{CHECKOUT_TTL_SECS, REFUND_WINDOW_SECS};
+use crate::config::REFUND_WINDOW_SECS;
 use crate::http::{Req, Resp};
 use crate::orders::{self, FlowError};
 use crate::page::{self, Lang, Msg, OrderView, Shown, Site};
@@ -169,7 +169,7 @@ async fn checkout(app: &App, body: &[u8]) -> Resp {
         200,
         &json!({
             "checkout": secret, "launch": launch, "link": plan.link,
-            "expires_in_secs": CHECKOUT_TTL_SECS,
+            "expires_in_secs": plan.checkout_ttl_secs(),
             "dashboard": format!("{}/order?c={secret}", app.cfg.public_base()),
         }),
     )
