@@ -34,3 +34,5 @@ pnpm install       # TypeScript 工作区
 ## 许可证
 
 MIT，见 [LICENSE](LICENSE)。
+
+贡献：[CONTRIBUTING.zh.md](CONTRIBUTING.zh.md)。安全报告：[SECURITY.zh.md](SECURITY.zh.md)。

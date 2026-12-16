@@ -82,15 +82,17 @@ import { pageHref } from '../lib/wiki';
         <p>
           Each service’s <b class="zk">Eravon</b> payout address is{' '}
           <code>sulam-split</code>, an immutable split contract with no owner.
-          Released payments allocate a fixed percentage (<strong>3%</strong>)
-          to the upstream maintainers of VLESS (Xray-core / XTLS) and Hysteria
-          (apernet), and the remainder to the service’s contributors by fixed
-          shares. Each recipient withdraws their own balance, and Sulam’s
+          Released payments allocate a fixed <strong>3%</strong> to the
+          upstream maintainers: Xray-core (XTLS project) and Hysteria
+          (apernet), each to an address it publishes. Until Hysteria publishes
+          one, Xray receives the whole 3%. The donation is not sponsorship:
+          neither project endorses Sulam. The remainder goes to the service’s
+          contributors by fixed shares. Each recipient withdraws their own balance, and Sulam’s
           authors are never a recipient.
         </p>
         <figure class="diagram">
           <pre>{`Buyer pays -> Eravon escrow -> (3 days pass) -> sulam-split
-                                                |- 3%   -> VLESS / Hysteria maintainers
+                                                |- 3%   -> Xray / Hysteria maintainers (Xray alone until Hysteria publishes an address)
                                                 \\- rest -> contributors (fixed shares)`}</pre>
         </figure>
         <p>

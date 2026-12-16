@@ -34,3 +34,5 @@ pnpm install       # TypeScript workspace
 ## Licence
 
 MIT, see [LICENSE](LICENSE).
+
+Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
