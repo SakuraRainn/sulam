@@ -72,6 +72,15 @@
 //! [control]                    # step 10
 //! rpc_urls = ["https://…"]     # the chain's JSON-RPC endpoints, for reading
 //!                              # who paid each order; asked when absent
+//!
+//! [node]                       # the node's own site (docs/design/node.md)
+//! domain = "notes.example.net" # required on mainnet; not under the shop's
+//!                              # domain; default on Sepolia: <ip>.sslip.io
+//! site = "/srv/www"            # a folder of static files, or
+//! # site_target = "127.0.0.1:8444"  # your own HTTPS server on loopback
+//!                              # (it then serves port 80 too). Mainnet needs
+//!                              # one of the two; Sepolia shows a placeholder.
+//! site_name = "Field Notes"    # the placeholder's title; default the domain
 //! ```
 
 use std::fs;
@@ -108,6 +117,27 @@ pub struct Config {
     pub plans: Option<Vec<Plan>>,
     #[serde(default)]
     pub control: Control,
+    #[serde(default)]
+    pub node: Node,
+}
+
+/// The node's own domain and site (docs/design/node.md, "Looking like an
+/// ordinary website"); checked against the network and the shop's domain
+/// by [`crate::nodesite`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Node {
+    /// The node's own domain. Required on mainnet; on Sepolia the default
+    /// is the sslip.io name of the server's public address.
+    pub domain: Option<String>,
+    /// A folder of static files to serve, or `"library"` (a mirror of GNU
+    /// manuals; not available yet).
+    pub site: Option<String>,
+    /// The loopback `host:port` of the operator's own HTTPS server, instead
+    /// of `site`. That server then also serves port 80.
+    pub site_target: Option<String>,
+    /// The site's name (the placeholder page's title); default the domain.
+    pub site_name: Option<String>,
 }
 
 /// How the install runs.
@@ -636,6 +666,7 @@ impl Config {
         for u in &c.control.rpc_urls {
             check_rpc_url(u).map_err(|e| format!("control.rpc_urls: {e}"))?;
         }
+        crate::nodesite::check_static(&c.node)?;
         Ok(c)
     }
 

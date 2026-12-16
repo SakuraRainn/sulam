@@ -5,6 +5,7 @@ mod download;
 mod eravon;
 mod fsutil;
 mod install;
+mod nodesite;
 mod paths;
 mod preflight;
 mod runner;
@@ -167,7 +168,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Cmd::Preflight { role } => {
-            if preflight_passes(role) {
+            if preflight_passes(role, false) {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE
@@ -187,8 +188,8 @@ fn main() -> ExitCode {
     }
 }
 
-fn preflight_passes(role: Role) -> bool {
-    let report = preflight::run(role);
+fn preflight_passes(role: Role, operator_serves_80: bool) -> bool {
+    let report = preflight::run(role, operator_serves_80);
     sulam_core::outln!("{report}");
     if report.failed() > 0 {
         eprintln!("sulam: fix the failed checks, then run this again.");
@@ -216,7 +217,12 @@ fn install(start: &Start, binaries: Option<&std::path::Path>) -> Result<(), Stri
     if let (Start::Resume, Some(next)) = (start, state.next_step()) {
         sulam_core::outln!("Resuming the install (role {}) at {next}.", role.name());
     }
-    if !preflight_passes(role) {
+    // With `[node] site_target` the operator's web server holds port 80.
+    let operator_serves_80 = config::Config::load(state.config.as_deref())?
+        .node
+        .site_target
+        .is_some();
+    if !preflight_passes(role, operator_serves_80) {
         return Err("preflight failed".into());
     }
     let mut system = runner::System;

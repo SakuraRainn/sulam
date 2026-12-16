@@ -41,6 +41,12 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     let root = ctx.root;
     let nft = nft_path(root, ctx.runner.is_dry())?;
 
+    if matches!(role, Role::All | Role::Node) {
+        // The node's own site: on mainnet a domain and a site are needed;
+        // stop here, before anything is set up, if they are missing. The
+        // shop's domain is compared at step 10.
+        crate::nodesite::check_early(&ctx.config.node, ctx.state.network())?;
+    }
     ensure_user(ctx.runner, root, true)?;
     if matches!(role, Role::All | Role::Node) {
         // Before the script is checked: nft looks the group up by name.
@@ -52,7 +58,11 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     write(
         root,
         paths::FIREWALL_SCRIPT,
-        &nft::script(role, &ctx.config.limits),
+        &nft::script(
+            role,
+            &ctx.config.limits,
+            crate::nodesite::upstream(&ctx.config.node),
+        ),
     )?;
     if matches!(role, Role::All | Role::Node) {
         ensure_node_dir(ctx.runner, root)?;
@@ -87,15 +97,22 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
 }
 
 /// `/etc/sulam/node`, 0700 and owned by `sulam`, so sulam-node can renew its
-/// key and certificate there. The user is created just before this.
+/// key and certificates there; and the shared ACME challenge folder
+/// ([`paths::ACME_CHALLENGE`]), 0755 and owned by `sulam`, which sulam-node
+/// reads (and, with `[node] site_target`, writes) and another web server may
+/// serve. The user is created just before this.
 fn ensure_node_dir(r: &mut dyn Runner, root: &Root) -> Result<(), String> {
-    let dir = root.path(paths::ETC_NODE);
-    fsutil::ensure_dir(&dir, 0o700).map_err(|e| format!("{}: {e}", dir.display()))?;
-    if let Some((uid, gid)) = lookup_user(r)? {
-        std::os::unix::fs::chown(&dir, Some(uid), Some(gid))
-            .map_err(|e| format!("chown {}: {e}", dir.display()))?;
-    } else if !r.is_dry() {
+    let owner = lookup_user(r)?;
+    if owner.is_none() && !r.is_dry() {
         return Err(format!("the {USER} user does not exist"));
+    }
+    for (abs, mode) in [(paths::ETC_NODE, 0o700), (paths::ACME_CHALLENGE, 0o755)] {
+        let dir = root.path(abs);
+        fsutil::ensure_dir(&dir, mode).map_err(|e| format!("{}: {e}", dir.display()))?;
+        if let Some((uid, gid)) = owner {
+            std::os::unix::fs::chown(&dir, Some(uid), Some(gid))
+                .map_err(|e| format!("chown {}: {e}", dir.display()))?;
+        }
     }
     Ok(())
 }
@@ -329,7 +346,14 @@ mod tests {
 
         let root = t.root();
         let script = fs::read_to_string(root.path("/etc/sulam/firewall.nft")).unwrap();
-        assert_eq!(script, nft::script(Role::All, &Default::default()));
+        assert_eq!(
+            script,
+            nft::script(
+                Role::All,
+                &Default::default(),
+                crate::nodesite::upstream(&Default::default())
+            )
+        );
         for unit in [
             "sulam-firewall.service",
             "sulam-control.service",

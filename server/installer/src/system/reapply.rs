@@ -65,7 +65,11 @@ pub fn reapply(ctx: &mut Ctx) -> Result<(), String> {
 
     let script = changed(
         root.path(paths::FIREWALL_SCRIPT),
-        nft::script(role, &ctx.config.limits),
+        nft::script(
+            role,
+            &ctx.config.limits,
+            crate::nodesite::upstream(&ctx.config.node),
+        ),
     )?;
     let mut unit_changes = Vec::new();
     for (name, text) in role_units(role, nft) {

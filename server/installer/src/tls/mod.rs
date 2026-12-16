@@ -22,9 +22,9 @@
 //! or "y" at the prompt on a terminal. Without that yes the step stops,
 //! writes nothing and is not recorded as done, so `--resume` asks again.
 
-mod acme;
-mod cert;
-mod domain;
+pub(crate) mod acme;
+pub(crate) mod cert;
+pub(crate) mod domain;
 
 use std::fs;
 use std::io::{self, IsTerminal};
