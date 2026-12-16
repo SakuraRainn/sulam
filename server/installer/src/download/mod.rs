@@ -18,7 +18,7 @@ mod deb;
 mod fetch;
 mod local;
 mod pins;
-mod tar;
+pub(crate) mod tar;
 
 use std::fs;
 use std::io::{Cursor, Read};

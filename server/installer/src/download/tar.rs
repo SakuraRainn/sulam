@@ -56,6 +56,70 @@ pub fn file(mut r: impl Read, member: &str, max: u64) -> Result<Vec<u8>, String>
     }
 }
 
+/// One entry of a tar stream, as [`each`] reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// The name as stored (long names and pax paths applied), not checked.
+    pub name: String,
+    /// The type flag: `b'0'` or `0` for a regular file, `b'5'` a directory,
+    /// `b'1'` a hard link, `b'2'` a symbolic link, and so on.
+    pub kind: u8,
+    pub size: u64,
+    /// Seconds since 1970, from the header.
+    pub mtime: u64,
+}
+
+/// Calls `f` for every entry of a tar stream, with a reader of its data;
+/// whatever `f` does not read is skipped. Long-name and pax headers are
+/// applied to the entry they name; global pax headers are skipped. Nothing
+/// is written to disk here: the caller decides what to do with each entry.
+pub fn each(
+    mut r: impl Read,
+    mut f: impl FnMut(&Entry, &mut dyn Read) -> Result<(), String>,
+) -> Result<(), String> {
+    let err = |e: io::Error| format!("tar: {e}");
+    let mut long_name: Option<String> = None;
+    let mut header = [0u8; BLOCK];
+    loop {
+        if !read_block(&mut r, &mut header).map_err(err)? || header.iter().all(|&b| b == 0) {
+            return Ok(());
+        }
+        let size = octal_or_binary(&header[124..136]).ok_or("damaged tar header (size)")?;
+        let mtime = octal_or_binary(&header[136..148]).unwrap_or(0);
+        let kind = header[156];
+        let name = match long_name.take() {
+            Some(n) => n,
+            None => header_name(&header),
+        };
+        match kind {
+            b'L' | b'x' => {
+                let data = read_data(&mut r, size, 1 << 20).map_err(err)?;
+                long_name = if kind == b'L' {
+                    Some(c_string(&data))
+                } else {
+                    pax_path(&data)
+                };
+            }
+            b'g' => skip(&mut r, size).map_err(err)?,
+            _ => {
+                let entry = Entry {
+                    name,
+                    kind,
+                    size,
+                    mtime,
+                };
+                let mut data = (&mut r).take(size);
+                f(&entry, &mut data)?;
+                io::copy(&mut data, &mut io::sink()).map_err(err)?;
+                if data.limit() > 0 {
+                    return Err(err(io::ErrorKind::UnexpectedEof.into()));
+                }
+                skip_exact(&mut r, padding(size)).map_err(err)?;
+            }
+        }
+    }
+}
+
 /// Reads one block; false at a clean end of stream.
 fn read_block(r: &mut impl Read, buf: &mut [u8; BLOCK]) -> io::Result<bool> {
     let mut n = 0;
@@ -80,12 +144,16 @@ fn read_data(r: &mut impl Read, size: u64, max: u64) -> io::Result<Vec<u8>> {
     if (data.len() as u64) < size {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
-    skip(r, padding(size))?;
+    skip_exact(r, padding(size))?;
     Ok(data)
 }
 
+/// Skips an entry's `size` bytes and the padding to the next block.
 fn skip(r: &mut impl Read, size: u64) -> io::Result<()> {
-    let total = size + padding(size);
+    skip_exact(r, size + padding(size))
+}
+
+fn skip_exact(r: &mut impl Read, total: u64) -> io::Result<()> {
     let n = io::copy(&mut r.take(total), &mut io::sink())?;
     if n < total {
         return Err(io::ErrorKind::UnexpectedEof.into());
@@ -226,6 +294,51 @@ mod tests {
         assert_eq!(pax_path(b"20 mtime=1\n"), None);
         assert_eq!(normalize("./usr/bin/x"), "usr/bin/x");
         assert_eq!(normalize("/usr/bin/x"), "usr/bin/x");
+    }
+
+    #[test]
+    fn each_walks_every_entry() {
+        let mut raw = Vec::new();
+        fixture::tar_entry(&mut raw, "d/", b'5', b"");
+        fixture::tar_entry(
+            &mut raw,
+            "././@LongLink",
+            b'L',
+            b"d/a-very-long-name.html\0",
+        );
+        fixture::tar_entry(&mut raw, "d/short", b'0', b"hello");
+        fixture::tar_entry(&mut raw, "pax", b'g', b"20 comment=x\n");
+        fixture::tar_entry(&mut raw, "d/link", b'2', b"");
+        fixture::tar_entry(&mut raw, "d/skipped", b'0', &[7u8; 700]);
+        raw.extend_from_slice(&[0u8; 1024]);
+        let mut seen = Vec::new();
+        each(&raw[..], |e, r| {
+            let mut data = Vec::new();
+            if e.name != "d/skipped" {
+                r.read_to_end(&mut data).unwrap();
+            }
+            seen.push((e.name.clone(), e.kind, e.size, data));
+            Ok(())
+        })
+        .unwrap();
+        let names: Vec<(&str, u8)> = seen.iter().map(|s| (s.0.as_str(), s.1)).collect();
+        assert_eq!(
+            names,
+            [
+                ("d/", b'5'),
+                ("d/a-very-long-name.html", b'0'),
+                ("d/link", b'2'),
+                ("d/skipped", b'0')
+            ]
+        );
+        assert_eq!(seen[1].3, b"hello");
+        assert_eq!(seen[3].2, 700);
+        // A callback error stops the walk; a cut archive is an error.
+        assert_eq!(
+            each(&raw[..], |_, _| Err("stop".into())),
+            Err("stop".into())
+        );
+        assert!(each(&raw[..1000], |_, _| Ok(())).is_err());
     }
 
     #[test]
