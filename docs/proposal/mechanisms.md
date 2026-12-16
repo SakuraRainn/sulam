@@ -91,7 +91,12 @@ Buyer pays → Eravon escrow → (3 days pass) → released to the split contrac
 - **The authors are never a recipient.** The software does not include a fee to the authors.
 - **Shares by usage are out of the MVP.** Paying node hosts by traffic carried would need per-node traffic totals reported to the split. The contract can't see traffic, so this brings trust back in. Fixed shares only for now.
 
-**Open:** confirm that the Xray/XTLS and Hysteria/apernet maintainers publish Ethereum addresses that accept USDC. If they don't, hold their share in the split contract until they claim it.
+**Maintainer addresses.** Each maintainer's share goes to one fixed EVM address that the project itself publishes. A share cannot wait for a claim: a contract with no owner can't check who is claiming.
+
+- Xray (XTLS): `0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee`, published in the Xray-core README and in [XTLS/Xray-core#3668](https://github.com/XTLS/Xray-core/issues/3668) for ETH/USDT/USDC. Asked on 2026-12-16 whether it accepts USDC on OP Mainnet ([XTLS/Xray-core#7668](https://github.com/XTLS/Xray-core/discussions/7668)).
+- Hysteria (apernet): no EVM address yet; its Donation page lists GitHub Sponsors, NOWPayments and Monero. Asked for one by email on 2026-12-16. Until one is published, the whole 3% goes to Xray. Once it exists, new splits divide the 3% between the two.
+
+**A donation, not sponsorship.** Sulam and the services built with it never say that Xray or Hysteria sponsor or endorse them. XTLS takes no sponsorship from 机场 or VPS sellers, and nothing here asks for a listing in return. A shop page may say only: "3% of every released payment is donated to the upstream projects," with the addresses.
 
 **Who answers to the buyer**
 
