@@ -619,7 +619,9 @@ async fn sub(app: &App, token: &str, req: &Req) -> Resp {
             if c.suspended || c.expires_at <= now {
                 return None;
             }
-            let nodes = d.serving_nodes(now);
+            // Only trial nodes until the payment is released
+            // (docs/design/control.md#trial-nodes); worked out per request.
+            let nodes = d.sub_nodes(&c.id, now);
             let f = Format::pick(req.q("format"), &req.user_agent);
             let (ct, body) = match f {
                 Format::V2rayN => ("text/plain; charset=utf-8", subscription::v2rayn(c, &nodes)),

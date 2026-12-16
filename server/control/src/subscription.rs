@@ -133,16 +133,22 @@ struct Entry {
     hy2_name: String,
 }
 
+/// The name a subscription gives the `i`-th node of its list (from 0):
+/// its label, else `node<i+1>`. The order page shows the same names.
+pub fn node_label(i: usize, n: &NodeRec) -> String {
+    if n.name.is_empty() {
+        format!("node{}", i + 1)
+    } else {
+        n.name.clone()
+    }
+}
+
 fn names(nodes: &[&NodeRec]) -> Vec<Entry> {
     nodes
         .iter()
         .enumerate()
         .map(|(i, n)| {
-            let base = if n.name.is_empty() {
-                format!("node{}", i + 1)
-            } else {
-                n.name.clone()
-            };
+            let base = node_label(i, n);
             Entry {
                 vless_name: format!("{base} VLESS"),
                 hy2_name: format!("{base} Hysteria2"),
@@ -222,6 +228,22 @@ pub fn sing_box(c: &CredentialRec, nodes: &[&NodeRec]) -> Value {
         tags.push(e.vless_name);
         tags.push(e.hy2_name);
     }
+    let inbounds = json!([{"type": "tun", "tag": "tun-in", "address": ["172.19.0.1/30"], "auto_route": true, "strict_route": true}]);
+    if tags.is_empty() {
+        // No node to list (every trial node down): sing-box refuses a
+        // selector or URL test with no outbounds, so the config has none,
+        // and a route rule refuses all traffic of the TUN inbound. Nothing
+        // leaves unproxied; the next refresh brings the nodes back.
+        return json!({
+            "log": {"disabled": true},
+            "inbounds": inbounds,
+            "outbounds": [{"type": "direct", "tag": "direct"}],
+            "route": {
+                "rules": [{"inbound": ["tun-in"], "action": "reject"}],
+                "final": "direct", "auto_detect_interface": true
+            }
+        });
+    }
     let mut select = vec![json!("auto")];
     select.extend(tags.iter().map(|t| json!(t)));
     let mut all = vec![
@@ -232,7 +254,7 @@ pub fn sing_box(c: &CredentialRec, nodes: &[&NodeRec]) -> Value {
     all.push(json!({"type": "direct", "tag": "direct"}));
     json!({
         "log": {"disabled": true},
-        "inbounds": [{"type": "tun", "tag": "tun-in", "address": ["172.19.0.1/30"], "auto_route": true, "strict_route": true}],
+        "inbounds": inbounds,
         "outbounds": all,
         "route": {"final": "proxy", "auto_detect_interface": true}
     })
@@ -266,6 +288,16 @@ pub fn clash(c: &CredentialRec, nodes: &[&NodeRec]) -> String {
         ));
         tags.push(q(&e.vless_name));
         tags.push(q(&e.hy2_name));
+    }
+    if tags.is_empty() {
+        // No node to list (every trial node down): mihomo refuses a group
+        // with no proxies, so the one group holds REJECT. Nothing leaves
+        // unproxied; the next refresh brings the nodes back.
+        y.truncate(y.len() - "proxies:\n".len());
+        y.push_str("proxies: []\nproxy-groups:\n");
+        y.push_str("  - {name: Proxy, type: select, proxies: [REJECT]}\n");
+        y.push_str("rules:\n  - MATCH,Proxy\n");
+        return y;
     }
     let list = tags.join(", ");
     y.push_str("proxy-groups:\n");
@@ -531,5 +563,29 @@ mod tests {
         assert_eq!(Format::pick(None, "SFA/1.11"), Format::SingBox);
         assert_eq!(Format::pick(None, "v2rayNG/1.9"), Format::V2rayN);
         assert_eq!(Format::pick(Some("clash"), "sing-box"), Format::Clash);
+    }
+
+    /// No node to list (every trial node down): each format stays whole and
+    /// sends nothing unproxied.
+    #[test]
+    fn an_empty_list_is_still_a_whole_config() {
+        let mut d = Data::default();
+        let id = d.create_credential(1000, 99);
+        let c = d.credentials[&id].clone();
+        assert_eq!(v2rayn(&c, &[]), "");
+        let sb = sing_box(&c, &[]);
+        assert_eq!(
+            sb["outbounds"],
+            json!([{"type": "direct", "tag": "direct"}])
+        );
+        assert_eq!(
+            sb["route"]["rules"],
+            json!([{"inbound": ["tun-in"], "action": "reject"}])
+        );
+        assert_eq!(sb["inbounds"][0]["tag"], "tun-in");
+        assert_eq!(
+            clash(&c, &[]),
+            "mixed-port: 7890\nmode: rule\nlog-level: silent\nproxies: []\nproxy-groups:\n  - {name: Proxy, type: select, proxies: [REJECT]}\nrules:\n  - MATCH,Proxy\n"
+        );
     }
 }
