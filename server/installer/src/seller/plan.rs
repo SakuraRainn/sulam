@@ -47,7 +47,11 @@
 //!    keeps it off the command line. A plan published by an earlier
 //!    installer, or whose read failed, is read on the next run. A read that
 //!    fails stops the step for a plan in sulam.toml; for a plan taken out
-//!    of it, the step says so and goes on.
+//!    of it, the step says so and goes on. An offer whose expiry has passed
+//!    is the exception: if Eravon refuses to read it (`E_V_STATE`, from
+//!    ../eravon/crates/eravon-cli/src/shared.rs `open_by_at`), the step
+//!    says so in one line, records no window and goes on; the control
+//!    server then keeps the plan's checkouts for 3 days.
 //!
 //! The draft file's form is `Draft::open` in
 //! ../eravon/crates/eravon-goods/src/draft.rs (`v` = `eravon.goods.draft/1`;
@@ -67,7 +71,7 @@
 use serde_json::{Value, json};
 
 use crate::config::{Plan, USDC_DECIMALS, units};
-use crate::eravon::str_of;
+use crate::eravon::{Fail, str_of};
 use crate::install::Ctx;
 use crate::secret::SecretFile;
 use crate::state::{Draft, PlanSettings, PublishedPlan};
@@ -146,7 +150,8 @@ fn read_windows(ctx: &mut Ctx, s: &Session, windows: &mut Windows) -> Result<(),
             continue;
         }
         match windows.read(ctx, s, &rec) {
-            Ok(w) => {
+            Ok(Found::Expired) => expired_note(&rec.id),
+            Ok(Found::Window(w)) => {
                 ctx.state.seller.plans[i].open_window_secs = Some(w);
                 ctx.save()?;
                 sulam_core::outln!(
@@ -171,6 +176,42 @@ fn read_windows(ctx: &mut Ctx, s: &Session, windows: &mut Windows) -> Result<(),
     Ok(())
 }
 
+/// The one-line note for an offer whose expiry has passed.
+fn expired_note(id: &str) {
+    sulam_core::outln!(
+        "  Plan {id}: its offer has expired, so its open window cannot be read; the \
+         control server keeps its checkouts for step 7's window plus a day (3 days)."
+    );
+}
+
+/// What a read of a published offer found.
+#[derive(Debug, PartialEq, Eq)]
+enum Found {
+    /// The offer's open window, in seconds.
+    Window(u64),
+    /// The offer's expiry has passed: Eravon does not read it.
+    Expired,
+}
+
+/// Whether Eravon refused the read because the offer's expiry has passed.
+/// It has no code of its own for this: `open_by_at` answers `Fault::State`,
+/// which is `E_V_STATE` (exit 1), with a detail that begins "要约已过期"
+/// (../eravon/crates/eravon-cli/src/shared.rs `open_by_at`; fault.rs
+/// `Fault::name`; CLI-SCHEMA.md §2 `E_V_STATE`). `E_V_STATE` alone also
+/// means other things (no active key, a locked vault), so the detail is
+/// checked too. In ../eravon/crates/eravon-cli/src/buyer/order.rs `open`,
+/// `open_by_at` runs only for a root with a buyer key, so on the empty root
+/// the read now gets this is a guard, kept because that branch is not a
+/// promised behaviour.
+fn expired(e: &Fail) -> bool {
+    matches!(e, Fail::Refused { exit: 1, reason, down: None, detail }
+        if reason == "E_V_STATE" && detail.starts_with(EXPIRED_DETAIL))
+}
+
+/// The start of Eravon's detail for an expired offer
+/// (../eravon/crates/eravon-cli/src/shared.rs `open_by_at`).
+const EXPIRED_DETAIL: &str = "要约已过期";
+
 /// Reads published offers with `buyer-open`, through the nodes Eravon's
 /// home lists for the chain, written once per step into an endpoint table
 /// file.
@@ -180,8 +221,9 @@ struct Windows {
 }
 
 impl Windows {
-    /// The open window of `rec`'s published offer, in seconds.
-    fn read(&mut self, ctx: &Ctx, s: &Session, rec: &PublishedPlan) -> Result<u64, String> {
+    /// The open window of `rec`'s published offer, in seconds, or that the
+    /// offer has expired.
+    fn read(&mut self, ctx: &Ctx, s: &Session, rec: &PublishedPlan) -> Result<Found, String> {
         if rec.link.is_empty() {
             return Err("no payment link recorded".into());
         }
@@ -197,20 +239,20 @@ impl Windows {
         // A fresh, empty data root, never the seller's; removed when this
         // returns, whatever the outcome. No passcode, no `--address`.
         let scratch = s.dir.scratch("open-root")?;
-        let out = s
-            .seat
-            .with_data(scratch.path().to_path_buf())
-            .call(
-                "buyer-open",
-                &[
-                    ("--link", &rec.link),
-                    ("--chain", &chain),
-                    ("--table", &path),
-                ],
-                None,
-            )
-            .map_err(|e| said("buyer-open", &e))?;
-        window_of(&out, &rec.terms_hash)
+        let out = s.seat.with_data(scratch.path().to_path_buf()).call(
+            "buyer-open",
+            &[
+                ("--link", &rec.link),
+                ("--chain", &chain),
+                ("--table", &path),
+            ],
+            None,
+        );
+        match out {
+            Ok(out) => window_of(&out, &rec.terms_hash).map(Found::Window),
+            Err(e) if expired(&e) => Ok(Found::Expired),
+            Err(e) => Err(said("buyer-open", &e)),
+        }
     }
 }
 
@@ -424,17 +466,22 @@ fn publish(ctx: &mut Ctx, s: &Session, windows: &mut Windows, p: &Plan) -> Resul
     ctx.save()?;
     // Recorded as published first: a failed read is retried on the next
     // run, which publishes nothing again.
-    let w = windows.read(ctx, s, &rec).map_err(|e| {
+    let found = windows.read(ctx, s, &rec).map_err(|e| {
         format!(
             "plan {} is published, but the open window of its offer could not be read: {e}",
             p.id
         )
     })?;
-    if let Some(last) = ctx.state.seller.plans.last_mut() {
-        last.open_window_secs = Some(w);
+    match found {
+        Found::Expired => expired_note(&p.id),
+        Found::Window(w) => {
+            if let Some(last) = ctx.state.seller.plans.last_mut() {
+                last.open_window_secs = Some(w);
+            }
+            ctx.save()?;
+            sulam_core::outln!("  open window: {} after the buyer signs.", span(w));
+        }
     }
-    ctx.save()?;
-    sulam_core::outln!("  open window: {} after the buyer signs.", span(w));
     Ok(())
 }
 
@@ -746,7 +793,10 @@ price = "5"
         let s = open(&mut ctx).unwrap();
         std::fs::create_dir_all(open_root(&w).join("left")).unwrap();
         let mut windows = Windows::default();
-        assert_eq!(windows.read(&ctx, &s, &recorded("p100", 1)), Ok(172_800));
+        assert_eq!(
+            windows.read(&ctx, &s, &recorded("p100", 1)),
+            Ok(Found::Window(172_800))
+        );
         assert!(!open_root(&w).exists());
         let e = windows.read(&ctx, &s, &recorded("p100", 1)).unwrap_err();
         assert!(e.contains("E_LINK_UNPOSTED"), "{e}");
@@ -767,6 +817,105 @@ price = "5"
             assert_eq!(data, &open_root(&w).display().to_string());
             assert_eq!((mode.as_str(), *n), ("700", 0), "{roots:?}");
         }
+    }
+
+    /// Eravon's refusal of an offer whose expiry has passed, as
+    /// ../eravon/crates/eravon-cli/src/shared.rs `open_by_at` words it.
+    const EXPIRED: &str = r#"{"ok":false,"reason":"E_V_STATE","detail":"要约已过期(1765000000),这一单的 openBy 落在签名之前,不签"}"#;
+
+    /// An expired offer does not stop the step, whether its plan is in
+    /// sulam.toml or not: no window is recorded, and the plan after it is
+    /// still read. The next run tries it again.
+    #[test]
+    fn an_expired_offer_is_noted_and_the_step_goes_on() {
+        let w = World::new("plan-expired", true);
+        let mut s = w.state(true);
+        s.seller.plans = vec![recorded("p50", 1), recorded("p100", 2)];
+        window_answer(&w, 1, "0x01", 172_800);
+        w.fake.answer("buyer-open.1", EXPIRED, 1);
+        window_answer(&w, 2, "0x02", 172_800);
+        w.fake.answer("buyer-open.2", EXPIRED, 1);
+        let (res, state, asked) = run_on(&w, s, "", &[]);
+        res.unwrap();
+        assert!(asked.is_empty());
+        assert_eq!(count(&w, "buyer-open"), 2);
+        let windows: Vec<_> = state
+            .seller
+            .plans
+            .iter()
+            .map(|p| p.open_window_secs)
+            .collect();
+        assert_eq!(windows, [None, None]);
+        assert!(!open_root(&w).exists());
+
+        // p100 in the file, expired, then a plan after it that reads.
+        let mut s = w.state(true);
+        s.seller.plans = vec![recorded("p100", 2), recorded("p7", 3)];
+        w.fake.answer("buyer-open.3", EXPIRED, 1);
+        window_answer(&w, 4, "0x03", 5 * 86_400);
+        let (res, state, _) = run_on(&w, s, "", &[]);
+        res.unwrap();
+        assert_eq!(state.seller.plans[0].open_window_secs, None);
+        assert_eq!(state.seller.plans[1].open_window_secs, Some(432_000));
+    }
+
+    /// Just after publishing too: the plan stays published with no window.
+    #[test]
+    fn an_offer_expired_at_publishing_is_recorded_without_a_window() {
+        let w = World::new("plan-expired-new", true);
+        answers(&w);
+        w.fake.answer("buyer-open.1", EXPIRED, 1);
+        let (res, state, _) = run_on(&w, w.state(true), "", &["yes"]);
+        res.unwrap();
+        assert_eq!(state.seller.plans[0].terms_hash, "0x01");
+        assert_eq!(state.seller.plans[0].open_window_secs, None);
+        assert_eq!(saved(&w).seller.plans[0].open_window_secs, None);
+    }
+
+    /// Only that refusal: `E_V_STATE` for anything else, or another code,
+    /// still stops the step for a plan in sulam.toml.
+    #[test]
+    fn other_refusals_still_stop_the_step() {
+        let refused = |reason: &str, down: Option<&str>, detail: &str| Fail::Refused {
+            exit: 1,
+            reason: reason.into(),
+            down: down.map(String::from),
+            detail: detail.into(),
+        };
+        assert!(expired(&refused("E_V_STATE", None, "要约已过期(1),不签")));
+        assert!(!expired(&refused(
+            "E_V_STATE",
+            None,
+            "buyer 这一席还没有当前钥"
+        )));
+        assert!(!expired(&refused(
+            "E_V_DOWN",
+            Some("E_LINK_UNPOSTED"),
+            "要约已过期"
+        )));
+        assert!(!expired(&Fail::Misuse("E_V_STATE 要约已过期".into())));
+        assert!(!expired(&Fail::Refused {
+            exit: 4,
+            reason: "E_V_STATE".into(),
+            down: None,
+            detail: "要约已过期".into(),
+        }));
+
+        let w = World::new("plan-state", true);
+        let mut s = w.state(true);
+        s.seller.plans = vec![recorded("p100", 1)];
+        window_answer(&w, 1, "0x01", 172_800);
+        w.fake.answer(
+            "buyer-open.1",
+            r#"{"ok":false,"reason":"E_V_STATE","detail":"buyer 这一席还没有当前钥:先跑 vault-init"}"#,
+            1,
+        );
+        let (res, state, _) = run_on(&w, s, "", &[]);
+        let e = res.unwrap_err();
+        assert!(e.contains("plan p100: cannot read the open window"), "{e}");
+        assert!(e.contains("E_V_STATE"), "{e}");
+        assert_eq!(state.seller.plans[0].open_window_secs, None);
+        assert!(!open_root(&w).exists());
     }
 
     /// A plan whose offer was published with another window (here 7 days)
