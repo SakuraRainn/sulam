@@ -12,6 +12,7 @@ One per service.
 - Screening queue and provisioning: creates credentials on nodes once an order is opened ([Control ↔ node protocol](protocol.md)).
 - Serves the web app and its API (behind wallet sign-in).
 - `name` (optional): the service's name, shown in the header of the buyer pages. From `[server] name` in sulam.toml; one line of 1 to 60 characters. Absent: the pages show the host of `public_url`. The address where buyers get the Eravon app is fixed in the code (Eravon's releases page), not a setting.
+- `import_apps` (optional): the apps the order page offers to add the subscription to, each with a button and a guide ([Web app](web.md), "Adding the subscription to an app"). Names: `clash`, `sing-box`, `v2rayng`, `hiddify`, `v2rayn`, `shadowrocket`. Absent: the apps tried in the real app, listed in the code. `[]`: none. An unknown name stops the config from loading. Set by hand for now, to try apps on a test server; the installer does not write it yet and a re-run drops it.
 - Subscription endpoint: the URL proxy apps (Clash, sing-box, v2rayN) fetch configs from.
 - Stores only what [Data retention](../proposal/operator-duties.md#data-retention) allows. The link between a buyer's wallet and their subscription is kept only until the subscription expires.
 
@@ -46,6 +47,22 @@ One per service.
 - The shop page lists the plans for sale, in the order of `sulam.toml`.
 - A plan taken out of `sulam.toml` is kept as not for sale: the shop no longer lists it, but orders for it keep working until they end. Its Eravon offer stays live until the operator withdraws it in Eravon; an order paid through it is still served.
 - An order is matched to its plan by the terms hash in its receipt or on chain. An order whose terms match no plan waits for the operator (`approve <id> --plan <plan>`).
+
+## Trial nodes
+
+From [The refund window](../proposal/mechanisms.md#plans-delivery-and-refunds-g5) (G5). Planned, not built.
+
+- **Marking.** Each node has a `trial` flag and a `region` text, both set by the operator: `sulam-control node add --name <label> [--trial] [--region <text>]`, and later `sulam-control node set <node_id> [--trial on|off] [--region <text>]`. `node list` shows both. The flag lives only in the control server's state; the node itself does not know it.
+- **Which nodes a subscription lists.** For each request to `/sub/<token>`, the control server looks at the order's state:
+  - The order is still refundable (delivered, waiting for confirmation, or in a dispute that has not been ruled): only trial nodes.
+  - Any part of the payment has been released to the seller (the window passed, Keep and unlock, or a ruling that gives the seller any share): every node.
+  - For a yearly plan sold as installments: every node once any installment has been released.
+
+  If the operator has marked no trial node, every node is listed in all states, as today. If trial nodes exist but none is up, the subscription still lists only trial nodes, and the console warns the operator.
+- **Credentials** are still created on every node, as today. Only the list changes. A buyer who does not know a node's address cannot use it. Keeping one credential everywhere means unlocking needs no change on any node.
+- **The order page and the dashboard** show the same node list as the subscription. After the cap lifts, the order page says that more nodes are now available and asks the buyer to refresh the subscription in their app. Apps refresh on a timer, often every few hours to a day.
+- **The shop page,** before payment, says: during the refund window the subscription uses trial nodes in <regions>, and after it, every node, in <regions>. The regions come from the nodes' `region` texts. A node with no region is counted but not named. With no trial nodes, the sentence is left out.
+- **Nothing new is stored about the buyer.** The list is worked out from the order's state on each request; nothing records which buyer saw which node.
 
 ## Disputes
 
