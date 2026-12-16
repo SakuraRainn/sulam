@@ -59,6 +59,7 @@ A PayPal-style popup for buyers who can't or won't install Eravon (for example o
 
 - For **3 days** after delivery, the buyer can get a full refund, no questions asked.
 - During those 3 days, the subscription runs at **full speed** but is capped at **10% of the plan's traffic**. The node enforces the cap, so nobody can use a whole plan and then ask for their money back.
+- **Trial nodes.** An operator can mark some nodes as trial nodes. During the 3 days, the subscription lists only those. When the cap lifts, it lists every node, and the buyer's app picks this up at its next refresh. The shop page says this before payment, with the regions of the trial nodes and of the others. Trial nodes run the same software and should be in the same regions as the rest, so the trial shows what the service is like. An operator who marks no trial node offers every node during the window, as today.
 - The cap lifts to the full plan when either:
   - the 3 days pass with no refund (the payment is released to the split), or
   - the buyer presses **Keep and unlock**. The dashboard opens the order in the Eravon app, where the buyer confirms it. Eravon can also hand out a signed confirmation, which the operator's server submits so the buyer pays no gas. Either way, the payment is released to the operator at once and the refund window ends; the control server sees this on chain and lifts the cap. The dashboard says plainly that unlocking gives up the refund.
@@ -72,6 +73,8 @@ A PayPal-style popup for buyers who can't or won't install Eravon (for example o
 3. If the operator doesn't refund, the buyer requests a refund in Eravon. The terms tell the judge to rule 100% for any request made within the window.
 
 **What abuse still costs:** someone can use up to 10% of a plan and then get a refund. Each refund costs the operator that traffic and the judge's standing fee, and costs the buyer the gas for a new order. Sanctions screening and per-wallet limits catch obvious repeat abuse.
+
+**Harvesting node addresses.** Anyone who buys a plan learns the addresses of the nodes in their subscription, and a censor can buy plans to collect addresses and block them ([XTLS/BBS#32](https://github.com/XTLS/BBS/issues/32)). With a full refund, that costs only gas. Trial nodes limit it: an order that is refunded only ever sees the trial nodes, so learning the other nodes means paying for a plan and giving up the refund. A trial node that gets blocked is replaced; it is cheap to replace by design. This does not stop a censor who pays in full.
 
 ## Revenue split (G2)
 
