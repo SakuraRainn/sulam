@@ -41,8 +41,7 @@ impl Term for Tty {
         if !io::stdin().is_terminal() {
             return None;
         }
-        print!("  {prompt}");
-        io::stdout().flush().ok()?;
+        sulam_core::out!("  {prompt}");
         let mut line = String::new();
         match io::stdin().lock().read_line(&mut line) {
             Ok(0) | Err(_) => None,

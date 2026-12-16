@@ -193,7 +193,7 @@ pub fn run_with(
     };
     // A state from before [[plans]] holds its one plan without an id.
     if ctx.state.seller.migrate_plans(&ctx.config)? {
-        println!("The install state now records plans by id.");
+        sulam_core::outln!("The install state now records plans by id.");
     }
     reopen_plans(&mut ctx.state, &ctx.config);
     ctx.save()?;
@@ -219,16 +219,16 @@ pub fn run_with(
     system::restart::pending(&mut ctx)?;
     for &step in Step::for_role(ctx.state.role()) {
         if ctx.state.is_done(step) {
-            println!("{step}: done earlier.");
+            sulam_core::outln!("{step}: done earlier.");
             continue;
         }
-        println!("{step}");
+        sulam_core::outln!("{step}");
         steps(step, &mut ctx).map_err(|e| {
             format!("{step} failed: {e}\nFix the cause, then run `sulam install --resume`.")
         })?;
         ctx.state.mark_done(step);
         ctx.save()?;
-        println!("{step}: done.");
+        sulam_core::outln!("{step}: done.");
         if step == Step::System {
             // Step 1 may have replaced a program a running service uses.
             system::restart::pending(&mut ctx)?;
@@ -248,7 +248,7 @@ fn reopen_plans(state: &mut State, config: &Config) {
     {
         return;
     }
-    println!("Plans changed in sulam.toml: running steps 9–11 again.");
+    sulam_core::outln!("Plans changed in sulam.toml: running steps 9–11 again.");
     for s in AGAIN {
         state.unmark_done(s);
     }

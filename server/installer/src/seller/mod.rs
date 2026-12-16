@@ -144,7 +144,9 @@ pub fn chain(ctx: &Ctx) -> String {
 /// false` it says so and goes on.
 pub fn confirm_send(ctx: &mut Ctx, what: &str) -> Result<(), String> {
     if !ctx.config.install.confirm_transactions {
-        println!("  install.confirm_transactions = false in sulam.toml: sending without asking.");
+        sulam_core::outln!(
+            "  install.confirm_transactions = false in sulam.toml: sending without asking."
+        );
         return Ok(());
     }
     if !ctx.term.interactive() {

@@ -99,7 +99,7 @@ pub fn run_on(ctx: &mut Ctx, reader: &MakeReader) -> Result<(), String> {
     check_shares(&donations, &contributors)?;
     let token = usdc(network);
 
-    println!(
+    sulam_core::outln!(
         "  The split contract (SulamSplit) for USDC {token} on {}:",
         network.name()
     );
@@ -107,11 +107,11 @@ pub fn run_on(ctx: &mut Ctx, reader: &MakeReader) -> Result<(), String> {
     show("co-owner", &contributors);
 
     if let Some(split) = given {
-        println!("  Checking the split you deployed at {split} on Sepolia.");
+        sulam_core::outln!("  Checking the split you deployed at {split} on Sepolia.");
         let endpoints = split_check::endpoints(ctx)?;
         let chain = reader(ctx, endpoints);
         split_check::verify(&*chain, &split, token, &donations, &contributors)?;
-        println!("  The code hash, the token and the shares match.");
+        sulam_core::outln!("  The code hash, the token and the shares match.");
         ctx.state.seller.split = Some(split.clone());
         ctx.save()?;
         return payout(ctx, &split);
@@ -119,14 +119,14 @@ pub fn run_on(ctx: &mut Ctx, reader: &MakeReader) -> Result<(), String> {
 
     let (initcode, _) = artifact()?;
     let deploy = deployment(&initcode, token, &donations, &contributors)?;
-    println!(
+    sulam_core::outln!(
         "  Deployment: {} bytes, keccak-256 {}; runtime code hash {RUNTIME_HASH}.",
         deploy.len(),
         hex(&keccak256(&deploy))
     );
-    println!("  It would be sent from the seller key {seller}.");
+    sulam_core::outln!("  It would be sent from the seller key {seller}.");
     let stopgap = if network == Network::Sepolia {
-        print!(
+        sulam_core::out!(
             "{}",
             split_check::instructions(token, &donations, &contributors)
         );
@@ -154,7 +154,7 @@ fn payout(ctx: &mut Ctx, split: &str) -> Result<(), String> {
     )
     .map_err(|e| said("seller-payout-set", &e))?;
     drop(s);
-    println!("  payout address: the split {split}.");
+    sulam_core::outln!("  payout address: the split {split}.");
     payout_key::ensure(ctx)?;
     ctx.save()
 }
@@ -162,7 +162,7 @@ fn payout(ctx: &mut Ctx, split: &str) -> Result<(), String> {
 fn show(kind: &str, shares: &[Share]) {
     for s in shares {
         let label = s.label.as_deref().unwrap_or("");
-        println!(
+        sulam_core::outln!(
             "    {kind:<9} {} {:>6.2}%  {label}",
             s.address,
             f64::from(s.bps) / 100.0
@@ -181,7 +181,7 @@ fn ask_contributors(ctx: &mut Ctx, donations: &[Share]) -> Result<Vec<Share>, St
     }
     let donated: u32 = donations.iter().map(|d| d.bps).sum();
     let mut left = TOTAL_BPS.saturating_sub(donated);
-    println!(
+    sulam_core::outln!(
         "  The co-owners share {:.2}% of each payment. Give each one's address and share.",
         f64::from(left) / 100.0
     );
@@ -192,7 +192,7 @@ fn ask_contributors(ctx: &mut Ctx, donations: &[Share]) -> Result<Vec<Share>, St
             .ask("Co-owner address (0x…): ")
             .ok_or("no answer; nothing was saved")?;
         if let Err(e) = check_address(&address) {
-            println!("  {e}");
+            sulam_core::outln!("  {e}");
             continue;
         }
         let a = ctx
@@ -205,7 +205,7 @@ fn ask_contributors(ctx: &mut Ctx, donations: &[Share]) -> Result<Vec<Share>, St
             match a.parse::<u32>() {
                 Ok(n) if (1..=left).contains(&n) => n,
                 _ => {
-                    println!("  a whole number from 1 to {left}");
+                    sulam_core::outln!("  a whole number from 1 to {left}");
                     continue;
                 }
             }

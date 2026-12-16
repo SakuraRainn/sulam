@@ -113,7 +113,7 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     }
 
     if ctx.config.control.sanctions_list.is_some() {
-        println!(
+        sulam_core::outln!(
             "  [control] sanctions_list in sulam.toml is no longer used: the list is fetched \
              daily into {}.",
             paths::SANCTIONS_LIST
@@ -131,7 +131,7 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
         &["--config", paths::CONTROL_CONFIG, "init"],
     )?;
     let ca = ca.trim().to_string();
-    println!("  control server: initialised; management CA {ca}");
+    sulam_core::outln!("  control server: initialised; management CA {ca}");
     ctx.state.seller.control_ca = Some(ca);
     ctx.save()?;
 
@@ -146,7 +146,9 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     // for one yet.
     ctx.runner
         .run_ok("systemctl", &["try-restart", unit::CONTROL])?;
-    println!("  control server: restarted with the config just written (if it was running).");
+    sulam_core::outln!(
+        "  control server: restarted with the config just written (if it was running)."
+    );
     // That restart also runs a program step 1 replaced.
     system::restart::restarted(ctx, unit::CONTROL)?;
     ctx.runner.run_ok(
@@ -173,7 +175,7 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
                     .run("ss", &[flag, "sport = :443"])
                     .is_ok_and(|o| o.success() && !o.stdout.trim().is_empty())
             })?;
-            println!("  {proto}: listening.");
+            sulam_core::outln!("  {proto}: listening.");
         }
     }
 
@@ -193,13 +195,13 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
         }
     })
     .map_err(|e| format!("{e} (last: {last})"))?;
-    println!("  subscriptions: https://{domain}:{WEB_PORT}/sub/… answers.");
+    sulam_core::outln!("  subscriptions: https://{domain}:{WEB_PORT}/sub/… answers.");
 
     watcher_reads_the_chain(ctx)?;
-    println!("  order watcher: reads orders from the chain.");
+    sulam_core::outln!("  order watcher: reads orders from the chain.");
 
-    println!("  The seller address is {address}.");
-    println!(
+    sulam_core::outln!("  The seller address is {address}.");
+    sulam_core::outln!(
         "  From now on this server signs and sends with this key: it delivers and \
          settles orders on its own."
     );
@@ -209,7 +211,7 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
         &control_bin(),
         &["--config", paths::CONTROL_CONFIG, "send", "on"],
     )?;
-    println!("  sending: on.");
+    sulam_core::outln!("  sending: on.");
     Ok(())
 }
 
@@ -227,7 +229,7 @@ fn rpc_urls(ctx: &mut Ctx) -> Result<Vec<String>, String> {
         .and_then(|v| serde_json::from_value(v["rpc_urls"].clone()).ok())
         .unwrap_or_default();
     if written.iter().all(|u| check_rpc_url(u).is_ok()) && !written.is_empty() {
-        println!(
+        sulam_core::outln!(
             "  RPC endpoints: {} kept from {}.",
             written.len(),
             paths::CONTROL_CONFIG
@@ -237,7 +239,7 @@ fn rpc_urls(ctx: &mut Ctx) -> Result<Vec<String>, String> {
     let network = ctx.state.network().name();
     let mut urls = Vec::new();
     if ctx.term.interactive() {
-        println!(
+        sulam_core::outln!(
             "  The control server reads who paid each order from the chain ({network}), \
              to screen every payer against the sanctions list. Give one or more \
              JSON-RPC endpoints for {network} (e.g. from your node provider); Eravon \
@@ -250,12 +252,12 @@ fn rpc_urls(ctx: &mut Ctx) -> Result<Vec<String>, String> {
         {
             match check_rpc_url(&u) {
                 Ok(()) => urls.push(u),
-                Err(e) => println!("  That is {e}; try again."),
+                Err(e) => sulam_core::outln!("  That is {e}; try again."),
             }
         }
     }
     if urls.is_empty() {
-        println!(
+        sulam_core::outln!(
             "  No RPC endpoint: the payers of an order cannot be read, so every paid order \
              will wait for you in `sulam-control queue` (payer_unread). Add [control] \
              rpc_urls to sulam.toml, or rpc_urls to {}, and restart sulam-control.",
@@ -271,14 +273,14 @@ fn rpc_urls(ctx: &mut Ctx) -> Result<Vec<String>, String> {
 fn sanctions_list(ctx: &mut Ctx) -> Result<(), String> {
     ctx.runner
         .run_ok("systemctl", &["enable", "--now", unit::SANCTIONS_TIMER])?;
-    println!("  sanctions list: fetched daily from the US Treasury (OFAC SDN).");
+    sulam_core::outln!("  sanctions list: fetched daily from the US Treasury (OFAC SDN).");
     match as_sulam(
         ctx,
         &control_bin(),
         &["--config", paths::CONTROL_CONFIG, "sanctions-fetch"],
     ) {
-        Ok(_) => println!("  sanctions list: fetched into {}.", paths::SANCTIONS_LIST),
-        Err(e) => println!(
+        Ok(_) => sulam_core::outln!("  sanctions list: fetched into {}.", paths::SANCTIONS_LIST),
+        Err(e) => sulam_core::outln!(
             "  sanctions list: THE FIRST FETCH FAILED ({e}). Until a list is in place, \
              every paid order waits for you in `sulam-control queue`. The timer tries \
              again daily; to try now: systemctl start {}",
@@ -295,13 +297,15 @@ fn payout_timer(ctx: &mut Ctx) -> Result<(), String> {
         &ctx.state.seller.split,
         ctx.state.seller.payout_key_address.clone(),
     ) else {
-        println!("  split payout: off (step 6 has not recorded the split and the payout key).");
+        sulam_core::outln!(
+            "  split payout: off (step 6 has not recorded the split and the payout key)."
+        );
         return Ok(());
     };
     let threshold = ctx.config.split.payout_threshold_units()?;
     ctx.runner
         .run_ok("systemctl", &["enable", "--now", unit::PAYOUT_TIMER])?;
-    println!(
+    sulam_core::outln!(
         "  split payout: once a day, when the split holds {} USDC or more, the payout key \
          {key} sends distribute() and a withdraw() for each recipient. It needs a little \
          ETH for gas; `sulam-control queue` warns when it runs short.",
@@ -346,7 +350,7 @@ fn as_sulam(ctx: &mut Ctx, program: &str, args: &[&str]) -> Result<String, Strin
 fn join_node(ctx: &mut Ctx, domain: &str) -> Result<(), String> {
     let etc = ctx.root.path(paths::ETC_NODE);
     if etc.join("control.toml").exists() && etc.join("node.crt").exists() {
-        println!("  node: joined earlier.");
+        sulam_core::outln!("  node: joined earlier.");
         return Ok(());
     }
     let token = as_sulam(
@@ -378,7 +382,7 @@ fn join_node(ctx: &mut Ctx, domain: &str) -> Result<(), String> {
     ];
     // The token goes on stdin only; an error shows stderr, never the input.
     ctx.runner.run_input_ok("runuser", &args, token)?;
-    println!("  node: joined the control server.");
+    sulam_core::outln!("  node: joined the control server.");
     Ok(())
 }
 
@@ -461,7 +465,7 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
         .ok_or_else(|| format!("the {} user does not exist (step 2)", system::USER))?;
     std::os::unix::fs::chown(&path, None, Some(gid))
         .map_err(|e| format!("chown {}: {e}", path.display()))?;
-    println!("  control config: {}", paths::CONTROL_CONFIG);
+    sulam_core::outln!("  control config: {}", paths::CONTROL_CONFIG);
     Ok(())
 }
 
@@ -529,9 +533,9 @@ fn payout_config(ctx: &Ctx) -> Result<Value, String> {
 
 /// Step 11: where everything is.
 pub fn done(ctx: &mut Ctx) -> Result<(), String> {
-    println!();
+    sulam_core::outln!();
     for line in summary(&ctx.state, &ctx.config) {
-        println!("{line}");
+        sulam_core::outln!("{line}");
     }
     Ok(())
 }

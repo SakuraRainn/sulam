@@ -83,7 +83,7 @@ pub fn run(ctx: &mut Ctx, changed_units: &[&str]) -> Result<(), String> {
     let step_10 = step_10_runs(ctx);
     for (unit, unit_changed, program_changed) in todo {
         if unit == units::CONTROL && step_10 {
-            println!("{unit}: step 10 restarts it in this run.");
+            sulam_core::outln!("{unit}: step 10 restarts it in this run.");
             continue;
         }
         let why = match (unit_changed, program_changed) {
@@ -91,7 +91,7 @@ pub fn run(ctx: &mut Ctx, changed_units: &[&str]) -> Result<(), String> {
             (true, false) => "its unit changed",
             _ => "its program changed",
         };
-        println!("Restarting {unit} if it is running: {why}.");
+        sulam_core::outln!("Restarting {unit} if it is running: {why}.");
         ctx.runner
             .run_ok("systemctl", &["try-restart", &unit])
             .map_err(|e| format!("could not restart {unit}: {e}"))?;

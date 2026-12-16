@@ -42,7 +42,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     for j in &judges {
         let (cand, kind) = j.candidate()?;
         if have.contains(&cand.to_ascii_lowercase()) || have.contains(&j.cand_address()?) {
-            println!("  {kind} {cand} ({}) is already a candidate.", j.label);
+            sulam_core::outln!("  {kind} {cand} ({}) is already a candidate.", j.label);
             continue;
         }
         s.call(
@@ -54,7 +54,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
             ],
         )
         .map_err(|e| said("seller-candidate-add", &e))?;
-        println!("  added {kind} {cand} ({}).", j.label);
+        sulam_core::outln!("  added {kind} {cand} ({}).", j.label);
     }
     Ok(())
 }
@@ -67,7 +67,7 @@ fn ask(ctx: &mut Ctx) -> Result<Judge, String> {
                 .into(),
         );
     }
-    println!("  Buyers' refund disputes go to a judge you name. There is no default.");
+    sulam_core::outln!("  Buyers' refund disputes go to a judge you name. There is no default.");
     let address = loop {
         let a = ctx
             .term
@@ -75,7 +75,7 @@ fn ask(ctx: &mut Ctx) -> Result<Judge, String> {
             .ok_or("no answer; no judge added")?;
         match check_address(&a) {
             Ok(()) => break a,
-            Err(e) => println!("  {e}"),
+            Err(e) => sulam_core::outln!("  {e}"),
         }
     };
     let label = ctx

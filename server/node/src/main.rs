@@ -53,7 +53,7 @@ fn main() -> ExitCode {
             }
         },
         Some("version" | "--version") => {
-            println!("sulam-node {}", join::VERSION);
+            sulam_core::outln!("sulam-node {}", join::VERSION);
             ExitCode::SUCCESS
         }
         _ => usage(),
@@ -140,11 +140,11 @@ fn cmd_join(root: Root, args: &[String]) -> ExitCode {
     }
     match runtime().block_on(join::join(&root, &token, &a)) {
         Ok(Joined::New { node_id }) => {
-            println!("joined as node {node_id}");
+            sulam_core::outln!("joined as node {node_id}");
             ExitCode::SUCCESS
         }
         Ok(Joined::Already { node_id }) => {
-            println!("already joined as node {node_id}");
+            sulam_core::outln!("already joined as node {node_id}");
             ExitCode::SUCCESS
         }
         Err(e) => {

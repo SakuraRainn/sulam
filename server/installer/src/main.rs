@@ -163,7 +163,7 @@ fn main() -> ExitCode {
 
     match cmd {
         Cmd::Help => {
-            println!("{USAGE}");
+            sulam_core::outln!("{USAGE}");
             ExitCode::SUCCESS
         }
         Cmd::Preflight { role } => {
@@ -189,7 +189,7 @@ fn main() -> ExitCode {
 
 fn preflight_passes(role: Role) -> bool {
     let report = preflight::run(role);
-    println!("{report}");
+    sulam_core::outln!("{report}");
     if report.failed() > 0 {
         eprintln!("sulam: fix the failed checks, then run this again.");
         return false;
@@ -200,7 +200,7 @@ fn preflight_passes(role: Role) -> bool {
 fn install(start: &Start, binaries: Option<&std::path::Path>) -> Result<(), String> {
     let root = Root::from_env();
     if !root.is_system() {
-        println!(
+        sulam_core::outln!(
             "{} is set: writing under {:?}; system commands are only printed.",
             paths::ROOT_ENV,
             root.path("/")
@@ -214,7 +214,7 @@ fn install(start: &Start, binaries: Option<&std::path::Path>) -> Result<(), Stri
         .transpose()?;
     let (role, network) = (state.role(), state.network());
     if let (Start::Resume, Some(next)) = (start, state.next_step()) {
-        println!("Resuming the install (role {}) at {next}.", role.name());
+        sulam_core::outln!("Resuming the install (role {}) at {next}.", role.name());
     }
     if !preflight_passes(role) {
         return Err("preflight failed".into());
@@ -235,7 +235,7 @@ fn install(start: &Start, binaries: Option<&std::path::Path>) -> Result<(), Stri
         system::reapply,
         install::step,
     )?;
-    println!(
+    sulam_core::outln!(
         "Install for role {} on {}: all steps done.",
         role.name(),
         network.name()
@@ -243,7 +243,7 @@ fn install(start: &Start, binaries: Option<&std::path::Path>) -> Result<(), Stri
     if let Some(s) = state::State::load(&root.path(paths::STATE))? {
         let local = s.local_builds();
         if !local.is_empty() {
-            println!(
+            sulam_core::outln!(
                 "This install runs local builds of {} (built from source, not a pinned \
                  release, not recorded in Zikaron). Sepolia only.",
                 local.join(", ")

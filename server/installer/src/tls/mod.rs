@@ -27,7 +27,7 @@ mod cert;
 mod domain;
 
 use std::fs;
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, IsTerminal};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::os::unix::fs::chown;
 use std::path::Path;
@@ -49,11 +49,11 @@ const ACCOUNT: &str = "acme-account.json";
 pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     let addrs = preflight::public_addrs();
     let (domain, source) = domain::choose(&ctx.config.server, &addrs)?;
-    println!("  domain: {domain} ({})", source.describe());
+    sulam_core::outln!("  domain: {domain} ({})", source.describe());
     let mut ours = addrs.clone();
     ours.extend(ctx.config.server.public_ip);
     if let Some(warning) = dns_warning(&domain, resolve(&domain), &ours) {
-        println!("  warning: {warning}");
+        sulam_core::outln!("  warning: {warning}");
     }
     let directory = acme::directory_url(ctx.config.acme.directory.as_deref())?;
     let secs = SystemTime::now()
@@ -76,8 +76,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
 
 /// Prints `prompt` and reads one line from stdin; `None` at end of input.
 fn ask_stdin(prompt: &str) -> Option<String> {
-    print!("  {prompt}");
-    io::stdout().flush().ok()?;
+    sulam_core::out!("  {prompt}");
     let mut line = String::new();
     match io::stdin().read_line(&mut line) {
         Ok(0) | Err(_) => None,
@@ -134,7 +133,7 @@ fn ensure_cert(
         now,
     ) {
         Decision::Keep { days_left } => {
-            println!("  certificate: kept ({days_left} days left).");
+            sulam_core::outln!("  certificate: kept ({days_left} days left).");
             let not_after = existing.map_or(0, |c| c.not_after);
             record(ctx, domain, directory, not_after)?;
             return Ok(());
@@ -143,15 +142,17 @@ fn ensure_cert(
     };
 
     if ctx.runner.is_dry() {
-        println!("  would request a certificate for {domain} from {directory} ({reason}).");
+        sulam_core::outln!(
+            "  would request a certificate for {domain} from {directory} ({reason})."
+        );
         return Ok(());
     }
     let owner = system::lookup_user(ctx.runner)?
         .ok_or("the sulam user does not exist; step 2 creates it")?;
 
-    println!("  certificate: needed for {domain} ({reason}).");
+    sulam_core::outln!("  certificate: needed for {domain} ({reason}).");
     let agreed = agree()?;
-    println!("  certificate: requesting one from {directory}.");
+    sulam_core::outln!("  certificate: requesting one from {directory}.");
     fsutil::ensure_dir(&dir, 0o700).map_err(|e| format!("{}: {e}", dir.display()))?;
     let stored = fs::read(&account_path)
         .ok()
@@ -170,7 +171,7 @@ fn ensure_cert(
     write_owned(&chain_path, issued.chain_pem.as_bytes(), 0o644, owner)?;
     set_owner(&dir, owner)?;
     record(ctx, domain, directory, info.not_after)?;
-    println!(
+    sulam_core::outln!(
         "  certificate: saved in {} (valid for {} days).",
         paths::TLS_DIR,
         (info.not_after - now) / 86_400

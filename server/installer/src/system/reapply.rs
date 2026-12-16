@@ -60,7 +60,7 @@ pub fn reapply(ctx: &mut Ctx) -> Result<(), String> {
     // Before any file below is written: a path that is not Sulam's stops
     // the run with nothing else changed.
     for (link, target) in super::links::ensure(root, role)? {
-        println!("Linked {link} to {target}.");
+        sulam_core::outln!("Linked {link} to {target}.");
     }
 
     let script = changed(
@@ -129,14 +129,14 @@ fn apply(
 ) -> Result<(), String> {
     let r: &mut dyn Runner = &mut *ctx.runner;
     if script {
-        println!("Updated {}; loading it.", paths::FIREWALL_SCRIPT);
+        sulam_core::outln!("Updated {}; loading it.", paths::FIREWALL_SCRIPT);
     }
     if !unit_changes.is_empty() {
         r.run_ok("systemctl", &["daemon-reload"])?;
     }
     let firewall_unit = unit_changes.iter().any(|(n, _)| *n == units::FIREWALL);
     if firewall_unit {
-        println!("Updated {}; loading the firewall again.", units::FIREWALL);
+        sulam_core::outln!("Updated {}; loading the firewall again.", units::FIREWALL);
     }
     if script || firewall_unit {
         // A reload replaces table inet sulam in one transaction, with no

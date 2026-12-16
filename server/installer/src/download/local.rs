@@ -111,7 +111,7 @@ pub fn install(
             .as_ref()
             .is_some_and(|i| i.local && i.sha256 == hash && on_disk.as_deref() == Some(&hash))
         {
-            println!("  {name} (local build, SHA-256 {hash}): installed earlier.");
+            sulam_core::outln!("  {name} (local build, SHA-256 {hash}): installed earlier.");
             continue;
         }
         // Recorded before the file is replaced: see system/restart.rs.
@@ -132,14 +132,15 @@ pub fn install(
         ctx.save()?;
         match before {
             Some(old) if old.sha256 != hash || on_disk.as_deref() != Some(&hash) => {
-                println!(
+                sulam_core::outln!(
                     "  {name}: the local build changed; installed the new one \
                      (SHA-256 {hash}, was {} {}).",
-                    old.version, old.sha256
+                    old.version,
+                    old.sha256
                 );
                 replaced.push(name.to_string());
             }
-            _ => println!("  {name} (local build, SHA-256 {hash}): installed."),
+            _ => sulam_core::outln!("  {name} (local build, SHA-256 {hash}): installed."),
         }
     }
     Ok(replaced)
@@ -166,7 +167,7 @@ pub fn kept(ctx: &Ctx, names: &[&'static str]) -> Result<Vec<&'static str>, Stri
         kept.push(name);
     }
     if !kept.is_empty() {
-        println!(
+        sulam_core::outln!(
             "  Kept local builds of {}; pass --binaries <dir> to update.",
             kept.join(", ")
         );
@@ -187,7 +188,7 @@ pub fn refresh(ctx: &mut Ctx, arch: Arch) -> Result<(), String> {
     let Some(dir) = ctx.binaries.clone() else {
         let local = ctx.state.local_builds();
         if !local.is_empty() {
-            println!(
+            sulam_core::outln!(
                 "Kept local builds of {}; pass --binaries <dir> to update.",
                 local.join(", ")
             );
@@ -195,7 +196,7 @@ pub fn refresh(ctx: &mut Ctx, arch: Arch) -> Result<(), String> {
         return Ok(());
     };
     require_sepolia(ctx.state.network())?;
-    println!("{}", notice(&dir));
+    sulam_core::outln!("{}", notice(&dir));
     install(ctx, &dir, &names, arch)?;
     Ok(())
 }
