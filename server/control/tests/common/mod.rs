@@ -499,6 +499,7 @@ impl Env {
             usdc: Some(USDC.into()),
             watch_interval_secs: 30,
             payout: None,
+            import_apps: None,
         };
         let clock = Arc::new(Clock::default());
         clock.set(T0);

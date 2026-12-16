@@ -7,6 +7,7 @@ pub mod app;
 pub mod config;
 pub mod eravon;
 pub mod http;
+pub mod import;
 pub mod log;
 pub mod mgmt;
 pub mod note;

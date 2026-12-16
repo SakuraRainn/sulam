@@ -129,6 +129,9 @@ dd { margin: 0; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin: .6rem 0; }
 details { margin: .6rem 0; }
 summary { cursor: pointer; color: var(--accent); }
+.guide ol { margin: .4rem 0 .6rem; padding-left: 1.4rem; }
+.guide li { margin: .25rem 0; }
+h3 + .guide { margin-top: .3rem; }
 .qr { display: block; width: 12rem; max-width: 100%; height: auto; margin: .75rem 0; }
 
 meter {
