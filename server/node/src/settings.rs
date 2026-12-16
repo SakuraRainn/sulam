@@ -218,6 +218,18 @@ impl NodeSettings {
     pub fn offline_limit_secs(&self) -> i64 {
         i64::from(self.offline_limit_days) * 86_400
     }
+
+    /// The source address of buyers' outgoing traffic: `listen`, when it
+    /// names one address, so that traffic leaves from the node's address and
+    /// not from the shop's (docs/design/node.md, "Shop and nodes on separate
+    /// IPs"). `None` when `listen` is unset or unspecified: the kernel then
+    /// picks the source, as on a server with one address. An IPv4-mapped
+    /// IPv6 address is taken as the IPv4 address it holds.
+    pub fn egress_address(&self) -> Option<IpAddr> {
+        let ip = self.listen.as_deref()?.parse::<IpAddr>().ok()?;
+        let ip = ip.to_canonical();
+        (!ip.is_unspecified()).then_some(ip)
+    }
 }
 
 fn load<T: for<'de> Deserialize<'de>>(root: &Root, abs: &str) -> Result<Option<T>, String> {
@@ -302,6 +314,32 @@ pub(crate) mod tests {
         assert_eq!(m.offline_limit_days, 7);
         assert_eq!(m.hy2_sni(), "");
         assert_eq!(s.hy2_sni(), "node.example.net");
+    }
+
+    #[test]
+    fn egress_leaves_from_a_specific_listen_address_only() {
+        let egress = |listen: Option<&str>| {
+            NodeSettings {
+                listen: listen.map(Into::into),
+                ..sample()
+            }
+            .egress_address()
+        };
+        assert_eq!(egress(None), None);
+        assert_eq!(egress(Some("0.0.0.0")), None);
+        assert_eq!(egress(Some("::")), None);
+        assert_eq!(
+            egress(Some("198.51.100.7")),
+            Some("198.51.100.7".parse().unwrap())
+        );
+        assert_eq!(
+            egress(Some("2001:db8::9")),
+            Some("2001:db8::9".parse().unwrap())
+        );
+        assert_eq!(
+            egress(Some("::ffff:198.51.100.7")),
+            Some("198.51.100.7".parse().unwrap())
+        );
     }
 
     #[test]
