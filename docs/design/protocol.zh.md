@@ -17,9 +17,9 @@
 1. 在控制服务器上，`sulam node add [--name <标签>]` 打印一个加入令牌。`--role all` 会自动完成这一步。
 2. 令牌格式：`sulam-join1.` 后接 JSON `{"a": "<主机>:<端口>", "f": "sha256:<十六进制>", "s": "<密钥>"}` 的 base64url 编码（不补齐）。`a` 是管理地址，`f` 是管理 CA 证书（DER）的 SHA-256，`s` 是 32 个随机字节的 base64url。
 3. 控制服务器只保存 `s` 的 SHA-256、标签和到期时间。令牌有效期 1 小时，只能用一次。`sulam node tokens` 列出未使用的令牌；`sulam node revoke-token` 作废其中一个。
-4. `sulam install --role node --join <令牌>`：节点生成一个 ECDSA P-256 密钥（密钥从不离开节点）和一个证书请求。
+4. `sulam install --role node --join <令牌>`（或 `--join -`，令牌经标准输入给出）：节点生成一个 ECDSA P-256 密钥（密钥从不离开节点）和一个证书请求。
 5. 节点不带客户端证书，向 `a` 建立 TLS 连接。只有当服务器的证书链终止于指纹为 `f` 的 CA 时，节点才接受它；这条通道不信任任何公共 CA。
-6. `POST /v1/join`，内容为 `{secret, csr, name, version, endpoints}`（endpoints 见[消息](#消息)）。控制服务器核验密钥，把令牌标为已用，随机生成 `node_id`（UUID v4），返回 `{node_id, cert, ca_cert}`。证书由管理 CA 签发，唯一的身份是 `node_id`（URI SAN `urn:sulam:node:<node_id>`），有效期 90 天。
+6. `POST /v1/join`，内容为 `{secret, csr, name, version, endpoints}`（endpoints 见[消息](#消息)）。控制服务器核验密钥，把令牌标为已用，随机生成 `node_id`（UUID v4），返回 `{node_id, cert, ca_cert}`。证书由管理 CA 签发，唯一的身份是 `node_id`（URI SAN `urn:sulam:node:<node_id>`），有效期 90 天。主网上，控制服务器先拒绝与店铺共用地址的节点（`403 same_address_as_shop`；名称无法解析时 `503 address_check_failed`），令牌不标记为已用。
 7. 此后每个请求都用这张证书做双向 TLS。崩溃后重做第 6 步时，若请求中的 CSR 与已签发的相同，返回相同结果；令牌的其他任何重复使用都被拒绝。
 
 **`--role all`。** 安装程序在内部签发令牌，并通过 `127.0.0.1` 加入。管理监听只绑定回环地址，防火墙中该端口保持关闭。在这样的主机上第一次运行 `sulam node add` 时，会询问是否对外监听，然后重新绑定，并在 Sulam 的 nftables 表中开放该端口。
