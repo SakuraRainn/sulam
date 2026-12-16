@@ -32,21 +32,22 @@
 
 - **每个节点有自己的域名。** 运营者把域名的 A/AAAA 记录指向节点。它不能是店铺域名的子域名，也不应看起来与之相关：每张 Let's Encrypt 证书都公开记录在证书透明度日志中，`node1.<店铺域名>` 会把节点和店铺联系起来。节点域名与店铺域名属于同一个注册域名时，安装程序会警告。`<ip>.sslip.io` 只在 Sepolia 上接受。
 - **节点提供一个真实网站。** sulam-node 提供运营者给出的一个静态文件目录（`sulam.toml` 中的 `[node] site`）：在一个回环端口上用 TLS 1.3 和 HTTP/2 提供 HTTPS，并在 80/tcp 上回应 ACME 验证，其余请求都重定向到 `https://`。它的响应不带 `Server` 头，也没有任何内容提到 Sulam 或代理。网站的 HTTPS 响应声明 443 上可用 HTTP/3（`Alt-Svc: h3=":443"`），与支持 QUIC 的服务器后面的网站一样。在主网上，节点需要运营者自己的目录或一个文库镜像（见下一条）：随 Sulam 附带的页面会在每个节点上都一样。在 Sepolia 上，若两者都未设置，就用一个简单的占位页面。已经在运行网页服务器的运营者，可以改为给出它的回环地址（`[node] site_target`），并自己提供 80 端口，包括在 `/.well-known/acme-challenge/` 提供 `/var/lib/sulam/acme-challenge` 目录，使 sulam-node 仍能取得 Hysteria 所用的证书。
-- **文库镜像。** 设置 `[node] site = "library"` 时，安装程序改用自由文档搭建网站，供没有自己内容的运营者使用。Sulam 不附带任何页面：每个文件都在安装时从项目自己的下载点下载。
+- **文库镜像。** 设置 `[node] site = "library"` 时，安装程序改用自由文档搭建网站，供没有自己内容的运营者使用。Sulam 不附带任何页面：每个文件都在安装时从项目自己的下载点下载。构建代码在安装程序中（`server/installer/src/site/library/`）；安装流程目前还不调用它。
   - **来源：**
-    - **GNU 手册**（GNU 自由文档许可证）：`https://www.gnu.org/manual/` 上的列表（约 245 本），每本取其软件包在 `www.gnu.org` 上发布的 `html_node` 压缩包（例如 `coreutils.html_node.tar.gz`）；没有的就跳过。有些在 GNU 的存档（`https://ftp.gnu.org/old-gnu/Manuals/`，约 60 项，大多来自 2002–2003 年）里还有旧版，每个都是完整的压缩包。
-    - **Python 文档**（PSF 许可证第 2 版）：某个版本的 HTML zip，来自 `https://docs.python.org/<x.y>/archives/`（例如 `python-3.12.2-docs-html.zip`，12.9 MB）。3.8 起每个版本都有。
-    - **PostgreSQL 文档**（PostgreSQL 许可证）：`https://ftp.postgresql.org/pub/source/v<版本>/` 上的 `postgresql-<版本>-docs.tar.gz`（17.0：3.7 MB）。每个版本都有。
-    - **FreeBSD 手册**（FreeBSD 文档许可证）：`https://download.freebsd.org/doc/en/books/handbook/` 上的 `handbook_en.tar.gz`（17 MB）。只有当前版。
-  - **每个节点得到什么：** 随机选其中 2 到 4 个来源。GNU 选 3 到 8 本手册，每本随机取当前版或旧版。Python 和 PostgreSQL 各从已发布的版本中选一到两个。FreeBSD 手册按发布原样。
-  - **每份副本保持发布原样，并附上其许可证。** 不修改页面。网站首页和每个来源的入口页注明这是非官方镜像，并链接到原站。这四个项目的商标政策在实现前要先读过。
+    - **GNU 手册**（GNU 自由文档许可证）：`https://www.gnu.org/manual/` 的列表（388 项，其中 120 项在 www.gnu.org 上有手册页）。每本取其手册页链接的 `PKG.html_node.tar.gz`；没有的跳过。部分手册在 GNU 存档（`https://ftp.gnu.org/old-gnu/Manuals/`，61 项，多为 2002–2003 年）中还有旧版。页面链接了完整 tarball 的旧版才会使用。许多旧版不含任何许可证文本，因此跳过。
+    - **Python 文档**（PSF 许可证 v2）：某一发行版的 HTML zip，来自 `https://docs.python.org/<x.y>/archives/`（例如 `python-3.12.2-docs-html.zip`，压缩 12.9 MB，解压约 50–67 MB）。3.8 起每个发行版都有单独的 zip。3.8 至 3.10 不使用，因为 docs.python.org 的 robots.txt 禁止访问 `/3.8/`–`/3.10/`，所以只从 3.11 起选取。最新的小版本只有会变动的 zip，不使用。
+    - **PostgreSQL 文档**（PostgreSQL 许可证）：`https://ftp.postgresql.org/pub/source/v<版本>/` 下的 `postgresql-<版本>-docs.tar.gz`（17.0：3.7 MB，解压约 19 MB）。仅从 17.0 起提供；10.0–16.x 没有。
+  - **每个节点得到：** 随机选 2 或 3 个来源。GNU 选 3 到 8 本手册，每本取当前版或某个旧版。Python 和 PostgreSQL 各选一到两个发行版。某个来源失败时，另外两个已足够。
+  - **每份副本保持原样，并附其许可证。** 页面不作改动。站点首页和每个来源的入口页注明是非官方镜像，链接到原始出处，并说明各项目未认可本站。页面遵循各项目的商标政策（2026-12-16 核对）：商标作形容词用，Python 和 PostgreSQL 首次出现加 ®，每个来源一行商标说明，不用标志。站点名含某个商标时，不选该来源。GNU 手册若既无许可证文本，也未写明 GFDL 版本，又无许可声明，则跳过。若手册写明了 GFDL 版本但不含全文，安装程序从 www.gnu.org 获取，并记录其哈希。
   - **每个节点最多 200 MB。** 会超出的选择被放弃，另选一个。
   - **首页按节点生成：** 网站名称（`[node] site_name`，默认为节点域名），以及随机排序的所选来源及其标题和版本。没有固定模板。
   - **安装程序记录所下载每个文件的 SHA-256，** 因此再次运行时提供相同的文件，不会悄悄改变。它不与 Sulam 中保存的列表比对，因为这样的列表在每个节点上都一样。
+  - **下载逐个进行：** ftp.gnu.org 上每次间隔 60 秒（按其 robots.txt 的 `Crawl-delay`），其他网站间隔 2 秒。User-Agent 是 HTTP 库的默认值，不含任何关于运营者的信息。
   - **没有新依赖：** 以上来源都是 gzip 压缩包或 zip，安装程序已能读取。
   - **运营者随时可以添加页面或改用自己的目录。** 自己的内容仍是更好的选择。
-  - **2026-12-16 已核实：** 许可证、下载点，以及 GreatFire 在中国大陆的测试结果。这四个网站都没有页面被直接封锁；大多数“有时受干扰”，与大多数境外网站一样。
+  - **2026-12-16 已核实：** 许可证、下载点，以及 GreatFire 在中国大陆的测试结果。这三个网站都没有页面被直接封锁；大多数“有时受干扰”，与大多数境外网站一样。
   - **以后可能加入，各需一个新依赖：** Arch Wiki（`arch-wiki-docs`，解压后 238 MB，因此只取一部分；zstd），以及 Debian 参考手册和 Debian 管理员手册（Debian 软件包；可能需要 xz）。**不使用：**
+    - FreeBSD 手册：FreeBSD 基金会的商标条款要求商业网站使用须获书面许可。
     - Project Gutenberg：部分页面在中国被封锁，其机器人政策要求自动下载使用镜像站。
     - Linux man-pages：不发布 HTML。
     - Rust 程序设计语言（Rust Book）：只包含在 83 MB 的 `rust-docs` 压缩包里。
