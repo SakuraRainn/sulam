@@ -153,7 +153,7 @@ fn take_flag(args: &mut Vec<String>, name: &str) -> Option<Option<String>> {
 fn init(cfg: Config) -> i32 {
     match App::open(cfg, Arc::new(Clock::default())) {
         Ok(app) => {
-            println!(
+            sulam_core::outln!(
                 "{}",
                 sulam_core::protocol::format_fingerprint(&app.pki.ca_fingerprint())
             );
@@ -193,9 +193,9 @@ fn client(cfg: &Config, cmd: &Value) -> i32 {
     match admin::call(&cfg.admin_socket, cmd) {
         Ok(v) => {
             if let Some(t) = v.get("token").and_then(Value::as_str) {
-                println!("{t}");
+                sulam_core::outln!("{t}");
             } else {
-                println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+                sulam_core::outln!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
             }
             if v.get("ok").and_then(Value::as_bool) == Some(true) {
                 0
