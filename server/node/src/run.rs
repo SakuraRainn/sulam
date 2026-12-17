@@ -412,6 +412,34 @@ pub fn finish_pending_renewal(root: &Root) -> Result<(), String> {
     Ok(())
 }
 
+/// The paths of the geo data both proxies need to refuse traffic to China
+/// (docs/design/node.md, "Traffic to China"): (`geoip.dat`, `geosite.dat`).
+/// A file that is missing, empty or not a regular file is an error, and
+/// the proxy is not started (its supervisor says why and tries again
+/// later). Hysteria would download a file of its own if given none, and
+/// sulam-node never lets it.
+pub fn geo_files(root: &Root) -> Result<(String, String), String> {
+    // The log filter withholds a line with a dotted name such as the
+    // files' (crate::filter), so the message names the data and folder.
+    let one = |abs: &str, what: &str| {
+        let path = root.path(abs);
+        let problem = match std::fs::metadata(&path) {
+            Ok(m) if m.is_file() && m.len() > 0 => return Ok(path.display().to_string()),
+            Ok(_) => "empty or not a file".to_string(),
+            Err(e) => format!("not readable: {e}"),
+        };
+        Err(format!(
+            "Xray's {what} data in {} is {problem}; the proxies need it to refuse \
+             traffic to China and are not started; run `sulam install` again to put it back",
+            paths::ASSET_DIR
+        ))
+    };
+    Ok((
+        one(paths::GEOIP_DAT, "geoip")?,
+        one(paths::GEOSITE_DAT, "geosite")?,
+    ))
+}
+
 impl Node {
     fn now(&self) -> i64 {
         util::now_unix()
@@ -445,7 +473,13 @@ impl Node {
                 "-c".into(),
                 self.root.path(paths::XRAY_CONFIG).display().to_string(),
             ],
-            env: vec![],
+            // Where Xray reads geoip.dat and geosite.dat (Xray-core
+            // v26.11.9 common/platform/others.go `GetAssetLocation`): the
+            // folder checked by [`geo_files`].
+            env: vec![(
+                "XRAY_LOCATION_ASSET".into(),
+                self.root.path(paths::ASSET_DIR).display().to_string(),
+            )],
         }
     }
 
@@ -464,6 +498,7 @@ impl Node {
             let node = self.clone();
             Box::pin(async move {
                 let mut users = node.xray_users.lock().await;
+                geo_files(&node.root)?;
                 let enabled = node.core.lock().unwrap().evaluate(node.now()).enabled;
                 let list: Vec<(String, String)> = enabled
                     .iter()
@@ -503,11 +538,16 @@ impl Node {
                 } else {
                     (paths::HY2_CRT, paths::HY2_KEY)
                 };
+                let (geoip, geosite) = geo_files(&node.root)?;
                 let cfg = hysteria::config(
                     &node.settings,
                     &node.root.path(crt).display().to_string(),
                     &node.root.path(key).display().to_string(),
                     node.hy_api.secret.expose(),
+                    hysteria::GeoFiles {
+                        geoip: &geoip,
+                        geosite: &geosite,
+                    },
                     &node.opts.hy_hooks,
                 );
                 fsutil::write_private(

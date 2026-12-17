@@ -18,8 +18,24 @@
 //!   `serverLogger`). So it runs at `error` (`--log-level error`).
 //! - It checks for updates on start unless `--disable-update-check` is given
 //!   (app/cmd/root.go, server.go): sulam-node passes it (no phoning home).
-//! - ACL rules that name `geoip:` make it download a database; the rules
-//!   here use CIDRs only.
+//! - Traffic to China is refused (docs/design/node.md, "Traffic to
+//!   China"): ACL rules `reject(geosite:cn)` and `reject(geoip:cn)`, with
+//!   `acl.geoip` and `acl.geosite` set to the files the installer took
+//!   from the pinned Xray zip ([`GeoFiles`]). With a file name given,
+//!   Hysteria only loads that file and never downloads one; only an empty
+//!   name means "download from the built-in URL"
+//!   (app/internal/utils/geoloader.go `LoadGeoIP`, `LoadGeoSite`;
+//!   app/cmd/server.go `geoLoader`). So the names are always written, and
+//!   sulam-node does not start Hysteria while a file is missing
+//!   ([`crate::run`]). The files are read with `v2geo.LoadGeoIP` /
+//!   `LoadGeoSite`, which parse the v2ray `GeoIPList` / `GeoSiteList`
+//!   format Xray's files are in and lower-case the codes
+//!   (extras/outbounds/acl/v2geo/load.go). The ACL is compiled at start,
+//!   loading the files then (extras/outbounds/acl/compile.go
+//!   `compileGeoIPMatcher`, `compileGeoSiteMatcher`): a missing file or
+//!   code stops Hysteria at start. Hysteria resolves names before the ACL
+//!   (`wrapResolver`), so `geoip:cn` also catches a name that points into
+//!   China.
 //! - With a node address of its own (`listen`), buyers' traffic leaves from
 //!   it: one outbound `{name: direct, type: direct, direct: {mode: "4",
 //!   bindIPv4}}` (`"6"` and `bindIPv6` for an IPv6 address)
@@ -119,11 +135,21 @@ pub struct TestHooks {
     pub allow_loopback: bool,
 }
 
+/// The geo data files (v2ray format, from the pinned Xray release) the
+/// ACL reads. Both are always given: an empty name would make Hysteria
+/// download a file of its own.
+#[derive(Debug, Clone, Copy)]
+pub struct GeoFiles<'a> {
+    pub geoip: &'a str,
+    pub geosite: &'a str,
+}
+
 pub fn config(
     s: &NodeSettings,
     cert_path: &str,
     key_path: &str,
     stats_secret: &str,
+    geo: GeoFiles,
     hooks: &TestHooks,
 ) -> Value {
     let mut acl: Vec<String> = Vec::new();
@@ -136,6 +162,9 @@ pub fn config(
     for c in blocklist::blocked_cidrs(s) {
         acl.push(format!("reject({c})"));
     }
+    // China: by the domain asked for, then by address.
+    acl.push("reject(geosite:cn)".into());
+    acl.push("reject(geoip:cn)".into());
     acl.push("direct(all)".into());
     let listen = match &s.listen {
         Some(l) if l.contains(':') => format!("[{l}]:{}", s.hy2_port),
@@ -172,7 +201,7 @@ pub fn config(
             "listen": format!("127.0.0.1:{}", s.hysteria_stats_port),
             "secret": stats_secret,
         },
-        "acl": {"inline": acl},
+        "acl": {"inline": acl, "geoip": geo.geoip, "geosite": geo.geosite},
         "speedTest": false,
     });
     if !cfg_masquerade.is_null() {
@@ -355,6 +384,11 @@ mod tests {
     use super::*;
     use crate::settings::tests::sample;
 
+    const GEO: GeoFiles = GeoFiles {
+        geoip: "/opt/sulam/bin/geoip.dat",
+        geosite: "/opt/sulam/bin/geosite.dat",
+    };
+
     #[test]
     fn stats_api_debug_hides_the_secret() {
         let api = StatsApi {
@@ -367,8 +401,10 @@ mod tests {
     }
 
     /// Without a listen address (one IP, the Sepolia default) the config is
-    /// written byte for byte as before. The golden files were made by the
-    /// code before the node bound its outgoing traffic to `listen`.
+    /// written byte for byte as the golden files. They were made by the
+    /// code before the node bound its outgoing traffic to `listen`, then
+    /// given the two ACL rules that refuse traffic to China and the geo
+    /// file names, and nothing else.
     #[test]
     fn unchanged_without_a_listen_address() {
         for (s, want) in [
@@ -379,7 +415,7 @@ mod tests {
             ),
         ] {
             assert_eq!(s.listen, None);
-            let c = config(&s, "/c.crt", "/c.key", "SECRET", &TestHooks::default());
+            let c = config(&s, "/c.crt", "/c.key", "SECRET", GEO, &TestHooks::default());
             assert_eq!(c.to_string(), want);
         }
     }
@@ -389,7 +425,7 @@ mod tests {
             listen: Some(listen.into()),
             ..sample()
         };
-        config(&s, "/c.crt", "/c.key", "S", &TestHooks::default())
+        config(&s, "/c.crt", "/c.key", "S", GEO, &TestHooks::default())
     }
 
     #[test]
@@ -439,6 +475,7 @@ mod tests {
             "/t/fullchain.pem",
             "/t/key.pem",
             "S",
+            GEO,
             &TestHooks::default(),
         );
         assert_eq!(c["tls"]["cert"], "/t/fullchain.pem");
@@ -454,7 +491,7 @@ mod tests {
         assert!(m.get("listenHTTP").is_none() && m.get("listenHTTPS").is_none());
         let mut t = s.clone();
         t.site.as_mut().unwrap().target = Some("[::1]:8444".into());
-        let c = config(&t, "/a", "/b", "S", &TestHooks::default());
+        let c = config(&t, "/a", "/b", "S", GEO, &TestHooks::default());
         assert_eq!(c["masquerade"]["proxy"]["url"], "https://[::1]:8444/");
     }
 
@@ -465,6 +502,7 @@ mod tests {
             "/c.crt",
             "/c.key",
             "SECRET",
+            GEO,
             &TestHooks::default(),
         );
         assert_eq!(c["trafficStats"]["listen"], "127.0.0.1:62790");
@@ -473,11 +511,9 @@ mod tests {
         assert_eq!(c["auth"]["http"]["url"], "http://127.0.0.1:62791/auth");
         assert_eq!(c["listen"], ":443");
         assert_eq!(c["tls"]["cert"], "/c.crt");
-        // No masquerade proxy, no speed test, no geo databases (no downloads).
+        // No masquerade proxy, no speed test.
         assert!(c.get("masquerade").is_none());
         assert_eq!(c["speedTest"], false);
-        let text = c.to_string();
-        assert!(!text.contains("geoip") && !text.contains("geosite"));
         let acl: Vec<&str> = c["acl"]["inline"]
             .as_array()
             .unwrap()
@@ -495,7 +531,7 @@ mod tests {
     }
 
     fn acl_of(s: &NodeSettings) -> Vec<String> {
-        let c = config(s, "/c.crt", "/c.key", "S", &TestHooks::default());
+        let c = config(s, "/c.crt", "/c.key", "S", GEO, &TestHooks::default());
         c["acl"]["inline"]
             .as_array()
             .unwrap()
@@ -530,6 +566,34 @@ mod tests {
         assert!(acl.iter().any(|a| a == "reject(2001:db8::5/128)"));
         // An unspecified listen address (all addresses) adds no entry.
         assert_eq!(acl.iter().filter(|a| *a == "reject(::/128)").count(), 1);
+    }
+
+    #[test]
+    fn refuses_traffic_to_china_with_local_geo_files_only() {
+        for s in [
+            sample(),
+            crate::settings::tests::site_sample(),
+            NodeSettings {
+                listen: Some("2001:db8::9".into()),
+                ..sample()
+            },
+        ] {
+            let c = config(&s, "/c.crt", "/c.key", "S", GEO, &TestHooks::default());
+            // The file names are always there: without them Hysteria would
+            // download its own (app/internal/utils/geoloader.go).
+            assert_eq!(c["acl"]["geoip"], "/opt/sulam/bin/geoip.dat");
+            assert_eq!(c["acl"]["geosite"], "/opt/sulam/bin/geosite.dat");
+            assert!(c["acl"].get("geoUpdateInterval").is_none());
+            let acl = acl_of(&s);
+            let at = |r: &str| acl.iter().position(|a| a == r).unwrap();
+            // Both rules, before the rule that lets the rest out.
+            assert!(at("reject(geosite:cn)") < at("direct(all)"));
+            assert!(at("reject(geoip:cn)") < at("direct(all)"));
+            assert_eq!(acl.last().map(String::as_str), Some("direct(all)"));
+            // No other geo rule, and none that lets anything out.
+            let geo: Vec<_> = acl.iter().filter(|a| a.contains("geo")).collect();
+            assert_eq!(geo, ["reject(geosite:cn)", "reject(geoip:cn)"]);
+        }
     }
 
     #[test]

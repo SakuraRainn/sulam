@@ -8,6 +8,8 @@
 # `archive = "zip"`, `"deb"` or `"tar.gz"` means the URL is an archive and the
 # program is the file at `member` in it; `member_sha256` is that file's own
 # SHA-256, checked before it is installed (required for deb and tar.gz).
+# `assets = { "<name>" = "<sha256>", ... }` names data files at the top of the
+# same archive, installed next to the program after their own hash matched.
 # `unavailable = { <arch> = "<reason>" }` says why an architecture has no build;
 # step 1 refuses with that reason.
 #
@@ -44,10 +46,14 @@ unavailable = { aarch64 = "Eravon publishes no aarch64 server build yet" }
 # hashes.txt for Hysteria); neither project signs its releases, so these are
 # only as trustworthy as the GitHub release. member_sha256 is the hash of the
 # `xray` program inside each zip.
+# Xray's assets are its geo data (docs/design/node.md, "Traffic to China"):
+# both zips hold the same geoip.dat and geosite.dat. Their hashes are
+# `unzip -p <zip> <name> | sha256sum` of the two pinned zips, whose own
+# SHA-256 matched the pins above (checked 2026-12-17).
 [xray]
 version = "v26.11.9"
-x86_64 = { url = "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip", sha256 = "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82", archive = "zip", member = "xray", member_sha256 = "e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a66d" }
-aarch64 = { url = "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-arm64-v8a.zip", sha256 = "64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be", archive = "zip", member = "xray", member_sha256 = "c2d1e66a130556d32089adcf38202fcb6f9027e41fb456cc2cda9a5fabdc093a" }
+x86_64 = { url = "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip", sha256 = "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82", archive = "zip", member = "xray", member_sha256 = "e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a66d", assets = { "geoip.dat" = "283119b5c7679d3cc9a750e1b6da693ecfd42e5d5036b57f0c2d0505f76e36f4", "geosite.dat" = "daaae9760ab5e687845817967257a6e9883d42ac9c09f4b774a32bd5cb39b4d7" } }
+aarch64 = { url = "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-arm64-v8a.zip", sha256 = "64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be", archive = "zip", member = "xray", member_sha256 = "c2d1e66a130556d32089adcf38202fcb6f9027e41fb456cc2cda9a5fabdc093a", assets = { "geoip.dat" = "283119b5c7679d3cc9a750e1b6da693ecfd42e5d5036b57f0c2d0505f76e36f4", "geosite.dat" = "daaae9760ab5e687845817967257a6e9883d42ac9c09f4b774a32bd5cb39b4d7" } }
 
 [hysteria]
 version = "app/v2.14.0"

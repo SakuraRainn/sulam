@@ -49,6 +49,32 @@
 //! Tried in real clients on 2026-12-14: VLESS in xray-core 26.11.9,
 //! mihomo 1.19.34 and sing-box 1.14.8. Hysteria 2 pinning is not yet
 //! checked in each client.
+//!
+//! **Traffic to China** goes direct, not through a node
+//! (docs/design/control.md, "Traffic to China"); nodes refuse it anyway.
+//! With no node to list, the configs stay as they were: nothing leaves
+//! unproxied. The base64 list carries no rules; the app guides say where
+//! each app's own setting is (`import.rs`).
+//!
+//! - Clash (mihomo): `GEOSITE,cn,DIRECT` and `GEOIP,CN,DIRECT,no-resolve`
+//!   before `MATCH,Proxy` (https://wiki.metacubex.one/en/config/rules/).
+//!   `no-resolve` keeps a name from being resolved just to check it; a
+//!   name in China is caught by `GEOSITE`. No geo setting is written:
+//!   `GEOSITE` reads `geosite.dat` and `GEOIP` the MMDB by default
+//!   (`geodata-mode: false`), which mihomo fetches itself from its
+//!   default `geox-url` (https://wiki.metacubex.one/en/config/general/).
+//!   The config names no download source.
+//! - sing-box: remote rule sets `geosite-cn` and `geoip-cn` (SagerNet's
+//!   `sing-geosite` and `sing-geoip`, `rule-set` branch, `format: binary`),
+//!   fetched through the proxy (`download_detour: proxy`), and a route
+//!   rule sending them to `direct`
+//!   (https://sing-box.sagernet.org/configuration/rule-set/). Before it, a
+//!   `sniff` rule action (1.11.0): a TUN connection carries only an
+//!   address, so without sniffing no domain rule matches
+//!   (https://sing-box.sagernet.org/configuration/route/rule_action/).
+//!   `download_detour` is deprecated since sing-box 1.14.0 and removed in
+//!   1.16.0 (its replacement, `http_client`, is 1.14.0 or later); the
+//!   config needs a change before sing-box 1.16 is out.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -197,8 +223,16 @@ pub fn v2rayn(c: &CredentialRec, nodes: &[&NodeRec]) -> String {
     STANDARD.encode(lines.join("\n"))
 }
 
+/// SagerNet's rule set of Chinese domains for sing-box (binary).
+pub const SING_GEOSITE_CN: &str =
+    "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs";
+/// SagerNet's rule set of Chinese addresses for sing-box (binary).
+pub const SING_GEOIP_CN: &str =
+    "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs";
+
 /// A sing-box client config (1.11 style): a TUN inbound, one outbound per
-/// node and protocol, a selector and a URL test.
+/// node and protocol, a selector and a URL test. Chinese sites and
+/// addresses go direct.
 pub fn sing_box(c: &CredentialRec, nodes: &[&NodeRec]) -> Value {
     let mut outs: Vec<Value> = Vec::new();
     let mut tags: Vec<String> = Vec::new();
@@ -252,11 +286,27 @@ pub fn sing_box(c: &CredentialRec, nodes: &[&NodeRec]) -> Value {
     ];
     all.extend(outs);
     all.push(json!({"type": "direct", "tag": "direct"}));
+    let rule_set = |tag: &str, url: &str| {
+        json!({
+            "type": "remote", "tag": tag, "format": "binary", "url": url,
+            "download_detour": "proxy"
+        })
+    };
     json!({
         "log": {"disabled": true},
         "inbounds": inbounds,
         "outbounds": all,
-        "route": {"final": "proxy", "auto_detect_interface": true}
+        "route": {
+            "rule_set": [
+                rule_set("geosite-cn", SING_GEOSITE_CN),
+                rule_set("geoip-cn", SING_GEOIP_CN)
+            ],
+            "rules": [
+                {"action": "sniff"},
+                {"rule_set": ["geosite-cn", "geoip-cn"], "outbound": "direct"}
+            ],
+            "final": "proxy", "auto_detect_interface": true
+        }
     })
 }
 
@@ -307,7 +357,7 @@ pub fn clash(c: &CredentialRec, nodes: &[&NodeRec]) -> String {
     y.push_str(&format!(
         "  - {{name: auto, type: url-test, proxies: [{list}], url: \"https://www.gstatic.com/generate_204\", interval: 300}}\n"
     ));
-    y.push_str("rules:\n  - MATCH,Proxy\n");
+    y.push_str("rules:\n  - GEOSITE,cn,DIRECT\n  - GEOIP,CN,DIRECT,no-resolve\n  - MATCH,Proxy\n");
     y
 }
 
@@ -398,7 +448,9 @@ mod tests {
         let y = clash(&c, &nodes);
         assert!(y.contains("type: vless") && y.contains("type: hysteria2"));
         assert!(y.contains(&format!("password: \"{}\"", c.hy2_password.expose())));
-        assert!(y.contains("rules:\n  - MATCH,Proxy\n"));
+        assert!(y.ends_with(
+            "rules:\n  - GEOSITE,cn,DIRECT\n  - GEOIP,CN,DIRECT,no-resolve\n  - MATCH,Proxy\n"
+        ));
         assert_eq!(
             userinfo(&c),
             format!("upload=0; download=0; total=100; expire=99")
@@ -553,6 +605,79 @@ mod tests {
         );
     }
 
+    /// Chinese sites and addresses go direct in Clash and sing-box; the
+    /// base64 list carries no rules.
+    #[test]
+    fn china_goes_direct() {
+        let mut d = Data::default();
+        let id = d.create_credential(1000, 99);
+        let c = d.credentials[&id].clone();
+        let n = node("Tokyo", "203.0.113.5");
+
+        let y = clash(&c, &[&n]);
+        let rules: Vec<&str> = y
+            .split("rules:\n")
+            .nth(1)
+            .unwrap()
+            .lines()
+            .map(|l| l.trim_start_matches("  - "))
+            .collect();
+        assert_eq!(
+            rules,
+            [
+                "GEOSITE,cn,DIRECT",
+                "GEOIP,CN,DIRECT,no-resolve",
+                "MATCH,Proxy"
+            ]
+        );
+        // No download source of our own.
+        assert!(!y.contains("geox-url") && !y.contains("geodata"));
+
+        let sb = sing_box(&c, &[&n]);
+        let route = &sb["route"];
+        assert_eq!(
+            route["rule_set"],
+            json!([
+                {
+                    "type": "remote", "tag": "geosite-cn", "format": "binary",
+                    "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
+                    "download_detour": "proxy"
+                },
+                {
+                    "type": "remote", "tag": "geoip-cn", "format": "binary",
+                    "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
+                    "download_detour": "proxy"
+                }
+            ])
+        );
+        assert_eq!(
+            route["rules"],
+            json!([
+                {"action": "sniff"},
+                {"rule_set": ["geosite-cn", "geoip-cn"], "outbound": "direct"}
+            ])
+        );
+        assert_eq!(route["final"], "proxy");
+        // Both outbounds the rules name exist.
+        let tags: Vec<&str> = sb["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["tag"].as_str().unwrap())
+            .collect();
+        assert!(tags.contains(&"proxy") && tags.contains(&"direct"));
+
+        let list = String::from_utf8(STANDARD.decode(v2rayn(&c, &[&n])).unwrap()).unwrap();
+        assert_eq!(
+            list,
+            format!(
+                "{}\n{}",
+                vless_uri(&c, &n, "Tokyo VLESS"),
+                hy2_uri(&c, &n, "Tokyo Hysteria2")
+            )
+        );
+    }
+
     #[test]
     fn pick_format() {
         assert_eq!(Format::pick(Some("sing-box"), ""), Format::SingBox);
@@ -583,6 +708,14 @@ mod tests {
             json!([{"inbound": ["tun-in"], "action": "reject"}])
         );
         assert_eq!(sb["inbounds"][0]["tag"], "tun-in");
+        // Unchanged: no China rule lets anything out unproxied.
+        assert_eq!(
+            sb["route"],
+            json!({
+                "rules": [{"inbound": ["tun-in"], "action": "reject"}],
+                "final": "direct", "auto_detect_interface": true
+            })
+        );
         assert_eq!(
             clash(&c, &[]),
             "mixed-port: 7890\nmode: rule\nlog-level: silent\nproxies: []\nproxy-groups:\n  - {name: Proxy, type: select, proxies: [REJECT]}\nrules:\n  - MATCH,Proxy\n"

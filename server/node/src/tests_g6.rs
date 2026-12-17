@@ -11,6 +11,9 @@
 //!
 //! Needs `SULAM_TEST_XRAY` and `SULAM_TEST_HYSTERIA` (paths to the
 //! binaries); without them it passes after printing that it was skipped.
+//! Xray's `geoip.dat` and `geosite.dat` are taken from `SULAM_TEST_GEO`,
+//! else from the folder of `SULAM_TEST_XRAY`: both programs load them at
+//! start, so this also checks that they accept the China rules.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -285,6 +288,22 @@ async fn g6_no_buyer_address_is_kept() {
     std::fs::create_dir_all(&bin_dir).unwrap();
     std::os::unix::fs::symlink(&xray_bin, root.path(paths::XRAY_BIN)).unwrap();
     std::os::unix::fs::symlink(&hy_bin, root.path(paths::HYSTERIA_BIN)).unwrap();
+    // The geo data from the same Xray release, as the installer puts it.
+    let geo_dir = std::env::var_os("SULAM_TEST_GEO")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| xray_bin.parent().unwrap().to_path_buf());
+    for (name, abs) in [
+        ("geoip.dat", paths::GEOIP_DAT),
+        ("geosite.dat", paths::GEOSITE_DAT),
+    ] {
+        let from = geo_dir.join(name);
+        assert!(
+            from.is_file(),
+            "{} is missing: set SULAM_TEST_GEO to the folder of Xray's geoip.dat and geosite.dat",
+            from.display()
+        );
+        std::os::unix::fs::symlink(&from, root.path(abs)).unwrap();
+    }
 
     let mut opts = Options::new(root.clone());
     opts.tick = Duration::from_millis(200);

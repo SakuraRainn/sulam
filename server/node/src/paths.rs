@@ -57,6 +57,14 @@ pub const XRAY_API_SOCK: &str = "/var/lib/sulam/node/run/xray-api.sock";
 pub const XRAY_BIN: &str = "/opt/sulam/bin/xray";
 pub const HYSTERIA_BIN: &str = "/opt/sulam/bin/hysteria";
 
+/// Xray's geo data, which the installer puts next to the programs (from
+/// the pinned Xray zip, server/installer/src/download/mod.rs). Xray finds
+/// them through `XRAY_LOCATION_ASSET`; Hysteria is given their paths
+/// (docs/design/node.md, "Traffic to China").
+pub const ASSET_DIR: &str = "/opt/sulam/bin";
+pub const GEOIP_DAT: &str = "/opt/sulam/bin/geoip.dat";
+pub const GEOSITE_DAT: &str = "/opt/sulam/bin/geosite.dat";
+
 /// The environment variable that moves the root (for tests).
 pub const ROOT_ENV: &str = "SULAM_ROOT";
 

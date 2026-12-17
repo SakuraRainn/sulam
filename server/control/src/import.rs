@@ -143,6 +143,11 @@ struct Guide {
     by_hand: (&'static str, &'static str),
     /// The app can scan a QR code.
     scan: bool,
+    /// For an app that takes the base64 list, which carries no rules: where
+    /// its own setting is that sends mainland China direct
+    /// (docs/design/control.md, "Traffic to China"). Clash and sing-box
+    /// configs carry the rule themselves.
+    china: Option<(&'static str, &'static str)>,
 }
 
 const CLASH_VERGE_REV: Guide = Guide {
@@ -154,6 +159,7 @@ const CLASH_VERGE_REV: Guide = Guide {
         "在应用中从 URL 添加配置，粘贴进去。",
     ),
     scan: false,
+    china: None,
 };
 
 /// The project moved from github.com/chen08209/FlClash, which forwards here.
@@ -169,6 +175,7 @@ const FLCLASH: Guide = Guide {
         "在应用中从 URL 添加配置，粘贴进去。",
     ),
     scan: false,
+    china: None,
 };
 
 const SING_BOX: Guide = Guide {
@@ -183,6 +190,7 @@ const SING_BOX: Guide = Guide {
         "在应用中新建远程配置（Remote），把它粘贴为 URL。",
     ),
     scan: false,
+    china: None,
 };
 
 const V2RAYNG: Guide = Guide {
@@ -194,6 +202,17 @@ const V2RAYNG: Guide = Guide {
         "在应用中添加订阅分组，把它粘贴为 URL，然后更新订阅。",
     ),
     scan: true,
+    // v2rayNG 2.3.15: the side menu's Routing Settings, its menu's "Import
+    // predefined rulesets" and the preset "China Whitelist" (zh-CN: 路由设置,
+    // 导入预定义规则集, 绕过大陆 (Whitelist)), the rules geosite:cn and
+    // geoip:cn to direct (res/values*/strings.xml, ui/main/MainDrawer.kt,
+    // ui/routing/RoutingSettingActivity.kt, assets/custom_routing_white). A
+    // new install starts with it (handler/SettingsManager.kt
+    // `initRoutingRulesets`).
+    china: Some((
+        "Sites in mainland China should go direct: in the side menu open <strong>Routing Settings</strong>, then in its menu choose <strong>Import predefined rulesets</strong> and <strong>China Whitelist</strong>. A new install starts with it.",
+        "中国大陆的网站应直连：在侧边菜单打开<strong>路由设置</strong>，在其菜单中选<strong>导入预定义规则集</strong>，再选<strong>绕过大陆 (Whitelist)</strong>。新装的应用默认就是它。",
+    )),
 };
 
 const HIDDIFY: Guide = Guide {
@@ -208,6 +227,7 @@ const HIDDIFY: Guide = Guide {
         "在应用中点 +，从剪贴板添加。",
     ),
     scan: true,
+    china: None,
 };
 
 const V2RAYN: Guide = Guide {
@@ -219,6 +239,17 @@ const V2RAYN: Guide = Guide {
         "在应用中添加订阅分组，把它粘贴为 URL，然后更新订阅。",
     ),
     scan: false,
+    // v2rayN 7.25.6: the routing list in the main window's status bar
+    // (tooltip "Routing", zh-Hans 路由) holds the built-in "V4-绕过大陆
+    // (Whitelist)", the rules geosite:cn and geoip:cn to direct, made the
+    // default on a new install (ServiceLib/Handler/ConfigHandler.cs
+    // `InitBuiltinRouting`, Sample/custom_routing_white,
+    // v2rayN.Desktop/Views/StatusBarView.axaml, Resx/ResUI*.resx). Its
+    // name is the same in every language.
+    china: Some((
+        "Sites in mainland China should go direct: in the routing list at the bottom of the main window, choose <strong>V4-绕过大陆(Whitelist)</strong>. A new install starts with it.",
+        "中国大陆的网站应直连：在主窗口底部的路由列表中选择<strong>V4-绕过大陆(Whitelist)</strong>。新装的应用默认就是它。",
+    )),
 };
 
 const SHADOWROCKET: Guide = Guide {
@@ -230,6 +261,12 @@ const SHADOWROCKET: Guide = Guide {
         "在应用中点 +，类型选 Subscribe，把它粘贴为 URL。",
     ),
     scan: true,
+    // Not checked: Shadowrocket is closed source with no manual of its
+    // own, so the setting is not named.
+    china: Some((
+        "Sites in mainland China should go direct: use the app's rule-based routing, with rules that send mainland China direct.",
+        "中国大陆的网站应直连：请使用应用的按规则分流，并让规则把中国大陆的网站直连。",
+    )),
 };
 
 impl Site<'_> {
@@ -325,6 +362,9 @@ impl Site<'_> {
                 )
                 .to_string(),
             );
+        }
+        if let Some((en, zh)) = g.china {
+            steps.push(lang.t(en, zh).to_string());
         }
         let items: String = steps.iter().map(|s| format!("<li>{s}</li>")).collect();
         format!(
@@ -480,6 +520,49 @@ mod tests {
                 "{v}"
             );
             assert!(!v.contains(' '), "{v}");
+        }
+    }
+
+    /// The apps that take the base64 list, which carries no rules, say
+    /// where their own setting is that sends mainland China direct; the
+    /// others' configs carry the rule.
+    #[test]
+    fn base64_apps_say_how_to_send_china_direct() {
+        for (app, en, zh) in [
+            (
+                ImportApp::V2rayN,
+                "the routing list at the bottom of the main window, choose <strong>V4-绕过大陆(Whitelist)</strong>",
+                "主窗口底部的路由列表中选择<strong>V4-绕过大陆(Whitelist)</strong>",
+            ),
+            (
+                ImportApp::V2rayNG,
+                "<strong>Routing Settings</strong>, then in its menu choose <strong>Import predefined rulesets</strong> and <strong>China Whitelist</strong>",
+                "<strong>路由设置</strong>，在其菜单中选<strong>导入预定义规则集</strong>，再选<strong>绕过大陆 (Whitelist)</strong>",
+            ),
+            (
+                ImportApp::Shadowrocket,
+                "rule-based routing, with rules that send mainland China direct",
+                "按规则分流，并让规则把中国大陆的网站直连",
+            ),
+        ] {
+            let e = site(Lang::En, vec![app]).import_guides(SUB);
+            let z = site(Lang::Zh, vec![app]).import_guides(SUB);
+            assert!(
+                e.contains("<li>Sites in mainland China should go direct: "),
+                "{e}"
+            );
+            assert!(e.contains(en), "{e}");
+            assert!(z.contains("<li>中国大陆的网站应直连："), "{z}");
+            assert!(z.contains(zh), "{z}");
+            assert!(!e.contains("应直连") && !z.contains("should go direct"));
+        }
+        for app in [ImportApp::Clash, ImportApp::SingBox, ImportApp::Hiddify] {
+            let e = site(Lang::En, vec![app]).import_guides(SUB);
+            let z = site(Lang::Zh, vec![app]).import_guides(SUB);
+            assert!(
+                !e.contains("mainland China") && !z.contains("中国大陆"),
+                "{e}"
+            );
         }
     }
 

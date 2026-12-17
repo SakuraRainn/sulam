@@ -97,6 +97,12 @@ struct Asset {
     member: Option<String>,
     /// SHA-256 of the program itself; required for `deb` and `tar.gz`.
     member_sha256: Option<String>,
+    /// Data files the program reads, taken out of the same archive and
+    /// installed next to it: file name in the archive → its SHA-256. Xray's
+    /// `geoip.dat` and `geosite.dat` (docs/design/node.md, "Traffic to
+    /// China").
+    #[serde(default)]
+    assets: BTreeMap<String, String>,
 }
 
 /// The kinds of archive a program can come in.
@@ -120,6 +126,17 @@ pub struct Archive {
     pub member: String,
     /// SHA-256 of the program, lower-case hex, checked before installing.
     pub sha256: Option<String>,
+    /// Data files installed next to the program, in name order.
+    pub assets: Vec<AssetPin>,
+}
+
+/// A data file in a program's archive, installed next to the program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssetPin {
+    /// Its name, at the top of the archive and in the install folder.
+    pub name: String,
+    /// Its SHA-256, lower-case hex, checked before it is installed.
+    pub sha256: String,
 }
 
 /// One program to download, for this server's architecture.
@@ -207,6 +224,19 @@ impl Pins {
         .ok_or_else(|| format!("no build pinned for {arch}"))?;
         check_url(&asset.url)?;
         let sha256 = check_sha256("sha256", &asset.sha256)?;
+        if asset.archive.is_none() && !asset.assets.is_empty() {
+            return Err("assets need an archive to take them from".into());
+        }
+        let assets = asset
+            .assets
+            .iter()
+            .map(|(name, hex)| {
+                Ok(AssetPin {
+                    name: check_asset_name(name)?,
+                    sha256: check_sha256(&format!("assets.{name}"), hex)?,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let archive = match (asset.archive, &asset.member, &asset.member_sha256) {
             (None, None, None) => None,
             (None, _, _) => {
@@ -223,6 +253,7 @@ impl Pins {
                     .as_deref()
                     .map(|h| check_sha256("member_sha256", h))
                     .transpose()?,
+                assets,
             }),
         };
         Ok(Pin {
@@ -258,6 +289,19 @@ fn check_member(m: &str) -> Result<String, String> {
         Err(format!("member {m:?} must be a relative path to a file"))
     } else {
         Ok(path.to_string())
+    }
+}
+
+/// A plain file name, installed next to the programs: no folder, and not
+/// the name of a program, which it would replace.
+fn check_asset_name(name: &str) -> Result<String, String> {
+    let ok = check_member(name).is_ok_and(|m| m == name)
+        && !name.contains('/')
+        && !programs(Role::All).contains(&name);
+    if ok {
+        Ok(name.to_string())
+    } else {
+        Err(format!("asset {name:?} must be a plain file name"))
     }
 }
 
@@ -373,6 +417,7 @@ x86_64 = { url = "", sha256 = "" }
                 sha256: Some(
                     "e5fbeb5018846e4be99c9a7171d7f45137c022f5578e3c330f9f87b77d74b84f".into()
                 ),
+                assets: vec![],
             })
         );
         let e = pins.resolve_one("eravon", Arch::Aarch64).unwrap_err();
@@ -444,9 +489,33 @@ x86_64 = { url = "", sha256 = "" }
         );
         let x = pins.resolve_one("xray", Arch::Aarch64).unwrap();
         assert_eq!(
-            x.archive.unwrap().sha256.as_deref(),
+            x.archive.clone().unwrap().sha256.as_deref(),
             Some("c2d1e66a130556d32089adcf38202fcb6f9027e41fb456cc2cda9a5fabdc093a")
         );
+        // The geo data, the same in both zips.
+        for arch in [Arch::X86_64, Arch::Aarch64] {
+            let x = pins.resolve_one("xray", arch).unwrap();
+            assert_eq!(
+                x.archive.unwrap().assets,
+                [
+                    AssetPin {
+                        name: "geoip.dat".into(),
+                        sha256: "283119b5c7679d3cc9a750e1b6da693ecfd42e5d5036b57f0c2d0505f76e36f4"
+                            .into(),
+                    },
+                    AssetPin {
+                        name: "geosite.dat".into(),
+                        sha256: "daaae9760ab5e687845817967257a6e9883d42ac9c09f4b774a32bd5cb39b4d7"
+                            .into(),
+                    },
+                ]
+            );
+        }
+        // No other program has data files.
+        for name in ["eravon", "hysteria"] {
+            let p = pins.resolve_one(name, Arch::X86_64).unwrap();
+            assert!(p.archive.is_none_or(|a| a.assets.is_empty()), "{name}");
+        }
         let h = pins.resolve_one("hysteria", Arch::Aarch64).unwrap();
         assert_eq!(h.version, "app/v2.14.0");
         assert_eq!(h.archive, None);
@@ -469,7 +538,8 @@ x86_64 = { url = "", sha256 = "" }
             Some(Archive {
                 kind: Kind::Zip,
                 member: "xray".into(),
-                sha256: None
+                sha256: None,
+                assets: vec![],
             })
         );
     }
@@ -546,6 +616,7 @@ x86_64 = { url = "", sha256 = "" }
                 kind: Kind::TarGz,
                 member: "eravon-0.2.0-linux-x86_64-musl/eravon".into(),
                 sha256: Some(ok.clone()),
+                assets: vec![],
             })
         );
         let e = tgz(m, "").unwrap_err();
@@ -572,6 +643,62 @@ x86_64 = { url = "", sha256 = "" }
         assert!(Pins::parse("[eravon]\nversion = \"1\"\nriscv = {}\n").is_err());
         let odd = Pins::parse("[eravon]\nversion = \"1\"\nunavailable = { riscv = \"no\" }\n");
         assert!(odd.unwrap().resolve_one("eravon", Arch::X86_64).is_err());
+    }
+
+    #[test]
+    fn assets_need_an_archive_plain_names_and_hashes() {
+        let ok = "a".repeat(64);
+        let one = |archive: &str, assets: &str| {
+            Pins::parse(&format!(
+                "[xray]\nversion = \"1\"\nx86_64 = {{ url = \"https://x/x.zip\", sha256 = \"{ok}\"{archive}, assets = {{ {assets} }} }}\n"
+            ))
+            .unwrap()
+            .resolve_one("xray", Arch::X86_64)
+        };
+        let zip = ", archive = \"zip\", member = \"xray\"";
+        let p = one(
+            zip,
+            &format!(
+                "\"geosite.dat\" = \"{}\", \"geoip.dat\" = \"{ok}\"",
+                ok.to_uppercase()
+            ),
+        )
+        .unwrap();
+        let names: Vec<_> = p
+            .archive
+            .unwrap()
+            .assets
+            .into_iter()
+            .map(|a| (a.name, a.sha256))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("geoip.dat".to_string(), ok.clone()),
+                ("geosite.dat".to_string(), ok.clone())
+            ]
+        );
+        let e = one("", &format!("\"geoip.dat\" = \"{ok}\"")).unwrap_err();
+        assert!(e.contains("need an archive"), "{e}");
+        for bad in [
+            "a/geoip.dat",
+            "../geoip.dat",
+            "./geoip.dat",
+            "",
+            "xray",
+            "hysteria",
+            "sulam-node",
+        ] {
+            let e = one(zip, &format!("\"{bad}\" = \"{ok}\"")).unwrap_err();
+            assert!(e.contains("plain file name"), "{bad}: {e}");
+        }
+        let e = one(zip, "\"geoip.dat\" = \"abc\"").unwrap_err();
+        assert!(
+            e.contains("assets.geoip.dat") && e.contains("64 hex"),
+            "{e}"
+        );
+        // No assets: none.
+        assert!(one(zip, "").unwrap().archive.unwrap().assets.is_empty());
     }
 
     #[test]
