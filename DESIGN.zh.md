@@ -16,7 +16,7 @@ Sulam 是一个 monorepo。按运行位置，各部分分为五组：
 | 运营者网页应用 | 运营者的控制服务器 | 控制面板（买家）、管理后台（运营者） |
 | 收银台 | 买家的设备 | Eravon 应用（MVP）；Sulam 收银台弹窗日后再做 |
 | 服务器 | 运营者的 Linux 服务器 | 控制服务器、sulam-node、安装程序 |
-| 链上 | OP Mainnet（默认）或以太坊主网（测试用 Sepolia） | sulam-split |
+| 链上 | Base（默认）、OP Mainnet 或以太坊主网（测试用 Sepolia） | sulam-split |
 
 作者只托管公开静态页面。其余部分都由各运营者自行部署。
 
@@ -100,7 +100,7 @@ sulam-check / 行会 ──► 读取链上数据 + Zikaron ──► 合规等�
 
 ## 待解决问题
 
-1. OP Mainnet 与以太坊主网上每笔订单的 gas 成本，以及由此决定的最低套餐价格。
+1. Base、OP Mainnet 与以太坊主网上每笔订单的 gas 成本，以及由此决定的最低套餐价格。
 2. 收银台弹窗（日后）：从哪里提供，以及将 Eravon 的核验编译为 WebAssembly（[待决问题](PROPOSAL.zh.md#待决问题) 问题 2）。
 3. `--adopt` 首先应支持哪些面板？（后期阶段）
 4. Eravon 何时推出 iPhone 版？
