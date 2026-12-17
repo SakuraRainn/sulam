@@ -91,6 +91,10 @@
 //! # ip = "198.51.100.4"        # the node's own address on this server;
 //!                              # 443/tcp, 443/udp and its port 80 listen
 //!                              # only there (see [server] ip)
+//! # ip_check = "blacklists"    # step 0 on --role all|node: "off",
+//!                              # "blacklists" or "all" (blacklists and
+//!                              # IP databases). Absent: asked at the
+//!                              # terminal, skipped without one
 //! ```
 
 use std::fs;
@@ -154,6 +158,21 @@ pub struct Node {
     /// the node have separate public IPs (docs/design/node.md, "Shop and
     /// nodes on separate IPs"); `--role all` on mainnet needs both.
     pub ip: Option<IpAddr>,
+    /// The answer to step 0's IP check (docs/design/installer.md, "IP
+    /// check"); absent: asked at the terminal, skipped without one.
+    pub ip_check: Option<IpCheck>,
+}
+
+/// `[node] ip_check`: how much of `sulam ip-check` the install runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IpCheck {
+    /// No check.
+    Off,
+    /// DNS blacklists only.
+    Blacklists,
+    /// DNS blacklists and the IP databases, without asking.
+    All,
 }
 
 /// How the install runs.
@@ -1109,6 +1128,25 @@ price = "5"
         ] {
             let e = Config::parse(toml).unwrap_err();
             assert!(e.contains(says), "{toml}: {e}");
+        }
+    }
+
+    #[test]
+    fn the_ip_check_answer_is_off_blacklists_or_all() {
+        assert_eq!(Config::parse("").unwrap().node.ip_check, None);
+        for (v, want) in [
+            ("off", IpCheck::Off),
+            ("blacklists", IpCheck::Blacklists),
+            ("all", IpCheck::All),
+        ] {
+            let c = Config::parse(&format!("[node]\nip_check = \"{v}\"\n")).unwrap();
+            assert_eq!(c.node.ip_check, Some(want), "{v}");
+        }
+        for bad in ["\"databases\"", "\"ALL\"", "true"] {
+            assert!(
+                Config::parse(&format!("[node]\nip_check = {bad}\n")).is_err(),
+                "{bad}"
+            );
         }
     }
 
