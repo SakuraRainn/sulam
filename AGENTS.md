@@ -42,7 +42,7 @@ Rules for every agent (and person) that works in this repository.
 2. **No logs of buyers' traffic.** No code records source IPs, connection history, destinations, DNS queries or traffic content (G6), not even in debug logs. Xray and Hysteria run with access logs off.
 3. **No telemetry.** Nothing phones home: no analytics, crash reporting or update pings to the authors.
 4. **No fee to the authors** and no hidden recipient in the split.
-5. **No other ways to pay:** no cards, exchanges, hosted wallets, email or social logins; USDC only in the MVP (G3, G4).
+5. **No other ways to pay:** no cards, exchanges, hosted wallets, email or social logins; USDC or USDT only in the MVP, one token per shop (G3, G4).
 6. **No buyer addresses** in Sulam's own pages (G1).
 7. **No claim beyond what can be checked.** No-logs is "claimed" or "attested", never a bare "no logs".
 8. **No features built for crime:** no residential exit IPs, no inbound ports for hosting, no bulletproof hosting ([What Sulam can and cannot prevent](docs/proposal/operator-duties.md#what-sulam-can-and-cannot-prevent)).
