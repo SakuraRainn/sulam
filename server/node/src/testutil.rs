@@ -415,6 +415,16 @@ pub fn use_free_internal_ports(root: &crate::paths::Root) {
     crate::settings::save_node(root, &s).unwrap();
 }
 
+/// Puts stand-ins for Xray's geo data where the installer puts the real
+/// files, so the node starts its proxies (it does not read them itself).
+pub fn put_geo_files(root: &crate::paths::Root) {
+    for f in [crate::paths::GEOIP_DAT, crate::paths::GEOSITE_DAT] {
+        let path = root.path(f);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"stand-in").unwrap();
+    }
+}
+
 /// A self-signed certificate for `domain`, valid from yesterday for 90 days,
 /// standing in for a Let's Encrypt one. (chain PEM, key PEM)
 pub fn site_cert(domain: &str) -> (String, String) {

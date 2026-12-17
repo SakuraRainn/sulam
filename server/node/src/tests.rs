@@ -319,6 +319,7 @@ async fn a_node_with_its_own_site_starts_the_proxies_only_with_a_certificate() {
     args.site = Some(site.clone());
     join::join(&root, &ctl.token(), &args).await.unwrap();
     use_free_internal_ports(&root);
+    put_geo_files(&root);
     let at_join = ctl.state.lock().unwrap().join_endpoints.clone().unwrap();
     assert_eq!(at_join.hy2.pin_sha256, "");
     assert_eq!(at_join.hy2.sni, "n1.example.org");
@@ -381,6 +382,64 @@ async fn a_node_with_its_own_site_starts_the_proxies_only_with_a_certificate() {
     );
 }
 
+/// Without Xray's geo data the node starts neither proxy, and says why: it
+/// never lets Hysteria download data of its own (docs/design/node.md,
+/// "Traffic to China"). Once the files are back, both start.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_geo_data_the_proxies_do_not_start() {
+    let ctl = TestControl::start().await;
+    let root = temp_root("no-geo");
+    join::join(&root, &ctl.token(), &loopback_args())
+        .await
+        .unwrap();
+    use_free_internal_ports(&root);
+    // Only one of the two files, and that one empty.
+    std::fs::create_dir_all(root.path(paths::ASSET_DIR)).unwrap();
+    std::fs::write(root.path(paths::GEOSITE_DAT), b"").unwrap();
+    let r2 = root.clone();
+    let node = tokio::spawn(async move { run::run(fast(&r2), std::future::pending()).await });
+    let said = |name: &str| {
+        crate::log::capture::all().iter().any(|l| {
+            l.contains(&format!(
+                "cannot prepare {name}: Xray's geoip data in /opt/sulam/bin is not readable"
+            )) && l.contains("refuse traffic to China")
+        })
+    };
+    assert!(wait_for(10, || said("xray") && said("hysteria")).await);
+    assert!(wait_for(10, || ctl.reports().len() >= 2).await);
+    let (xc, hc) = (
+        root.path(paths::XRAY_CONFIG),
+        root.path(paths::HYSTERIA_CONFIG),
+    );
+    assert!(!xc.exists() && !hc.exists());
+    // geoip.dat back, geosite.dat still empty: still nothing.
+    std::fs::write(root.path(paths::GEOIP_DAT), b"geo").unwrap();
+    assert!(
+        wait_for(10, || crate::log::capture::all()
+            .iter()
+            .any(|l| l.contains(
+                "geosite data in /opt/sulam/bin is empty or not a file"
+            )))
+        .await
+    );
+    assert!(!xc.exists() && !hc.exists());
+    // Both in place: both configs are written, and Hysteria's names the
+    // files.
+    put_geo_files(&root);
+    assert!(wait_for(20, || xc.exists() && hc.exists()).await);
+    node.abort();
+    let h: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&hc).unwrap()).unwrap();
+    assert_eq!(
+        h["acl"]["geoip"],
+        root.path(paths::GEOIP_DAT).display().to_string()
+    );
+    assert_eq!(
+        h["acl"]["geosite"],
+        root.path(paths::GEOSITE_DAT).display().to_string()
+    );
+}
+
 /// The endpoints the node sends, at join and in its reports, carry the
 /// SHA-256 of its own Hysteria certificate and the flow its Xray config uses.
 #[tokio::test(flavor = "multi_thread")]
@@ -391,6 +450,7 @@ async fn endpoints_carry_the_hy2_pin_and_the_xray_flow() {
         .await
         .unwrap();
     use_free_internal_ports(&root);
+    put_geo_files(&root);
 
     // The pin, computed here from hy2.crt's DER.
     let pem = std::fs::read_to_string(root.path(paths::HY2_CRT)).unwrap();
