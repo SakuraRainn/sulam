@@ -20,7 +20,7 @@ use crate::app::App;
 use crate::config::REFUND_WINDOW_SECS;
 use crate::http::{Req, Resp};
 use crate::orders::{self, FlowError};
-use crate::page::{self, Lang, Msg, NodeLine, OrderView, Shown, Site};
+use crate::page::{self, Lang, Msg, NodeLine, OrderView, Shown, Site, Unopened};
 use crate::store::{CheckoutRec, Data, OrderRec, OrderStatus};
 use crate::subscription::{self, Format};
 use crate::util;
@@ -395,6 +395,7 @@ fn view(app: &App, d: &Data, o: &OrderRec) -> OrderView {
         dispute_closed: o.dispute_tx.is_some(),
         suspended: cred.is_some_and(|c| c.suspended),
         eravon_state: o.eravon_state.clone(),
+        unopened: unopened(o),
         chain_id: o.chain_id,
         instance: o.instance.clone(),
         // The same list as the subscription, worked out the same way.
@@ -412,6 +413,25 @@ fn view(app: &App, d: &Data, o: &OrderRec) -> OrderView {
             .unwrap_or_default(),
         more_nodes: d.trial_marked() && cred.is_some_and(|c| d.released(&c.id)),
     }
+}
+
+/// An `Ended` order that was never opened, and whether its payment is
+/// known to be back. Never opened: no credential and no opening
+/// transaction. Only `orders::opened` gives an order either, and `close`
+/// keeps `credential_id`, so an order that was opened keeps the sign
+/// after it ends. Back: the seller's send returned it (`refund_tx`), or
+/// the chain reads `cancelled`, the escrow in its refunded phase with no
+/// seats (../eravon crates/eravon-watch/src/poll.rs `standing`). `expired`
+/// and `revoked` say only that it can no longer open.
+fn unopened(o: &OrderRec) -> Option<Unopened> {
+    if o.status != OrderStatus::Ended || o.credential_id.is_some() || o.open_tx.is_some() {
+        return None;
+    }
+    Some(if o.refund_tx.is_some() || o.eravon_state == "cancelled" {
+        Unopened::Returned
+    } else {
+        Unopened::MaybeInEscrow
+    })
 }
 
 /// The JSON answer of `GET /api/orders/<c>` for an order.
