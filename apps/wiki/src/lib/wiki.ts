@@ -53,8 +53,8 @@ export const WIKI_PAGES: WikiPageMeta[] = [
     title: { en: 'Buyer guide', zh: '买家指南' },
     navLabel: { en: 'Buyer guide', zh: '买家指南' },
     summary: {
-      en: 'Pay in USDC through Eravon, use the subscription, get a refund or open a dispute',
-      zh: '通过 Eravon 用 USDC 付款、使用订阅、退款或发起争议',
+      en: 'Pay in USDC or USDT through Eravon, use the subscription, get a refund or open a dispute',
+      zh: '通过 Eravon 用 USDC 或 USDT 付款、使用订阅、退款或发起争议',
     },
   },
   {

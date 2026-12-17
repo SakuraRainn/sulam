@@ -6,7 +6,7 @@ import { pageHref } from '../lib/wiki';
 <WikiLayout
   lang="en"
   slug="features"
-  description="Sulam's defaults: Eravon escrow per order, 3-day refund window, monthly and installment plans, public operator accounts, ownerless split contract, Galeed judges, self-custody USDC payment, and honest no-logs labels."
+  description="Sulam's defaults: Eravon escrow per order, 3-day refund window, monthly and installment plans, public operator accounts, ownerless split contract, Galeed judges, self-custody USDC or USDT payment, and honest no-logs labels."
   toc={[
     { id: 'escrow', label: 'Escrow and refunds' },
     { id: 'accounts', label: 'Accounts and revenue split' },
@@ -26,7 +26,7 @@ import { pageHref } from '../lib/wiki';
       <dt>Escrowed payment per order</dt>
       <dd>
         Each order deploys its own <b class="zk">Eravon</b> escrow contract
-        holding the buyer’s USDC. Money never passes through any Sulam server;
+        holding the buyer’s payment. Money never passes through any Sulam server;
         the control server watches the chain, screens paid orders before opening
         them, and provisions credentials on the nodes.
       </dd>
@@ -110,13 +110,13 @@ import { pageHref } from '../lib/wiki';
   <h2 id="payment">Payment and judges</h2>
   <dl>
     <div>
-      <dt>Self-custody wallet and USDC only</dt>
+      <dt>Self-custody wallet, USDC or USDT only</dt>
       <dd>
         Buyers pay only from a crypto wallet they control—no bank cards, no
         paying from exchange accounts, and no third-party hosted wallets (no
         email or social logins). Only{' '}
-        <strong>USDC on Base (default), OP Mainnet or Ethereum mainnet</strong> is
-        accepted, with no Sulam token. In the MVP, payment runs through the{' '}
+        <strong>USDC or USDT on Base, OP Mainnet or Ethereum mainnet</strong> is
+        accepted, one token per shop (USDC on Base by default), with no Sulam token. In the MVP, payment runs through the{' '}
         <b class="zk">Eravon</b> app (desktop or Android); a browser-extension
         and WalletConnect checkout popup is planned for a later phase.
       </dd>
