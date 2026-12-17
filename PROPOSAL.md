@@ -44,7 +44,7 @@ These are the defaults every Sulam service ships with. An operator can change th
 | G1 | Every transaction and balance **on the operator's side** (orders, refunds, payouts, donations) is public and searchable on chain. Sulam's own tools never show buyers' addresses. They are still visible to anyone who looks up an order contract on a block explorer, since that's how the chain works. | Any block explorer: order contracts, split contract, payouts. |
 | G2 | A fixed percentage of revenue (**3%**) goes to the upstream maintainers: Xray-core (XTLS project) and Hysteria (apernet), each to an address it publishes. Until Hysteria publishes one, Xray receives the whole 3%. | The split contract's code and shares ([Revenue split (G2)](docs/proposal/mechanisms.md#revenue-split-g2)). |
 | G3 | Buyers pay only from a crypto wallet they control: the Eravon app's built-in wallet, or (once the checkout window exists, [Payment (G3, G4)](docs/proposal/mechanisms.md#payment-g3-g4)) a browser extension (MetaMask, Phantom, Rabby and the like) or a phone wallet connected through WalletConnect. No cards, no paying from an exchange account, and no wallet hosted by a third party, including email or social logins (Google, X and so on). | Payment goes only through Eravon; every payment comes from an ordinary wallet address on chain. |
-| G4 | Payment is in ERC-20 tokens only. For the MVP, only **USDC on OP Mainnet or Ethereum mainnet** is accepted. OP Mainnet is the default because gas there is much cheaper. | The order contracts' token address. |
+| G4 | Payment is in ERC-20 tokens only. For the MVP, only **USDC on Base, OP Mainnet or Ethereum mainnet** is accepted. Base is the default because gas there is much cheaper; OP Mainnet costs about the same. | The order contracts' token address. |
 | G5 | **Refund guarantee.** Within **3 days** of delivery, the buyer gets a full refund, no questions asked. During those 3 days the subscription runs at full speed but is capped at **10% of the plan's traffic**, and uses only the service's trial nodes, if it has any. The buyer can lift the cap early by confirming the order, which gives up the refund. | The product's published Eravon terms: confirmation window and refund levels. The cap is enforced by the node software; the subscription lists only trial nodes until the cap lifts. |
 | G6 | **No activity logs in Sulam's software.** Sulam's node software keeps no record of buyers' source IPs, connection history, destinations, DNS queries or traffic content. It keeps only what the service needs to run ([Data retention](docs/proposal/operator-duties.md#data-retention)). Sulam can't stop an operator from logging with other software on their servers, so every service shows how its no-logs promise is backed: **claimed** or **attested**. | **Attested** (level 3): a hardware report shows the server runs only the release recorded in Zikaron ([Transparency and conformance (G1)](docs/proposal/mechanisms.md#transparency-and-conformance-g1)). **Claimed** (levels 1–2): only the operator's word and the open-source code. |
 | G7 | **Acceptable use.** The service may not be used for the specific crimes listed in the policy ([Acceptable use policy (template)](docs/proposal/operator-duties.md#acceptable-use-policy-template)). Censorship circumvention, private communication and lawful security research are explicitly allowed. | The published policy. |
@@ -71,7 +71,7 @@ These are the defaults every Sulam service ships with. An operator can change th
 
 - Judges publish covenants and rule on cases. Guilds vouch for their judges.
 - Verifiers carry out tasks that judges dispatch. For Sulam, that means testing node reachability, protocol handshakes, speed and how much traffic was actually used, then signing a report.
-- Every ledger is anchored to the registry contract, which stands at the same address on Ethereum mainnet and OP Mainnet. (Zikaron release records stay on Ethereum mainnet, [Zikaron: the record of each release](#zikaron-the-record-of-each-release).)
+- Every ledger is anchored to the registry contract, which stands at the same address on Ethereum mainnet, OP Mainnet and Base. (Zikaron release records stay on Ethereum mainnet, [Zikaron: the record of each release](#zikaron-the-record-of-each-release).)
 - Guilds also audit Sulam operators for conformance ([Transparency and conformance (G1)](docs/proposal/mechanisms.md#transparency-and-conformance-g1)).
 
 ### Zikaron: the record of each release
@@ -140,7 +140,7 @@ Sulam is closest to **panel software plus Eravon escrow, Galeed judges and publi
 | Risk | Notes |
 |---|---|
 | **Buyer privacy** | G1 covers only the operator's side, and Sulam's tools never show buyer addresses. But every order contract is still readable on a block explorer, so a buyer whose wallet can be linked to their real identity (for example through a KYC exchange) can still be seen paying for a circumvention service. Buyers should pay from a fresh wallet. |
-| **Gas** | Each order deploys a contract, then needs an approval and a payment; a refund adds more. On Ethereum mainnet that's too expensive for cheap monthly plans. OP Mainnet is the default for this reason, and yearly plans are sold as monthly installments ([Plans, delivery and refunds (G5)](docs/proposal/mechanisms.md#plans-delivery-and-refunds-g5)) so that a longer term doesn't widen the G9 gap. |
+| **Gas** | Each order deploys a contract, then needs an approval and a payment; a refund adds more. On Ethereum mainnet that's too expensive for cheap monthly plans. Base is the default for this reason (OP Mainnet costs about the same), and yearly plans are sold as monthly installments ([Plans, delivery and refunds (G5)](docs/proposal/mechanisms.md#plans-delivery-and-refunds-g5)) so that a longer term doesn't widen the G9 gap. |
 | **Refund abuse** | See [Plans, delivery and refunds (G5)](docs/proposal/mechanisms.md#plans-delivery-and-refunds-g5). |
 | **Hosting providers end the contract** | Providers can drop an operator over abuse complaints even when no law was broken. Likely more pressing than criminal exposure. |
 | **Node IPs blocklisted** | Spam or attacks from one buyer lead to captchas or blocks for everyone on that node. |
@@ -163,7 +163,7 @@ In scope:
 - sulam-check with level-1 conformance.
 - The level-2 audit checklist for guilds.
 - Payment through the Eravon app (call and return): "Pay with Eravon" on the operator's site, and a return page that checks the receipt and the chain.
-- USDC on OP Mainnet and Ethereum mainnet.
+- USDC on Base, OP Mainnet and Ethereum mainnet.
 - Monthly plans, and yearly plans as Eravon installments.
 - The 3-day refund window: unconditional refunds issued by the operator's server, a 10% traffic cap enforced by sulam-node, and "Keep and unlock" through Eravon's confirmation.
 - Templates: acceptable use policy, terms (3-day refund), and a guide for legal requests.
@@ -182,7 +182,7 @@ Out of scope for the MVP:
 
 1. The donation share is 3%. What is the confirmed address for each maintainer?
 2. The checkout window (later): where is it served from (each operator's domain, a shared address, or IPFS), and can Eravon's Rust checks be compiled to WebAssembly for it?
-3. Default plan prices on OP Mainnet and Ethereum mainnet.
+3. Default plan prices on Base, OP Mainnet and Ethereum mainnet.
 4. Which judges and guilds should the templates suggest as candidates?
 5. G9: when will Eravon have a long-term escrow contract type, and how should it release funds (monthly stages, a daily stream)?
 6. Which settings may operators change without it counting as a deviation (ports, domain, plan sizes, …)?
