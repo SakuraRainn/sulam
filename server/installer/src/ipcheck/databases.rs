@@ -1,6 +1,8 @@
 //! Public IP databases (docs/design/installer.md, "IP check"), asked only
 //! after the operator's yes. Each request is one HTTPS GET whose URL holds
-//! nothing but the IP; the User-Agent is the fixed word "sulam".
+//! nothing but the IP, and the User-Agent is curl's ([`USER_AGENT`]): it
+//! names neither Sulam nor the operator, so the database cannot tell that
+//! proxy software is checking this IP.
 //!
 //! The databases were chosen by their published terms (checked
 //! 2026-12-17): no account or API key, and use by a paid service allowed.
@@ -32,6 +34,10 @@ use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use crate::site::library::{Fetcher, Got};
+
+/// The User-Agent of the requests: the one curl 8.5.0 sends, common and
+/// generic. Not "sulam" and not the HTTP library's own name.
+pub const USER_AGENT: &str = "curl/8.5.0";
 
 /// The largest answer read from a database.
 pub const MAX_BODY: u64 = 64 * 1024;
@@ -206,7 +212,7 @@ pub fn ask(ip: IpAddr, fetcher: &mut dyn Fetcher) -> Vec<(Db, Result<Said, Strin
 }
 
 /// HTTPS with rustls and the Mozilla roots, short timeouts, and the
-/// User-Agent "sulam" (nothing about the operator or the server).
+/// generic [`USER_AGENT`] (nothing about Sulam, the operator or the server).
 pub struct HttpsFetcher {
     agent: Agent,
 }
@@ -224,7 +230,7 @@ impl HttpsFetcher {
             .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(10)))
             .timeout_connect(Some(Duration::from_secs(5)))
-            .user_agent("sulam")
+            .user_agent(USER_AGENT)
             .build()
             .into();
         HttpsFetcher { agent }
@@ -310,6 +316,14 @@ mod tests {
         "mobile": false
     }
 }"#;
+
+    #[test]
+    fn the_user_agent_names_no_project() {
+        assert_eq!(USER_AGENT, "curl/8.5.0");
+        let ua = format!("{:?}", HttpsFetcher::new().agent.config().user_agent());
+        assert!(ua.contains("curl/8.5.0"), "{ua}");
+        assert!(!ua.to_ascii_lowercase().contains("sulam"), "{ua}");
+    }
 
     #[test]
     fn urls_hold_only_the_ip() {
