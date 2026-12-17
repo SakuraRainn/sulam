@@ -44,7 +44,7 @@ These are the defaults every Sulam service ships with. An operator can change th
 | G1 | Every transaction and balance **on the operator's side** (orders, refunds, payouts, donations) is public and searchable on chain. Sulam's own tools never show buyers' addresses. They are still visible to anyone who looks up an order contract on a block explorer, since that's how the chain works. | Any block explorer: order contracts, split contract, payouts. |
 | G2 | A fixed percentage of revenue (**3%**) goes to the upstream maintainers: Xray-core (XTLS project) and Hysteria (apernet), each to an address it publishes. Until Hysteria publishes one, Xray receives the whole 3%. | The split contract's code and shares ([Revenue split (G2)](docs/proposal/mechanisms.md#revenue-split-g2)). |
 | G3 | Buyers pay only from a crypto wallet they control: the Eravon app's built-in wallet, or (once the checkout window exists, [Payment (G3, G4)](docs/proposal/mechanisms.md#payment-g3-g4)) a browser extension (MetaMask, Phantom, Rabby and the like) or a phone wallet connected through WalletConnect. No cards, no paying from an exchange account, and no wallet hosted by a third party, including email or social logins (Google, X and so on). | Payment goes only through Eravon; every payment comes from an ordinary wallet address on chain. |
-| G4 | Payment is in ERC-20 tokens only. For the MVP, only **USDC on Base, OP Mainnet or Ethereum mainnet** is accepted. Base is the default because gas there is much cheaper; OP Mainnet costs about the same. | The order contracts' token address. |
+| G4 | Payment is in ERC-20 tokens only. For the MVP, only **USDC or USDT on Base, OP Mainnet or Ethereum mainnet** is accepted. Each shop takes one token on one chain, chosen when it is set up. The default is USDC on Base: gas there is much cheaper (OP Mainnet costs about the same), and USDT on Base is a bridged token with less trading. | The order contracts' token address. |
 | G5 | **Refund guarantee.** Within **3 days** of delivery, the buyer gets a full refund, no questions asked. During those 3 days the subscription runs at full speed but is capped at **10% of the plan's traffic**, and uses only the service's trial nodes, if it has any. The buyer can lift the cap early by confirming the order, which gives up the refund. | The product's published Eravon terms: confirmation window and refund levels. The cap is enforced by the node software; the subscription lists only trial nodes until the cap lifts. |
 | G6 | **No activity logs in Sulam's software.** Sulam's node software keeps no record of buyers' source IPs, connection history, destinations, DNS queries or traffic content. It keeps only what the service needs to run ([Data retention](docs/proposal/operator-duties.md#data-retention)). Sulam can't stop an operator from logging with other software on their servers, so every service shows how its no-logs promise is backed: **claimed** or **attested**. | **Attested** (level 3): a hardware report shows the server runs only the release recorded in Zikaron ([Transparency and conformance (G1)](docs/proposal/mechanisms.md#transparency-and-conformance-g1)). **Claimed** (levels 1–2): only the operator's word and the open-source code. |
 | G7 | **Acceptable use.** The service may not be used for the specific crimes listed in the policy ([Acceptable use policy (template)](docs/proposal/operator-duties.md#acceptable-use-policy-template)). Censorship circumvention, private communication and lawful security research are explicitly allowed. | The published policy. |
@@ -62,7 +62,7 @@ These are the defaults every Sulam service ships with. An operator can change th
 ### Eravon: selling and escrow
 
 - Each plan (for example "100 GB / 30 days") is published as an Eravon product with a payment link.
-- Each order deploys its own Eravon standard contract (an EIP-1167 proxy) that holds the buyer's USDC in escrow.
+- Each order deploys its own Eravon standard contract (an EIP-1167 proxy) that holds the buyer's payment (USDC or USDT) in escrow.
 - Each product sets a delivery window and a confirmation window, plus refund levels from 0% to 100%.
 - For each product, the operator chooses which judges and guilds to offer. When paying, the buyer picks one of them. If the buyer picks a guild, the guild draws one of its members to sit on the case. If only one candidate is offered, the buyer has no real choice.
 - In a dispute, that judge rules on which refund level applies.
@@ -122,7 +122,7 @@ The details are in [docs/proposal/operator-duties.md](docs/proposal/operator-dut
 
 | | Paid decentralized VPNs (Orchid, Mysterium, Sentinel, Nym) | 机场 panel software (SSPanel, V2Board, Xboard) | Tor | Sulam |
 |---|---|---|---|---|
-| Payment | Their own token | Ordinary payment channels | Free | USDC, no token |
+| Payment | Their own token | Ordinary payment channels | Free | USDC or USDT, no token of its own |
 | Buyer protection | Minimal | None | n/a | Escrow, 3-day refund, a judge |
 | Revenue sharing | Per use, by the protocol | Referral commissions | Unpaid volunteers | Fixed shares, public on chain |
 | Who runs nodes | Anyone, often on home connections | The service owner | Volunteers | Contributors, in data centres, with network defaults |
@@ -153,7 +153,7 @@ Sulam is closest to **panel software plus Eravon escrow, Galeed judges and publi
 
 ## MVP scope
 
-The authors publish software under the MIT licence; the MVP is proven on the Sepolia testnet (Eravon supports test USDC there). Running the first mainnet service is a decision for an independent operator.
+The authors publish software under the MIT licence; the MVP is proven on the Sepolia testnet (Eravon supports test USDC and USDT there). Running the first mainnet service is a decision for an independent operator.
 
 In scope:
 - sulam-node for VLESS and Hysteria 2, with the network defaults and no activity logs.
@@ -163,7 +163,7 @@ In scope:
 - sulam-check with level-1 conformance.
 - The level-2 audit checklist for guilds.
 - Payment through the Eravon app (call and return): "Pay with Eravon" on the operator's site, and a return page that checks the receipt and the chain.
-- USDC on Base, OP Mainnet and Ethereum mainnet.
+- USDC or USDT on Base, OP Mainnet and Ethereum mainnet; one token per shop.
 - Monthly plans, and yearly plans as Eravon installments.
 - The 3-day refund window: unconditional refunds issued by the operator's server, a 10% traffic cap enforced by sulam-node, and "Keep and unlock" through Eravon's confirmation.
 - Templates: acceptable use policy, terms (3-day refund), and a guide for legal requests.

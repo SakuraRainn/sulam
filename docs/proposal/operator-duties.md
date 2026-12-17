@@ -52,7 +52,7 @@ When a complaint or legal request comes in:
 - Whether a paid proxy service is legal where they live, and which regions they may serve.
 - Sanctions: blocking versus returning funds held in escrow.
 - Export controls on encrypted services, where they apply.
-- Tax on USDC income, and business registration.
+- Tax on USDC or USDT income, and business registration.
 - Liability protections for a pure transit provider in their jurisdiction.
 
 ## What Sulam can and cannot prevent
@@ -61,7 +61,7 @@ Software cannot fully stop unlawful use, and no other proxy or VPN software can 
 
 1. **Lawful defaults.** Network limits, sanctions screening, the use-policy template, the abuse workflow and transparency reports come built in ([Operator duties: legal, abuse and compliance](operator-duties.md)).
 2. **Visibility.** Removing a safeguard costs the operator its conformance level ([Transparency and conformance (G1)](mechanisms.md#transparency-and-conformance-g1)). Buyers, judges and hosting providers can see that.
-3. **Refusal by others.** Guilds and judges choose which operators they serve, and can refuse those that aren't conformant or ignore abuse. Hosting providers drop operators that generate abuse. Circle can freeze USDC at sanctioned or criminal addresses.
+3. **Refusal by others.** Guilds and judges choose which operators they serve, and can refuse those that aren't conformant or ignore abuse. Hosting providers drop operators that generate abuse. Circle and Tether can freeze USDC and USDT at sanctioned or criminal addresses.
 4. **Nothing built for crime.** The authors never advertise to criminals, never present Sulam as protection from law enforcement, and never add features whose main purpose is crime, such as bulletproof hosting, residential exit IPs, or inbound ports for hosting services.
 
 What stays unsolved: a determined operator can fork the code, strip every safeguard, and serve criminals. Sulam can't prevent that. Such a service fails conformance, loses every listing, and has no judges willing to serve it. The authors have no part in it and receive nothing from it.
