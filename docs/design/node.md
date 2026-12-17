@@ -63,11 +63,11 @@ The same defaults on every node would let anyone list all Sulam nodes with one s
 
 **What this does not fix.** Anyone who buys a plan learns the node addresses in it. And the node's web server is the same program on every install, so it can still be fingerprinted from how it answers HTTP. Whether all this is enough against a given censor is only known by testing from inside that network; Sulam makes no claim about it until operators there have run nodes and reported.
 
-## Traffic to China (planned)
+## Traffic to China
 
-A node refuses traffic to Chinese addresses, as a second line behind the apps' rules ([Traffic to China](control.md#traffic-to-china-planned)). Without it, a buyer in global mode, or an app without the bypass setting, would send Chinese apps' traffic out from the node's IP.
+A node refuses traffic to Chinese addresses, as a second line behind the apps' rules ([Traffic to China](control.md#traffic-to-china)). Without it, a buyer in global mode, or an app without the bypass setting, would send Chinese apps' traffic out from the node's IP.
 
-- **Xray:** a routing rule sends `geosite:cn` and `geoip:cn` to a blackhole outbound. Domain rules are needed as well as IP rules: an IP list alone misses some sites. The routing resolves a domain that matches no domain rule, to check its IP (`domainStrategy: IPIfNonMatch`).
+- **Xray:** two routing rules send `geosite:cn` (by domain) and `geoip:cn` (by address) to a blackhole outbound. Domain rules are needed as well as IP rules: an IP list alone misses some sites. The routing resolves a domain that matches no domain rule, to check its IP (`domainStrategy: IPIfNonMatch`).
 - **Hysteria:** ACL rules `reject(geosite:cn)` and `reject(geoip:cn)`, with `acl.geoip` and `acl.geosite` set to local files. With a file given, Hysteria loads it and never downloads one (app/v2.14.0, `app/internal/utils/geoloader.go`).
-- **The data:** `geoip.dat` and `geosite.dat` from the Xray release the installer already pins (`Xray-linux-64.zip` holds both). The installer extracts them with the `xray` program and checks their hashes against the pin. Both proxies use the same files. They change only when the pinned Xray changes.
+- **The data:** `geoip.dat` and `geosite.dat` from the Xray release the installer already pins (`Xray-linux-64.zip` holds both). The installer takes them out of the zip with the `xray` program, checks each against its own hash in `release-pins.toml` (`assets`), and puts them next to it in `/opt/sulam/bin`. Xray finds them there through `XRAY_LOCATION_ASSET`; Hysteria is given their paths. Both proxies use the same files. They change only when the pinned Xray changes. If either file is missing or empty, sulam-node starts neither proxy and says why.
 - **The cost:** a buyer whose app sends Chinese sites through the proxy gets an error for those sites, never a leak. If the app's lists and the node's lists differ, a site the app sends through the proxy may be refused.

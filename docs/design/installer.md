@@ -10,7 +10,7 @@ Part of [DESIGN.md](../../DESIGN.md).
 - `--role all`: control server and one node on the same server, for testing or a very small service.
 - `--adopt`: takes over an existing proxy service and its customers ([Two ways in](adopt.md), later phase).
 - `--binaries <dir>`: Sepolia only. Takes Sulam's own programs (sulam-control, sulam-node) from a folder of builds made from source, while no Sulam release is pinned. See step 1.
-- `sulam ip-check`: checks how this server's public IP looks to blacklists and IP databases, and prints links to test it from China. Planned, not built.
+- `sulam ip-check`: checks how this server's public IP looks to blacklists and IP databases, and prints links to test it from China. See [IP check](#ip-check).
 - Checks each downloaded build's hash against the release it pins, so it doesn't have to trust the download server; later, against the release recorded in Zikaron on chain. No Sulam release is pinned yet, so step 1 stops for now, unless `--binaries` is given on Sepolia.
 
 ## Setup flow
@@ -50,7 +50,13 @@ Every step records its progress in `/var/lib/sulam/install-state.json`; after a 
 
 With `[server] ip` and `[node] ip`, each row is open only on its own service's address: 8443/tcp and the shop's 80/tcp on the first; 443/tcp, 443/udp and the node's 80/tcp on the second.
 
-## IP check (planned)
+## IP check
+
+Built. `sulam ip-check [--ip <addr>] [--databases] [--config sulam.toml]`. Without `--ip` it checks `[node] ip`, else `[server] public_ip`, else the first public address on this server's interfaces. It exits 0 whatever it finds.
+- Blacklists: DroneBL (`dnsbl.dronebl.org`), PSBL (`psbl.surriel.com`) and the dan.me.uk Tor list (`tor.dan.me.uk`), chosen because their terms allow any user, a paid service included. Spamhaus is left out: its free use is non-commercial only. Refusal answers (127.255.255.x) count as "could not check". IPv4 only.
+- IP databases: freeipapi.com and ipwho.is. Neither needs an account, and both allow commercial use. Their free answers carry few flags: freeipapi.com's `isProxy` also counts hosting providers, so it is shown but never warned about.
+- China: it prints `https://ping.pe/<ip>`; the operator runs that page's TCP test on port 443.
+- Each lookup and request times out after 5–10 seconds.
 
 `sulam ip-check [--ip <addr>] [--databases]` reports how the node's public IP looks to the outside. It is advice: it never stops an install. Nothing it finds is stored.
 

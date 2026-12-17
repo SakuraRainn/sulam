@@ -10,7 +10,7 @@
 - `--role all`：在同一台服务器上安装控制服务器和一个节点，用于测试或很小的服务。
 - `--adopt`：接管已有的代理服务及其客户（[两种接入方式](adopt.zh.md)，后期阶段）。
 - `--binaries <dir>`：仅限 Sepolia。在 Sulam 尚未固定任何发布版本时，从运营者自己用源代码构建的文件夹中取 Sulam 自己的程序（sulam-control、sulam-node）。见第 1 步。
-- `sulam ip-check`：检查本服务器的公网 IP 在黑名单和 IP 数据库中的情况，并给出从中国测试它的链接。计划中，尚未实现。
+- `sulam ip-check`：检查本服务器的公网 IP 在黑名单和 IP 数据库中的情况，并给出从中国测试它的链接。见 [IP 检查](#ip-检查)。
 - 将每个下载的构建的哈希与安装程序固定的版本比对，因此无需信任下载服务器；以后改为与链上 Zikaron 记录的版本比对。Sulam 目前还没有固定任何发布版本，所以第 1 步暂时会停下，除非在 Sepolia 上使用 `--binaries`。
 
 ## 安装流程
@@ -50,7 +50,13 @@ sulam install --role control                    # 或只装控制服务器
 
 设了 `[server] ip` 和 `[node] ip` 时，每一行只在对应服务的地址上开放：8443/tcp 和店铺的 80/tcp 在前者；443/tcp、443/udp 和节点的 80/tcp 在后者。
 
-## IP 检查（计划中）
+## IP 检查
+
+已实现。`sulam ip-check [--ip <地址>] [--databases] [--config sulam.toml]`。不给 `--ip` 时，检查 `[node] ip`，否则 `[server] public_ip`，否则本服务器网卡上的第一个公网地址。无论结果如何都以 0 退出。
+- 黑名单：DroneBL（`dnsbl.dronebl.org`）、PSBL（`psbl.surriel.com`）和 dan.me.uk 的 Tor 名单（`tor.dan.me.uk`）。选它们是因为其条款允许任何人使用，包括收费服务。未用 Spamhaus：它的免费使用只限非商业。拒绝应答（127.255.255.x）算作"无法检查"。只查 IPv4。
+- IP 数据库：freeipapi.com 和 ipwho.is。两者都不需要账号，都允许商业使用。它们的免费回答标记很少：freeipapi.com 的 `isProxy` 也包括主机商，所以只显示，不发警告。
+- 中国：打印 `https://ping.pe/<ip>`，由运营者在该页面对 443 端口运行 TCP 测试。
+- 每次查询和请求在 5–10 秒后超时。
 
 `sulam ip-check [--ip <地址>] [--databases]` 报告节点公网 IP 在外部看来如何。它只是建议：从不阻止安装。检查结果不会保存。
 
