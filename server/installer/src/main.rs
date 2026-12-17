@@ -5,6 +5,7 @@ mod download;
 mod eravon;
 mod fsutil;
 mod install;
+mod ipcheck;
 mod nodesite;
 mod paths;
 mod preflight;
@@ -18,6 +19,7 @@ mod system;
 mod term;
 mod tls;
 
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -32,6 +34,7 @@ Usage:
   sulam install --role all|control|node [--network sepolia|op-mainnet|mainnet]
                 [--config sulam.toml] [--join <token>] [--binaries <dir>]
   sulam install --resume [--join <token>] [--binaries <dir>]
+  sulam ip-check [--ip <addr>] [--databases] [--config sulam.toml]
 
 preflight  Checks that this server can run Sulam. Changes nothing.
 install    Runs preflight, then sets up Sulam (docs/design/installer.md).
@@ -43,7 +46,12 @@ install    Runs preflight, then sets up Sulam (docs/design/installer.md).
            --resume continues a failed install from the step that failed.
            --binaries takes Sulam's own programs (sulam-control,
              sulam-node) from a folder of builds made from source,
-             instead of a pinned release. Sepolia only.";
+             instead of a pinned release. Sepolia only.
+ip-check   Shows how this server's public IP looks to DNS blacklists and,
+             with --databases or a yes, to public IP databases; prints a
+             link to test it from China. Stores nothing.
+           --ip checks that address; default: [node] ip from --config,
+             else the first public address on this server.";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Cmd {
@@ -55,6 +63,11 @@ enum Cmd {
         start: Start,
         join: Option<String>,
         binaries: Option<PathBuf>,
+    },
+    IpCheck {
+        ip: Option<IpAddr>,
+        databases: bool,
+        config: Option<PathBuf>,
     },
 }
 
@@ -72,6 +85,8 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
     let mut config = None;
     let mut resume = false;
     let mut binaries = None;
+    let mut ip = None;
+    let mut databases = false;
     let mut it = rest.iter();
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -94,6 +109,17 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
             "--config" => config = Some(PathBuf::from(value()?)),
             "--resume" => resume = true,
             "--binaries" => binaries = Some(PathBuf::from(value()?)),
+            "--ip" => {
+                let v = value()?;
+                let a: IpAddr = v
+                    .parse()
+                    .map_err(|_| format!("--ip {v:?}: not an IP address"))?;
+                if !preflight::is_public(a) {
+                    return Err(format!("--ip {a}: not a public address"));
+                }
+                ip = Some(a);
+            }
+            "--databases" => databases = true,
             "--adopt" => {
                 return Err(format!("{flag} is not implemented yet"));
             }
@@ -101,7 +127,21 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
         }
     }
 
+    if cmd != "ip-check" && (ip.is_some() || databases) {
+        return Err("--ip and --databases are only for ip-check".into());
+    }
     match cmd.as_str() {
+        "ip-check" => {
+            if role.is_some() || network.is_some() || join.is_some() || resume || binaries.is_some()
+            {
+                return Err("ip-check takes only --ip, --databases and --config".into());
+            }
+            Ok(Cmd::IpCheck {
+                ip,
+                databases,
+                config,
+            })
+        }
         "preflight" => {
             if network.is_some()
                 || join.is_some()
@@ -177,6 +217,11 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
+        Cmd::IpCheck {
+            ip,
+            databases,
+            config,
+        } => ip_check(ip, databases, config.as_deref()),
         Cmd::Install {
             start,
             join,
@@ -207,6 +252,67 @@ fn join_token(join: Option<String>) -> Result<Option<String>, String> {
             Ok(Some(t.to_string()))
         }
         _ => Ok(join),
+    }
+}
+
+/// `sulam ip-check`: exits 0 whatever it finds; 1 when there is no IP to
+/// check or the config cannot be read.
+fn ip_check(ip: Option<IpAddr>, databases: bool, config: Option<&std::path::Path>) -> ExitCode {
+    let ip = match ip {
+        Some(ip) => Some(ip),
+        None => match config::Config::load(config) {
+            Ok(c) => ipcheck::node_ip(&c, &preflight::public_addrs()),
+            Err(e) => {
+                eprintln!("sulam: {e}");
+                return ExitCode::FAILURE;
+            }
+        },
+    };
+    let Some(ip) = ip else {
+        eprintln!(
+            "sulam: no public address on this server's interfaces; give one with --ip \
+             (this check asks no outside service for it)."
+        );
+        return ExitCode::FAILURE;
+    };
+    let mut fetcher = ipcheck::databases::HttpsFetcher::new();
+    let report = ipcheck::command(
+        ip,
+        databases,
+        &mut ipcheck::Deps {
+            lookup: &ipcheck::dnsbl::system_lookup,
+            fetcher: &mut fetcher,
+            term: &mut term::Tty,
+        },
+    );
+    sulam_core::outln!("{report}");
+    ExitCode::SUCCESS
+}
+
+/// Step 0's IP check, after the other preflight checks, on a role that
+/// runs a node. Advice only: it never stops the install, and a rerun just
+/// checks again.
+fn install_ip_check(role: Role, config: &config::Config) {
+    if !matches!(role, Role::All | Role::Node) {
+        return;
+    }
+    let ip = ipcheck::node_ip(config, &preflight::public_addrs());
+    let mut fetcher = ipcheck::databases::HttpsFetcher::new();
+    let done = ipcheck::in_install(
+        ip,
+        config.node.ip_check,
+        &mut ipcheck::Deps {
+            lookup: &ipcheck::dnsbl::system_lookup,
+            fetcher: &mut fetcher,
+            term: &mut term::Tty,
+        },
+    );
+    match done {
+        ipcheck::InInstall::Off => {
+            sulam_core::outln!("IP check: off ([node] ip_check = \"off\").")
+        }
+        ipcheck::InInstall::Skipped(line) => sulam_core::outln!("{line}"),
+        ipcheck::InInstall::Ran(report) => sulam_core::outln!("{report}"),
     }
 }
 
@@ -263,6 +369,7 @@ fn install(
     if !preflight_passes(role, operator_serves_80, &addresses) {
         return Err("preflight failed".into());
     }
+    install_ip_check(role, &config);
     let mut system = runner::System;
     let mut dry = runner::DryRun;
     let runner: &mut dyn runner::Runner = if root.is_system() {
@@ -418,6 +525,41 @@ mod tests {
         }
         assert!(p("install --role all --binaries").is_err());
         assert!(p("preflight --binaries b").is_err());
+    }
+
+    #[test]
+    fn ip_check() {
+        assert_eq!(
+            p("ip-check"),
+            Ok(Cmd::IpCheck {
+                ip: None,
+                databases: false,
+                config: None
+            })
+        );
+        assert_eq!(
+            p("ip-check --ip 45.77.10.5 --databases"),
+            Ok(Cmd::IpCheck {
+                ip: Some("45.77.10.5".parse().unwrap()),
+                databases: true,
+                config: None
+            })
+        );
+        assert_eq!(
+            p("ip-check --config sulam.toml"),
+            Ok(Cmd::IpCheck {
+                ip: None,
+                databases: false,
+                config: Some("sulam.toml".into())
+            })
+        );
+        assert!(p("ip-check --ip").is_err());
+        assert!(p("ip-check --ip node.example").is_err());
+        assert!(p("ip-check --ip 10.0.0.2").is_err());
+        assert!(p("ip-check --role node").is_err());
+        assert!(p("ip-check --resume").is_err());
+        assert!(p("preflight --databases").is_err());
+        assert!(p("install --role all --ip 45.77.10.5").is_err());
     }
 
     #[test]

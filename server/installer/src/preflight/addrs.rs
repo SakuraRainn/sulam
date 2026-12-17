@@ -225,6 +225,15 @@ fn global_ipv6(if_inet6: &str) -> Vec<Ipv6Addr> {
         .collect()
 }
 
+/// True for an address that can be reached from the internet (the same
+/// rule as the address check).
+pub fn is_public(a: IpAddr) -> bool {
+    match a {
+        IpAddr::V4(v4) => is_public_v4(v4),
+        IpAddr::V6(v6) => is_public_v6(v6),
+    }
+}
+
 fn is_public_v4(a: Ipv4Addr) -> bool {
     let [b0, b1, ..] = a.octets();
     let shared = b0 == 100 && (64..128).contains(&b1); // 100.64.0.0/10, carrier-grade NAT

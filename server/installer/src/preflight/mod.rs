@@ -19,7 +19,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-pub use addrs::Addresses;
+pub use addrs::{Addresses, is_public};
 pub use os::NFT_PATHS;
 pub use ports::{Port, Proto};
 
