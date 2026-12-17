@@ -10,6 +10,16 @@
 //! install it into `/opt/sulam/bin` atomically. Nothing downloaded is run, and
 //! nothing reaches `/opt/sulam/bin` before its hash has matched.
 //!
+//! A pin's `assets` are data files from the same archive: Xray's
+//! `geoip.dat` and `geosite.dat` (docs/design/node.md, "Traffic to China").
+//! Each is checked against its own pinned hash and installed next to the
+//! program, `0644`, before the program. Xray looks for them there: in
+//! `XRAY_LOCATION_ASSET` if set, else next to its own binary (Xray-core
+//! v26.11.9 common/platform/others.go `GetAssetLocation`); sulam-node sets
+//! that variable to this folder and gives Hysteria the same files. A later
+//! run puts back a missing or changed one, and restarts the service as for
+//! a changed program.
+//!
 //! On Sepolia, `--binaries <dir>` takes Sulam's own programs from local
 //! builds instead (see `local.rs`); everything else is still downloaded and
 //! checked against its pin.
@@ -93,7 +103,7 @@ fn install_all(
     let mut noted = false;
     for pin in pins {
         let dest = bin.join(&pin.name);
-        if already_installed(ctx, pin, &dest) {
+        if already_installed(ctx, pin, &dest) && assets_in_place(pin, &bin) {
             sulam_core::outln!("  {} {}: installed earlier.", pin.name, pin.version);
             continue;
         }
@@ -114,8 +124,26 @@ fn install_all(
                 }
             }
         }
-        let program = program_bytes(pin, &verified)?;
+        let data = fs::read(&verified).map_err(|e| format!("{}: {e}", verified.display()))?;
+        let program = program_bytes(pin, &data)?;
         check_elf(&program, pin.arch).map_err(|e| format!("{}: {e}", pin.name))?;
+        let assets = asset_bytes(pin, &data)?;
+        drop(data);
+        // The data files first, so that a program recorded as installed
+        // has them. Each replaced file restarts the service as a new
+        // program would; so does one put in place for a program that was
+        // installed (and may be running) without it.
+        for (name, bytes) in &assets {
+            let path = bin.join(name);
+            let was = sha256_file(&path).ok();
+            if was.as_deref() != Some(sha256(bytes).as_str())
+                && (was.is_some() || ctx.state.components.contains_key(&pin.name))
+            {
+                crate::system::restart::note_program(ctx, &pin.name)?;
+            }
+            fsutil::write_atomic(&path, bytes, 0o644)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
         let hash = sha256(&program);
         // A different program in place of one a service runs: recorded
         // before it is replaced (system/restart.rs).
@@ -148,6 +176,15 @@ fn already_installed(ctx: &Ctx, pin: &Pin, dest: &Path) -> bool {
             && i.version == pin.version
             && i.download_sha256 == pin.sha256
             && sha256_file(dest).is_ok_and(|h| h == i.sha256)
+    })
+}
+
+/// True if every data file of the pin is in `bin` with its pinned hash.
+fn assets_in_place(pin: &Pin, bin: &Path) -> bool {
+    pin.archive.as_ref().is_none_or(|a| {
+        a.assets
+            .iter()
+            .all(|f| sha256_file(&bin.join(&f.name)).is_ok_and(|h| h == f.sha256))
     })
 }
 
@@ -190,34 +227,60 @@ fn part_name(pin: &Pin) -> String {
         .collect()
 }
 
-/// The program: the verified file itself, or one file out of it if it is an
-/// archive. Only ever called on a file whose hash has matched; the file taken
-/// out is checked against `member_sha256` when the pin has one.
-fn program_bytes(pin: &Pin, verified: &Path) -> Result<Vec<u8>, String> {
-    let data = fs::read(verified).map_err(|e| format!("{}: {e}", verified.display()))?;
+/// The program: the verified file `data` itself, or one file out of it if
+/// it is an archive. Only ever called on a file whose hash has matched; the
+/// file taken out is checked against `member_sha256` when the pin has one.
+fn program_bytes(pin: &Pin, data: &[u8]) -> Result<Vec<u8>, String> {
     let Some(archive) = &pin.archive else {
-        return Ok(data);
+        return Ok(data.to_vec());
     };
     let member = &archive.member;
-    let program = match archive.kind {
-        Kind::Zip => unzip(data, member),
-        Kind::Deb => deb::extract(&data, member, MAX_SIZE),
-        Kind::TarGz => tar::extract_gz(&data, member, MAX_SIZE),
-    }
-    .map_err(|e| format!("{} {}: {e}", pin.name, pin.version))?;
+    let program = member_bytes(pin, archive.kind, data, member)?;
     if let Some(want) = &archive.sha256 {
-        let got = sha256(&program);
-        if &got != want {
-            return Err(format!(
-                "{} {}: SHA-256 of {member} in {} is {got}, but the release pins {want}; refusing it",
-                pin.name, pin.version, pin.url
-            ));
-        }
+        check_member_hash(pin, member, &program, want)?;
     }
     Ok(program)
 }
 
-fn unzip(data: Vec<u8>, member: &str) -> Result<Vec<u8>, String> {
+/// The data files of the pin, each out of the archive `data` and checked
+/// against its pinned hash: (name, bytes).
+fn asset_bytes(pin: &Pin, data: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let Some(archive) = &pin.archive else {
+        return Ok(Vec::new());
+    };
+    archive
+        .assets
+        .iter()
+        .map(|f| {
+            let bytes = member_bytes(pin, archive.kind, data, &f.name)?;
+            check_member_hash(pin, &f.name, &bytes, &f.sha256)?;
+            Ok((f.name.clone(), bytes))
+        })
+        .collect()
+}
+
+fn member_bytes(pin: &Pin, kind: Kind, data: &[u8], member: &str) -> Result<Vec<u8>, String> {
+    match kind {
+        Kind::Zip => unzip(data, member),
+        Kind::Deb => deb::extract(data, member, MAX_SIZE),
+        Kind::TarGz => tar::extract_gz(data, member, MAX_SIZE),
+    }
+    .map_err(|e| format!("{} {}: {e}", pin.name, pin.version))
+}
+
+fn check_member_hash(pin: &Pin, member: &str, bytes: &[u8], want: &str) -> Result<(), String> {
+    let got = sha256(bytes);
+    if got == want {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} {}: SHA-256 of {member} in {} is {got}, but the release pins {want}; refusing it",
+            pin.name, pin.version, pin.url
+        ))
+    }
+}
+
+fn unzip(data: &[u8], member: &str) -> Result<Vec<u8>, String> {
     let mut zip = zip::ZipArchive::new(Cursor::new(data)).map_err(|e| e.to_string())?;
     let mut file = zip
         .by_name(member)
@@ -540,6 +603,7 @@ mod tests {
                 kind: Kind::Zip,
                 member: member.into(),
                 sha256: None,
+                assets: vec![],
             })
         };
         p.archive = zip("geoip.dat");
@@ -560,6 +624,144 @@ mod tests {
         assert_eq!(rec.sha256, sha256(&program));
     }
 
+    /// A zip like Xray's release: the program and its geo data.
+    fn xray_zip(program: &[u8], geoip: &[u8], geosite: &[u8]) -> Vec<u8> {
+        use zip::write::{SimpleFileOptions, ZipWriter};
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let opts = SimpleFileOptions::default();
+        for (name, data) in [
+            ("geosite.dat", geosite),
+            ("README.md", b"readme".as_slice()),
+            ("xray", program),
+            ("geoip.dat", geoip),
+        ] {
+            zip.start_file(name, opts).unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    /// A zip holding only the program, without geo data.
+    fn zip_without_geo(program: &[u8]) -> Vec<u8> {
+        use zip::write::{SimpleFileOptions, ZipWriter};
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("xray", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(program).unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    /// A pin for `xray` from the zip at `src`, with `geoip.dat` and
+    /// `geosite.dat` pinned to the hashes of `geo`.
+    fn xray_pin(src: &Path, zip: &[u8], program: &[u8], geo: [&[u8]; 2]) -> Pin {
+        let mut p = pin("xray", format!("file://{}", src.display()), zip);
+        p.archive = Some(pins::Archive {
+            kind: Kind::Zip,
+            member: "xray".into(),
+            sha256: Some(sha256(program)),
+            assets: ["geoip.dat", "geosite.dat"]
+                .iter()
+                .zip(geo)
+                .map(|(n, d)| pins::AssetPin {
+                    name: n.to_string(),
+                    sha256: sha256(d),
+                })
+                .collect(),
+        });
+        p
+    }
+
+    #[test]
+    fn installs_xrays_geo_data_next_to_it_and_puts_it_back() {
+        let t = TestDir::new("dl-geo");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let program = elf(Arch::X86_64, b"xray");
+        let (geoip, geosite) = (b"geoip v1".to_vec(), b"geosite v1".to_vec());
+        let zip = xray_zip(&program, &geoip, &geosite);
+        let src = t.0.join("Xray-linux-64.zip");
+        fs::write(&src, &zip).unwrap();
+        let p = xray_pin(&src, &zip, &program, [&geoip, &geosite]);
+        let install = |ctx: &mut Ctx, p: &Pin| {
+            install_all(
+                ctx,
+                std::slice::from_ref(p),
+                &fetch::agent(),
+                &ZikaronRecord,
+            )
+        };
+
+        install(&mut ctx, &p).unwrap();
+        let bin = root.path(paths::BIN_DIR);
+        assert_eq!(fs::read(bin.join("xray")).unwrap(), program);
+        assert_eq!(fs::read(bin.join("geoip.dat")).unwrap(), geoip);
+        assert_eq!(fs::read(bin.join("geosite.dat")).unwrap(), geosite);
+        for f in ["geoip.dat", "geosite.dat"] {
+            assert_eq!(mode_of(&bin.join(f)).unwrap(), 0o644, "{f}");
+        }
+        // Only the pinned files: not the README.
+        assert!(!bin.join("README.md").exists());
+        // A first install restarts nothing.
+        assert!(ctx.state.restarts.is_empty());
+
+        // Everything in place: nothing is fetched (the source is gone).
+        fs::rename(&src, t.0.join("away.zip")).unwrap();
+        install(&mut ctx, &p).unwrap();
+        fs::rename(t.0.join("away.zip"), &src).unwrap();
+
+        // A changed or missing data file is put back, and the node is
+        // restarted to load it.
+        fs::write(bin.join("geoip.dat"), b"tampered").unwrap();
+        install(&mut ctx, &p).unwrap();
+        assert_eq!(fs::read(bin.join("geoip.dat")).unwrap(), geoip);
+        assert_eq!(ctx.state.restarts, ["sulam-node.service"]);
+        ctx.state.restarts.clear();
+        fs::remove_file(bin.join("geosite.dat")).unwrap();
+        install(&mut ctx, &p).unwrap();
+        assert_eq!(fs::read(bin.join("geosite.dat")).unwrap(), geosite);
+        assert_eq!(ctx.state.restarts, ["sulam-node.service"]);
+        ctx.state.restarts.clear();
+
+        // A new pin with new geo data replaces it, the same Xray kept.
+        let geoip2 = b"geoip v2".to_vec();
+        let zip2 = xray_zip(&program, &geoip2, &geosite);
+        fs::write(&src, &zip2).unwrap();
+        let mut p2 = xray_pin(&src, &zip2, &program, [&geoip2, &geosite]);
+        p2.version = "2.0".into();
+        install(&mut ctx, &p2).unwrap();
+        assert_eq!(fs::read(bin.join("geoip.dat")).unwrap(), geoip2);
+        assert_eq!(fs::read(bin.join("xray")).unwrap(), program);
+        assert_eq!(ctx.state.restarts, ["sulam-node.service"]);
+    }
+
+    #[test]
+    fn geo_data_with_the_wrong_hash_or_missing_is_refused_and_nothing_installed() {
+        let program = elf(Arch::X86_64, b"xray");
+        let cases = [
+            (
+                "SHA-256 of geosite.dat in",
+                xray_zip(&program, b"geoip", b"evil"),
+            ),
+            ("has no file \"geoip.dat\"", zip_without_geo(&program)),
+        ];
+        for (want, zip) in cases {
+            let t = TestDir::new("dl-geo-bad");
+            let root = t.root();
+            let mut ctx = ctx(&root);
+            let src = t.0.join("Xray-linux-64.zip");
+            fs::write(&src, &zip).unwrap();
+            let p = xray_pin(&src, &zip, &program, [b"geoip", b"geosite"]);
+            let e = install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).unwrap_err();
+            assert!(e.starts_with("xray 1.0: "), "{e}");
+            assert!(e.contains(want), "{want}: {e}");
+            let bin = root.path(paths::BIN_DIR);
+            for f in ["xray", "geoip.dat", "geosite.dat"] {
+                assert!(!bin.join(f).exists(), "{f}");
+            }
+            assert!(ctx.state.components.is_empty());
+        }
+    }
+
     /// A pin for `eravon` from a synthetic .deb at `src`.
     fn deb_pin(src: &Path, deb: &[u8], inner: &[u8]) -> Pin {
         let mut p = pin("eravon", format!("file://{}", src.display()), deb);
@@ -567,6 +769,7 @@ mod tests {
             kind: Kind::Deb,
             member: "usr/bin/eravon".into(),
             sha256: Some(sha256(inner)),
+            assets: vec![],
         });
         p
     }
@@ -687,6 +890,7 @@ mod tests {
             kind: Kind::TarGz,
             member: "eravon-0.2.0-linux-x86_64-musl/eravon".into(),
             sha256: Some(sha256(inner)),
+            assets: vec![],
         });
         p
     }
@@ -840,6 +1044,13 @@ mod tests {
                         .unwrap_or(p.sha256.clone());
                     assert_eq!(sha256_file(&dest).unwrap(), want, "{name} {arch}");
                     assert_eq!(mode_of(&dest).unwrap(), 0o755);
+                    // Xray's geo data, from the real zip, beside it.
+                    let assets = p.archive.as_ref().map_or(vec![], |a| a.assets.clone());
+                    assert_eq!(assets.len(), if name == "xray" { 2 } else { 0 });
+                    for f in assets {
+                        let path = root.path(paths::BIN_DIR).join(&f.name);
+                        assert_eq!(sha256_file(&path).unwrap(), f.sha256, "{}", f.name);
+                    }
                 } else {
                     let e = r.unwrap_err();
                     assert_eq!(
