@@ -25,7 +25,7 @@ Order released ──► payout address = sulam-split ──► contributors + 3
 
 | Step | Eravon command (seller seat) |
 |---|---|
-| Publish a plan (e.g. 100 GB / 30 days / 5 USDC; delivery window 1 hour, confirmation window 3 days, refund levels) | `seller-product-new`, `seller-product-publish --send true` |
+| Publish a plan (e.g. 100 GB / 30 days / 5 USDC or USDT; delivery window 1 hour, confirmation window 3 days, refund levels) | `seller-product-new`, `seller-product-publish --send true` |
 | "Open on payment" is off, so every order is screened first | `seller-payways-set` |
 | The buyer pays in the Eravon app and returns with the receipt (Eravon manual §5.13) | `seller-receipt-paste` |
 | Screening passes; the order is opened once funded | `seller-watch --id … --send true` |
@@ -50,7 +50,7 @@ Asked of Eravon's maintainers on 2026-12-13.
 
 1. A standalone `eravon` command line for Linux servers. **Delivered in 0.1.5:** `eravon-0.1.5-linux-x86_64-musl.tar.gz` and `…-aarch64-musl.tar.gz`, static, with SHA-256 in the release's `SHA256SUMS.txt`.
 2. A way to find paid orders whose buyer never came back. Without the receipt the seller doesn't know the order's budget address, and `seller-watch --scan` only finds orders it already knows. No money is lost (the order lapses back to the buyer), but that buyer is not served. The fix has to come from the buyer's side (for example, a notice the seller can find); that is Eravon's design decision.
-3. The address(es) that funded an order, so screening checks the real payer ([Sanctions screening](../proposal/operator-duties.md#sanctions-screening)). Answered on 2026-12-15: no verb reports them, and Eravon reads funding only as a balance. Sulam reads the USDC `Transfer` logs to the budget address itself ([Sanctions list](control.md#sanctions-list)). Refunds always go to `buyerPayout`.
+3. The address(es) that funded an order, so screening checks the real payer ([Sanctions screening](../proposal/operator-duties.md#sanctions-screening)). Answered on 2026-12-15: no verb reports them, and Eravon reads funding only as a balance. Sulam reads the token's `Transfer` logs to the budget address itself ([Sanctions list](control.md#sanctions-list)). Refunds always go to `buyerPayout`.
 4. `termsHash` in each `seller-order-list` row, to match orders to plans. Answer pending.
 5. A verb that deploys a contract from an initcode file with a seat's key, with the same resend safety as other sends. The installer deploys sulam-split from the seller key ([Setup flow](installer.md#setup-flow)); no verb does this today (`seller-wallet-send` sends tokens only). Asked on 2026-12-14. Answer pending.
 6. A seller verb that reports a published piece's `openWindow` and `expiry`, for example in `seller-product-show`. Until then the installer reads them with `buyer-open --link` on a separate, empty data root, so nothing can be stored in the seller's data whatever keys exist ([Setup flow](installer.md#setup-flow)). Asked on 2026-12-15. Answer pending.

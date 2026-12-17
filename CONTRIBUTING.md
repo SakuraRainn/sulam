@@ -12,7 +12,7 @@ The [guarantees](PROPOSAL.md#guarantees) (G1–G10) are never weakened. A change
 - logs of buyers' traffic, IPs, connections, destinations or DNS queries, not even in debug logs;
 - telemetry, analytics, crash reports or update pings;
 - a fee to the authors, or a hidden recipient in the split;
-- ways to pay other than the buyer's own wallet (USDC only in the MVP);
+- ways to pay other than the buyer's own wallet (USDC or USDT only in the MVP, one token per shop);
 - features built for crime (see [What Sulam can and cannot prevent](docs/proposal/operator-duties.md#what-sulam-can-and-cannot-prevent)).
 
 ## Building and testing

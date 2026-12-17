@@ -9,6 +9,7 @@
 - `--role node --join <令牌>`：安装 sulam-node 并加入控制服务器：执行第 0–2 步，再执行第 10 和第 11 步。`--join -` 从标准输入读取令牌。
 - `--role all`：在同一台服务器上安装控制服务器和一个节点，用于测试或很小的服务。
 - `--network base|op-mainnet|mainnet|sepolia`：机场出售所用的链（[链](chains.zh.md)）。在固定发布版本之前，默认为 `sepolia`。
+- `--token usdc|usdt`：机场收款所用的代币（[每次安装一种代币](chains.zh.md#每次安装一种代币)）。默认为 `usdc`。
 - `--adopt`：接管已有的代理服务及其客户（[两种接入方式](adopt.zh.md)，后期阶段）。
 - `--binaries <dir>`：仅限 Sepolia。在 Sulam 尚未固定任何发布版本时，从运营者自己用源代码构建的文件夹中取 Sulam 自己的程序（sulam-control、sulam-node）。见第 1 步。
 - `sulam ip-check`：检查本服务器的公网 IP 在黑名单和 IP 数据库中的情况，并给出从中国测试它的链接。见 [IP 检查](#ip-检查)。
@@ -29,7 +30,7 @@ sulam install --role control                    # 或只装控制服务器
 2. **系统：** 一个 `sulam` 系统用户（节点另有 `sulam-node` 组，只有 sulam-node 以它运行）、systemd 服务和 nftables 防火墙规则（若 ufw 或 firewalld 正在运行，预检会给出警告）：开放 443/tcp 与 443/udp（控制角色另开 80/tcp 和 8443/tcp）；所有角色都封锁对外 25 端口；丢弃端口转发的流量，因此容器发布的端口（`docker run -p`）无法使用，而服务器上的其他路由（容器自身的流量、WireGuard）照常工作；按来源的连接数限制和 SYN 速率限制，只用内核计数，不写任何日志（[网络层默认限制（内置于 sulam-node）](../proposal/operator-duties.zh.md#网络层默认限制内置于-sulam-node)）；拒绝代理向本服务器任何地址发起的新连接，只放行 sulam-node 与 Hysteria 所需的少数回环端口和发往本地解析器的 DNS（[网络默认设置](node.zh.md)）。Sulam 添加自己的 nftables 表，绝不清空已有规则：有些服务商需要保留自己的规则（例如 Oracle 的 `InstanceServices` 链保护启动卷和元数据服务）。对控制角色，第 2 步还会把 `sulam-control` 链接到 `/usr/local/bin`（在 root 的 PATH 和 sudo 的 `secure_path` 中），运营者因此可以直接输入 `sudo sulam-control queue`。`sulam-node` 不链接：它是服务，其 `join` 由安装程序运行。已指向该程序的链接会保留；该路径上若有其他东西，此步骤停止，安装程序不改动它。再次运行时（包括对已完成安装的 `--resume`），安装程序会重新执行此步骤的输出：确认用户和组存在，补上缺少的链接，并重新写入新版本改动过内容的服务单元和防火墙脚本。新脚本先用 `nft -c` 检查；检查失败时保留旧脚本，本次运行停止。随后重新加载 systemd 和 Sulam 自己的防火墙表，并重启每个正在运行、且服务单元改动过或程序被第 1 步替换过的服务（`systemctl try-restart`），每个只重启一次，并逐一说明。若同一次运行中还会执行第 10 步，则由第 10 步重启控制服务器。没有改动时，不写入也不重启任何东西。若重新加载或重启失败，旧的服务单元和脚本会被放回，下次运行会再试一次；第 1 步替换的程序则保留，下次运行再试重启。
 3. **域名与 TLS：** 运营者自己的域名，或用于测试的免费 `<ip>.sslip.io` 名称。为控制面板申请 Let's Encrypt 证书。域名是必需的：Eravon 只会把买家送回带域名的 `https://` 地址。运营者须明确同意 Let's Encrypt 的订户协议：在提示时确认，或在 `sulam.toml` 中设 `acme.accept_terms = true`；否则此步停止，同意后用 `--resume` 继续。不发送联系邮箱。`sulam.toml` 中的 `[server] name`：显示在买家页面上的机场名称（默认：域名）。在第 10 步写入控制服务器的配置。只在申请证书时占用 80 端口。`--role all` 只有一个 IP 时，sulam-node 运行后占用 80 端口；之后的运行把验证文件写入 `/var/lib/sulam/acme-challenge`，由 sulam-node 提供。设了 `[server] ip` 时，只在店铺的地址上占用 80 端口，不使用共享目录。设了 `[node] site_target` 时，运营者的网站服务器须在 `/.well-known/acme-challenge/` 提供该目录。运营者对 Let's Encrypt 条款的同意随证书记录。
 4. **卖家密钥：** 在服务器上创建 Eravon 卖家身份（`eravon seller-vault-init`）。它的 12 个恢复词只显示**一次**，由运营者抄下，不做保存。保险库密码（8 位字母或数字）保存在 `/etc/sulam/control/eravon.pass`，只有 root 能读取；systemd 通过 `LoadCredential=` 把它交给控制服务器，因此它从不放在 `sulam` 用户能读取的文件里。
-5. **充值：** 显示卖家地址，等待其中有支付 gas 的 ETH 和支付仲裁费、保证金的 USDC（`seller-fund-check`）。在 Sepolia 上会给出水龙头链接。
+5. **充值：** 显示卖家地址，等待其中有支付 gas 的 ETH 和支付仲裁费、保证金的机场代币（`seller-fund-check`；`[funding] min_token`，旧的 `min_usdc` 仍可读取）。在 Sepolia 上会给出水龙头链接。
 6. **分账：** 询问各共有人的地址和份额，显示捐赠份额，用卖家密钥部署 sulam-split（尚未完成，见下文），并将其设为 Eravon 收款地址（`seller-payout-set`）。分账合约没有所有者，因此由哪个密钥部署都无所谓。在 Eravon 能从保证金库部署之前（[Sulam 需要 Eravon 提供的](eravon.zh.md#sulam-需要-eravon-提供的)），仅限 Sepolia，运营者可以自己部署分账合约并提供其地址（`split.address`）；安装程序在使用前核对其代码哈希和份额。安装程序通过 JSON-RPC（`eth_getCode`、`eth_call`）读取链上数据来做这项核对，使用 Eravon 的 Sepolia 节点（`seller-chain-list`）或 `split.rpc_url`：`eravon` 没有读取合约代码的命令，而能做到的 Eravon 配套程序不在服务器上。它还创建提取密钥（[sulam-split](split.zh.md)），并显示其地址；该地址需要少量 ETH 支付 gas。因此目前只有 Sepolia 上的安装能够完成。
 7. **保证金库与开案：** 设置保证金库授权额度（`seller-fund-setup`），关闭“付款即开案”，让每笔订单先经筛查，并把开案期限设为 2 天（`seller-payways-set`）。这个期限只适用于此步之后发布的套餐。每笔订单沿用买家所签要约的开案期限，因此更早发布的套餐保留自己的期限。控制服务器按每个套餐自己的期限保留其结账（第 9 步；[存储与访问](control.zh.md#存储与访问)）。
 8. **判官：** 把 `sulam.toml` 里列出的判官和行会加为候选（`seller-candidate-add`），没有列出时询问一位判官的地址；没有默认判官。候选表保存在本地，所以这一步不发送任何交易。
@@ -71,7 +72,7 @@ sulam install --role control                    # 或只装控制服务器
 
 ## 在单台服务器上测试
 
-第一个测试目标是一台 VPS，在 Sepolia 上用测试 USDC 运行 `--role all`。先在 Ubuntu 和 Debian 上测试；其他使用 systemd 的发行版在有人按此清单测过之前都算未测试：
+第一个测试目标是一台 VPS，在 Sepolia 上用测试 USDC 运行 `--role all`，再用测试 USDT 运行一次。先在 Ubuntu 和 Debian 上测试；其他使用 systemd 的发行版在有人按此清单测过之前都算未测试：
 
 1. 安装，发布一个套餐。
 2. 用测试钱包通过 Eravon 应用付款（调用与返回）。
