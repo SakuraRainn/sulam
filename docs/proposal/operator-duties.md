@@ -18,7 +18,8 @@ These limits need no logs:
 - the nodes' management network is kept separate from user traffic;
 - caps on concurrent connections;
 - protection against denial-of-service attacks at the network level;
-- each plan's traffic quota.
+- each plan's traffic quota;
+- traffic to addresses in mainland China is refused (buyers' apps send it direct).
 
 There is no deep packet inspection and no automated scanning of content.
 

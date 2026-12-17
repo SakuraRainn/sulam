@@ -73,6 +73,15 @@ From [The refund window](../proposal/mechanisms.md#plans-delivery-and-refunds-g5
 - The order page lists each node by the name the subscription gives it, and its region; never its address. The order JSON has `nodes` and `more_nodes`. The "more nodes" note shows whenever the order is unlocked and trial nodes are marked, because nothing records that the buyer saw it.
 - On the shop page, regions are de-duplicated and sorted. Nodes with no region are counted: "and 2 other locations", or "in 1 unnamed location".
 
+## Traffic to China (planned)
+
+Buyers' apps send traffic for Chinese sites and addresses direct, not through a node. A Chinese service that sees a foreign server's IP using a Chinese account may flag that IP, and WeChat and Alipay add risk checks for logins from abroad. Sites in China are also faster direct.
+
+- **Clash** (mihomo): before `MATCH,Proxy`, the rules `GEOSITE,cn,DIRECT` and `GEOIP,CN,DIRECT,no-resolve`. The app downloads its own geo data (mihomo's `geox-url`); the config does not name another source.
+- **sing-box:** two remote rule sets, `geosite-cn` and `geoip-cn` (SagerNet's `sing-geosite` and `sing-geoip`, `rule-set` branch), downloaded through the proxy (`download_detour: proxy`), and a route rule that sends them to `direct`.
+- **Base64 links** carry no rules. The app guides on the order page ([Web app](web.md)) tell buyers to turn on the app's own "bypass mainland China" setting.
+- With no node to list, the configs stay as they are now: nothing leaves unproxied, and China traffic is refused like the rest.
+
 ## Disputes
 
 - A buyer can open a dispute in the Eravon app while the order waits for confirmation. While it is open (`disputed`), the subscription keeps working under its cap. The order page says a dispute is open and offers neither Refund nor Keep and unlock; the server refuses both.
