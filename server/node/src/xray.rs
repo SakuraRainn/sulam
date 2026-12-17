@@ -54,6 +54,28 @@
 //!   the source. `freedom.domainStrategy` is deprecated and moved to
 //!   `sockopt.domainStrategy` (infra/conf/xray.go), so the latter is used.
 //!   Without `listen` neither key is written and the config is unchanged.
+//! - Traffic to China is refused (docs/design/node.md, "Traffic to China"):
+//!   routing rules send `geosite:cn` (by domain) and `geoip:cn` (by
+//!   address) to a `blackhole` outbound. `geosite:` and `geoip:` read
+//!   `geosite.dat` and `geoip.dat` (common/geodata/rule_parser.go), found
+//!   through `XRAY_LOCATION_ASSET`, else next to the binary
+//!   (common/platform/others.go `GetAssetLocation`); sulam-node sets that
+//!   variable to the folder the installer puts them in. Xray opens each
+//!   file and looks the code up while it reads the config
+//!   (common/geodata/geodat_loader.go `checkFile`), so a missing file or
+//!   code stops it at start, never later. `domainStrategy: IPIfNonMatch`:
+//!   a domain that matches no rule is resolved and the rules are tried
+//!   again on its addresses (app/router/router.go `pickRouteInternal`),
+//!   so a name outside the site list that points into China is refused
+//!   too. That lookup failing is logged at `info` only, below the level
+//!   Xray runs at (features/routing/dns/context.go). Two rules, since the
+//!   fields of one rule must all match. Each field rule needs an
+//!   `outboundTag` and nothing else (infra/conf/router.go
+//!   `parseFieldRule`). Traffic no rule matches goes to the first
+//!   outbound, `direct` (app/proxyman/outbound/outbound.go `AddHandler`),
+//!   where freedom's `finalRules` still block private ranges and port 25.
+//!   The routing does not touch `sendThrough` or `sockopt`, which apply
+//!   only when `direct` dials.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -68,6 +90,8 @@ use crate::settings::NodeSettings;
 
 /// The tag of the VLESS inbound, used by `AlterInbound`.
 pub const INBOUND_TAG: &str = "vless-in";
+/// The tag of the outbound that drops what the routing refuses.
+pub const BLOCK_TAG: &str = "block";
 /// VLESS flow used with Reality.
 pub const FLOW: &str = "xtls-rprx-vision";
 
@@ -165,7 +189,24 @@ pub fn config(
             },
         },
         "inbounds": [inbound],
-        "outbounds": [direct_outbound(s, final_rules)],
+        // `direct` first: the default for traffic no rule matches.
+        "outbounds": [
+            direct_outbound(s, final_rules),
+            {"tag": BLOCK_TAG, "protocol": "blackhole"},
+        ],
+        "routing": routing(),
+    })
+}
+
+/// Traffic to China goes to the blackhole: by the domain asked for, and by
+/// address (the one asked for, or the domain's once resolved).
+fn routing() -> Value {
+    json!({
+        "domainStrategy": "IPIfNonMatch",
+        "rules": [
+            {"domain": ["geosite:cn"], "outboundTag": BLOCK_TAG},
+            {"ip": ["geoip:cn"], "outboundTag": BLOCK_TAG},
+        ],
     })
 }
 
@@ -481,7 +522,9 @@ mod tests {
         assert_eq!(inbounds.len(), 1);
         assert_eq!(inbounds[0]["protocol"], "vless");
         assert_eq!(inbounds[0]["tag"], INBOUND_TAG);
-        assert!(c.get("routing").is_none());
+        let rules = c["routing"]["rules"].as_array().unwrap();
+        assert!(rules.iter().all(|r| r["outboundTag"] == BLOCK_TAG));
+        assert!(!c["routing"].to_string().contains("api"));
         let text = c.to_string();
         assert!(!text.contains("dokodemo"));
         assert!(!text.contains("62789"));
@@ -489,8 +532,10 @@ mod tests {
     }
 
     /// Without a listen address (one IP, the Sepolia default) the config is
-    /// written byte for byte as before. The golden files were made by the
-    /// code before the node bound its outgoing traffic to `listen`.
+    /// written byte for byte as the golden files. They were made by the
+    /// code before the node bound its outgoing traffic to `listen`, then
+    /// given the routing that refuses traffic to China (the blackhole
+    /// outbound and the `routing` block), and nothing else.
     #[test]
     fn unchanged_without_a_listen_address() {
         let key = RealityKey {
@@ -524,9 +569,11 @@ mod tests {
     #[test]
     fn egress_leaves_from_an_ipv4_listen_address() {
         let out = outbounds_with_listen("198.51.100.7");
-        // One outbound, so nothing leaves another way.
-        assert_eq!(out.len(), 1);
+        // One outbound that sends, so nothing leaves another way; the
+        // other drops.
+        assert_eq!(out.len(), 2);
         assert_eq!(out[0]["protocol"], "freedom");
+        assert_eq!(out[1], json!({"tag": BLOCK_TAG, "protocol": "blackhole"}));
         assert_eq!(out[0]["sendThrough"], "198.51.100.7");
         assert_eq!(
             out[0]["streamSettings"],
@@ -539,7 +586,7 @@ mod tests {
     #[test]
     fn egress_leaves_from_an_ipv6_listen_address() {
         let out = outbounds_with_listen("2001:db8::9");
-        assert_eq!(out.len(), 1);
+        assert_eq!(out.len(), 2);
         assert_eq!(out[0]["sendThrough"], "2001:db8::9");
         assert_eq!(
             out[0]["streamSettings"],
@@ -553,6 +600,39 @@ mod tests {
             let out = outbounds_with_listen(listen);
             assert!(out[0].get("sendThrough").is_none(), "{listen}");
             assert!(out[0].get("streamSettings").is_none(), "{listen}");
+        }
+    }
+
+    #[test]
+    fn traffic_to_china_goes_to_the_blackhole() {
+        let key = RealityKey::generate().unwrap();
+        for s in [
+            sample(),
+            crate::settings::tests::site_sample(),
+            NodeSettings {
+                listen: Some("198.51.100.7".into()),
+                ..sample()
+            },
+        ] {
+            let c = config(&s, &key, Path::new(SOCK), &users(), &TestHooks::default());
+            assert_eq!(
+                c["routing"],
+                json!({
+                    "domainStrategy": "IPIfNonMatch",
+                    "rules": [
+                        {"domain": ["geosite:cn"], "outboundTag": "block"},
+                        {"ip": ["geoip:cn"], "outboundTag": "block"},
+                    ],
+                })
+            );
+            let out = c["outbounds"].as_array().unwrap();
+            // The default (first) outbound sends; the rules' target drops.
+            assert_eq!(out[0]["tag"], "direct");
+            assert_eq!(out[1]["tag"], "block");
+            assert_eq!(out[1]["protocol"], "blackhole");
+            // The block rules of freedom stay.
+            let fr = out[0]["settings"]["finalRules"].as_array().unwrap();
+            assert!(fr.iter().any(|r| r["port"] == "25"));
         }
     }
 
