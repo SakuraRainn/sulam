@@ -5,6 +5,8 @@
 //! return page / pasted receipt / found on chain
 //!   → AwaitingPayment ── funded (seller-watch: ready) ──→ screening
 //!   → Flagged (waits for the operator) | Cleared
+//!   → Flagged ── operator rejects ──→ Rejected: never opened, only read
+//!   → Rejected ── seller-watch: expired, revoked or cancelled ──→ Ended
 //!   → Cleared ── seller-watch --send (opens the case) ──→ Opened: credential at 10%
 //!   → Opened ── judge accepted (awaitDelivery): seller-claim ──→ Delivered
 //!   → Opened ── delivery window ended undelivered (T1) ──→ DeliveryLapsed:
@@ -28,7 +30,7 @@
 
 use crate::app::App;
 use crate::config::REFUND_WINDOW_SECS;
-use crate::eravon::{EravonError, OrderRow, ReceiptPeek, STOPPING};
+use crate::eravon::{EravonError, OrderRow, ReceiptPeek, STOPPING, Watched};
 use crate::note::Note;
 use crate::screening;
 use crate::store::{OrderRec, OrderStatus, share_cap};
@@ -378,7 +380,21 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 _ => Ok(()),
             }
         }
-        OrderStatus::Flagged | OrderStatus::Rejected => Ok(()),
+        OrderStatus::Flagged => Ok(()),
+        // Never opened, so only read (no `--send`). Watched until the chain
+        // shows it can no longer open: `expired` (its opening window
+        // passed, whether or not the buyer took the money back yet),
+        // `revoked`, or `cancelled` (the buyer's cancel); `State::word` in
+        // ../eravon crates/eravon-watch/src/order.rs, read in
+        // crates/eravon-watch/src/poll.rs `standing`.
+        OrderStatus::Rejected => {
+            let w = app.eravon.watch_order(id, false).await?;
+            note_state(app, id, &w.state).await?;
+            match w.state.as_str() {
+                "expired" | "revoked" | "cancelled" => rejected_ended(app, id, &w).await,
+                _ => Ok(()),
+            }
+        }
         OrderStatus::Cleared => {
             if !app.eravon.sends() {
                 // Only read; the operator has not turned sending on.
@@ -943,6 +959,30 @@ async fn lift(
         }
     })
     .await?;
+    Ok(())
+}
+
+/// A rejected order the chain shows ended (`state`). It ends as `Ended`,
+/// as an order that was never opened does in the other arms; the seller's
+/// own send that returned the money (`expireTx`) is kept as `refund_tx`
+/// when the answer has one. It never had a credential or a delivered link.
+async fn rejected_ended(app: &App, id: &str, w: &Watched) -> Result<(), FlowError> {
+    let now = app.now();
+    let tx = (!w.expire_tx.is_empty()).then(|| w.expire_tx.clone());
+    let why = w.state.clone();
+    app.write(|d| {
+        close(d, id, OrderStatus::Ended, &why, now);
+        if let Some(o) = d.orders.get_mut(id)
+            && o.refund_tx.is_none()
+        {
+            o.refund_tx = tx;
+        }
+    })
+    .await?;
+    forget_delivery(app, id);
+    crate::log::line(&format!(
+        "rejected order ended on chain ({why}); it was never opened"
+    ));
     Ok(())
 }
 

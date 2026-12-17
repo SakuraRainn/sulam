@@ -546,6 +546,103 @@ async fn flagged_order_waits_for_the_operator() {
     assert!(!env.calls().contains("--send true"));
 }
 
+/// A flagged order the operator rejected.
+async fn rejected_order(name: &str) -> (Env, std::sync::Arc<App>) {
+    let env = Env::new(name, true);
+    env.order_ready(BAD_BUYER);
+    let app = env.open();
+    let c = checkout(&app).await;
+    call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BAD_BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    orders::decide(&app, ORDER_ID, false, None).await.unwrap();
+    assert_eq!(status(&app).await, OrderStatus::Rejected);
+    (env, app)
+}
+
+/// `seller-watch --id` answers `state` with this `expireTx`.
+fn watch_ended(env: &Env, state: &str, expire_tx: &str) {
+    let mut v = watch_answer(state, "");
+    v["expireTx"] = json!(expire_tx);
+    v["balance"] = json!("0");
+    env.answer(&format!("seller-watch@{ORDER_ID}"), &v, 0);
+}
+
+fn no_send(env: &Env) {
+    assert!(
+        !env.calls().contains("--send"),
+        "a rejected order is only read:\n{}",
+        env.calls()
+    );
+}
+
+#[tokio::test]
+async fn rejected_order_still_ready_is_unchanged() {
+    let (env, app) = rejected_order("rej-ready").await;
+    let before = env.calls().lines().count();
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Rejected);
+    assert!(
+        env.calls()
+            .lines()
+            .skip(before)
+            .any(|l| l.starts_with("seller-watch --data") && l.contains(ORDER_ID)),
+        "a rejected order is still read"
+    );
+    let o = app.read(|d| d.orders[ORDER_ID].clone()).await;
+    assert_eq!(o.eravon_state, "ready");
+    assert_eq!(o.refund_tx, None);
+    no_send(&env);
+}
+
+#[tokio::test]
+async fn rejected_order_returned_by_the_seller_ends_with_its_refund() {
+    let (env, app) = rejected_order("rej-refund").await;
+    watch_ended(&env, "expired", "0xe1");
+    orders::tick_all(&app).await;
+    let o = app.read(|d| d.orders[ORDER_ID].clone()).await;
+    assert_eq!(o.status, OrderStatus::Ended);
+    assert_eq!(o.eravon_state, "expired");
+    assert_eq!(o.refund_tx.as_deref(), Some("0xe1"));
+    assert_eq!(o.buyer_key, None);
+    assert_eq!(o.buyer_payout, None);
+    assert!(app.read(|d| d.credentials.is_empty()).await);
+    no_send(&env);
+
+    // Ended: no longer read.
+    let before = env.calls().lines().count();
+    orders::tick_all(&app).await;
+    assert!(
+        !env.calls()
+            .lines()
+            .skip(before)
+            .any(|l| l.contains(&format!("--id {ORDER_ID}"))),
+        "an ended order is not read again"
+    );
+}
+
+#[tokio::test]
+async fn rejected_order_expired_revoked_or_cancelled_ends() {
+    for state in ["expired", "revoked", "cancelled"] {
+        let (env, app) = rejected_order(&format!("rej-{state}")).await;
+        watch_ended(&env, state, "");
+        orders::tick_all(&app).await;
+        let o = app.read(|d| d.orders[ORDER_ID].clone()).await;
+        assert_eq!(o.status, OrderStatus::Ended, "{state}");
+        assert_eq!(o.eravon_state, state);
+        assert_eq!(o.note.to_string(), state);
+        assert_eq!(
+            o.refund_tx, None,
+            "the buyer's own refund is not in the answer"
+        );
+        no_send(&env);
+    }
+}
+
 #[tokio::test]
 async fn operator_approves_a_flagged_order() {
     let env = Env::new("approve", true);

@@ -169,7 +169,8 @@ pub enum OrderStatus {
     AwaitingPayment,
     /// Paid; screening flagged it; it waits for the operator.
     Flagged,
-    /// The operator refused it; it is never opened.
+    /// The operator refused it; it is never opened. Still read (never
+    /// sent) until the chain shows it ended; then `Ended`.
     Rejected,
     /// Paid and screened; to be opened.
     Cleared,
@@ -216,10 +217,7 @@ impl OrderStatus {
     pub fn terminal(self) -> bool {
         matches!(
             self,
-            OrderStatus::Rejected
-                | OrderStatus::Refunded
-                | OrderStatus::Expired
-                | OrderStatus::Ended
+            OrderStatus::Refunded | OrderStatus::Expired | OrderStatus::Ended
         )
     }
 }
