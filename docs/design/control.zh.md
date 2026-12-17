@@ -74,12 +74,12 @@
 - 订单页按订阅里的名称列出节点，并附地区；从不显示地址。订单 JSON 有 `nodes` 和 `more_nodes`。订单已放款且标记了试用节点时，每次都显示"更多节点"的提示，因为不记录买家是否看过。
 - 店铺页面的地区去重并排序。没有地区的节点只计数："及另外 2 个地点"，或"位于 1 个未注明的地点"。
 
-## 发往中国的流量（计划中）
+## 发往中国的流量
 
 买家的应用把发往中国网站和地址的流量直接发出，不经过节点。中国的服务看到境外服务器的 IP 在使用中国账户时，可能会标记这个 IP；微信和支付宝对来自境外的登录也会增加风控检查。中国境内的网站直连也更快。
 
 - **Clash**（mihomo）：在 `MATCH,Proxy` 之前加规则 `GEOSITE,cn,DIRECT` 和 `GEOIP,CN,DIRECT,no-resolve`。应用自行下载地理数据（mihomo 的 `geox-url`）；配置不指定其他来源。
-- **sing-box：** 两个远程规则集 `geosite-cn` 和 `geoip-cn`（SagerNet 的 `sing-geosite` 和 `sing-geoip`，`rule-set` 分支），经代理下载（`download_detour: proxy`），并用一条路由规则把它们发往 `direct`。
+- **sing-box：** 两个远程规则集 `geosite-cn` 和 `geoip-cn`（SagerNet 的 `sing-geosite` 和 `sing-geoip`，`rule-set` 分支），经代理下载（`download_detour: proxy`），并用一条路由规则把它们发往 `direct`。在它之前加一条 `sniff` 规则动作：TUN 连接只带地址，不嗅探就没有域名规则能匹配。`download_detour` 自 sing-box 1.14.0 起已弃用，1.16.0 将移除（替代项 `http_client`，需 1.14.0 及以上）；sing-box 1.16 发布前须修改配置。
 - **Base64 链接**不带规则。订单页上的应用指南（[Web 应用](web.zh.md)）请买家打开应用自己的"绕过中国大陆"设置。
 - 没有可列的节点时，配置保持现状：没有流量绕过代理，发往中国的流量和其他流量一样被拒绝。
 

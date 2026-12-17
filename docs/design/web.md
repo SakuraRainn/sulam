@@ -26,7 +26,7 @@ Served by the control server. One app, two views, same wallet sign-in.
 - The subscription link stays a secret. It goes only from the page to an app on the buyer's own device. No button sends it to another site, such as a public subscription converter.
 - Both languages, like the other buyer pages.
 - Each button and guide is tried in the real app before it is shown. Until then it is left out. The code lists the tried ones; the control server's `import_apps` can name others, for a test server ([Control server](control.md)).
-- Each guide for an app that takes base64 links (v2rayN, v2rayNG, Shadowrocket) says to turn on the app's "bypass mainland China" setting, and where to find it. Clash and sing-box configs carry the rule themselves ([Traffic to China](control.md#traffic-to-china-planned)).
+- Each guide for an app that takes base64 links (v2rayN, v2rayNG, Shadowrocket) says to turn on the app's own setting that sends mainland China direct, and where to find it (v2rayN: routing `V4-绕过大陆(Whitelist)`; v2rayNG: predefined ruleset China Whitelist; Shadowrocket: general advice, its setting is not checked). Clash and sing-box configs carry the rule themselves ([Traffic to China](control.md#traffic-to-china)).
 
 **Sign-in**
 
