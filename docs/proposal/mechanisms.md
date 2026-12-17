@@ -14,7 +14,7 @@ Eravon 0.1.2 lets a website hand a payment to the Eravon app and get the buyer b
 
 1. On the operator's site, the buyer picks a plan and presses **Pay with Eravon**. The site opens `eravon://launch?e=<payment link>&back=<return address>`.
 2. The Eravon app (desktop or Android) opens on the payment page and runs its own checks: the terms, the seller's registration, the judge details and quotes, and that the offer isn't revoked.
-3. The buyer picks a judge or guild and pays from the app's built-in wallet, or by QR code / "Open in wallet" from another wallet. Only USDC on Base, OP Mainnet or Ethereum mainnet is offered.
+3. The buyer picks a judge or guild and pays from the app's built-in wallet, or by QR code / "Open in wallet" from another wallet. Only the shop's one token is offered: USDC or USDT on Base, OP Mainnet or Ethereum mainnet.
 4. Once the money reaches the order, Eravon sends the buyer back to the operator's site with the receipt, the chain and the order address.
 5. The operator's server checks the receipt and the chain before treating the order as paid. A return can be forged; only these checks count.
 
@@ -88,7 +88,7 @@ Buyer pays → Eravon escrow → (3 days pass) → released to the split contrac
 ```
 
 - **Immutable, with no owner.** Shares are fixed when the split is deployed. No one can redirect money later. Changing who is in the split means deploying a new split and publishing new product versions that pay to it.
-- **Recipients withdraw their own share.** USDC lets Circle freeze any address. If the contract pushed payments out and one recipient were frozen, every payment would fail. So the contract keeps a balance per recipient, and each one withdraws their own.
+- **Recipients withdraw their own share.** USDC and USDT let their issuers (Circle and Tether) freeze any address. If the contract pushed payments out and one recipient were frozen, every payment would fail. So the contract keeps a balance per recipient, and each one withdraws their own.
 - **Anyone can trigger a distribution,** so no single party has to be online.
 - **Only released payments are split.** Refunded orders produce no donation and no contributor revenue. The judge fee is paid out by Eravon before the split.
 - **The authors are never a recipient.** The software does not include a fee to the authors.
@@ -96,7 +96,7 @@ Buyer pays → Eravon escrow → (3 days pass) → released to the split contrac
 
 **Maintainer addresses.** Each maintainer's share goes to one fixed EVM address that the project itself publishes. A share cannot wait for a claim: a contract with no owner can't check who is claiming.
 
-- Xray (XTLS): `0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee`, published in the Xray-core README and in [XTLS/Xray-core#3668](https://github.com/XTLS/Xray-core/issues/3668) for ETH/USDT/USDC. Asked on 2026-12-16 whether it accepts USDC on OP Mainnet ([XTLS/Xray-core#7668](https://github.com/XTLS/Xray-core/discussions/7668)). Base to be asked in the same thread.
+- Xray (XTLS): `0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee`, published in the Xray-core README and in [XTLS/Xray-core#3668](https://github.com/XTLS/Xray-core/issues/3668) for ETH/USDT/USDC. Asked on 2026-12-16 whether it accepts USDC on OP Mainnet ([XTLS/Xray-core#7668](https://github.com/XTLS/Xray-core/discussions/7668)). Base and USDT to be asked in the same thread.
 - Hysteria (apernet): no EVM address yet; its Donation page lists GitHub Sponsors, NOWPayments and Monero. Asked for one by email on 2026-12-16. Until one is published, the whole 3% goes to Xray. Once it exists, new splits divide the 3% between the two.
 
 **A donation, not sponsorship.** Sulam and the services built with it never say that Xray or Hysteria sponsor or endorse them. XTLS takes no sponsorship from 机场 or VPS sellers, and nothing here asks for a listing in return. A shop page may say only: "3% of every released payment is donated to the upstream projects," with the addresses.
