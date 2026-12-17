@@ -771,6 +771,27 @@ impl Site<'_> {
                 b.push_str(&self.facts(v, false, None));
                 (false, b)
             }
+            // Ended without ever being opened: the payment may still sit in
+            // escrow (`expired` is read as soon as the opening window
+            // passes), so the Rejected guidance stays unless it is known to
+            // be back.
+            S::Ended if v.unopened.is_some() => {
+                let mut b = h("s-off", "Not opened", "未开启");
+                b.push_str(&if v.unopened == Some(Unopened::Returned) {
+                    lead(
+                        "This order was never opened. Your payment was returned to the refund address of your Eravon order.",
+                        "这笔订单从未开启。你的货款已退回你 Eravon 订单的退款地址。",
+                    )
+                } else {
+                    lead(
+                        "This order was never opened. If you have not taken your payment back yet, open the order in the Eravon app and choose <strong>Refund unopened order</strong>.",
+                        "这笔订单从未开启。如果你还没有取回货款，请在 Eravon 应用中打开这笔订单，按<strong>未开案退款</strong>取回。",
+                    )
+                });
+                b.push_str(&order_h2);
+                b.push_str(&self.facts(v, false, None));
+                (false, b)
+            }
             S::Expired | S::Ended => {
                 let mut b = h("s-off", "Ended", "已结束");
                 let text = match (v.status, v.expires_at, self.lang) {
@@ -1156,6 +1177,8 @@ pub struct OrderView {
     pub suspended: bool,
     /// Eravon's last state word (`lapsed`: the judge did not rule in time).
     pub eravon_state: String,
+    /// Set for an `Ended` order that was never opened; `None` otherwise.
+    pub unopened: Option<Unopened>,
     pub chain_id: u64,
     /// The order contract, as Eravon gave it; empty if not known.
     pub instance: String,
@@ -1165,6 +1188,15 @@ pub struct OrderView {
     /// Trial nodes are marked and the payment is released: the subscription
     /// lists every node now, and the app should refresh it.
     pub more_nodes: bool,
+}
+
+/// An order that ended without being opened: is its payment known to be
+/// back? Eravon does not report the buyer's own refund transaction, so
+/// `MaybeInEscrow` means only "not known to be back".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unopened {
+    MaybeInEscrow,
+    Returned,
 }
 
 /// A node as the order page lists it: the name the subscription gives it,
@@ -1255,6 +1287,7 @@ mod tests {
             dispute_closed: false,
             suspended: false,
             eravon_state: String::new(),
+            unopened: None,
             chain_id: 11_155_111,
             instance: "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9f0e".into(),
             nodes: Vec::new(),

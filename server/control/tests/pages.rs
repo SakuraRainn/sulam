@@ -207,6 +207,69 @@ async fn every_order_state_has_its_english_and_chinese_heading() {
     assert!(!en.contains("/sub/"), "{en}");
 }
 
+/// An order that ended without being opened keeps the refund guidance
+/// unless its payment is known to be back; one that was opened says only
+/// that it ended.
+#[tokio::test]
+async fn an_ended_order_never_opened_keeps_the_refund_guidance() {
+    let (_env, app, c) = opened("pages-ended-unopened").await;
+    const TAKE_BACK_EN: &str = "This order was never opened. If you have not taken your payment back yet, open the order in the Eravon app and choose <strong>Refund unopened order</strong>.";
+    const TAKE_BACK_ZH: &str = "这笔订单从未开启。如果你还没有取回货款，请在 Eravon 应用中打开这笔订单，按<strong>未开案退款</strong>取回。";
+    const BACK_EN: &str = "This order was never opened. Your payment was returned to the refund address of your Eravon order.";
+    const BACK_ZH: &str = "这笔订单从未开启。你的货款已退回你 Eravon 订单的退款地址。";
+    const ENDED_EN: &str = "This order has ended.";
+    const ENDED_ZH: &str = "这笔订单已结束。";
+
+    // Opened, then ended: unchanged.
+    set(&app, |o| {
+        o.status = OrderStatus::Ended;
+        o.eravon_state = "expired".into();
+    })
+    .await;
+    let (en, zh) = both(&app, &c).await;
+    assert_eq!(heading(&en), "Ended");
+    assert_eq!(heading(&zh), "已结束");
+    assert!(en.contains(ENDED_EN), "{en}");
+    assert!(zh.contains(ENDED_ZH), "{zh}");
+    assert!(!en.contains("Refund unopened order"), "{en}");
+
+    // Never opened (no credential, no opening transaction).
+    let cases: [(&str, Option<&str>, &str, &str); 4] = [
+        ("expired", None, TAKE_BACK_EN, TAKE_BACK_ZH),
+        ("revoked", None, TAKE_BACK_EN, TAKE_BACK_ZH),
+        ("cancelled", None, BACK_EN, BACK_ZH),
+        ("expired", Some(REFUND_TX), BACK_EN, BACK_ZH),
+    ];
+    for (state, tx, want_en, want_zh) in cases {
+        set(&app, |o| {
+            o.status = OrderStatus::Ended;
+            o.credential_id = None;
+            o.open_tx = None;
+            o.eravon_state = state.into();
+            o.refund_tx = tx.map(String::from);
+        })
+        .await;
+        let (en, zh) = both(&app, &c).await;
+        assert_eq!(heading(&en), "Not opened", "{state}");
+        assert_eq!(heading(&zh), "未开启", "{state}");
+        assert!(en.contains(want_en), "{state}: {en}");
+        assert!(zh.contains(want_zh), "{state}: {zh}");
+        assert!(!en.contains(ENDED_EN), "{state}: {en}");
+        assert!(!zh.contains(ENDED_ZH), "{state}: {zh}");
+    }
+
+    // An opening transaction alone also means it was opened.
+    set(&app, |o| {
+        o.eravon_state = "expired".into();
+        o.refund_tx = None;
+        o.open_tx = Some("0xabc".into());
+    })
+    .await;
+    let (en, _) = both(&app, &c).await;
+    assert_eq!(heading(&en), "Ended");
+    assert!(en.contains(ENDED_EN), "{en}");
+}
+
 #[tokio::test]
 async fn the_unpaid_page_and_the_shop_in_both_languages() {
     let env = Env::new("pages-unpaid", true);
