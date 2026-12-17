@@ -6,7 +6,7 @@ import { pageHref } from '../../lib/wiki';
 <WikiLayout
   lang="zh"
   slug="features"
-  description="Sulam 的默认机制：逐单 Eravon 托管、3 天退款期限、月付与年付分期、运营方账目公开、无所有者分账合约、Galeed 判官、仅限自管钱包与 USDC，以及如实标示不记日志。"
+  description="Sulam 的默认机制：逐单 Eravon 托管、3 天退款期限、月付与年付分期、运营方账目公开、无所有者分账合约、Galeed 判官、仅限自管钱包与 USDC 或 USDT，以及如实标示不记日志。"
   toc={[
     { id: 'escrow', label: '托管与退款' },
     { id: 'accounts', label: '账目公开与分账' },
@@ -25,7 +25,7 @@ import { pageHref } from '../../lib/wiki';
       <dt>逐单托管付款</dt>
       <dd>
         每笔订单部署独立的 <b class="zk">Eravon</b> 托管合约，托管买家的
-        USDC。资金从不经过任何 Sulam
+        付款。资金从不经过任何 Sulam
         服务器；控制服务器只监视链上状态，在订单通过筛查并开案后，为节点开通订阅凭证。
       </dd>
     </div>
@@ -94,10 +94,10 @@ import { pageHref } from '../../lib/wiki';
   <h2 id="payment">付款方式与判官</h2>
   <dl>
     <div>
-      <dt>仅限自管钱包与 USDC</dt>
+      <dt>仅限自管钱包与 USDC 或 USDT</dt>
       <dd>
         买家只能从自己掌控的加密钱包付款——不接受银行卡，不接受从交易所账户付款，也不接受第三方托管钱包（无邮箱或社交账号登录）。只接受{' '}
-        <strong>Base（默认）、OP Mainnet 或以太坊主网上的 USDC</strong>，不发行任何
+        <strong>Base、OP Mainnet 或以太坊主网上的 USDC 或 USDT</strong>，每个机场一种（默认为 Base 上的 USDC），不发行任何
         Sulam 代币。MVP 阶段通过 <b class="zk">Eravon</b> 应用（桌面版或
         Android 版）付款；支持浏览器扩展钱包与 WalletConnect
         的结账窗口将在后续阶段推出。

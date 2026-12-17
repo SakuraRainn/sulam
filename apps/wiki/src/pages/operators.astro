@@ -87,7 +87,7 @@ import { pageHref } from '../lib/wiki';
   </p>
   <p>
     Three kinds of address are checked: the buyer’s wallet and refund address
-    from the receipt, and every wallet that sent USDC to the order. The server
+    from the receipt, and every wallet that sent the shop’s token to the order. The server
     reads those payments from the chain itself, through its own RPC endpoints.
     A refund always goes to the refund address, never to the wallet that paid,
     so both sides are checked.
@@ -138,7 +138,7 @@ import { pageHref } from '../lib/wiki';
     </li>
     <li>Sanctions: blocking versus returning funds held in escrow.</li>
     <li>Export controls on encrypted services, where they apply.</li>
-    <li>Tax on USDC income, and business registration.</li>
+    <li>Tax on USDC or USDT income, and business registration.</li>
     <li>Liability protections for a pure transit provider in your jurisdiction.</li>
   </ul>
   <p>

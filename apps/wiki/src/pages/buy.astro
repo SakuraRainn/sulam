@@ -6,7 +6,7 @@ import { pageHref } from '../lib/wiki';
 <WikiLayout
   lang="en"
   slug="buy"
-  description="How to buy a subscription from a Sulam service: pay in USDC through the Eravon app, keep the order page, add the link to a proxy app, get a refund within 3 days, or open a dispute."
+  description="How to buy a subscription from a Sulam service: pay in USDC or USDT through the Eravon app, keep the order page, add the link to a proxy app, get a refund within 3 days, or open a dispute."
   toc={[
     { id: 'need', label: 'What you need' },
     { id: 'pay', label: 'Pick a plan and pay' },
@@ -48,9 +48,9 @@ import { pageHref } from '../lib/wiki';
       <em>Test mode</em> at the <em>Network</em> step.
     </li>
     <li>
-      <strong>USDC</strong> on the chain the plan uses (Base, OP Mainnet or
-      Ethereum mainnet), and a little ETH on the same chain to pay for gas. USDC is the
-      only way to pay.
+      <strong>USDC or USDT</strong>, whichever the shop takes, on the chain the plan uses
+      (Base, OP Mainnet or Ethereum mainnet), and a little ETH on the same chain to pay
+      for gas. The shop page names its token. No other way to pay is accepted.
     </li>
     <li>
       <strong>The shop’s address</strong>, from the operator. It looks like{' '}
@@ -85,7 +85,7 @@ import { pageHref } from '../lib/wiki';
     <li>
       Press <strong>Pay</strong>, check the confirmation card, and press{' '}
       <strong>Pay</strong> again. The app checks that your key holds enough
-      USDC and ETH before it sends anything.
+      of the token and ETH before it sends anything.
     </li>
     <li>
       Once the money reaches the order, <b class="zk">Eravon</b> sends you back

@@ -25,7 +25,7 @@ Sulam 通过 Eravon 托管收款。每个运营者用自己的 Eravon 卖家密�
 
 | 步骤 | Eravon 命令（卖家席位） |
 |---|---|
-| 发布套餐（如 “100 GB / 30 天 / 5 USDC”；交付期限 1 小时，确认期限 3 天，退款等级） | `seller-product-new`、`seller-product-publish --send true` |
+| 发布套餐（如 “100 GB / 30 天 / 5 USDC 或 USDT”；交付期限 1 小时，确认期限 3 天，退款等级） | `seller-product-new`、`seller-product-publish --send true` |
 | “付款即开启”关闭，每笔订单先经筛查 | `seller-payways-set` |
 | 买家在 Eravon 应用中付款，带回执返回（Eravon 手册 §5.13） | `seller-receipt-paste` |
 | 筛查通过；订单到账后开启 | `seller-watch --id … --send true` |
@@ -50,7 +50,7 @@ Sulam 通过 Eravon 托管收款。每个运营者用自己的 Eravon 卖家密�
 
 1. 供 Linux 服务器使用的独立 `eravon` 命令行。**0.1.5 已提供：** `eravon-0.1.5-linux-x86_64-musl.tar.gz` 和 `…-aarch64-musl.tar.gz`，静态构建，SHA-256 见该发布的 `SHA256SUMS.txt`。
 2. 找到已付款但买家没有返回的订单。没有回执，卖家就不知道订单的预算地址，而 `seller-watch --scan` 只能找到它已经知道的订单。钱不会丢（订单期满退回买家），但该买家得不到服务。解决办法只能来自买家一侧（例如留下卖家能找到的通知）；这由 Eravon 设计决定。
-3. 为订单付款的地址，使筛查核对真正的付款人（[制裁筛查](../proposal/operator-duties.zh.md#制裁筛查)）。2026-12-15 已答复：没有命令报告这些地址，Eravon 只把资金当作余额读取。Sulam 自行读取转入预算地址的 USDC `Transfer` 日志（[制裁名单](control.zh.md#制裁名单)）。退款总是退到 `buyerPayout`。
+3. 为订单付款的地址，使筛查核对真正的付款人（[制裁筛查](../proposal/operator-duties.zh.md#制裁筛查)）。2026-12-15 已答复：没有命令报告这些地址，Eravon 只把资金当作余额读取。Sulam 自行读取转入预算地址的代币 `Transfer` 日志（[制裁名单](control.zh.md#制裁名单)）。退款总是退到 `buyerPayout`。
 4. 在 `seller-order-list` 的每一行加上 `termsHash`，以便把订单对应到套餐。尚待答复。
 5. 一个用某个席位的密钥、从 initcode 文件部署合约的命令，与其他发送一样防止重复发送。安装程序要用卖家密钥部署 sulam-split（[安装流程](installer.zh.md#安装流程)）；目前没有命令能做到（`seller-wallet-send` 只发送代币）。2026-12-14 提出。尚待答复。
 6. 一个报告已发布商品 `openWindow` 和 `expiry` 的卖家命令，例如放在 `seller-product-show` 里。在此之前，安装程序在一个单独的空数据目录上用 `buyer-open --link` 读取它们，这样不论有哪些密钥，卖家数据里都不会存下任何东西（[安装流程](installer.zh.md#安装流程)）。2026-12-15 提出。尚待答复。

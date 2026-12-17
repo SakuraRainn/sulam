@@ -2,7 +2,7 @@
 
 The split contract ([Revenue split (G2)](../../docs/proposal/mechanisms.md#revenue-split-g2)): immutable, no owner, pays the upstream donation and the contributors; each recipient withdraws their own share. Its bytecode hash is recorded in Zikaron.
 
-- `src/SulamSplit.sol`: the contract. The constructor takes the token (USDC), the maintainers with their shares, and the contributors with their shares, in basis points. The donation is at least 300 (3%); all shares sum to 10000.
+- `src/SulamSplit.sol`: the contract. The constructor takes the token (USDC or USDT), the maintainers with their shares, and the contributors with their shares, in basis points. The donation is at least 300 (3%); all shares sum to 10000.
 - `distribute()`: anyone calls it; it credits each recipient its share of the new balance, rounded down. The remainder is carried to the next distribution.
 - `withdraw(recipient)`: anyone calls it; it pays that recipient only. A frozen recipient blocks no one else.
 - ETH is refused. ETH forced in and other tokens sent by mistake stay in the contract: no one can move them.

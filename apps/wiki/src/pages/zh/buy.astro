@@ -6,7 +6,7 @@ import { pageHref } from '../../lib/wiki';
 <WikiLayout
   lang="zh"
   slug="buy"
-  description="如何向 Sulam 机场购买订阅：通过 Eravon 应用用 USDC 付款、保存订单页、把链接加入代理软件、3 天内退款，或发起争议。"
+  description="如何向 Sulam 机场购买订阅：通过 Eravon 应用用 USDC 或 USDT 付款、保存订单页、把链接加入代理软件、3 天内退款，或发起争议。"
   toc={[
     { id: 'need', label: '需要准备什么' },
     { id: 'pay', label: '选择套餐并付款' },
@@ -44,8 +44,8 @@ import { pageHref } from '../../lib/wiki';
     </li>
     <li>
       套餐所在链（Base、OP Mainnet 或以太坊主网）上的{' '}
-      <strong>USDC</strong>，以及同一条链上少量用于支付 gas 的 ETH。USDC
-      是唯一的付款方式。
+      <strong>USDC 或 USDT</strong>（以机场所收的为准，商店页面会写明），以及同一条链上少量用于支付 gas 的 ETH。
+      不接受其他付款方式。
     </li>
     <li>
       <strong>商店地址</strong>，由运营者提供，形如{' '}
@@ -72,7 +72,7 @@ import { pageHref } from '../../lib/wiki';
     </li>
     <li>
       点<strong>付款</strong>，核对确认卡片，再点<strong>付款</strong>。应用在发送任何交易前，会先检查你的密钥里
-      USDC 和 ETH 是否足够。
+      代币和 ETH 是否足够。
     </li>
     <li>
       资金到达订单后，<b class="zk">Eravon</b>{' '}
