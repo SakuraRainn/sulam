@@ -16,7 +16,7 @@ Sulam is one monorepo. Its parts fall into five groups by where they run:
 | Operator web app | The operator's control server | Dashboard (buyers), Console (operators) |
 | Checkout | The buyer's device | Eravon app (MVP); Sulam checkout popup later |
 | Servers | The operator's Linux servers | Control server, sulam-node, installer |
-| On chain | OP Mainnet (default) or Ethereum mainnet (Sepolia for testing) | sulam-split |
+| On chain | Base (default), OP Mainnet or Ethereum mainnet (Sepolia for testing) | sulam-split |
 
 The authors host only the public static pages. Everything else is deployed by each operator.
 
@@ -100,7 +100,7 @@ sulam-check / guilds ──► read chain + Zikaron ──► conformance level
 
 ## Open questions
 
-1. Gas cost per order on OP Mainnet and Ethereum mainnet, and the minimum plan price it implies.
+1. Gas cost per order on Base, OP Mainnet and Ethereum mainnet, and the minimum plan price it implies.
 2. Checkout popup (later): where it's served from, and Eravon's checks in WebAssembly ([Open questions](PROPOSAL.md#open-questions) Q2).
 3. Which panels should `--adopt` support first? (later phase)
 4. When will Eravon have an iPhone app?
