@@ -14,7 +14,7 @@ Eravon 0.1.2 允许网站把付款交给 Eravon 应用，付款后再把买家�
 
 1. 买家在运营者的网站上选好套餐，按下**用 Eravon 付款**。网站打开 `eravon://launch?e=<付款链接>&back=<返回地址>`。
 2. Eravon 应用（桌面版或 Android 版）打开付款页，自行核验：条款、卖家登记、判官资料与报价、报价未被撤回。
-3. 买家选一位判官或一个行会，用应用内置的钱包付款，或扫二维码、用「在钱包中打开」从别的钱包付款。只提供 OP Mainnet 或以太坊主网上的 USDC。
+3. 买家选一位判官或一个行会，用应用内置的钱包付款，或扫二维码、用「在钱包中打开」从别的钱包付款。只提供 Base、OP Mainnet 或以太坊主网上的 USDC。
 4. 钱到达订单后，Eravon 把买家送回运营者的网站，附上收据、链和订单地址。
 5. 运营者的服务器先核验收据和链上数据，之后才把订单当作已付款。返回可以伪造，只有这些核验才算数。
 
@@ -96,7 +96,7 @@ Eravon 结算只付给买家、卖家和判官。所以每个机场在 Eravon �
 
 **维护者地址。** 每位维护者的份额付到该项目自己公布的一个固定 EVM 地址。份额不能留着等人来领：没有所有者的合约无法核实来领的是谁。
 
-- Xray（XTLS）：`0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee`，公布在 Xray-core 的 README 和 [XTLS/Xray-core#3668](https://github.com/XTLS/Xray-core/issues/3668) 中，标注 ETH/USDT/USDC。已于 2026-12-16 询问是否接收 OP Mainnet 上的 USDC（[XTLS/Xray-core#7668](https://github.com/XTLS/Xray-core/discussions/7668)）。
+- Xray（XTLS）：`0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee`，公布在 Xray-core 的 README 和 [XTLS/Xray-core#3668](https://github.com/XTLS/Xray-core/issues/3668) 中，标注 ETH/USDT/USDC。已于 2026-12-16 询问是否接收 OP Mainnet 上的 USDC（[XTLS/Xray-core#7668](https://github.com/XTLS/Xray-core/discussions/7668)）。Base 将在同一讨论中询问。
 - Hysteria（apernet）：尚无 EVM 地址；其捐赠页列的是 GitHub Sponsors、NOWPayments 和 Monero。已于 2026-12-16 发邮件请其公布一个。公布之前，3% 全部给 Xray；公布之后，新的分账在两者之间分配这 3%。
 
 **是捐款，不是赞助。** Sulam 和用它搭的服务从不声称 Xray 或 Hysteria 赞助或认可它们。XTLS 不接受机场或 VPS 商家的赞助推广，这里也不要求任何列名作为回报。店铺页面只能写："每笔已放款的付款中有 3% 捐给上游项目"，并附上地址。
