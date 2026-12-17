@@ -3,7 +3,11 @@
 //! Creates the Eravon seller identity on this server with
 //! `eravon seller-vault-init --chain <id> --label … --phrase-file …
 //! --passcode-file …` (CLI-SCHEMA.md §5 `<seat>-vault-init`; flags from
-//! `eravon contract`). Eravon takes the recovery words in and does not make
+//! `eravon contract`). `--chain` takes the chain id, and the home is made
+//! on that chain alone (Eravon v0.1.5 CLI-SCHEMA.md:1167 `<seat>-vault-init`,
+//! :1184 "on `--chain` alone when given", :1409 `--chain`), so the
+//! install's chain id is passed and the seller sells on that chain only
+//! (docs/design/chains.md). Eravon takes the recovery words in and does not make
 //! them (../eravon/crates/eravon-cli/src/seller/vault.rs `vault_init`), so the
 //! installer makes them (`crate::secret`).
 //!
@@ -273,6 +277,28 @@ mod tests {
         assert!(!root.path(paths::SECRETS).exists());
         let state = serde_json::to_string(&state).unwrap();
         assert!(!state.contains(&p));
+    }
+
+    #[test]
+    fn the_home_is_made_on_the_install_chain_alone() {
+        let w = World::new("key-base", false);
+        w.fake.answer("seller-vault-list", LIST_EMPTY, 0);
+        w.fake.answer("seller-vault-init", INIT, 0);
+        let root = w.t.root();
+        let mut r = runner();
+        let state =
+            crate::state::State::new(crate::preflight::Role::All, sulam_core::Network::Base, None);
+        let mut ctx = Ctx::for_test(&root, state, &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        ctx.term = Box::new(Scripted::new(CONFIRM));
+        run(&mut ctx).unwrap();
+        let calls = w.fake.calls();
+        let init = calls
+            .iter()
+            .find(|c| c.starts_with("seller-vault-init"))
+            .unwrap();
+        assert!(init.contains("--chain 8453"), "{init}");
+        assert!(!init.contains("11155111"), "{init}");
     }
 
     #[test]
