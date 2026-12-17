@@ -200,8 +200,8 @@ impl Default for Install {
 /// of init code, 2453 bytes of runtime code and a few recipients; the vault
 /// allowance; posting the plan), and each order about half a million more
 /// (opening, delivery, release or refund). The ETH defaults cover setup and
-/// roughly the first ten orders: on Sepolia at a few gwei, 0.05 ETH; on OP
-/// Mainnet, where gas costs a small fraction of that, 0.002 ETH; on
+/// roughly the first ten orders: on Sepolia at a few gwei, 0.05 ETH; on Base
+/// and OP Mainnet, where gas costs a small fraction of that, 0.002 ETH; on
 /// Ethereum mainnet at 10–15 gwei, 0.1 ETH.
 ///
 /// USDC pays judge fees and deposits when cases open, drawn through the
@@ -234,7 +234,7 @@ impl Funding {
     pub fn min_wei(&self, network: Network) -> Result<u128, String> {
         let text = self.min_eth.as_deref().unwrap_or(match network {
             Network::Sepolia => "0.05",
-            Network::OpMainnet => "0.002",
+            Network::Base | Network::OpMainnet => "0.002",
             Network::EthereumMainnet => "0.1",
         });
         units(text, 18).map_err(|e| format!("funding.min_eth: {e}"))

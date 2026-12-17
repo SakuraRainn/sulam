@@ -31,7 +31,7 @@ use sulam_core::Network;
 const USAGE: &str = "\
 Usage:
   sulam preflight [--role all|control|node]
-  sulam install --role all|control|node [--network sepolia|op-mainnet|mainnet]
+  sulam install --role all|control|node [--network sepolia|base|op-mainnet|mainnet]
                 [--config sulam.toml] [--join <token>] [--binaries <dir>]
   sulam install --resume [--join <token>] [--binaries <dir>]
   sulam ip-check [--ip <addr>] [--databases] [--config sulam.toml]
@@ -102,7 +102,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
             "--network" => {
                 let v = value()?;
                 network = Some(Network::from_name(v).ok_or_else(|| {
-                    format!("unknown network {v:?}; use sepolia, op-mainnet or mainnet")
+                    format!("unknown network {v:?}; use sepolia, base, op-mainnet or mainnet")
                 })?);
             }
             "--join" => join = Some(value()?.clone()),
@@ -466,6 +466,22 @@ mod tests {
             })
         );
         assert_eq!(
+            p("install --role all --network base"),
+            Ok(Cmd::Install {
+                start: Start::Fresh {
+                    role: Role::All,
+                    network: Network::Base,
+                    config: None
+                },
+                join: None,
+                binaries: None
+            })
+        );
+        assert_eq!(
+            p("install --role all --network arbitrum"),
+            Err("unknown network \"arbitrum\"; use sepolia, base, op-mainnet or mainnet".into())
+        );
+        assert_eq!(
             p("install --role node --join abc"),
             Ok(Cmd::Install {
                 start: Start::Fresh {
@@ -511,7 +527,7 @@ mod tests {
             })
         );
         // Refused before anything runs, preflight included.
-        for net in ["op-mainnet", "mainnet"] {
+        for net in ["base", "op-mainnet", "mainnet"] {
             assert_eq!(
                 p(&format!("install --role all --network {net} --binaries b")),
                 Err(download::SEPOLIA_ONLY.into())

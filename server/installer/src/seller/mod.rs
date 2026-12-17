@@ -42,10 +42,12 @@ const ERAVON_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// USDC's address on each network, as Eravon's token table has it
 /// (../eravon/crates/eravon-literals/src/constants.rs,
-/// `SETTLEMENT_TOKENS_SEPOLIA`, `…_OP`, `…_ETHEREUM`).
+/// `SETTLEMENT_TOKENS_SEPOLIA`, `…_OP`, `…_ETHEREUM`; Base: v0.1.5
+/// `SETTLEMENT_TOKENS_BASE`).
 pub fn usdc(network: Network) -> &'static str {
     match network {
         Network::Sepolia => "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+        Network::Base => "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
         Network::OpMainnet => "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85",
         Network::EthereumMainnet => "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
     }
@@ -255,5 +257,28 @@ pub mod testing {
             }
             s
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::usdc;
+    use sulam_core::Network;
+
+    #[test]
+    fn usdc_by_network() {
+        assert_eq!(
+            usdc(Network::Base),
+            "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+        );
+        assert_eq!(
+            usdc(Network::Sepolia),
+            "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"
+        );
+        // One address per network, none shared.
+        let mut all: Vec<_> = Network::ALL.into_iter().map(usdc).collect();
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), Network::ALL.len());
     }
 }

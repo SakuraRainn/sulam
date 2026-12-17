@@ -1211,7 +1211,7 @@ mod tests {
 
     #[test]
     fn binaries_are_refused_off_sepolia_before_anything_is_installed() {
-        for network in [Network::OpMainnet, Network::EthereumMainnet] {
+        for network in [Network::Base, Network::OpMainnet, Network::EthereumMainnet] {
             let b = bench("local-mainnet");
             let root = b.t.root();
             let mut ctx = ctx_all(&root, network);
