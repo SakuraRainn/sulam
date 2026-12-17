@@ -305,6 +305,7 @@ mod tests {
             site_target: target.map(Into::into),
             site_name: None,
             ip: None,
+            ip_check: None,
         }
     }
 
