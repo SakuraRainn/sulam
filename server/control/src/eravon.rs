@@ -147,6 +147,13 @@ pub struct Watched {
     pub balance: String,
     pub need: String,
     pub deploy_tx: String,
+    /// The seller's own send that returned an order that can no longer open
+    /// to the buyer (`expireTx`, ../eravon crates/eravon-cli/src/seller/watch.rs
+    /// `order_rows`; set in crates/eravon-watch/src/send.rs `tick`, `State::Expired
+    /// | State::Revoked` with `--send true`). Empty when the buyer took the
+    /// money back (Refund unopened order, or a cancel): that transaction is
+    /// not in the answer.
+    pub expire_tx: String,
     /// What was sent in this run, empty if nothing.
     pub sent: String,
 }
@@ -397,6 +404,7 @@ impl Eravon {
             balance: str_of(&v, "balance"),
             need: str_of(&v, "need"),
             deploy_tx: str_of(&v, "deployTx"),
+            expire_tx: str_of(&v, "expireTx"),
             sent: str_of(&v, "sent"),
         })
     }
