@@ -10,6 +10,7 @@ Part of [DESIGN.md](../../DESIGN.md).
 - `--role all`: control server and one node on the same server, for testing or a very small service.
 - `--adopt`: takes over an existing proxy service and its customers ([Two ways in](adopt.md), later phase).
 - `--binaries <dir>`: Sepolia only. Takes Sulam's own programs (sulam-control, sulam-node) from a folder of builds made from source, while no Sulam release is pinned. See step 1.
+- `sulam ip-check`: checks how this server's public IP looks to blacklists and IP databases, and prints links to test it from China. Planned, not built.
 - Checks each downloaded build's hash against the release it pins, so it doesn't have to trust the download server; later, against the release recorded in Zikaron on chain. No Sulam release is pinned yet, so step 1 stops for now, unless `--binaries` is given on Sepolia.
 
 ## Setup flow
@@ -48,6 +49,17 @@ Every step records its progress in `/var/lib/sulam/install-state.json`; after a 
 | 9443/tcp | Node management (mutual TLS); control role, only when nodes run on other servers ([Control ↔ node protocol](protocol.md#transport)) |
 
 With `[server] ip` and `[node] ip`, each row is open only on its own service's address: 8443/tcp and the shop's 80/tcp on the first; 443/tcp, 443/udp and the node's 80/tcp on the second.
+
+## IP check (planned)
+
+`sulam ip-check [--ip <addr>] [--databases]` reports how the node's public IP looks to the outside. It is advice: it never stops an install. Nothing it finds is stored.
+
+- **Blacklists.** It looks the IP up in public DNS blacklists through the system's resolver, and says for each list: listed, not listed, or could not check (some lists refuse queries from public resolvers). The lists are chosen when it is built, among those whose terms allow this use.
+- **IP databases**, only with `--databases` or a yes at the prompt. It asks two or three public IP databases, named before asking, what they say about the IP: datacenter, residential or mobile, and known VPN or proxy. The databases are chosen when it is built, among those that need no account and whose terms allow use by a paid service. Asking them tells them this IP is being checked; nothing else is sent.
+- **Warnings.** It warns when the IP is on a blacklist, when a database calls it residential or mobile (Sulam does not use residential exit IPs: [What Sulam can and cannot prevent](../proposal/operator-duties.md#what-sulam-can-and-cannot-prevent)), or when a database already lists it as a VPN or proxy. Databases often disagree; the report shows each answer as it is.
+- **China.** A server cannot see from outside whether it is blocked in China. The command prints links to test the IP and port 443 from China (for example `https://ping.pe/<ip>`), for the operator to open. It does not fetch them. Testers inside China are the real check.
+- **In the install.** On `--role all` and `--role node`, step 0 offers to run it: blacklists always, databases only after a yes. In `sulam.toml`, `[node] ip_check = "off"`, `"blacklists"` or `"all"` answers the question; without it, an install without a terminal skips the check. With `[node] ip`, that address is checked.
+- Sulam's authors run no part of this; no request goes to them.
 
 ## Testing on one server
 
