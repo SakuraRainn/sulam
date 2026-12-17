@@ -10,6 +10,7 @@ One per service.
 - Return page: checks each return from Eravon (`seller-receipt-paste`, then the chain) before the order counts as paid. A return can be forged; only these checks count.
 - Order watcher: also follows the operator's Eravon orders on chain, so a buyer who doesn't come back is still served.
 - Screening queue and provisioning: creates credentials on nodes once an order is opened ([Control ↔ node protocol](protocol.md)).
+- A rejected order is still watched, read only, until the chain shows it expired, revoked or cancelled; then it ends. The refund transaction is recorded when Eravon reports it: only when the seller's own send returned the money, not when the buyer took it back with Refund unopened order.
 - Node joins on mainnet: a node whose reported host resolves to one of the shop's addresses (its own `web_listen` address, or what the host of `public_url` resolves to) is refused with `403 same_address_as_shop`; the token stays unused. If a name cannot be resolved, the answer is `503 address_check_failed`. Sepolia allows a shared address.
 - Serves the web app and its API (behind wallet sign-in).
 - `name` (optional): the service's name, shown in the header of the buyer pages. From `[server] name` in sulam.toml; one line of 1 to 60 characters. Absent: the pages show the host of `public_url`. The address where buyers get the Eravon app is fixed in the code (Eravon's releases page), not a setting.
