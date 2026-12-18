@@ -48,7 +48,7 @@ One per service.
 
 - The control server knows every plan the installer published, by its `id`, with the terms hashes of its published versions.
 - The shop page lists the plans for sale, in the order of `sulam.toml`.
-- A plan taken out of `sulam.toml` is kept as not for sale: the shop no longer lists it, but orders for it keep working until they end. Its Eravon offer stays live until the operator withdraws it in Eravon; an order paid through it is still served.
+- A plan taken out of `sulam.toml` is kept as not for sale: the shop no longer lists it, but orders for it keep working until they end. Its Eravon offer stays live until it is revoked: `sulam plan retire` does both ([Managing plans](plans.md)). An order paid through it is still served.
 - An order is matched to its plan by the terms hash in its receipt or on chain. An order whose terms match no plan waits for the operator (`approve <id> --plan <plan>`).
 
 ## Trial nodes
