@@ -60,6 +60,7 @@ sulam/
 - [链](docs/design/chains.zh.md)：用哪些链、各链的代币（每次安装一种）、默认链，以及如何测试 Base。
 - [管理套餐](docs/design/plans.zh.md)：安装后添加和下架套餐。
 - [安装程序（`server/installer`）](docs/design/installer.zh.md)
+- [无人值守安装](docs/design/unattended.zh.md)：没有终端时的安装，供脚本或代理使用。
 - [sulam-split（`contracts/split`）](docs/design/split.zh.md)
 - [核心库（`packages/core`）](docs/design/core.zh.md)
 - [发布（`release/`）](docs/design/release.zh.md)
