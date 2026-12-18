@@ -177,7 +177,9 @@ pub enum OrderStatus {
     /// Case opened, credential created at 10% cap; delivery waits for the judge to accept.
     Opened,
     /// The delivery window ended with nothing delivered (T1): credential
-    /// revoked; `seller-advance` refunds the buyer.
+    /// revoked; `seller-advance` refunds the buyer. Also an order whose
+    /// judge never accepted the case (note `judge_not_accepted`):
+    /// `seller-refund` refunds the buyer.
     DeliveryLapsed,
     /// Link delivered (`claimDelivery`); in the 3-day refund window.
     Delivered,

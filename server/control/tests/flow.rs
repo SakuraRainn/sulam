@@ -2313,13 +2313,180 @@ async fn a_late_delivery_is_refused_then_the_overdue_order_lapses() {
         "awaitDelivery"
     );
 
-    // The judge never accepted: `acceptOverdue` reads as `awaitAccept`, and
-    // a lapsed order is advanced again.
+    // Should the chain read `acceptOverdue` (as `awaitAccept`) instead, a
+    // lapsed order is refunded with `seller-refund`, not advanced: `advance`
+    // on an unaccepted guild seat with seats left draws another judge.
     let before = env.calls().matches("seller-advance").count();
+    env.answer(
+        &format!("seller-refund@{INSTANCE}"),
+        &sent_answer("refund", "0xref"),
+        0,
+    );
+    env.show("acceptOverdue", T0 + 86400);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+    assert_eq!(env.calls().matches("seller-advance").count(), before);
+    assert_eq!(refund_calls(&env), 1);
+}
+
+// The judge never accepted the case (`acceptOverdue`, Eravon 0.1.5): the
+// credential goes at once and `seller-refund` returns the whole price, on
+// every judge track.
+
+/// Pays and opens; the chain reads `awaitAccept` (the judge has not taken
+/// the case yet). Returns the checkout.
+async fn opened_awaiting_accept(env: &Env, app: &std::sync::Arc<App>) -> String {
+    let c = checkout(app).await;
+    env.show("awaitAccept", T0 + 86400);
+    call(
+        app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(status(app).await, OrderStatus::Opened);
+    c
+}
+
+async fn credential(app: &App) -> String {
+    app.read(|d| d.orders[ORDER_ID].credential_id.clone())
+        .await
+        .expect("provisioned at opening")
+}
+
+async fn revoked(app: &App, cred: &str) -> bool {
+    app.read(|d| !d.credentials.contains_key(cred) && d.tombstones.contains_key(cred))
+        .await
+}
+
+fn refund_refused() -> Value {
+    json!({"ok": false, "reason": "E_SEND_REFUSED", "tx": "0xr1",
+           "detail": "0xr1: https://n1.example: max fee per gas less than block base fee"})
+}
+
+/// A judge named by address: the case can only end refunded, and does.
+/// A non-overdue `awaitAccept` is left alone; the next pass does nothing.
+#[tokio::test]
+async fn accept_overdue_revokes_then_refunds_in_full() {
+    let env = Env::new("accept-overdue", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    opened_awaiting_accept(&env, &app).await;
+    let cred = credential(&app).await;
+    env.answer(
+        &format!("seller-refund@{INSTANCE}"),
+        &sent_answer("refund", "0xref"),
+        0,
+    );
+
+    // Still in the offer window, even past this server's deadline: the
+    // judge may yet accept. Nothing is sent.
+    env.clock.set(T0 + 86400 + 1);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+    assert!(!revoked(&app, &cred).await);
+    assert_eq!(refund_calls(&env), 0);
+
+    env.show("acceptOverdue", T0 + 86400);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+    assert!(revoked(&app, &cred).await, "credential revoked");
+    assert!(!app.delivery_dir(ORDER_ID).exists());
+    let line = env
+        .calls()
+        .lines()
+        .find(|l| l.starts_with("seller-refund"))
+        .map(str::to_string)
+        .expect("refund sent");
+    assert!(line.contains(&format!("--instance {INSTANCE}")), "{line}");
+    assert!(line.contains("--send true"), "{line}");
+    assert!(advance_line(&env).is_none(), "no advance");
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].refund_tx.clone()).await,
+        Some("0xref".into())
+    );
+
+    // The next pass sends nothing more.
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+    assert_eq!(refund_calls(&env), 1);
+}
+
+/// A guild with seats left: had anyone sent `advance`, it would draw another
+/// judge (`awaitRedraw`), not refund. The lapsed order is refunded all the
+/// same, and never advanced. The first refund every node refused: noted for
+/// the operator, the buyer page says why, the next pass sends again.
+#[tokio::test]
+async fn accept_overdue_on_a_guild_refunds_though_a_new_draw_is_armed() {
+    let env = Env::new("accept-overdue-guild", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = opened_awaiting_accept(&env, &app).await;
+    let cred = credential(&app).await;
+    env.answer(&format!("seller-refund@{INSTANCE}"), &refund_refused(), 1);
     env.show("acceptOverdue", T0 + 86400);
     orders::tick_all(&app).await;
     assert_eq!(status(&app).await, OrderStatus::DeliveryLapsed);
-    assert_eq!(env.calls().matches("seller-advance").count(), before + 1);
+    assert!(revoked(&app, &cred).await, "credential revoked at once");
+    let n = note(&app).await;
+    assert!(
+        n.starts_with("judge_not_accepted:E_SEND_REFUSED: 0xr1"),
+        "{n}"
+    );
+    let q = sulam_control::admin::run(&app, sulam_control::admin::Cmd::Queue).await;
+    assert_eq!(q["orders"][0]["note"], n.as_str(), "{q}");
+    let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
+    assert_eq!(v["status"], "delivery_lapsed");
+    let (_, _, page) = call(&app, "GET", &format!("/order?c={c}&lang=en"), &Value::Null).await;
+    assert!(page.contains("The judge did not take the case"), "{page}");
+
+    // The buyer's app advanced the seat: a new draw is armed.
+    env.show("awaitRedraw", T0 + 2 * 86400);
+    env.answer(
+        &format!("seller-refund@{INSTANCE}"),
+        &sent_answer("refund", "0xref"),
+        0,
+    );
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+    assert_eq!(refund_calls(&env), 2);
+    assert!(advance_line(&env).is_none(), "never advanced");
+}
+
+/// A refund every node refused while the chain still reads
+/// `acceptOverdue`: the order stays lapsed with the reason noted; the next
+/// pass sends again and it ends refunded.
+#[tokio::test]
+async fn accept_overdue_refund_refused_is_sent_again_next_pass() {
+    let env = Env::new("accept-overdue-refused", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    opened_awaiting_accept(&env, &app).await;
+    env.answer(&format!("seller-refund@{INSTANCE}"), &refund_refused(), 1);
+    env.show("acceptOverdue", T0 + 86400);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::DeliveryLapsed);
+    assert!(
+        note(&app)
+            .await
+            .starts_with("judge_not_accepted:E_SEND_REFUSED")
+    );
+    assert_eq!(refund_calls(&env), 1);
+
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::DeliveryLapsed);
+    assert_eq!(refund_calls(&env), 2, "tried again each pass");
+
+    env.answer(
+        &format!("seller-refund@{INSTANCE}"),
+        &sent_answer("refund", "0xref"),
+        0,
+    );
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+    assert_eq!(refund_calls(&env), 3);
+    assert!(advance_line(&env).is_none());
 }
 
 /// `E_DELIVER_PHASE` (CLI-SCHEMA.md:1089): the judge has not accepted;
