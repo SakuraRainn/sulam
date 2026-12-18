@@ -6,8 +6,9 @@
 //! an address's code or makes an arbitrary call (../eravon/CLI-SCHEMA.md,
 //! "Verbs"). The peer programs that do (`erc call`, `era read --what code`,
 //! ../eravon/CLI-SCHEMA-PEERS.md, "`erc`" and "`era`") are not installed:
-//! the 0.1.4 `.deb` ships `eravon` and `eravon-app`, the static tarballs
-//! only `eravon` (../eravon/dist), and step 1 installs only `eravon`. And
+//! the 0.1.5 server archives hold only `eravon` and its licences (Eravon
+//! v0.1.5 CHANGELOG.en.md, "Linux server packages"), and step 1 installs
+//! only `eravon`. And
 //! `era read --what code` compares the code with Eravon's own standard
 //! contract, not with a code hash we give it
 //! (../eravon/crates/eravon-standard/src/bin/era/read.rs).

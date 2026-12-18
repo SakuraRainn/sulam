@@ -928,6 +928,58 @@ mod tests {
         );
     }
 
+    /// Opt-in: the real Eravon archives the shipped pins name, if a folder
+    /// holding them is given with `SULAM_ERAVON_TGZ_DIR=/path/to/dir`
+    /// (`eravon-<version>-linux-<arch>-musl.tar.gz`, as downloaded). Each
+    /// archive found there must match its pin, and so must the program in it.
+    #[test]
+    fn real_eravon_archives_match_the_pins() {
+        let Some(dir) = std::env::var_os("SULAM_ERAVON_TGZ_DIR") else {
+            return;
+        };
+        let pins = Pins::parse(RELEASE_PINS).unwrap();
+        let mut seen = 0;
+        for arch in [Arch::X86_64, Arch::Aarch64] {
+            let p = pins.resolve_one("eravon", arch).unwrap();
+            let name = p.url.rsplit('/').next().unwrap();
+            let Ok(data) = fs::read(Path::new(&dir).join(name)) else {
+                continue;
+            };
+            assert_eq!(sha256(&data), p.sha256, "{name}");
+            let a = p.archive.clone().unwrap();
+            assert_eq!(a.kind, Kind::TarGz);
+            let program = tar::extract_gz(&data, &a.member, MAX_SIZE).unwrap();
+            assert_eq!(Some(sha256(&program)), a.sha256, "{name}: {}", a.member);
+            check_elf(&program, arch).unwrap();
+            seen += 1;
+        }
+        assert!(seen > 0, "no pinned archive in the folder given");
+    }
+
+    #[test]
+    fn a_tar_gz_with_the_wrong_outer_hash_is_not_opened() {
+        let t = TestDir::new("dl-tgz-outer");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let cli = elf(Arch::X86_64, b"eravon server");
+        let good = eravon_tgz(&cli);
+        // The file served differs from the pinned one, but holds the same program.
+        let mut served = eravon_tgz(&cli);
+        served.extend_from_slice(b"\0");
+        let src = t.0.join("e.tar.gz");
+        fs::write(&src, &served).unwrap();
+        let e = install_all(
+            &mut ctx,
+            &[tgz_pin(&src, &good, &cli)],
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap_err();
+        assert!(e.contains("SHA-256 of file://"), "{e}");
+        assert!(!root.path("/opt/sulam/bin/eravon").exists());
+        assert!(ctx.state.components.is_empty());
+    }
+
     #[test]
     fn a_tar_gz_whose_program_has_the_wrong_hash_is_refused() {
         let t = TestDir::new("dl-tgz-inner");
@@ -991,12 +1043,6 @@ mod tests {
         .unwrap_err();
         assert_eq!(e, "eravon: built for aarch64, but this server is x86_64");
         assert!(!root.path("/opt/sulam/bin/eravon").exists());
-        // And on an aarch64 server step 1 refuses before downloading anything.
-        let e = Pins::parse(RELEASE_PINS)
-            .unwrap()
-            .resolve(crate::preflight::Role::Control, Arch::Aarch64)
-            .unwrap_err();
-        assert!(e.contains("eravon: not available on aarch64"), "{e}");
     }
 
     /// Opt-in: installs the real Xray v26.11.9 and Hysteria app/v2.14.0

@@ -28,18 +28,16 @@ version = "UNPINNED"
 x86_64 = { url = "", sha256 = "" }
 aarch64 = { url = "", sha256 = "" }
 
-# TODO(temporary): the eravon command line is taken out of Eravon's desktop
-# .deb, because Eravon publishes no headless server build yet. That binary is
-# x86_64 only and needs glibc 2.31 or later (preflight checks both for roles
-# with a control server). Replace this entry with Eravon's headless static
-# musl build once it is published (agreed with Eravon's author), and drop the
-# aarch64 and glibc limits in preflight with it.
-# .deb SHA-256 as in the release's SHA256SUMS.txt; member_sha256 is the hash
-# of ./usr/bin/eravon inside its data.tar.gz (both checked 2026-12-13).
+# The eravon command line: Eravon's static musl server archives, approved
+# by the user. Each archive's SHA-256 matches the release's SHA256SUMS.txt;
+# member_sha256 is the hash of the `eravon` program inside each archive
+# (`tar xzOf <archive> <member> | sha256sum`, checked 2026-12-17).
+# Release: https://github.com/kaptonia/eravon/releases/tag/v0.1.5
+# (CHANGELOG.en.md, 0.1.5, "Linux server packages").
 [eravon]
-version = "0.1.4"
-x86_64 = { url = "https://github.com/kaptonia/eravon/releases/download/v0.1.4/eravon-app_0.1.4_amd64.deb", sha256 = "2158f628895565e36ebb2d99475f7bd66409a7054afc7f97c5e946992b38d0f6", archive = "deb", member = "usr/bin/eravon", member_sha256 = "e5fbeb5018846e4be99c9a7171d7f45137c022f5578e3c330f9f87b77d74b84f" }
-unavailable = { aarch64 = "Eravon publishes no aarch64 server build yet" }
+version = "0.1.5"
+x86_64 = { url = "https://github.com/kaptonia/eravon/releases/download/v0.1.5/eravon-0.1.5-linux-x86_64-musl.tar.gz", sha256 = "129e821de054e665a1719f87e7bc713f7d38eafa716c2f608b6c65ef8bf717f0", archive = "tar.gz", member = "eravon-0.1.5-linux-x86_64-musl/eravon", member_sha256 = "adcc49ad2a1ed46acf1295459d8c63ddf225fb792034a1bb398f614c678a96cf" }
+aarch64 = { url = "https://github.com/kaptonia/eravon/releases/download/v0.1.5/eravon-0.1.5-linux-aarch64-musl.tar.gz", sha256 = "0f19d0877379c0b9e9bc1337d9c5c78aa427c241bf9cf1864c142c4336d5d9b6", archive = "tar.gz", member = "eravon-0.1.5-linux-aarch64-musl/eravon", member_sha256 = "f2c8be2b689340b9b7412fc98c9f70ecedbfbf15578ecf4bf903df126736511d" }
 
 # Xray and Hysteria: approved by the user 2026-12-13. Each archive's or
 # binary's SHA-256 matches the release's own checksum file (.dgst for Xray,
