@@ -71,6 +71,71 @@ impl Network {
     }
 }
 
+/// The tokens a Sulam service can be paid in: one per install, chosen with
+/// `--token` (PROPOSAL G4; docs/design/chains.md, "One token per install").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Token {
+    /// The default.
+    Usdc,
+    Usdt,
+}
+
+/// Both tokens have 6 decimals on every network Sulam runs on (Eravon
+/// v0.1.5 crates/eravon-literals/src/constants.rs:54-93,
+/// `SETTLEMENT_TOKENS_*`).
+pub const TOKEN_DECIMALS: u32 = 6;
+
+impl Token {
+    /// Every token, in the order the usage text lists them.
+    pub const ALL: [Token; 2] = [Token::Usdc, Token::Usdt];
+
+    /// The name `--token` takes and the install state keeps.
+    pub fn name(self) -> &'static str {
+        match self {
+            Token::Usdc => "usdc",
+            Token::Usdt => "usdt",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Token> {
+        Token::ALL.into_iter().find(|t| t.name() == name)
+    }
+
+    /// The symbol shown to people, as Eravon's token table labels it.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Token::Usdc => "USDC",
+            Token::Usdt => "USDT",
+        }
+    }
+
+    pub fn decimals(self) -> u32 {
+        TOKEN_DECIMALS
+    }
+
+    /// The token's address on `network`, as Eravon's token table has it
+    /// (v0.1.5 crates/eravon-literals/src/constants.rs: mainnet 55-56
+    /// `SETTLEMENT_TOKENS_MAINNET`, OP 69-70 `SETTLEMENT_TOKENS_OP`, Base
+    /// 76-77 `SETTLEMENT_TOKENS_BASE`, Sepolia 91 and 93
+    /// `SETTLEMENT_TOKENS_SEPOLIA`).
+    pub fn address(self, network: Network) -> &'static str {
+        match (self, network) {
+            (Token::Usdc, Network::Sepolia) => "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+            (Token::Usdc, Network::Base) => "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            (Token::Usdc, Network::OpMainnet) => "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85",
+            (Token::Usdc, Network::EthereumMainnet) => "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+            (Token::Usdt, Network::Sepolia) => "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0",
+            // Bridged USDT on Base.
+            (Token::Usdt, Network::Base) => "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2",
+            // The older bridged USDT on OP (Eravon's `OP_OLD_USDT`), not
+            // USD₮0.
+            (Token::Usdt, Network::OpMainnet) => "0x94b008aA00579c1307B0EF2c499aD98a8ce58e58",
+            // Not a standard ERC-20: `transfer` and `approve` return nothing.
+            (Token::Usdt, Network::EthereumMainnet) => "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +155,68 @@ mod tests {
         }
         assert_eq!(Network::from_name("base"), Some(Network::Base));
         assert_eq!(Network::from_name("ethereum"), None);
+    }
+
+    #[test]
+    fn token_names_round_trip() {
+        for t in Token::ALL {
+            assert_eq!(Token::from_name(t.name()), Some(t));
+            assert_eq!(t.decimals(), 6);
+        }
+        assert_eq!(Token::from_name("usdt"), Some(Token::Usdt));
+        assert_eq!(Token::from_name("USDT"), None);
+        assert_eq!(Token::from_name("dai"), None);
+        assert_eq!(Token::Usdc.symbol(), "USDC");
+        assert_eq!(Token::Usdt.symbol(), "USDT");
+    }
+
+    #[test]
+    fn token_addresses_by_network() {
+        assert_eq!(
+            Token::Usdc.address(Network::Base),
+            "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+        );
+        assert_eq!(
+            Token::Usdt.address(Network::Base),
+            "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2"
+        );
+        assert_eq!(
+            Token::Usdc.address(Network::Sepolia),
+            "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"
+        );
+        assert_eq!(
+            Token::Usdt.address(Network::Sepolia),
+            "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0"
+        );
+        assert_eq!(
+            Token::Usdc.address(Network::OpMainnet),
+            "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85"
+        );
+        assert_eq!(
+            Token::Usdt.address(Network::OpMainnet),
+            "0x94b008aA00579c1307B0EF2c499aD98a8ce58e58"
+        );
+        assert_eq!(
+            Token::Usdc.address(Network::EthereumMainnet),
+            "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+        );
+        assert_eq!(
+            Token::Usdt.address(Network::EthereumMainnet),
+            "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+        );
+        // Eight different addresses, each 0x and 40 hex digits.
+        let mut all: Vec<_> = Token::ALL
+            .into_iter()
+            .flat_map(|t| Network::ALL.into_iter().map(move |n| t.address(n)))
+            .collect();
+        for a in &all {
+            assert!(
+                a.len() == 42 && a[2..].bytes().all(|b| b.is_ascii_hexdigit()),
+                "{a}"
+            );
+        }
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 8);
     }
 }
