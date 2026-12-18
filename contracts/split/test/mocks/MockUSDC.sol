@@ -47,15 +47,22 @@ interface ITransferHook {
     function onTransfer(address from, address to, uint256 amount) external;
 }
 
-/// A token whose transfer returns nothing (like USDT on Ethereum).
+/// A token whose transfer returns nothing (like USDT on Ethereum), with a
+/// block list like USDT's: a transfer to or from a blocked address reverts.
 contract NoReturnToken {
     mapping(address => uint256) public balanceOf;
+    mapping(address => bool) public blocked;
 
     function mint(address to, uint256 amount) external {
         balanceOf[to] += amount;
     }
 
+    function setBlocked(address account, bool value) external {
+        blocked[account] = value;
+    }
+
     function transfer(address to, uint256 amount) external {
+        require(!blocked[msg.sender] && !blocked[to], "blocked");
         require(balanceOf[msg.sender] >= amount, "balance");
         balanceOf[msg.sender] -= amount;
         balanceOf[to] += amount;
