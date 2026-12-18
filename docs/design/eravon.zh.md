@@ -62,5 +62,6 @@ Sulam 通过 Eravon 托管收款。每个运营者用自己的 Eravon 卖家密�
 - 所有节点都拒绝的发送回答 `E_SEND_REFUSED`（以前是 `E_UNREACHABLE`）。连同各节点的原话显示给运营者。该订单待发的交易被丢弃，所以下一轮会重新发送。
 - `seller-claim` 事先拒绝过晚或过早的交付（`E_DELIVER_LATE`、`E_DELIVER_PHASE`）；什么都不发送。控制服务器把它们显示为订单备注。
 - `seller-order-list` 新增四种逾期状态（接受逾期、交付逾期、确认已关闭、裁定逾期）。控制服务器把每一种对应到它已有的订单状态：`acceptOverdue` 读作 `awaitAccept`，`deliveryOverdue` 读作 `awaitDelivery`，`confirmPassed` 读作 `awaitConfirm`，`judgeOverdue` 读作 `disputed`。交付逾期按链上时间失效，确认期已过按链上时间放款，不看本机时钟。
+- 判官始终未接单的订单（`acceptOverdue`）立即结束：控制服务器吊销凭证，把订单标为 `delivery_lapsed`，备注 `judge_not_accepted`，并发送 `seller-refund`，无论哪种判官方式都把全额退还给买家。这里不发送 `seller-advance`：若选的是行会且还有席位，`advance` 会再抽一名判官，案件继续（Eravon v0.1.5 `base/eravon-standard/src/Eravon.sol`，`_due`、`advance`、`_refund`）。已失效的订单若读到 `awaitAccept` 或 `awaitRedraw`，也同样退款。只看 Eravon 的逾期状态，不看本机时钟。发送关闭或发送失败时，订单以 `judge_not_accepted[:<错误>]` 出现在运营者队列中，下一轮再次发送。
 - `seller-product-publish --send` 拒绝没有发布出去的部分，并保留其草稿。第 9 步说明原因后停止；下次运行再试。
 - **数据目录只升级一次。** 0.1.5 打开过的卖家主目录，0.1.4 无法再打开。服务器上已有卖家主目录、且第 1 步要换掉旧版 `eravon` 时，安装程序先说明这一点，并请运营者同意（或在 sulam.toml 里写 `[eravon] upgrade = true`）。之后它停下控制服务器，把数据目录复制到旁边（`eravon.<旧版本>-backup-<UTC 日期>`，只有 root 能读），再启动控制服务器。没有同意，这一步就停下；`--resume` 会再问一次。全新安装不问。
