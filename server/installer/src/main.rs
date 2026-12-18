@@ -8,6 +8,7 @@ mod install;
 mod ipcheck;
 mod nodesite;
 mod paths;
+mod plans;
 mod preflight;
 mod runner;
 mod secret;
@@ -36,6 +37,10 @@ Usage:
                 [--binaries <dir>]
   sulam install --resume [--join <token>] [--binaries <dir>]
   sulam ip-check [--ip <addr>] [--databases] [--config sulam.toml]
+  sulam plan list
+  sulam plan add --id <id> --title <text> --gb <n> --days <n> --price <amount>
+                 [--delivery-hours <n>]
+  sulam plan retire <id> [--last]
 
 preflight  Checks that this server can run Sulam. Changes nothing.
 install    Runs preflight, then sets up Sulam (docs/design/installer.md).
@@ -54,7 +59,16 @@ ip-check   Shows how this server's public IP looks to DNS blacklists and,
              with --databases or a yes, to public IP databases; prints a
              link to test it from China. Stores nothing.
            --ip checks that address; default: [node] ip from --config,
-             else the first public address on this server.";
+             else the first public address on this server.
+plan       Adds or retires a plan on the control server, as root
+             (docs/design/plans.md): changes sulam.toml, the Eravon offer
+             and the shop together. Each transaction is asked for.
+           list shows each plan, whether it is for sale, its offer's
+             expiry and its running orders. Changes nothing.
+           add publishes a new plan (an id is used once) and lists it
+             last in the shop; --delivery-hours defaults to 1.
+           retire takes a plan off the shop and revokes its offer; orders
+             already paid keep working. --last: it is the last plan.";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Cmd {
@@ -72,6 +86,7 @@ enum Cmd {
         databases: bool,
         config: Option<PathBuf>,
     },
+    Plan(plans::PlanCmd),
 }
 
 fn parse(args: &[String]) -> Result<Cmd, String> {
@@ -80,6 +95,12 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
     };
     if matches!(cmd.as_str(), "-h" | "--help" | "help") {
         return Ok(Cmd::Help);
+    }
+    if cmd == "plan" {
+        if rest.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
+            return Ok(Cmd::Help);
+        }
+        return plans::parse(rest).map(Cmd::Plan);
     }
 
     let mut role = None;
@@ -241,6 +262,13 @@ fn main() -> ExitCode {
             databases,
             config,
         } => ip_check(ip, databases, config.as_deref()),
+        Cmd::Plan(cmd) => match plans::run(&cmd) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("sulam: {e}");
+                ExitCode::FAILURE
+            }
+        },
         Cmd::Install {
             start,
             join,
@@ -640,6 +668,64 @@ mod tests {
         assert!(p("ip-check --resume").is_err());
         assert!(p("preflight --databases").is_err());
         assert!(p("install --role all --ip 45.77.10.5").is_err());
+    }
+
+    #[test]
+    fn plan() {
+        assert_eq!(p("plan list"), Ok(Cmd::Plan(plans::PlanCmd::List)));
+        assert_eq!(
+            p("plan add --id p500 --title Big --gb 500 --days 30 --price 20"),
+            Ok(Cmd::Plan(plans::PlanCmd::Add(config::Plan {
+                id: "p500".into(),
+                title: "Big".into(),
+                gb: 500,
+                days: 30,
+                price: "20".into(),
+                delivery_hours: 1,
+            })))
+        );
+        assert_eq!(
+            p("plan add --id p5 --title T --gb 5 --days 7 --price 1.5 --delivery-hours 3"),
+            Ok(Cmd::Plan(plans::PlanCmd::Add(config::Plan {
+                id: "p5".into(),
+                title: "T".into(),
+                gb: 5,
+                days: 7,
+                price: "1.5".into(),
+                delivery_hours: 3,
+            })))
+        );
+        assert_eq!(
+            p("plan retire p100"),
+            Ok(Cmd::Plan(plans::PlanCmd::Retire {
+                id: "p100".into(),
+                last: false
+            }))
+        );
+        assert_eq!(
+            p("plan retire --last p100"),
+            Ok(Cmd::Plan(plans::PlanCmd::Retire {
+                id: "p100".into(),
+                last: true
+            }))
+        );
+        assert_eq!(p("plan --help"), Ok(Cmd::Help));
+        for bad in [
+            "plan",
+            "plan show",
+            "plan list --all",
+            "plan add --id p1 --title T --gb 1 --days 30",
+            "plan add --id p1 --title T --gb x --days 30 --price 1",
+            "plan add --id p1 --title T --gb 1 --days 30 --price 1 --price 2",
+            "plan add --id p1 --title T --gb 1 --days 99999999999 --price 1",
+            "plan add --id p1 --title T --gb 1 --days 30 --price 1 --role all",
+            "plan add --id",
+            "plan retire",
+            "plan retire p1 p2",
+            "plan retire p1 --force",
+        ] {
+            assert!(p(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
