@@ -10,7 +10,7 @@ interface IERC20Minimal {
 /// @title SulamSplit: the revenue split of one Sulam service (G2).
 /// @notice Immutable, no owner, no admin function, no upgrade path.
 /// Recipients and their shares are fixed in the constructor. The split
-/// handles one ERC-20 token (USDC), also fixed in the constructor.
+/// handles one ERC-20 token (USDC or USDT), also fixed in the constructor.
 ///
 /// Money flow: the token arrives by plain transfer (the service's Eravon
 /// payout). Anyone calls `distribute()`, which credits every recipient its
@@ -98,7 +98,7 @@ contract SulamSplit {
         _locked = false;
     }
 
-    /// @param token_ The token (USDC) of the chain the split is deployed on.
+    /// @param token_ The token (USDC or USDT) of the chain the split is deployed on.
     /// @param donationRecipients_ The upstream maintainers' addresses.
     /// @param donationShares_ Their shares, in basis points; at least 300 together.
     /// @param contributors_ The contributors' addresses (operator, node hosts).
@@ -155,7 +155,7 @@ contract SulamSplit {
 
     /// The token balance not yet credited to anyone: new revenue plus the
     /// remainder carried from earlier distributions.
-    /// Zero if the balance is below what is owed (it can't be with USDC).
+    /// Zero if the balance is below what is owed (it can't be with USDC or USDT).
     function undistributed() public view returns (uint256) {
         uint256 balance = token.balanceOf(address(this));
         return balance > totalOwed ? balance - totalOwed : 0;
