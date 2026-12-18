@@ -58,9 +58,9 @@ Sulam 通过 Eravon 托管收款。每个运营者用自己的 Eravon 卖家密�
 ## 升级到 0.1.5
 
 安装程序固定 Eravon 0.1.5。Sulam 要处理的命令行变化：
-- `seller-watch --send true` 对尝试过开案或退回、但没有发出的订单回答 `ok:false`，原因写在 `token` 中。订单监视器只把它当作该订单这一步失败，在订单上记下，下一轮再试。
+- `seller-watch --send true` 对尝试过开案或退回、但没有发出的订单回答 `ok:false`，原因写在 `reason` 中。订单监视器只把它当作该订单这一步失败，在订单上记下，下一轮再试。
 - 所有节点都拒绝的发送回答 `E_SEND_REFUSED`（以前是 `E_UNREACHABLE`）。连同各节点的原话显示给运营者。该订单待发的交易被丢弃，所以下一轮会重新发送。
 - `seller-claim` 事先拒绝过晚或过早的交付（`E_DELIVER_LATE`、`E_DELIVER_PHASE`）；什么都不发送。控制服务器把它们显示为订单备注。
-- `seller-order-list` 新增四种逾期状态（接受逾期、交付逾期、确认已关闭、裁定逾期）。控制服务器把每一种对应到它已有的订单状态。
+- `seller-order-list` 新增四种逾期状态（接受逾期、交付逾期、确认已关闭、裁定逾期）。控制服务器把每一种对应到它已有的订单状态：`acceptOverdue` 读作 `awaitAccept`，`deliveryOverdue` 读作 `awaitDelivery`，`confirmPassed` 读作 `awaitConfirm`，`judgeOverdue` 读作 `disputed`。交付逾期按链上时间失效，确认期已过按链上时间放款，不看本机时钟。
 - `seller-product-publish --send` 拒绝没有发布出去的部分，并保留其草稿。第 9 步说明原因后停止；下次运行再试。
-- **数据目录只升级一次。** 0.1.5 打开过的卖家主目录，0.1.4 无法再打开。在已有主目录上第一次运行 0.1.5 之前，安装程序会说明这一点，并先备份数据目录。
+- **数据目录只升级一次。** 0.1.5 打开过的卖家主目录，0.1.4 无法再打开。服务器上已有卖家主目录、且第 1 步要换掉旧版 `eravon` 时，安装程序先说明这一点，并请运营者同意（或在 sulam.toml 里写 `[eravon] upgrade = true`）。之后它停下控制服务器，把数据目录复制到旁边（`eravon.<旧版本>-backup-<UTC 日期>`，只有 root 能读），再启动控制服务器。没有同意，这一步就停下；`--resume` 会再问一次。全新安装不问。
