@@ -1,5 +1,6 @@
 ---
 import '../styles/global.css';
+import Ridge from '../components/Ridge.astro';
 import { withBase } from '../lib/paths';
 import {
   GROUP_LABELS,
@@ -48,6 +49,17 @@ const languages = [
   { lang: 'zh' as Lang, code: 'zh-Hans', label: '中文', href: pageHref('zh', slug) },
 ];
 
+const icons: Record<PageSlug, string> = {
+  index: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  vision: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M16 8l-2.5 5.5L8 16l2.5-5.5z',
+  buy: 'M3 7h18l-1 14H4zM8 10V6a4 4 0 0 1 8 0v4',
+  install: 'M2 4h20v16H2zM6 9l3 3-3 3m6 0h5',
+  features: 'M12 2 2 7l10 5 10-5zM2 12l10 5 10-5M2 17l10 5 10-5',
+  conformance: 'M12 2 3 6v5q0 7 9 11 9-4 9-11V6zM8 12l3 3 5-6',
+  operators: 'M8 4H5v17h14V4h-3M8 2h8v5H8zM9 12h6m-6 4h4',
+  limits: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6m0-10v.5',
+};
+
 const sidebarGroups = getSidebarGroups(lang);
 const { prev, next } = getPrevNext(slug);
 
@@ -78,6 +90,7 @@ const footerLines = isEn
 
     <header class="top">
       <a class="brand" href={homeHref}>
+        <img src={faviconHref} width="34" height="34" alt="" />
         <span class="brand-name">Sulam</span>
         <span class="brand-sub">Wiki</span>
       </a>
@@ -121,6 +134,11 @@ const footerLines = isEn
                           href={pageHref(lang, item.slug)}
                           aria-current={active ? 'page' : undefined}
                         >
+                          <svg width="17" height="17" viewBox="0 0 24 24" fill="none"
+                            stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
+                            stroke-linejoin="round" aria-hidden="true">
+                            <path d={icons[item.slug]} />
+                          </svg>
                           {item.navLabel[lang]}
                         </a>
                       </li>
@@ -145,7 +163,8 @@ const footerLines = isEn
         })();
       </script>
 
-      <main class="art" id="main">
+      <main class:list={['art', { overview: slug === 'index' }]} id="main">
+        {slug === 'index' && <Ridge />}
         <p class="kick">{kicker}</p>
         <slot />
 
