@@ -49,22 +49,33 @@ Eravon 0.1.5 能自己生成恢复词（`seller-vault-init --mnemonic-out`，`..
 `sudo sulam hand-back` 由所有者在自己的 SSH 会话中、在终端上运行（它拒绝 `--unattended`，也拒绝没有终端的会话）：
 
 1. **收回 root。** 列出 root 和安装用户的 `authorized_keys` 中的 SSH 密钥，询问删除哪些。然后请所有者用 `passwd` 设置新的 root 密码。它从不读取或打印密码。
-2. **轮换卖家密钥。** 显示 `eravon seller-vault-rotate` 列出的内容：新旧地址、交易，以及会转移的订单、要约或保证金。得到同意后，发送轮换（`seller-vault-rotate --send true`），并像第 4 步那样，只在终端上显示一次新的 12 个恢复词，要求输回其中三个。此后旧恢复词和 `/root/sulam-recovery-words.txt` 都已作废；它删除该文件。
-3. **新的保险库密码。** 生成新密码，用 `eravon seller-vault-passcode` 更换，然后替换 `/etc/sulam/control/eravon.pass`。
-4. **启用新密钥。** 把旧地址上剩余的资金转到新密钥（`seller-wallet-former-move`），把分账合约设为新密钥的收款地址（`seller-payout-set`），并把新的卖家地址写入控制服务器的配置。
-5. **开业。** 打开发送并重启控制服务器。
+2. **生成新的卖家密钥。** `eravon seller-vault-rotate --continue false` 生成新密钥，不发送任何交易。新的 12 个恢复词只在终端上显示一次，并像第 4 步那样要求输回其中三个。
+3. **把代币转到新密钥。** 卖家密钥上还有任何代币时，Eravon 拒绝轮换（`E_V_ROTATE_HELD`），而卖家密钥正持有用作保证金的代币。得到同意后，它把全部代币余额转到新密钥（`seller-wallet-send --token … --to <新地址> --to-again <新地址>`）。ETH 留下，用来支付轮换。
+4. **轮换。** 显示 `seller-vault-rotate` 列出的内容，得到同意后发送（`--send true`）。轮换在换钥簿上把卖家的记录交给新密钥，并为新密钥登记每笔进行中的订单和每个已发布的要约。要约不重新签名，因此保留原有条款、收款地址和链接。若保证金库是单独的地址，会通知它接受新密钥（`acceptFunding`）。不撤销任何要约：不给 `--revoke`。
+5. **转移 ETH。** `seller-wallet-former-move` 把旧地址上剩余的资金转到新密钥。
+6. **重新设置收款地址。** 轮换生成的密钥默认付给自己，所以用 `seller-payout-set` 把分账合约设为新密钥的收款地址，适用于此后签署的要约。
+7. **新的保险库密码。** 生成新密码，用 `eravon seller-vault-passcode` 更换，并替换 `/etc/sulam/control/eravon.pass`。此后旧恢复词和 `/root/sulam-recovery-words.txt` 都已作废；它删除该文件。
+8. **开业。** 把新的卖家地址写入控制服务器的配置，打开发送并重启控制服务器。
 
 每一步都记入安装状态，中断的运行会从停下的地方继续。终端安装之后也可以运行交还，供想换新密钥的所有者使用。
 
 轮换是一场竞速：在完成之前，持有旧密钥的人都能把它轮换到自己的密钥（`../galeed` v0.1.4 `GaleedSuccessionBook.sol`，`declare` 和 `accede`），而且无法撤回。所以所有者应在安装结束后立即运行交还。如果代理先轮换，商店就丢了；安装程序无法阻止，只能说明。
 
-来源：`../eravon` v0.1.5 CLI-SCHEMA.md:1187（`vault-rotate`，其回答以 `phrase` 给出新恢复词）、:1172（`vault-passcode`）、:1188（`payout-set`）、:1250（`wallet-former-move`）。
+来源：`../eravon` v0.1.5 CLI-SCHEMA.md:1187（`vault-rotate`，其回答以 `phrase` 给出新恢复词）、:1172（`vault-passcode`）、:1188（`payout-set`）、:1250（`wallet-former-move`）；`crates/eravon-cli/src/vaultverbs/rotate.rs`（`held_gate`、`hand_on` REGISTER、`fund_new`，以及测试 `an_identity_made_by_rotating_without_keeping_takes_the_seller_key_as_payout`）；`seller-wallet-send` :1249。
 
 ### 实现前要在 Sepolia 上确认
 
-- 轮换对已发布的要约及其收款地址有什么影响：套餐是否要用新密钥重新发布，那样它们的链接会改变。
-- 保证金库授权额度（`seller-fund-setup`）和付款方式设置是否沿用到新密钥。
-- 轮换要花多少 gas，以及它如何处理进行中的订单或仲裁案件。
+从 Eravon 0.1.5 的源代码读到、尚未在链上见到的：
+- 已发布的要约为新密钥登记，而不是重新签名，所以套餐链接不变。
+- 单独的保证金库会接受新密钥。卖家密钥本身就是保证金库时（安装程序的设置），改由第 3 步转移代币。
+
+仍未确定的：
+- 一次轮换要花多少。源代码按每笔进行中的订单、每个要约和每笔应付款最多 2 笔交易计算，单独的保证金库再加 2 笔。
+- 轮换后进行中的仲裁案件如何继续。列出时会统计案件；没有找到因案件而阻止轮换的规则。
+- 要约为新密钥登记后，商店的“购买”按钮用第 9 步记录的要约是否仍然可用。
+- `--continue false` 的回答里是否给出新恢复词，还是只有之后的 `--send true` 才给（那里列有 `phrase`）。第 2 步取决于此。
+
+这项确认应在全新的 Sepolia 安装上进行，不要在测试商店上做：轮换无法撤回。
 
 ## 无人值守模式之外
 
