@@ -761,6 +761,21 @@ impl Site<'_> {
                 b.push_str(&self.facts(v, false, None));
                 (false, b)
             }
+            // The judge never accepted the case: the chain still reads
+            // `awaitAccept` (or a new draw, `awaitRedraw`), never the case
+            // of a T1 lapse, whose judge had accepted.
+            S::DeliveryLapsed
+                if matches!(v.eravon_state.as_str(), "awaitAccept" | "awaitRedraw") =>
+            {
+                let mut b = h("s-off", "The judge did not take the case", "判官未接单");
+                b.push_str(&lead(
+                    "The judge did not accept this case in time, so the order could not be delivered. The link was stopped and your full payment is being returned to the refund address of your Eravon order.",
+                    "判官没有按时接下这个案件，订单无法交付。链接已停用，全部货款正在退回你 Eravon 订单的退款地址。",
+                ));
+                b.push_str(&order_h2);
+                b.push_str(&self.facts(v, false, None));
+                (false, b)
+            }
             S::DeliveryLapsed => {
                 let mut b = h("s-off", "Not delivered in time", "未按时交付");
                 b.push_str(&lead(
