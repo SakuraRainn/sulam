@@ -58,6 +58,7 @@ sulam/
 - [控制服务器 ↔ 节点协议](docs/design/protocol.zh.md)
 - [Sulam 如何使用 Eravon](docs/design/eravon.zh.md)
 - [链](docs/design/chains.zh.md)：用哪些链、各链的代币（每次安装一种）、默认链，以及如何测试 Base。
+- [管理套餐](docs/design/plans.zh.md)：安装后添加和下架套餐。
 - [安装程序（`server/installer`）](docs/design/installer.zh.md)
 - [sulam-split（`contracts/split`）](docs/design/split.zh.md)
 - [核心库（`packages/core`）](docs/design/core.zh.md)

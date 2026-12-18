@@ -58,6 +58,7 @@ Each component has its own design file:
 - [Control ↔ node protocol](docs/design/protocol.md)
 - [How Sulam uses Eravon](docs/design/eravon.md)
 - [Chains](docs/design/chains.md): which chains, their tokens (one per install), the default, and how Base is tested.
+- [Managing plans](docs/design/plans.md): adding and retiring plans after setup.
 - [Installer (`server/installer`)](docs/design/installer.md)
 - [sulam-split (`contracts/split`)](docs/design/split.md)
 - [Core library (`packages/core`)](docs/design/core.md)
