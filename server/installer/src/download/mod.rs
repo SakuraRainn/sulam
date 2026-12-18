@@ -31,6 +31,8 @@ mod pins;
 pub(crate) mod tar;
 mod upgrade;
 
+pub(crate) use upgrade::stamp;
+
 use std::fs;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};

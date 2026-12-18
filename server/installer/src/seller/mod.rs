@@ -151,6 +151,11 @@ pub fn nodes_of(listed: &Value, id: u64) -> Vec<String> {
 /// `what` has already been shown. With `install.confirm_transactions =
 /// false` it says so and goes on.
 pub fn confirm_send(ctx: &mut Ctx, what: &str) -> Result<(), String> {
+    confirm_send_again(ctx, what, "`sulam install --resume`")
+}
+
+/// [`confirm_send`], naming `again` as the command that asks again.
+pub fn confirm_send_again(ctx: &mut Ctx, what: &str, again: &str) -> Result<(), String> {
     if !ctx.config.install.confirm_transactions {
         sulam_core::outln!(
             "  install.confirm_transactions = false in sulam.toml: sending without asking."
@@ -159,35 +164,39 @@ pub fn confirm_send(ctx: &mut Ctx, what: &str) -> Result<(), String> {
     }
     if !ctx.term.interactive() {
         return Err(format!(
-            "{what} needs a yes at a terminal. Run `sulam install --resume` on a \
-             terminal, or set install.confirm_transactions = false in sulam.toml."
+            "{what} needs a yes at a terminal. Run {again} on a terminal, or set \
+             install.confirm_transactions = false in sulam.toml."
         ));
     }
     if ctx.term.yes(&format!("{what}?")) {
         Ok(())
     } else {
         Err(format!(
-            "nothing sent: you said no to: {what}. `sulam install --resume` asks again."
+            "nothing sent: you said no to: {what}. {again} asks again."
         ))
     }
 }
 
 /// Words for an `eravon` refusal in a step's error.
 pub fn said(verb: &str, e: &Fail) -> String {
+    said_again(verb, e, "`sulam install --resume`")
+}
+
+/// [`said`], naming `again` as the command that runs a send again.
+pub fn said_again(verb: &str, e: &Fail, again: &str) -> String {
     let hint = match e {
-        Fail::Refused { exit: 3, .. } => {
+        Fail::Refused { exit: 3, .. } => format!(
             "; it was sent, and whether it landed is not known yet. \
-             `sulam install --resume` runs it again, and Eravon first asks the \
+             {again} runs it again, and Eravon first asks the \
              chain about the earlier send (CLI-SCHEMA.md §12)"
-        }
+        ),
         Fail::Refused { exit: 4, .. } => {
-            "; Eravon could not reach the chain or its data; try again"
+            "; Eravon could not reach the chain or its data; try again".into()
         }
-        _ if e.name() == "E_VAULT_DEAD" => {
-            "; the vault took five wrong passcodes and is locked \
+        _ if e.name() == "E_VAULT_DEAD" => "; the vault took five wrong passcodes and is locked \
              (../eravon/docs/manual.en.md §3.1); restore it from the recovery words"
-        }
-        _ => "",
+            .into(),
+        _ => String::new(),
     };
     format!("{verb}: {e}{hint}")
 }

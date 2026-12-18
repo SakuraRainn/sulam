@@ -11,6 +11,8 @@
 mod addrs;
 mod firewall;
 mod os;
+
+pub(crate) use os::check_root;
 mod ports;
 mod resources;
 

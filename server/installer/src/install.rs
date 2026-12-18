@@ -71,6 +71,28 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// A context for `sulam plan` (docs/design/plans.md): the recorded
+    /// `state`, with `config` read from its sulam.toml.
+    pub fn new(
+        root: &'a Root,
+        runner: &'a mut dyn Runner,
+        config: Config,
+        state: State,
+        term: Box<dyn Term>,
+    ) -> Ctx<'a> {
+        Ctx {
+            root,
+            runner,
+            config,
+            state,
+            state_path: root.path(paths::STATE),
+            term,
+            eravon_bin: None,
+            binaries: None,
+            join: None,
+        }
+    }
+
     /// Writes the state now, e.g. after each program a step installs.
     pub fn save(&self) -> Result<(), String> {
         self.state.save(&self.state_path)
@@ -200,6 +222,11 @@ pub fn run_with(
     reapply: impl FnOnce(&mut Ctx) -> Result<(), String>,
     mut steps: impl FnMut(Step, &mut Ctx) -> Result<(), String>,
 ) -> Result<(), String> {
+    // A `sulam plan` command cut off part-way is finished by itself: steps
+    // 9 and 10 would otherwise put a plan being retired back on sale.
+    if let Some(op) = &state.seller.plan_op {
+        return Err(op.unfinished());
+    }
     let config = Config::load(state.config.as_deref())?;
     let mut ctx = Ctx {
         root,
@@ -387,6 +414,8 @@ mod tests {
                 settings: PlanSettings::of(&crate::config::Plan::default()),
                 from_file: false,
                 open_window_secs: Some(172_800),
+                expiry: None,
+                revoked: false,
             })
             .collect();
         state.seller.for_sale = Some(ids.iter().map(|s| s.to_string()).collect());
