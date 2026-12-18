@@ -338,7 +338,8 @@ impl Site<'_> {
     ) -> String {
         let token = esc(self.token);
         let mut b = format!(
-            "<h1>{}</h1>\n<p class=\"lead\">{}</p>\n<ul class=\"plans\">\n",
+            "<div class=\"intro\">{}<h1>{}</h1>\n<p class=\"lead\">{}</p></div>\n<ul class=\"plans\">\n",
+            include_str!("globe.svg"),
             self.t("Plans", "套餐"),
             match self.lang {
                 Lang::En => format!(

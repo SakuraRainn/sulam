@@ -1,0 +1,17 @@
+<svg class="globe" viewBox="0 0 240 140" fill="none" stroke="currentColor" aria-hidden="true">
+  <g transform="translate(120 70) rotate(18)">
+    <circle r="61" fill="currentColor" fill-opacity=".04"/>
+    <g opacity=".55">
+      <ellipse rx="47" ry="61"/>
+      <ellipse rx="25" ry="61"/>
+      <path d="M0-61V61M-61 0H61M-55-26Q0-16 55-26M-55 26Q0 16 55 26M-38-48Q0-36 38-48M-38 48Q0 36 38 48"/>
+    </g>
+  </g>
+  <path stroke-dasharray="3 4" d="M12 112Q87-7 218 44M37 51Q109 122 203 81"/>
+  <path stroke-width="1.7" d="M60 62C-105 185 327 5 180 39"/>
+  <g fill="currentColor" stroke="var(--paper)" stroke-width="2">
+    <circle cx="76" cy="51" r="5"/>
+    <circle cx="191" cy="59" r="5"/>
+    <circle cx="102" cy="91" r="5"/>
+  </g>
+</svg>
