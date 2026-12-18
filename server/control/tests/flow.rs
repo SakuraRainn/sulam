@@ -2227,7 +2227,10 @@ async fn an_open_every_node_refused_is_noted_and_sent_again_next_pass() {
     // words noted for the operator.
     assert_eq!(status(&app).await, OrderStatus::Cleared);
     let n = note(&app).await;
-    assert!(n.starts_with("E_SEND_REFUSED: 0xd1 every node refused"), "{n}");
+    assert!(
+        n.starts_with("E_SEND_REFUSED: 0xd1 every node refused"),
+        "{n}"
+    );
     assert!(n.contains("fee too low"), "{n}");
     assert!(app.read(|d| d.credentials.is_empty()).await);
 
@@ -2300,7 +2303,10 @@ async fn a_late_delivery_is_refused_then_the_overdue_order_lapses() {
     assert!(env.clock.now() < T0 + 86400);
     orders::tick_all(&app).await;
     assert_eq!(status(&app).await, OrderStatus::DeliveryLapsed);
-    assert!(app.read(|d| d.credentials.is_empty()).await, "revoked at T1");
+    assert!(
+        app.read(|d| d.credentials.is_empty()).await,
+        "revoked at T1"
+    );
     assert!(advance_line(&env).is_some(), "advance sent");
     assert_eq!(
         app.read(|d| d.orders[ORDER_ID].eravon_state.clone()).await,

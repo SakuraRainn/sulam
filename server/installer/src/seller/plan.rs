@@ -1195,7 +1195,10 @@ price = "5"
             .iter()
             .filter(|c| c.starts_with("seller-product-publish "))
             .collect();
-        assert!(publishes.iter().all(|c| c.contains("--id pd1")), "{publishes:?}");
+        assert!(
+            publishes.iter().all(|c| c.contains("--id pd1")),
+            "{publishes:?}"
+        );
     }
 
     #[test]
