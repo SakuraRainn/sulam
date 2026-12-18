@@ -1,0 +1,660 @@
+//! `sulam hand-back` on the fake `eravon`, in a test root.
+
+use std::cell::RefCell;
+use std::net::IpAddr;
+use std::os::unix::fs::PermissionsExt;
+use std::rc::Rc;
+
+use serde_json::json;
+
+use super::*;
+use crate::fsutil::mode_of;
+use crate::runner::{Output, Script};
+use crate::seller::testing::{SELLER, World, me_passwd};
+use crate::service::Reply;
+use crate::state::{PlanSettings, PublishedPlan, Step, Tls};
+use crate::term::{Scripted, Seen};
+
+const NEW: &str = "0x1111111111111111111111111111111111111111";
+const SPLIT: &str = "0x2222222222222222222222222222222222222222";
+/// Fake recovery words: none is a word of any real key.
+const WORDS: &str = "abandon ability able about above absent absorb abstract absurd abuse \
+                     access accident";
+
+const AGENT_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAgentAgentAgent agent@runner";
+const OWNER_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOwnerOwnerOwner owner@laptop";
+const ALICE_KEY: &str = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQAlice alice@laptop";
+
+/// The probe of step 7: nothing is reached.
+struct Quiet;
+
+impl Probe for Quiet {
+    fn status(&mut self, _: &str) -> Result<u16, String> {
+        Ok(404)
+    }
+    fn local(&mut self, _: &str) -> Result<Reply, String> {
+        Err("no network in tests".into())
+    }
+    fn public_addrs(&mut self) -> Vec<IpAddr> {
+        Vec::new()
+    }
+    fn pause(&mut self) {}
+}
+
+struct Shop {
+    w: World,
+}
+
+impl Shop {
+    /// An unattended install that finished: the words file, root's and
+    /// alice's keys, and Eravon's answers for a hand-back that goes well.
+    fn new(tag: &str) -> Shop {
+        let w = World::new(tag, true);
+        let root = w.t.root();
+        let words = root.path(paths::RECOVERY_WORDS);
+        fs::create_dir_all(words.parent().unwrap()).unwrap();
+        fs::write(&words, format!("{WORDS}\nSeller address: {SELLER}\n")).unwrap();
+        fs::set_permissions(&words, fs::Permissions::from_mode(0o600)).unwrap();
+        let keys = root.path(ROOT_KEYS);
+        fs::create_dir_all(keys.parent().unwrap()).unwrap();
+        fs::write(&keys, format!("# root\n{OWNER_KEY}\n{AGENT_KEY}\n")).unwrap();
+        fs::set_permissions(&keys, fs::Permissions::from_mode(0o600)).unwrap();
+        let alice = root.path("/home/alice/.ssh/authorized_keys");
+        fs::create_dir_all(alice.parent().unwrap()).unwrap();
+        fs::write(&alice, format!("{ALICE_KEY}\n{AGENT_KEY}\n")).unwrap();
+        fs::set_permissions(&alice, fs::Permissions::from_mode(0o640)).unwrap();
+        let s = Shop { w };
+        s.answers();
+        s
+    }
+
+    fn answers(&self) {
+        let f = &self.w.fake;
+        f.answer(
+            "seller-vault-rotate",
+            &json!({"ok": true, "continue": true, "old": SELLER, "unfinished": false,
+                "orders": ["o1"], "offers": ["p1", "p2"], "deposits": [], "cases": [],
+                "refused": [], "txs": 3, "txsAtMost": 5})
+            .to_string(),
+            0,
+        );
+        f.answer(
+            "seller-vault-rotate@send",
+            &json!({"ok": true, "continue": true, "new": NEW, "old": SELLER, "left": [],
+                "sent": [{"chainId": 11155111, "tx": "0xaa", "what": "hand"}],
+                "phrase": WORDS, "leftOn": ["USDC"]})
+            .to_string(),
+            0,
+        );
+        f.answer(
+            "seller-vault-phrase",
+            &json!({"ok": true, "address": NEW, "phrase": WORDS, "words": 12}).to_string(),
+            0,
+        );
+        f.answer(
+            "seller-wallet-former-move",
+            &json!({"ok": true, "address": NEW, "from": SELLER, "sent": false,
+                "moves": [{"amount": "5000000", "token": "0xt"},
+                          {"amount": "1000000000000000", "token": ""}]})
+            .to_string(),
+            0,
+        );
+        f.answer(
+            "seller-wallet-former-move@send",
+            &json!({"ok": true, "address": NEW, "from": SELLER, "sent": true,
+                "moved": [{"amount": "5000000", "token": "0xt", "tx": "0xbb"}], "paid": "1"})
+            .to_string(),
+            0,
+        );
+        f.answer(
+            "seller-payout-set",
+            &json!({"ok": true, "key": NEW, "payout": SPLIT, "resignsPending": false}).to_string(),
+            0,
+        );
+        f.answer(
+            "seller-vault-passcode",
+            r#"{"ok":true,"changed":true,"wrongCount":0}"#,
+            0,
+        );
+    }
+
+    fn state(&self) -> State {
+        let mut s = self.w.state(true);
+        s.tls = Some(Tls {
+            domain: "vpn.example.org".into(),
+            directory: "https://acme.example.org/directory".into(),
+            not_after: 0,
+            terms_agreed: true,
+        });
+        for &st in Step::for_role(Role::All) {
+            s.mark_done(st);
+        }
+        s.seller.split = Some(SPLIT.into());
+        s.seller.plans = vec![PublishedPlan {
+            id: "p100".into(),
+            product: "p1".into(),
+            link: "eravon://open?e=abc".into(),
+            terms_hash: "0x12".into(),
+            settings: PlanSettings::of(&crate::config::Plan::default()),
+            from_file: false,
+            open_window_secs: Some(172_800),
+            expiry: None,
+            revoked: false,
+        }];
+        s.unattended = true;
+        s.install_user = Some("alice".into());
+        s
+    }
+
+    fn path(&self, p: &str) -> PathBuf {
+        self.w.t.root().path(p)
+    }
+
+    fn calls_of(&self, verb: &str) -> Vec<String> {
+        self.w
+            .fake
+            .calls()
+            .into_iter()
+            .filter(|c| c.starts_with(&format!("{verb} ")))
+            .collect()
+    }
+}
+
+struct Ran {
+    res: Result<(), String>,
+    state: State,
+    asked: Vec<String>,
+    shown: Vec<String>,
+    calls: Vec<String>,
+}
+
+/// Runs the hand-back on `state` (saved first), answering `answers`.
+fn hand_back(shop: &Shop, state: State, answers: &[&str], term_on: bool) -> Ran {
+    let root = shop.w.t.root();
+    state.save(&root.path(paths::STATE)).unwrap();
+    let mut r = Script::new(|cmd| match cmd {
+        "getent passwd sulam" => Output::code(0, &me_passwd()),
+        "getent passwd alice" => Output::code(0, "alice:x:1000:1000::/home/alice:/bin/bash\n"),
+        _ => Output::code(0, ""),
+    });
+    let mut term = Scripted::new(answers);
+    term.interactive = term_on;
+    let seen: Rc<RefCell<Seen>> = term.seen.clone();
+    let mut config = Config::default();
+    config.control.rpc_urls = vec!["https://rpc.example.org".into()];
+    let (res, state) = {
+        let mut ctx = Ctx::new(&root, &mut r, config, state, Box::new(term));
+        ctx.eravon_bin = Some(shop.w.fake.seat.bin.clone());
+        let res = run_on(
+            &mut ctx,
+            &mut Outside {
+                probe: &mut Quiet,
+                sudo_user: None,
+            },
+        );
+        (res, ctx.state)
+    };
+    let seen = seen.borrow();
+    Ran {
+        res,
+        state,
+        asked: seen.asked.clone(),
+        shown: seen.shown.clone(),
+        calls: r.calls,
+    }
+}
+
+/// The answers of steps 1–5 when all goes well: remove key 2 (the agent's
+/// in root's file) and 5 (in alice's), set a password, then yes to each
+/// transaction and the words asked back.
+const ALL_YES: &[&str] = &[
+    "2 4", "yes", "yes", // keys, then passwd
+    "y", "", "", "<word>", "<word>", "<word>", // rotation and its words
+    "y",      // former-move
+    "y",      // payout-set
+];
+
+fn saved_text(shop: &Shop) -> String {
+    fs::read_to_string(shop.path(paths::STATE)).unwrap()
+}
+
+#[test]
+fn a_hand_back_runs_every_step_in_order_and_opens_the_shop() {
+    let shop = Shop::new("hb-all");
+    let old_pass = fs::read_to_string(shop.path(paths::ERAVON_PASS)).unwrap();
+    let ran = hand_back(&shop, shop.state(), ALL_YES, true);
+    ran.res.unwrap();
+
+    // Step 1: the named keys gone, the others kept, mode kept.
+    let root_keys = fs::read_to_string(shop.path(ROOT_KEYS)).unwrap();
+    assert_eq!(root_keys, format!("# root\n{OWNER_KEY}\n"));
+    let alice = shop.path("/home/alice/.ssh/authorized_keys");
+    assert_eq!(
+        fs::read_to_string(&alice).unwrap(),
+        format!("{ALICE_KEY}\n")
+    );
+    assert_eq!(mode_of(&alice).unwrap(), 0o640);
+    assert_eq!(mode_of(&shop.path(ROOT_KEYS)).unwrap(), 0o600);
+    assert!(
+        ran.calls.contains(&"tty:passwd root".to_string()),
+        "{:?}",
+        ran.calls
+    );
+
+    // Every transaction was asked for, though confirm_transactions is
+    // true only by default: the hand-back asks whatever it says.
+    let asked = ran.asked.join("\n");
+    for q in [
+        "Send the rotation (at most 5 transactions)?",
+        "Move it to the new key?",
+        "Set the split as the new key's payout address?",
+    ] {
+        assert!(asked.contains(q), "{q} not in {asked}");
+    }
+
+    // Eravon, in order: rotation listed, then sent with --continue true
+    // and --leave-coins true; never --continue false, --revoke or
+    // --let-expire.
+    let calls = shop.w.fake.calls();
+    let verbs: Vec<&str> = calls.iter().map(|c| c.split(' ').next().unwrap()).collect();
+    assert_eq!(
+        verbs,
+        [
+            "seller-vault-rotate",
+            "seller-vault-rotate",
+            "seller-wallet-former-move",
+            "seller-wallet-former-move",
+            "seller-payout-set",
+            "seller-vault-passcode",
+        ],
+        "{calls:?}"
+    );
+    let all = calls.join("\n");
+    assert!(!all.contains("--continue false"), "{all}");
+    assert!(
+        !all.contains("--revoke") && !all.contains("--let-expire"),
+        "{all}"
+    );
+    assert!(calls[0].contains("--continue true") && !calls[0].contains("--send"));
+    assert!(
+        calls[1].contains("--continue true --leave-coins true --send true"),
+        "{}",
+        calls[1]
+    );
+    assert!(calls[2].contains(&format!("--former {SELLER} --token ")));
+    assert!(calls[3].ends_with("--send true"));
+    assert!(
+        calls[4].contains(&format!("--address {SPLIT} --again {SPLIT} --who {NEW}")),
+        "{}",
+        calls[4]
+    );
+    // The passcode only by file.
+    assert!(
+        calls[5].contains("--new-passcode-file <file> --again-file <file>"),
+        "{}",
+        calls[5]
+    );
+    // No seller-vault-phrase: the rotation's own answer had the words.
+    assert!(shop.calls_of("seller-vault-phrase").is_empty());
+
+    // The words were shown on the terminal, and three asked back.
+    assert_eq!(
+        ran.shown.iter().filter(|s| s.contains("abandon")).count(),
+        1
+    );
+
+    // Step 6: the passcode Eravon was given is the one kept, new, root only.
+    let pass = fs::read_to_string(shop.path(paths::ERAVON_PASS)).unwrap();
+    assert_ne!(pass, old_pass);
+    let given = fs::read_to_string(shop.w.fake.dir.join("new-passcode.log")).unwrap();
+    assert_eq!(given.trim(), pass);
+    assert_eq!(mode_of(&shop.path(paths::ERAVON_PASS)).unwrap(), 0o600);
+    assert!(!shop.path(paths::ERAVON_PASS_NEW).exists());
+    assert!(!shop.path(paths::RECOVERY_WORDS).exists());
+
+    // Step 7: the new key recorded, the mark cleared, the shop open.
+    assert_eq!(ran.state.seller.address.as_deref(), Some(NEW));
+    assert!(!ran.state.unattended);
+    let hb = ran.state.hand_back.as_ref().unwrap();
+    assert_eq!(hb.old.as_deref(), Some(SELLER));
+    assert_eq!(hb.new.as_deref(), Some(NEW));
+    assert_eq!(hb.done.len(), 7);
+    assert!(!hb.lock_sent);
+    let control: Value =
+        serde_json::from_str(&fs::read_to_string(shop.path(paths::CONTROL_CONFIG)).unwrap())
+            .unwrap();
+    assert!(control.get("not_open").is_none(), "{control}");
+    let sys = ran.calls.join("\n");
+    let pos = |s: &str| sys.find(s).unwrap_or_else(|| panic!("{s} not in {sys}"));
+    assert!(pos("systemctl stop sulam-control.service") < pos("systemctl enable --now"));
+    assert!(sys.lines().last().unwrap().ends_with("send on"), "{sys}");
+
+    // No word reached the state.
+    let text = saved_text(&shop);
+    for w in WORDS.split_whitespace() {
+        assert!(!text.contains(w), "{w} in {text}");
+    }
+
+    // Run again: everything done earlier, nothing sent or asked.
+    let before = shop.w.fake.calls().len();
+    let again = hand_back(&shop, ran.state, &[], true);
+    again.res.unwrap();
+    assert_eq!(shop.w.fake.calls().len(), before);
+    assert!(again.asked.is_empty(), "{:?}", again.asked);
+}
+
+#[test]
+fn without_a_terminal_it_does_nothing() {
+    let shop = Shop::new("hb-noterm");
+    let ran = hand_back(&shop, shop.state(), &[], false);
+    let e = ran.res.unwrap_err();
+    assert!(e.contains("on a terminal"), "{e}");
+    assert!(ran.calls.is_empty(), "{:?}", ran.calls);
+    assert!(shop.w.fake.calls().is_empty());
+    assert!(ran.state.hand_back.is_none());
+}
+
+#[test]
+fn it_runs_on_a_finished_control_server_only() {
+    let shop = Shop::new("hb-ready");
+    let mut st = shop.state();
+    st.done.pop();
+    let e = hand_back(&shop, st, &[], true).res.unwrap_err();
+    assert!(e.contains("has not finished"), "{e}");
+    assert!(shop.w.fake.calls().is_empty());
+}
+
+#[test]
+fn keys_and_password_are_kept_only_by_an_explicit_answer() {
+    let shop = Shop::new("hb-keep");
+    let before = fs::read_to_string(shop.path(ROOT_KEYS)).unwrap();
+    // A wrong number asks again; "none" keeps all; "maybe" asks again,
+    // "skip" skips passwd. Then a no to the rotation stops.
+    let ran = hand_back(
+        &shop,
+        shop.state(),
+        &["9", "none", "maybe", "skip", "n"],
+        true,
+    );
+    let e = ran.res.unwrap_err();
+    assert!(e.contains("nothing sent"), "{e}");
+    assert_eq!(fs::read_to_string(shop.path(ROOT_KEYS)).unwrap(), before);
+    assert!(
+        !ran.calls.iter().any(|c| c.starts_with("tty:")),
+        "{:?}",
+        ran.calls
+    );
+    let numbers = ran
+        .asked
+        .iter()
+        .filter(|a| a.starts_with("Numbers of the keys"))
+        .count();
+    assert_eq!(numbers, 2);
+    // Step 1 is done; the rotation was only listed.
+    let hb = ran.state.hand_back.as_ref().unwrap();
+    assert!(hb.is_done(HandStep::Root));
+    assert!(!hb.is_done(HandStep::Rotate));
+    assert_eq!(shop.calls_of("seller-vault-rotate").len(), 1);
+    assert!(!shop.w.fake.calls().join("\n").contains("--send true"));
+    // The control server was stopped and says so.
+    assert!(e.contains("stays stopped"), "{e}");
+
+    // No answer at all removes nothing and stops.
+    let shop = Shop::new("hb-keep-eof");
+    let e = hand_back(&shop, shop.state(), &[], true).res.unwrap_err();
+    assert!(e.contains("no key was removed"), "{e}");
+}
+
+#[test]
+fn a_rotation_part_way_shows_the_words_once_and_a_rerun_finishes_it() {
+    let shop = Shop::new("hb-part");
+    let f = &shop.w.fake;
+    // Call 1 lists, call 2 sends; the rerun's are 3 and 4.
+    f.answer(
+        "seller-vault-rotate@send.2",
+        &json!({"ok": true, "new": NEW, "old": SELLER, "phrase": WORDS, "sent": [],
+            "left": [{"chainId": 11155111, "id": "hand", "why": "the node did not answer"}]})
+        .to_string(),
+        0,
+    );
+    f.answer(
+        "seller-vault-rotate@send.4",
+        &json!({"ok": true, "new": NEW, "old": SELLER, "left": [], "sent": []}).to_string(),
+        0,
+    );
+    let ran = hand_back(
+        &shop,
+        shop.state(),
+        &["none", "skip", "y", "", "", "<word>", "<word>", "<word>"],
+        true,
+    );
+    let e = ran.res.unwrap_err();
+    assert!(
+        e.contains("not finished") && e.contains("the node did not answer"),
+        "{e}"
+    );
+    for w in WORDS.split_whitespace() {
+        assert!(!e.contains(w), "{e}");
+    }
+    let hb = ran.state.hand_back.clone().unwrap();
+    assert_eq!(hb.new.as_deref(), Some(NEW));
+    assert!(hb.is_done(HandStep::Confirm) && !hb.is_done(HandStep::Rotate));
+
+    // The rerun asks again before sending; the words are not shown again.
+    let ran = hand_back(&shop, ran.state, &["y", "y", "y"], true);
+    ran.res.unwrap();
+    assert!(ran.shown.is_empty());
+    assert!(shop.calls_of("seller-vault-phrase").is_empty());
+    assert_eq!(ran.state.seller.address.as_deref(), Some(NEW));
+}
+
+#[test]
+fn a_rotation_that_answers_another_new_key_stops() {
+    let shop = Shop::new("hb-other");
+    let mut st = shop.state();
+    st.hand_back = Some(HandBack {
+        done: vec![HandStep::Root],
+        old: Some(SELLER.into()),
+        new: Some("0x3333333333333333333333333333333333333333".into()),
+        lock_sent: false,
+    });
+    let e = hand_back(&shop, st, &["y"], true).res.unwrap_err();
+    assert!(e.contains("an earlier run recorded"), "{e}");
+}
+
+#[test]
+fn a_rotation_run_without_words_asks_eravon_for_them() {
+    let shop = Shop::new("hb-phrase");
+    shop.w.fake.answer(
+        "seller-vault-rotate@send",
+        &json!({"ok": true, "new": NEW, "old": SELLER, "left": [], "sent": []}).to_string(),
+        0,
+    );
+    let ran = hand_back(
+        &shop,
+        shop.state(),
+        &[
+            "none", "skip", "y", "", "", "<word>", "<word>", "<word>", "y", "y",
+        ],
+        true,
+    );
+    ran.res.unwrap();
+    let phrase = shop.calls_of("seller-vault-phrase");
+    assert_eq!(phrase.len(), 1);
+    assert!(
+        phrase[0].contains(&format!("--address {NEW}")),
+        "{phrase:?}"
+    );
+    assert_eq!(
+        ran.shown.iter().filter(|s| s.contains("abandon")).count(),
+        1
+    );
+}
+
+#[test]
+fn words_not_confirmed_stop_and_a_rerun_shows_them_again() {
+    let shop = Shop::new("hb-unconfirmed");
+    let mut answers = vec!["none", "skip", "y", ""];
+    for _ in 0..3 {
+        answers.extend(["", "wrong"]);
+    }
+    let ran = hand_back(&shop, shop.state(), &answers, true);
+    let e = ran.res.unwrap_err();
+    assert!(e.contains("not confirmed"), "{e}");
+    for w in WORDS.split_whitespace() {
+        assert!(!e.contains(w), "{e}");
+    }
+    let hb = ran.state.hand_back.clone().unwrap();
+    // The rotation itself is done; only the words are left.
+    assert!(hb.is_done(HandStep::Rotate));
+    assert!(!hb.is_done(HandStep::Confirm));
+    let sends = shop
+        .calls_of("seller-vault-rotate")
+        .iter()
+        .filter(|c| c.contains("--send true"))
+        .count();
+    assert_eq!(sends, 1);
+
+    // The rerun sends nothing again: Eravon shows the words (step 3).
+    let ran = hand_back(
+        &shop,
+        ran.state,
+        &["", "", "<word>", "<word>", "<word>", "y", "y"],
+        true,
+    );
+    ran.res.unwrap();
+    assert_eq!(shop.calls_of("seller-vault-phrase").len(), 1);
+    assert_eq!(shop.calls_of("seller-vault-rotate").len(), 2);
+}
+
+#[test]
+fn nothing_on_the_old_key_is_a_done_move() {
+    let shop = Shop::new("hb-nothing");
+    shop.w.fake.answer(
+        "seller-wallet-former-move",
+        r#"{"ok":false,"reason":"E_P7_AMOUNT","detail":"nothing that moves"}"#,
+        1,
+    );
+    let ran = hand_back(
+        &shop,
+        shop.state(),
+        &[
+            "none", "skip", "y", "", "", "<word>", "<word>", "<word>", "y",
+        ],
+        true,
+    );
+    ran.res.unwrap();
+    assert!(!ran.asked.iter().any(|a| a.starts_with("Move it")));
+    assert_eq!(shop.calls_of("seller-wallet-former-move").len(), 1);
+}
+
+/// A state cut off while the new passcode was being handed over.
+fn cut_at_lock(shop: &Shop) -> State {
+    let mut st = shop.state();
+    st.hand_back = Some(HandBack {
+        done: vec![
+            HandStep::Root,
+            HandStep::Rotate,
+            HandStep::Confirm,
+            HandStep::Move,
+            HandStep::Payout,
+        ],
+        old: Some(SELLER.into()),
+        new: Some(NEW.into()),
+        lock_sent: true,
+    });
+    let side = shop.path(paths::ERAVON_PASS_NEW);
+    fs::write(&side, "Zz9yX8wV").unwrap();
+    fs::set_permissions(&side, fs::Permissions::from_mode(0o600)).unwrap();
+    shop.w.fake.answer(
+        "seller-vault-list",
+        r#"{"ok":true,"count":2,"locked":true,"wrongCount":0}"#,
+        0,
+    );
+    st
+}
+
+#[test]
+fn a_cut_after_the_passcode_changed_keeps_the_new_one() {
+    let shop = Shop::new("hb-cut-new");
+    let st = cut_at_lock(&shop);
+    shop.w.fake.answer(
+        "seller-vault-unlock",
+        r#"{"ok":true,"door":"open","open":true,"opened":true,"wrongCount":0}"#,
+        0,
+    );
+    let ran = hand_back(&shop, st, &[], true);
+    ran.res.unwrap();
+    assert!(shop.calls_of("seller-vault-passcode").is_empty());
+    assert_eq!(shop.calls_of("seller-vault-unlock").len(), 1);
+    assert_eq!(
+        fs::read_to_string(shop.path(paths::ERAVON_PASS)).unwrap(),
+        "Zz9yX8wV"
+    );
+    assert!(!shop.path(paths::ERAVON_PASS_NEW).exists());
+    assert!(!shop.path(paths::RECOVERY_WORDS).exists());
+}
+
+#[test]
+fn a_cut_before_the_passcode_changed_changes_it_again() {
+    let shop = Shop::new("hb-cut-old");
+    let st = cut_at_lock(&shop);
+    shop.w.fake.answer(
+        "seller-vault-unlock",
+        r#"{"ok":false,"reason":"E_V_DOWN","downToken":"E_VAULT_PASSCODE","detail":"wrong"}"#,
+        1,
+    );
+    let ran = hand_back(&shop, st, &[], true);
+    ran.res.unwrap();
+    assert_eq!(shop.calls_of("seller-vault-passcode").len(), 1);
+    // The side file's passcode was the one given, and is kept.
+    assert_eq!(
+        fs::read_to_string(shop.path(paths::ERAVON_PASS)).unwrap(),
+        "Zz9yX8wV"
+    );
+}
+
+#[test]
+fn a_cut_with_many_wrong_tries_tries_nothing() {
+    let shop = Shop::new("hb-cut-wrong");
+    let st = cut_at_lock(&shop);
+    shop.w.fake.answer(
+        "seller-vault-list",
+        r#"{"ok":true,"count":2,"locked":true,"wrongCount":3}"#,
+        0,
+    );
+    let e = hand_back(&shop, st, &[], true).res.unwrap_err();
+    assert!(e.contains("wrong passcodes"), "{e}");
+    assert!(shop.calls_of("seller-vault-unlock").is_empty());
+    assert!(shop.calls_of("seller-vault-passcode").is_empty());
+    assert!(shop.path(paths::RECOVERY_WORDS).exists());
+}
+
+#[test]
+fn a_refused_passcode_change_clears_the_mark_and_keeps_the_old_passcode() {
+    let shop = Shop::new("hb-lock-refused");
+    let mut st = cut_at_lock(&shop);
+    st.hand_back.as_mut().unwrap().lock_sent = false;
+    let old = fs::read_to_string(shop.path(paths::ERAVON_PASS)).unwrap();
+    shop.w.fake.answer(
+        "seller-vault-passcode",
+        r#"{"ok":false,"reason":"E_V_DOWN","downToken":"E_VAULT_PASSCODE","detail":"wrong"}"#,
+        1,
+    );
+    let ran = hand_back(&shop, st, &[], true);
+    assert!(ran.res.is_err());
+    assert!(!ran.state.hand_back.unwrap().lock_sent);
+    assert_eq!(
+        fs::read_to_string(shop.path(paths::ERAVON_PASS)).unwrap(),
+        old
+    );
+    assert!(shop.path(paths::RECOVERY_WORDS).exists());
+}
+
+#[test]
+fn a_key_line_is_listed_without_its_key() {
+    assert_eq!(
+        describe("no-pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOwnerOwnerOwner owner@laptop"),
+        "ssh-ed25519 …erOwnerOwner owner@laptop"
+    );
+}

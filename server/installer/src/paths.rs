@@ -47,6 +47,10 @@ pub const VAR_CONTROL: &str = "/var/lib/sulam/control";
 /// The Eravon vault passcode (root:root, 0600), created by step 4 and handed
 /// to sulam-control with systemd's LoadCredential=.
 pub const ERAVON_PASS: &str = "/etc/sulam/control/eravon.pass";
+/// The new vault passcode while `sulam hand-back` changes it (root:root,
+/// 0600): written before `seller-vault-passcode`, renamed over
+/// [`ERAVON_PASS`] once the change is known to be in force.
+pub const ERAVON_PASS_NEW: &str = "/etc/sulam/control/eravon.pass.new";
 /// The payout key (root:root, 0600), created by step 6 and handed to the
 /// daily payout (`sulam-payout.service`) with systemd's LoadCredential=.
 pub const PAYOUT_KEY: &str = "/etc/sulam/control/payout.key";

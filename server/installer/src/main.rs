@@ -4,6 +4,7 @@ mod config;
 mod download;
 mod eravon;
 mod fsutil;
+mod handback;
 mod install;
 mod ipcheck;
 mod nodesite;
@@ -38,6 +39,7 @@ Usage:
                 [--binaries <dir>]
                 [--unattended]
   sulam install --resume [--join <token>] [--binaries <dir>] [--unattended]
+  sudo sulam hand-back
   sulam ip-check [--ip <addr>] [--databases] [--config sulam.toml]
   sulam plan list
   sulam plan add --id <id> --title <text> --gb <n> --days <n> --price <amount>
@@ -62,6 +64,9 @@ install    Runs preflight, then sets up Sulam (docs/design/installer.md).
              go to /root/sulam-recovery-words.txt; the shop stays closed
              until the owner runs `sudo sulam hand-back`. Exit 3: waiting
              for funds; send them, then run --resume --unattended.
+hand-back  Run by the owner on a terminal after an unattended install:
+             takes root back, rotates the seller key to new recovery
+             words, sets a new vault passcode and opens the shop.
 ip-check   Shows how this server's public IP looks to DNS blacklists and,
              with --databases or a yes, to public IP databases; prints a
              link to test it from China. Stores nothing.
@@ -90,6 +95,7 @@ enum Cmd {
         /// `--unattended` (docs/design/unattended.md).
         unattended: bool,
     },
+    HandBack,
     IpCheck {
         ip: Option<IpAddr>,
         databases: bool,
@@ -110,6 +116,16 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
             return Ok(Cmd::Help);
         }
         return plans::parse(rest).map(Cmd::Plan);
+    }
+    if cmd == "hand-back" {
+        return match rest.first().map(String::as_str) {
+            None => Ok(Cmd::HandBack),
+            Some("-h" | "--help") => Ok(Cmd::Help),
+            Some("--unattended") => {
+                Err("hand-back is for the owner, on a terminal: it refuses --unattended".into())
+            }
+            Some(other) => Err(format!("hand-back takes no options; got {other:?}")),
+        };
     }
 
     let mut role = None;
@@ -284,6 +300,13 @@ fn main() -> ExitCode {
             config,
         } => ip_check(ip, databases, config.as_deref()),
         Cmd::Plan(cmd) => match plans::run(&cmd) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("sulam: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Cmd::HandBack => match handback::run() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("sulam: {e}");
@@ -829,6 +852,18 @@ mod tests {
         }
         assert!(p("preflight --unattended").is_err());
         assert!(p("ip-check --unattended").is_err());
+    }
+
+    #[test]
+    fn hand_back() {
+        assert_eq!(p("hand-back"), Ok(Cmd::HandBack));
+        assert_eq!(p("hand-back --help"), Ok(Cmd::Help));
+        assert!(
+            p("hand-back --unattended")
+                .unwrap_err()
+                .contains("refuses --unattended")
+        );
+        assert!(p("hand-back --force").is_err());
     }
 
     #[test]

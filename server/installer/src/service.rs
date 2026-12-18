@@ -132,7 +132,7 @@ pub trait Probe {
     }
 }
 
-struct Net;
+pub(crate) struct Net;
 
 impl Probe for Net {
     fn status(&mut self, url: &str) -> Result<u16, String> {
@@ -315,6 +315,26 @@ fn send_on(ctx: &mut Ctx) -> Result<(), String> {
     )?;
     sulam_core::outln!("  sending: on.");
     Ok(())
+}
+
+/// The end of `sulam hand-back` (docs/design/unattended.md#hand-back, step
+/// 8): the control config written again from the state, now without
+/// `not_open` (the caller has cleared the unattended mark); the control
+/// server restarted, so it loads the config and the new vault passcode;
+/// then sending on, once its admin socket answers.
+pub fn open_shop(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
+    rewrite_control(ctx)?;
+    ctx.runner
+        .run_ok("systemctl", &["enable", "--now", unit::CONTROL])?;
+    wait(ctx, probe, "the control server's admin socket", |ctx, _| {
+        as_sulam(
+            ctx,
+            &control_bin(),
+            &["--config", paths::CONTROL_CONFIG, "send"],
+        )
+        .is_ok()
+    })?;
+    send_on(ctx)
 }
 
 /// Step 10's control config again, for `sulam plan add` and `retire`
@@ -1438,6 +1458,24 @@ mod tests {
         let cfg = control_config(&t);
         assert_eq!(cfg["not_open"], true);
         assert_eq!(cfg["eravon"]["send"], false);
+
+        // Opened by the hand-back: the mark cleared, the config rewritten
+        // without not_open, the control server started, then sending on.
+        let root = t.root();
+        let mut r = runner();
+        let mut st = state(Role::All);
+        st.seller.for_sale = Some(vec!["p100".into()]);
+        let mut ctx = Ctx::for_test(&root, st, &mut r);
+        open_shop(&mut ctx, &mut Fixed::new(404)).unwrap();
+        let calls = r.calls.join("\n");
+        let pos = |s: &str| {
+            calls
+                .find(s)
+                .unwrap_or_else(|| panic!("{s} not in {calls}"))
+        };
+        assert!(pos("systemctl try-restart sulam-control.service") < pos("send on"));
+        assert!(calls.lines().last().unwrap().ends_with("send on"));
+        assert!(control_config(&t).get("not_open").is_none());
     }
 
     #[test]

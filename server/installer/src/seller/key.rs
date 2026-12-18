@@ -298,24 +298,49 @@ fn ensure_passcode(ctx: &Ctx) -> Result<(), String> {
 }
 
 fn show_and_confirm(ctx: &mut Ctx, words: &secret::Words) -> Result<(), String> {
-    let mut text = String::from(
+    confirm_words(
+        ctx,
+        words.list(),
         "\n  Your seller key's 12 recovery words. Write them on paper, in order.\n  \
          They are shown this once and are not stored anywhere. Anyone who has\n  \
          them controls the seller key.\n\n",
-    );
-    for (i, w) in words.list().iter().enumerate() {
+        "nothing was made",
+        "the recovery words were not confirmed; nothing was made. \
+         `sulam install --resume` shows new words.",
+    )
+}
+
+/// Shows `words` once on the terminal only, under `intro`, then asks three
+/// of them back from paper. `nothing`: what a missing answer leaves
+/// undone; `unconfirmed`: the error after three wrong tries. Neither the
+/// words nor an answer is ever in an error.
+pub fn confirm_words(
+    ctx: &mut Ctx,
+    words: &[&str],
+    intro: &str,
+    nothing: &str,
+    unconfirmed: &str,
+) -> Result<(), String> {
+    let mut text = String::from(intro);
+    for (i, w) in words.iter().enumerate() {
         text.push_str(&format!("  {:>2}. {w:<10}", i + 1));
         if i % 4 == 3 {
             text.push('\n');
         }
     }
     text.push('\n');
+    if words.len() != 12 {
+        return Err(format!(
+            "eravon answered {} recovery words, not 12; {nothing}",
+            words.len()
+        ));
+    }
     if ctx
         .term
         .ask("Make sure no one can see your screen, then press Enter to show them. ")
         .is_none()
     {
-        return Err("no answer; nothing was made".into());
+        return Err(format!("no answer; {nothing}"));
     }
     ctx.term.show_secret(&text)?;
     let picks = three_positions()?;
@@ -326,7 +351,7 @@ fn show_and_confirm(ctx: &mut Ctx, words: &secret::Words) -> Result<(), String> 
             .is_none()
         {
             ctx.term.clear();
-            return Err("no answer; nothing was made".into());
+            return Err(format!("no answer; {nothing}"));
         }
         // The words leave the screen before any is asked for: the operator
         // answers from paper.
@@ -334,7 +359,7 @@ fn show_and_confirm(ctx: &mut Ctx, words: &secret::Words) -> Result<(), String> 
         let ok = picks.iter().all(|&n| {
             ctx.term
                 .ask(&format!("Word {}: ", n + 1))
-                .is_some_and(|a| a.trim().eq_ignore_ascii_case(words.list()[n]))
+                .is_some_and(|a| a.trim().eq_ignore_ascii_case(words[n]))
         });
         if ok {
             ctx.term.clear();
@@ -344,9 +369,7 @@ fn show_and_confirm(ctx: &mut Ctx, words: &secret::Words) -> Result<(), String> 
         sulam_core::outln!("  That does not match. Check what you wrote, then try again.");
     }
     ctx.term.clear();
-    Err("the recovery words were not confirmed; nothing was made. \
-         `sulam install --resume` shows new words."
-        .into())
+    Err(unconfirmed.into())
 }
 
 /// Three different word positions, in order.
