@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use sulam_core::Network;
+use sulam_core::{Network, Token};
 
 use crate::config::Config;
 use crate::download;
@@ -27,6 +27,8 @@ pub enum Start {
     Fresh {
         role: Role,
         network: Network,
+        /// `--token`: what the service is paid in.
+        token: Token,
         config: Option<PathBuf>,
     },
     Resume,
@@ -109,13 +111,25 @@ fn prepare_state(start: &Start, root: &Root) -> Result<State, String> {
             Start::Fresh {
                 role,
                 network,
+                token,
                 config,
             },
             recorded,
         ) => {
             let config = config.as_deref().map(absolute).transpose()?;
             match recorded {
-                None => Ok(State::new(*role, *network, config)),
+                None => Ok(State::new(*role, *network, config).paid_in(*token)),
+                // One token per install (docs/design/chains.md, "One token
+                // per install"): like the network, it cannot change.
+                Some(s) if s.token() != *token => Err(format!(
+                    "the install recorded in {} takes payment in {}; it cannot change to \
+                     {}. One install takes one token: a service paid in {} needs a new \
+                     install. Run `sulam install --resume` to continue this one.",
+                    path.display(),
+                    s.token().symbol(),
+                    token.symbol(),
+                    token.symbol()
+                )),
                 // The same install again: carry on where it stopped.
                 Some(s) if s.role() == *role && s.network() == *network && s.config == config => {
                     Ok(s)
@@ -301,6 +315,7 @@ mod tests {
         Start::Fresh {
             role,
             network: Network::Sepolia,
+            token: Token::Usdc,
             config: None,
         }
     }
@@ -387,6 +402,7 @@ mod tests {
         let start = Start::Fresh {
             role: Role::All,
             network: Network::Sepolia,
+            token: Token::Usdc,
             config: Some(cfg),
         };
         let mut state = prepare(&start, &root).unwrap();
@@ -507,6 +523,57 @@ mod tests {
         );
     }
 
+    fn fresh_in(token: Token) -> Start {
+        Start::Fresh {
+            role: Role::All,
+            network: Network::Sepolia,
+            token,
+            config: None,
+        }
+    }
+
+    #[test]
+    fn the_token_is_recorded_and_cannot_change() {
+        let t = TestDir::new("install-token");
+        let root = t.root();
+        let state = prepare(&fresh_in(Token::Usdt), &root).unwrap();
+        assert_eq!(state.token(), Token::Usdt);
+        run(state, &root, &mut DryRun, no_reapply, |_, _| {
+            Err("stop".into())
+        })
+        .unwrap_err();
+        // Resumed: still USDT.
+        let resumed = prepare(&Start::Resume, &root).unwrap();
+        assert_eq!(resumed.token(), Token::Usdt);
+        // The same command again carries on.
+        assert_eq!(
+            prepare(&fresh_in(Token::Usdt), &root).unwrap().token(),
+            Token::Usdt
+        );
+        // Another token is refused: a new install is needed.
+        let e = prepare(&fresh_in(Token::Usdc), &root).unwrap_err();
+        assert!(e.contains("takes payment in USDT"), "{e}");
+        assert!(e.contains("cannot change to USDC"), "{e}");
+        assert!(e.contains("needs a new install"), "{e}");
+    }
+
+    #[test]
+    fn a_state_from_before_the_token_is_a_usdc_install() {
+        let t = TestDir::new("install-token-old");
+        let root = t.root();
+        let path = root.path(paths::STATE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"schema":1,"role":"all","network":"sepolia","config":null,"done":["download"]}"#,
+        )
+        .unwrap();
+        assert_eq!(prepare(&Start::Resume, &root).unwrap().token(), Token::Usdc);
+        assert!(prepare(&fresh_in(Token::Usdc), &root).is_ok());
+        let e = prepare(&fresh_in(Token::Usdt), &root).unwrap_err();
+        assert!(e.contains("takes payment in USDC"), "{e}");
+    }
+
     /// Records a Sepolia install of role all whose sulam-node is a local build.
     fn with_local_build(root: &Root) {
         let mut state = State::new(Role::All, Network::Sepolia, None);
@@ -531,6 +598,7 @@ mod tests {
             let start = Start::Fresh {
                 role: Role::All,
                 network,
+                token: Token::Usdc,
                 config: None,
             };
             let e = prepare(&start, &root).unwrap_err();
@@ -613,6 +681,7 @@ mod tests {
         let start = Start::Fresh {
             role: Role::Control,
             network: Network::Sepolia,
+            token: Token::Usdc,
             config: Some(cfg.clone()),
         };
         let state = prepare(&start, &root).unwrap();

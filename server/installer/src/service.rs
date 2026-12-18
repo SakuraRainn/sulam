@@ -16,7 +16,8 @@
 //!    of `sulam_control::config::Config`), with every plan step 9 published
 //!    (the plans in sulam.toml first, in file order, for sale; then those
 //!    taken out of it, not for sale: docs/design/control.md#plans),
-//!    Eravon's sending off, the endpoints, the network's USDC address and
+//!    Eravon's sending off, the endpoints, the address and symbol of the
+//!    install's token (`--token`: USDC or USDT on the network) and
 //!    the sanctions list's path, and the daily payout's settings (`payout`:
 //!    the split, the payout key's address and file, the threshold). 0640
 //!    root:sulam: an endpoint URL may carry an access key. An `import_apps`
@@ -71,7 +72,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-use crate::config::{USDC_DECIMALS, check_rpc_url, units};
+use crate::config::{TOKEN_DECIMALS, check_rpc_url, units};
 use crate::fsutil;
 use crate::install::Ctx;
 use crate::nodesite::{self, Content, NodeSite};
@@ -414,10 +415,11 @@ fn payout_timer(ctx: &mut Ctx) -> Result<(), String> {
     ctx.runner
         .run_ok("systemctl", &["enable", "--now", unit::PAYOUT_TIMER])?;
     sulam_core::outln!(
-        "  split payout: once a day, when the split holds {} USDC or more, the payout key \
+        "  split payout: once a day, when the split holds {} {} or more, the payout key \
          {key} sends distribute() and a withdraw() for each recipient. It needs a little \
          ETH for gas; `sulam-control queue` warns when it runs short.",
-        crate::config::decimal(threshold, USDC_DECIMALS)
+        crate::config::decimal(threshold, TOKEN_DECIMALS),
+        ctx.state.token().symbol()
     );
     Ok(())
 }
@@ -833,7 +835,10 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
         },
         "sanctions_list": paths::SANCTIONS_LIST,
         "rpc_urls": rpc_urls,
-        "usdc": seller::usdc(network),
+        // The token the service is paid in: its `Transfer` logs show the
+        // payers, and its symbol is shown with every amount.
+        "token": seller::token_address(ctx),
+        "token_symbol": ctx.state.token().symbol(),
         "payout": payout_config(ctx)?,
     });
     // `import_apps` is set by hand (docs/design/control.md): carried over
@@ -874,25 +879,27 @@ fn written_import_apps(ctx: &Ctx) -> Option<Value> {
 /// they differ from the file's).
 fn control_plans(ctx: &Ctx) -> Result<Vec<Value>, String> {
     let seller = &ctx.state.seller;
+    let symbol = ctx.state.token().symbol();
     let file = ctx.config.plans();
     let mut out = Vec::new();
     for p in &file {
         let done = seller
             .published(&p.id)
             .ok_or_else(|| format!("plan {} is not published; step 9 publishes it", p.id))?;
-        out.push(control_plan(done, true)?);
+        out.push(control_plan(done, true, symbol)?);
     }
     for done in &seller.plans {
         if !file.iter().any(|p| p.id == done.id) {
-            out.push(control_plan(done, false)?);
+            out.push(control_plan(done, false, symbol)?);
         }
     }
     Ok(out)
 }
 
-fn control_plan(done: &PublishedPlan, for_sale: bool) -> Result<Value, String> {
+/// One plan of the control config, its price shown in `symbol`.
+fn control_plan(done: &PublishedPlan, for_sale: bool, symbol: &str) -> Result<Value, String> {
     let p = done.settings.plan(&done.id);
-    units(&p.price, USDC_DECIMALS).map_err(|e| format!("plan {}: price: {e}", p.id))?;
+    units(&p.price, TOKEN_DECIMALS).map_err(|e| format!("plan {}: price: {e}", p.id))?;
     let bytes = p
         .bytes()
         .ok_or_else(|| format!("plan {}: gb too large", p.id))?;
@@ -901,7 +908,7 @@ fn control_plan(done: &PublishedPlan, for_sale: bool) -> Result<Value, String> {
         "title": p.title,
         "bytes": bytes,
         "days": p.days,
-        "price": format!("{} USDC", p.price),
+        "price": format!("{} {symbol}", p.price),
         "link": done.link,
         "terms_hashes": [done.terms_hash],
         "for_sale": for_sale,
@@ -917,8 +924,8 @@ fn control_plan(done: &PublishedPlan, for_sale: bool) -> Result<Value, String> {
 
 /// The daily payout's settings (docs/design/split.md, "Payout"): the split
 /// and the payout key step 6 recorded, the key's file (the payout service
-/// reads it as a systemd credential instead), and the threshold in USDC's
-/// smallest units. `null` while step 6 has not recorded both.
+/// reads it as a systemd credential instead), and the threshold in the
+/// token's smallest units. `null` while step 6 has not recorded both.
 fn payout_config(ctx: &Ctx) -> Result<Value, String> {
     let (Some(split), Some(key)) = (
         &ctx.state.seller.split,
@@ -1267,8 +1274,11 @@ mod tests {
         }
         let cfg = control_config(&t);
         assert_eq!(cfg["sanctions_list"], paths::SANCTIONS_LIST);
-        // Sepolia USDC, from Eravon's token table (seller::usdc).
-        assert_eq!(cfg["usdc"], "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238");
+        // Sepolia USDC, from Eravon's token table (sulam_core::Token).
+        assert_eq!(cfg["token"], "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238");
+        assert_eq!(cfg["token_symbol"], "USDC");
+        // The older key is no longer written.
+        assert!(cfg.get("usdc").is_none());
         // No terminal and none in sulam.toml: no endpoint; orders will wait.
         assert_eq!(cfg["rpc_urls"], serde_json::json!([]));
     }
@@ -1415,7 +1425,35 @@ mod tests {
         res.unwrap();
         let cfg = control_config(&t);
         assert_eq!(cfg["chain_id"], 8453);
-        assert_eq!(cfg["usdc"], "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913");
+        assert_eq!(cfg["token"], "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913");
+        assert_eq!(cfg["token_symbol"], "USDC");
+    }
+
+    /// A USDT install on Base: the control server reads Base's USDT and
+    /// shows prices in USDT.
+    #[test]
+    fn a_usdt_install_writes_usdt_into_the_control_config() {
+        let t = TestDir::new("service-usdt");
+        let (res, _, _) = run_in(&t, Role::Control, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            let mut base =
+                State::new(Role::Control, Network::Base, None).paid_in(sulam_core::Token::Usdt);
+            base.tls = ctx.state.tls.clone();
+            base.seller = ctx.state.seller.clone();
+            ctx.state = base;
+        });
+        res.unwrap();
+        let cfg = control_config(&t);
+        assert_eq!(cfg["chain_id"], 8453);
+        assert_eq!(cfg["token"], "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2");
+        assert_eq!(cfg["token_symbol"], "USDT");
+        let prices: Vec<_> = cfg["plans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["price"].as_str().unwrap().to_string())
+            .collect();
+        assert!(!prices.is_empty());
+        assert!(prices.iter().all(|p| p.ends_with(" USDT")), "{prices:?}");
     }
 
     #[test]

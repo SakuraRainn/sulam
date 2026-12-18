@@ -26,13 +26,14 @@ use std::process::ExitCode;
 use install::Start;
 use paths::Root;
 use preflight::Role;
-use sulam_core::Network;
+use sulam_core::{Network, Token};
 
 const USAGE: &str = "\
 Usage:
   sulam preflight [--role all|control|node]
   sulam install --role all|control|node [--network sepolia|base|op-mainnet|mainnet]
-                [--config sulam.toml] [--join <token>] [--binaries <dir>]
+                [--token usdc|usdt] [--config sulam.toml] [--join <token>]
+                [--binaries <dir>]
   sulam install --resume [--join <token>] [--binaries <dir>]
   sulam ip-check [--ip <addr>] [--databases] [--config sulam.toml]
 
@@ -42,6 +43,8 @@ install    Runs preflight, then sets up Sulam (docs/design/installer.md).
              (`sulam-control node add`); --join - reads it from the
              first line of stdin, out of the process list.
            --network defaults to sepolia.
+           --token is what the service is paid in: usdc (the default) or
+             usdt. One install takes one token; it cannot change later.
            --config answers the installer's questions from a file.
            --resume continues a failed install from the step that failed.
            --binaries takes Sulam's own programs (sulam-control,
@@ -81,6 +84,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
 
     let mut role = None;
     let mut network = None;
+    let mut token = None;
     let mut join = None;
     let mut config = None;
     let mut resume = false;
@@ -104,6 +108,13 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                 network = Some(Network::from_name(v).ok_or_else(|| {
                     format!("unknown network {v:?}; use sepolia, base, op-mainnet or mainnet")
                 })?);
+            }
+            "--token" => {
+                let v = value()?;
+                token = Some(
+                    Token::from_name(v)
+                        .ok_or_else(|| format!("unknown token {v:?}; use usdc or usdt"))?,
+                );
             }
             "--join" => join = Some(value()?.clone()),
             "--config" => config = Some(PathBuf::from(value()?)),
@@ -132,7 +143,12 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
     }
     match cmd.as_str() {
         "ip-check" => {
-            if role.is_some() || network.is_some() || join.is_some() || resume || binaries.is_some()
+            if role.is_some()
+                || network.is_some()
+                || token.is_some()
+                || join.is_some()
+                || resume
+                || binaries.is_some()
             {
                 return Err("ip-check takes only --ip, --databases and --config".into());
             }
@@ -144,6 +160,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
         }
         "preflight" => {
             if network.is_some()
+                || token.is_some()
                 || join.is_some()
                 || config.is_some()
                 || resume
@@ -156,9 +173,10 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
             })
         }
         "install" if resume => {
-            if role.is_some() || network.is_some() || config.is_some() {
+            if role.is_some() || network.is_some() || token.is_some() || config.is_some() {
                 return Err(
-                    "--resume takes the role, network and config recorded by the first run".into(),
+                    "--resume takes the role, network, token and config recorded by the first run"
+                        .into(),
                 );
             }
             Ok(Cmd::Install {
@@ -185,6 +203,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                 start: Start::Fresh {
                     role,
                     network,
+                    token: token.unwrap_or(Token::Usdc),
                     config,
                 },
                 join,
@@ -447,6 +466,7 @@ mod tests {
                 start: Start::Fresh {
                     role: Role::All,
                     network: Network::Sepolia,
+                    token: Token::Usdc,
                     config: None
                 },
                 join: None,
@@ -459,6 +479,7 @@ mod tests {
                 start: Start::Fresh {
                     role: Role::Control,
                     network: Network::OpMainnet,
+                    token: Token::Usdc,
                     config: Some("sulam.toml".into())
                 },
                 join: None,
@@ -471,6 +492,7 @@ mod tests {
                 start: Start::Fresh {
                     role: Role::All,
                     network: Network::Base,
+                    token: Token::Usdc,
                     config: None
                 },
                 join: None,
@@ -487,6 +509,7 @@ mod tests {
                 start: Start::Fresh {
                     role: Role::Node,
                     network: Network::Sepolia,
+                    token: Token::Usdc,
                     config: None
                 },
                 join: Some("abc".into()),
@@ -500,8 +523,48 @@ mod tests {
         assert!(p("install --role all --resume").is_err());
         assert!(p("install --resume --network sepolia").is_err());
         assert!(p("install --resume --config x.toml").is_err());
+        assert!(p("install --resume --token usdt").is_err());
+        assert!(p("preflight --token usdt").is_err());
+        assert!(p("ip-check --token usdt").is_err());
+        assert!(p("install --role all --token").is_err());
         assert!(p("install --role all --config").is_err());
         assert!(p("uninstall").is_err());
+    }
+
+    #[test]
+    fn token() {
+        assert_eq!(
+            p("install --role all --network base --token usdt"),
+            Ok(Cmd::Install {
+                start: Start::Fresh {
+                    role: Role::All,
+                    network: Network::Base,
+                    token: Token::Usdt,
+                    config: None
+                },
+                join: None,
+                binaries: None
+            })
+        );
+        assert_eq!(
+            p("install --role control --token usdc"),
+            Ok(Cmd::Install {
+                start: Start::Fresh {
+                    role: Role::Control,
+                    network: Network::Sepolia,
+                    token: Token::Usdc,
+                    config: None
+                },
+                join: None,
+                binaries: None
+            })
+        );
+        for bad in ["dai", "USDT", "tether"] {
+            assert_eq!(
+                p(&format!("install --role all --token {bad}")),
+                Err(format!("unknown token {bad:?}; use usdc or usdt"))
+            );
+        }
     }
 
     #[test]
@@ -512,6 +575,7 @@ mod tests {
                 start: Start::Fresh {
                     role: Role::All,
                     network: Network::Sepolia,
+                    token: Token::Usdc,
                     config: None
                 },
                 join: None,

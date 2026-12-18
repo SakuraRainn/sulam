@@ -6,10 +6,11 @@
 //! how to deploy one. It never deploys or sends anything.
 //!
 //! The checks (contracts/split/README.md, "Code hash"): the runtime code's
-//! Keccak-256 is [`RUNTIME_HASH`]; `token()` is the installer's USDC for
-//! Sepolia; `donationRecipients()`, `contributors()` and `donationBps()`
-//! match sulam.toml. The code hash alone is not enough: other init code
-//! could write other storage under the same runtime code.
+//! Keccak-256 is [`RUNTIME_HASH`]; `token()` is the install's token
+//! (`--token`, USDC or USDT) on Sepolia; `donationRecipients()`,
+//! `contributors()` and `donationBps()` match sulam.toml. The code hash
+//! alone is not enough: other init code could write other storage under
+//! the same runtime code.
 
 use sulam_core::Network;
 
@@ -64,11 +65,13 @@ pub fn rpc(ctx: &Ctx, endpoints: Vec<String>) -> Box<dyn ChainRead> {
     Box::new(Rpc::new(endpoints, ctx.state.network().chain_id()))
 }
 
-/// Checks the split at `address` against what step 6 would deploy.
+/// Checks the split at `address` against what step 6 would deploy: the
+/// split's `token()` must be `token`, the install's, named `symbol` in the
+/// refusal.
 pub fn verify(
     chain: &dyn ChainRead,
     address: &str,
-    token: &str,
+    (symbol, token): (&str, &str),
     donations: &[Share],
     contributors: &[Share],
 ) -> Result<(), String> {
@@ -96,7 +99,11 @@ pub fn verify(
     let got = chain.call(address, &selector("token()"))?;
     let found = word_address(&got, 0).ok_or("token(): the answer is not an address")?;
     if found != token.to_ascii_lowercase() {
-        return Err(mismatch("token (USDC on Sepolia)", token, &found));
+        return Err(mismatch(
+            &format!("token (the install's {symbol})"),
+            token,
+            &found,
+        ));
     }
 
     for (getter, list, expected) in [
@@ -373,8 +380,31 @@ mod tests {
         let c = [share(B, 9000), share(C, 700)];
         let mut f = FakeChain::matching(USDC, &d, &c);
         f.contributors.reverse();
-        verify(&f, S, USDC, &d, &c).unwrap();
+        verify(&f, S, ("USDC", USDC), &d, &c).unwrap();
         assert_eq!(f.reads.borrow().len(), 5);
+    }
+
+    #[test]
+    fn a_split_for_the_other_token_is_refused() {
+        const USDT: &str = "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0";
+        let d = [share(A, 300)];
+        let c = [share(B, 9700)];
+        // A USDT install given a split deployed for USDC.
+        let f = FakeChain::matching(USDC, &d, &c);
+        let e = verify(&f, S, ("USDT", USDT), &d, &c).unwrap_err();
+        assert!(e.contains("token (the install's USDT)"), "{e}");
+        assert!(e.contains(&format!("expected {USDT}")), "{e}");
+        assert!(
+            e.contains(&format!("found {}", USDC.to_ascii_lowercase())),
+            "{e}"
+        );
+        // And the other way round.
+        let f = FakeChain::matching(USDT, &d, &c);
+        let e = verify(&f, S, ("USDC", USDC), &d, &c).unwrap_err();
+        assert!(e.contains("token (the install's USDC)"), "{e}");
+        // A USDT split for a USDT install passes.
+        let f = FakeChain::matching(USDT, &d, &c);
+        verify(&f, S, ("USDT", USDT), &d, &c).unwrap();
     }
 
     #[test]

@@ -63,8 +63,14 @@
 //! hours at most 23; ../eravon/crates/eravon-goods/src/goods/judge.rs
 //! `secs_of`): `t1` is the delivery window and `t2` the confirmation window
 //! (../eravon/crates/eravon-goods/src/terms.rs, `deliveryWindow`,
-//! `confirmWindow`). The price is in USDC, and `token` the symbol Eravon
-//! resolves on the chain. The refund levels (`ladder`, buyer's share in %)
+//! `confirmWindow`). The price is in the install's token (`--token`, USDC
+//! or USDT), in whole tokens. `token` is that token's address: Eravon takes
+//! a hex20 address as it is, or resolves a symbol through its token table
+//! for the chain (v0.1.5 crates/eravon-goods/src/draft.rs:411-426
+//! `token_address`, `fold_token`; `Draft::open` folds the cell at 387), so
+//! the address leaves nothing to resolve. `seller-product-live` answers the
+//! folded, lowercase address (v0.1.5
+//! crates/eravon-cli/src/seller/goods.rs:640). The refund levels (`ladder`, buyer's share in %)
 //! can only be set through the draft file; Eravon's template is 0% and 100%
 //! (../eravon/crates/eravon-literals/src/constants.rs
 //! `REFUND_LADDER_TEMPLATE`).
@@ -74,7 +80,7 @@
 
 use serde_json::{Value, json};
 
-use crate::config::{Plan, USDC_DECIMALS, units};
+use crate::config::{Plan, TOKEN_DECIMALS, units};
 use crate::eravon::{Fail, str_of};
 use crate::install::Ctx;
 use crate::secret::SecretFile;
@@ -110,7 +116,11 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         if let Some(done) = ctx.state.seller.published(&p.id)
             && !done.settings.same_as(p)
         {
-            return Err(changed(p, &done.settings.plan(&p.id)));
+            return Err(changed(
+                p,
+                &done.settings.plan(&p.id),
+                ctx.state.token().symbol(),
+            ));
         }
     }
     let new: Vec<_> = plans
@@ -328,17 +338,21 @@ fn check_migrated(ctx: &mut Ctx, s: &Session) -> Result<(), String> {
             .call("seller-product-live", &[("--id", &rec.product)])
             .map_err(|e| said("seller-product-live", &e))?;
         let p = rec.settings.plan(&rec.id);
-        if !live_matches(&live, &p) {
+        let token = ctx.state.token();
+        let address = token.address(ctx.state.network());
+        if !live_matches(&live, &p, address) {
             return Err(format!(
                 "plan {:?} was recorded by an earlier installer without its settings, and \
                  sulam.toml's settings for it ({}) do not match Eravon's product {}: name \
-                 {}, price {} USDC, delivery window {} d {} h, description {}. Set plan {:?} \
-                 in sulam.toml to what was published, then run again; a change needs a new id.",
+                 {}, price {} in token {}, delivery window {} d {} h, description {}. Set \
+                 plan {:?} in sulam.toml to what was published, then run again; a change \
+                 needs a new id.",
                 rec.id,
-                shown(&p),
+                shown(&p, token.symbol()),
                 rec.product,
                 live["name"],
                 str_of(&live, "price"),
+                str_of(&live, "token"),
                 str_of(&live, "t1"),
                 str_of(&live, "t1h"),
                 live["description"],
@@ -352,15 +366,17 @@ fn check_migrated(ctx: &mut Ctx, s: &Session) -> Result<(), String> {
 }
 
 /// Whether Eravon's stored product (`seller-product-live`) has `p`'s
-/// settings, as `draft` writes them.
-fn live_matches(live: &Value, p: &Plan) -> bool {
+/// settings, as `draft` writes them, in the install's token at `token`.
+/// Eravon answers the token as a lowercase address (an older draft's
+/// "USDC" folded through its token table).
+fn live_matches(live: &Value, p: &Plan, token: &str) -> bool {
     let num = |k: &str| -> Option<u32> {
         match str_of(live, k) {
             "" => Some(0),
             t => t.parse().ok(),
         }
     };
-    let amount = |t: &str| units(t, USDC_DECIMALS).ok();
+    let amount = |t: &str| units(t, TOKEN_DECIMALS).ok();
     let hours = match (num("t1"), num("t1h"), num("t1m")) {
         (Some(d), Some(h), Some(0)) => d.checked_mul(24).and_then(|x| x.checked_add(h)),
         _ => None,
@@ -371,6 +387,7 @@ fn live_matches(live: &Value, p: &Plan) -> bool {
         .strip_prefix(&head)
         .is_some_and(|rest| rest.starts_with(' ') || rest.starts_with(','));
     str_of(live, "name") == p.title
+        && str_of(live, "token").eq_ignore_ascii_case(token)
         && amount(str_of(live, "price")).is_some()
         && amount(str_of(live, "price")) == amount(&p.price)
         && hours == Some(p.delivery_hours)
@@ -378,20 +395,20 @@ fn live_matches(live: &Value, p: &Plan) -> bool {
 }
 
 /// The step's error for a published plan whose settings changed.
-fn changed(now: &Plan, published: &Plan) -> String {
+fn changed(now: &Plan, published: &Plan, symbol: &str) -> String {
     format!(
         "plan {:?} was published as {}; sulam.toml now has {}. A published plan \
          cannot change: give the changed plan a new id in sulam.toml. Taken out of \
          the file, the old plan stays known to the control server, not for sale.",
         now.id,
-        shown(published),
-        shown(now)
+        shown(published, symbol),
+        shown(now, symbol)
     )
 }
 
-fn shown(p: &Plan) -> String {
+fn shown(p: &Plan, symbol: &str) -> String {
     format!(
-        "\"{}\", {} GB, {} days, {} USDC, delivery within {} h",
+        "\"{}\", {} GB, {} days, {} {symbol}, delivery within {} h",
         p.title, p.gb, p.days, p.price, p.delivery_hours
     )
 }
@@ -430,7 +447,12 @@ fn publish(ctx: &mut Ctx, s: &Session, windows: &mut Windows, p: &Plan) -> Resul
         p.id,
         ctx.state.network().name()
     );
-    sulam_core::outln!("    {}: {} USDC", p.title, p.price);
+    sulam_core::outln!(
+        "    {}: {} {}",
+        p.title,
+        p.price,
+        ctx.state.token().symbol()
+    );
     sulam_core::outln!(
         "    delivery within {} h; full refund on request for {CONFIRM_DAYS} days after delivery",
         p.delivery_hours
@@ -514,7 +536,7 @@ fn save(ctx: &Ctx, s: &Session, p: &Plan) -> Result<String, String> {
         return Err("no judge in the candidate table; step 8 adds them".into());
     }
     let domain = ctx.state.tls.as_ref().map(|t| t.domain.as_str());
-    let draft = draft(p, domain, &cands);
+    let draft = draft(p, domain, &cands, super::token_address(ctx));
     let file = s.dir.write("draft.json", &draft.to_string())?;
     let path = file.path().to_string_lossy().into_owned();
     let out = s
@@ -554,7 +576,8 @@ fn cands_of(listed: &Value) -> Vec<String> {
         .collect()
 }
 
-fn draft(p: &Plan, domain: Option<&str>, cands: &[String]) -> Value {
+/// The draft of plan `p`, priced in the token at address `token`.
+fn draft(p: &Plan, domain: Option<&str>, cands: &[String], token: &str) -> Value {
     let on = domain.map(|d| format!(" on {d}")).unwrap_or_default();
     let description = format!(
         "Sulam: {} GB of traffic over {} days{on}, through VLESS+Reality and Hysteria 2. \
@@ -571,7 +594,7 @@ fn draft(p: &Plan, domain: Option<&str>, cands: &[String]) -> Value {
         "name": p.title,
         "description": description,
         "price": p.price,
-        "token": "USDC",
+        "token": token,
         "t1": (p.delivery_hours / 24).to_string(),
         "t1h": (p.delivery_hours % 24).to_string(),
         "t2": CONFIRM_DAYS.to_string(),
@@ -589,7 +612,12 @@ mod tests {
 
     #[test]
     fn the_draft_follows_eravons_form() {
-        let d = draft(&Plan::default(), Some("vpn.example.org"), &["0xab".into()]);
+        let d = draft(
+            &Plan::default(),
+            Some("vpn.example.org"),
+            &["0xab".into()],
+            USDC,
+        );
         assert_eq!(d["v"], "eravon.goods.draft/1");
         assert_eq!(
             (d["t1"].as_str(), d["t1h"].as_str()),
@@ -597,7 +625,7 @@ mod tests {
         );
         assert_eq!(d["t2"], "3");
         assert_eq!(d["price"], "5");
-        assert_eq!(d["token"], "USDC");
+        assert_eq!(d["token"], USDC);
         assert_eq!(d["ladder"][0]["pct"], "0");
         assert_eq!(d["ladder"][4]["pct"], "100");
         assert!(
@@ -610,11 +638,35 @@ mod tests {
             delivery_hours: 30,
             ..Plan::default()
         };
-        let d = draft(&p, None, &[]);
+        let d = draft(&p, None, &[], USDC);
         assert_eq!(
             (d["t1"].as_str(), d["t1h"].as_str()),
             (Some("1"), Some("6"))
         );
+        // A USDT install prices the plan in USDT.
+        let d = draft(&Plan::default(), None, &[], USDT);
+        assert_eq!(d["token"], USDT);
+        assert_eq!(d["price"], "5");
+    }
+
+    /// Sepolia's USDC and USDT (sulam_core::Token::address).
+    const USDC: &str = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238";
+    const USDT: &str = "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0";
+
+    #[test]
+    fn a_usdt_install_shows_its_plans_in_usdt() {
+        let w = World::new("plan-usdt", true);
+        answers(&w);
+        let st = w.state(true).paid_in(sulam_core::Token::Usdt);
+        let (res, state, _) = run_on(&w, st, TWO_PLANS, &["yes", "yes"]);
+        res.unwrap();
+        let changed = TWO_PLANS.replace(
+            "gb = 1\ndays = 30\nprice = \"5\"",
+            "gb = 1\ndays = 30\nprice = \"2\"",
+        );
+        let e = run_on(&w, state, &changed, &[]).0.unwrap_err();
+        assert!(e.contains("5 USDT") && e.contains("2 USDT"), "{e}");
+        assert!(!e.contains("USDC"), "{e}");
     }
 
     #[test]
@@ -1326,7 +1378,7 @@ price = "5"
     /// `seller-product-live`'s answer for a product step 9 drafted.
     fn live(name: &str, price: &str, gb: u64, days: u32) -> String {
         json!({"ok": true, "id": "p1765700000", "name": name, "price": price,
-            "t1": "0", "t1h": "1", "t1m": "", "t2": "3", "token": "USDC",
+            "t1": "0", "t1h": "1", "t1m": "", "t2": "3", "token": USDC.to_ascii_lowercase(),
             "description": format!("Sulam: {gb} GB of traffic over {days} days on vpn.example.org, through VLESS+Reality and Hysteria 2.")})
         .to_string()
     }
@@ -1352,6 +1404,12 @@ price = "5"
             ("plan-live-title", live("Big plan", "5", 100, 30)),
             ("plan-live-gb", live("100 GB / 30 days", "5", 10, 30)),
             ("plan-live-days", live("100 GB / 30 days", "5", 100, 31)),
+            ("plan-live-token", {
+                let mut v: Value =
+                    serde_json::from_str(&live("100 GB / 30 days", "5", 100, 30)).unwrap();
+                v["token"] = json!(USDT.to_ascii_lowercase());
+                v.to_string()
+            }),
         ] {
             let w = World::new(tag, true);
             answers(&w);

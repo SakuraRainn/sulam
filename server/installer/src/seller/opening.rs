@@ -1,13 +1,17 @@
 //! Step 7: the vault and case opening (docs/design/installer.md, "Setup
 //! flow"; docs/proposal/mechanisms.md, "Plans, delivery and refunds (G5)").
 //!
-//! 1. `seller-fund-setup --token <USDC> --amount <vault.allowance>` without
+//! 1. `seller-fund-setup --token <token> --amount <vault.allowance>` without
 //!    `--send` builds the calls that set the allowance Eravon's logic contract
 //!    may draw and accept the funding (`calls`, `why`; CLI-SCHEMA.md §5;
 //!    `--amount` is in the token's smallest units,
 //!    ../eravon/crates/eravon-cli/src/seller/fund.rs). No calls: already in
 //!    place. Otherwise they are shown, confirmed, and sent with
 //!    `--send true` (§8; a resend first reads back the earlier send, §12).
+//!    The token is the install's (`--token`). Sulam sends no `approve` of
+//!    its own: Eravon builds it, and sets a nonzero allowance to zero before
+//!    changing it, as USDT on Ethereum mainnet needs (v0.1.5
+//!    crates/eravon-goods/src/fund.rs:115-119 `setup`).
 //! 2. `seller-payways-set --auto-open false --fund-own true --open-window
 //!    <secs>`: "Open on payment" off, so every paid order waits for
 //!    screening (docs/proposal/operator-duties.md, "Sanctions screening"),
@@ -22,14 +26,15 @@
 use serde_json::Value;
 use sulam_core::ERAVON_OPEN_WINDOW_SECS;
 
-use crate::config::{USDC_DECIMALS, decimal};
+use crate::config::{TOKEN_DECIMALS, decimal};
 use crate::install::Ctx;
 
-use super::{confirm_send, open, said, usdc};
+use super::{confirm_send, open, said, token_address};
 
 pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     let network = ctx.state.network();
-    let token = usdc(network);
+    let symbol = ctx.state.token().symbol();
+    let token = token_address(ctx);
     let units = ctx.config.vault.allowance_units()?;
     let amount = units.to_string();
     let s = open(ctx)?;
@@ -45,16 +50,16 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         .unwrap_or_default();
     if calls.is_empty() {
         sulam_core::outln!(
-            "  The vault already allows {} USDC.",
-            decimal(units, USDC_DECIMALS)
+            "  The vault already allows {} {symbol}.",
+            decimal(units, TOKEN_DECIMALS)
         );
     } else {
         sulam_core::outln!(
             "  To send on {}: {} transaction(s) from the seller key that let Eravon's \
-             logic contract draw up to {} USDC ({token}) for judge fees and deposits:",
+             logic contract draw up to {} {symbol} ({token}) for judge fees and deposits:",
             network.name(),
             calls.len(),
-            decimal(units, USDC_DECIMALS)
+            decimal(units, TOKEN_DECIMALS)
         );
         for c in &calls {
             sulam_core::outln!("    {}", describe(c));
@@ -119,6 +124,24 @@ mod tests {
     use super::super::testing::{World, runner};
     use super::*;
     use crate::term::Scripted;
+
+    #[test]
+    fn a_usdt_install_sets_the_usdt_allowance() {
+        let w = World::new("opening-usdt", true);
+        w.fake
+            .answer("seller-fund-setup", r#"{"ok":true,"calls":[]}"#, 0);
+        w.fake.answer("seller-payways-set", r#"{"ok":true}"#, 0);
+        run_with(&w, |ctx| {
+            ctx.state = ctx.state.clone().paid_in(sulam_core::Token::Usdt)
+        })
+        .unwrap();
+        let calls = w.fake.calls();
+        assert!(
+            calls[0].starts_with("seller-fund-setup")
+                && calls[0].contains("--token 0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0"),
+            "{calls:?}"
+        );
+    }
 
     fn run_with(w: &World, f: impl FnOnce(&mut Ctx)) -> Result<(), String> {
         let root = w.t.root();
