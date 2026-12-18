@@ -397,56 +397,61 @@ x86_64 = { url = "", sha256 = "" }
     }
 
     #[test]
-    fn eravon_is_pinned_from_the_0_1_4_deb_on_x86_64_only() {
+    fn eravon_is_pinned_from_the_0_1_5_musl_archives_on_both_architectures() {
         let pins = Pins::parse(RELEASE_PINS).unwrap();
-        let p = pins.resolve_one("eravon", Arch::X86_64).unwrap();
-        assert_eq!(p.version, "0.1.4");
-        assert_eq!(
-            p.url,
-            "https://github.com/kaptonia/eravon/releases/download/v0.1.4/eravon-app_0.1.4_amd64.deb"
-        );
-        assert_eq!(
-            p.sha256,
-            "2158f628895565e36ebb2d99475f7bd66409a7054afc7f97c5e946992b38d0f6"
-        );
-        assert_eq!(
-            p.archive,
-            Some(Archive {
-                kind: Kind::Deb,
-                member: "usr/bin/eravon".into(),
-                sha256: Some(
-                    "e5fbeb5018846e4be99c9a7171d7f45137c022f5578e3c330f9f87b77d74b84f".into()
-                ),
-                assets: vec![],
-            })
-        );
-        let e = pins.resolve_one("eravon", Arch::Aarch64).unwrap_err();
-        assert_eq!(
-            e,
-            "not available on aarch64: Eravon publishes no aarch64 server build yet"
-        );
-        // The control role still stops at its own unpinned program only.
-        let e = pins.resolve(Role::Control, Arch::X86_64).unwrap_err();
-        assert!(e.contains("sulam-control: not pinned yet"), "{e}");
-        assert!(!e.contains("eravon"), "{e}");
+        let want = [
+            (
+                Arch::X86_64,
+                "x86_64",
+                "129e821de054e665a1719f87e7bc713f7d38eafa716c2f608b6c65ef8bf717f0",
+                "adcc49ad2a1ed46acf1295459d8c63ddf225fb792034a1bb398f614c678a96cf",
+            ),
+            (
+                Arch::Aarch64,
+                "aarch64",
+                "0f19d0877379c0b9e9bc1337d9c5c78aa427c241bf9cf1864c142c4336d5d9b6",
+                "f2c8be2b689340b9b7412fc98c9f70ecedbfbf15578ecf4bf903df126736511d",
+            ),
+        ];
+        for (arch, name, outer, inner) in want {
+            let p = pins.resolve_one("eravon", arch).unwrap();
+            assert_eq!(p.version, "0.1.5");
+            assert_eq!(
+                p.url,
+                format!(
+                    "https://github.com/kaptonia/eravon/releases/download/v0.1.5/eravon-0.1.5-linux-{name}-musl.tar.gz"
+                )
+            );
+            assert_eq!(p.sha256, outer);
+            assert_eq!(
+                p.archive,
+                Some(Archive {
+                    kind: Kind::TarGz,
+                    member: format!("eravon-0.1.5-linux-{name}-musl/eravon"),
+                    sha256: Some(inner.into()),
+                    assets: vec![],
+                })
+            );
+            // The control role stops at its own unpinned program only.
+            let e = pins.resolve(Role::Control, arch).unwrap_err();
+            assert!(e.contains("sulam-control: not pinned yet"), "{e}");
+            assert!(!e.contains("eravon"), "{e}");
+        }
     }
 
     #[test]
     fn only_sulams_own_programs_are_unpinned() {
-        // Xray, Hysteria and eravon (x86_64) are pinned; Sulam's own programs
-        // are pinned when a release is built; eravon has no aarch64 build.
+        // Xray, Hysteria and eravon are pinned on both architectures;
+        // Sulam's own programs are pinned when a release is built.
         let pins = Pins::parse(RELEASE_PINS).unwrap();
         for arch in [Arch::X86_64, Arch::Aarch64] {
             let e = pins.resolve(Role::All, arch).unwrap_err();
             assert!(e.contains(&format!("role all on {arch}")), "{e}");
             let problems: Vec<&str> = e.lines().skip(1).map(str::trim).collect();
-            let mut want = vec![
+            let want = [
                 "sulam-control: not pinned yet",
                 "sulam-node: not pinned yet",
             ];
-            if arch == Arch::Aarch64 {
-                want.push("eravon: not available on aarch64");
-            }
             assert_eq!(problems.len(), want.len(), "{e}");
             for w in want {
                 assert!(
@@ -454,7 +459,7 @@ x86_64 = { url = "", sha256 = "" }
                     "{w} missing: {e}"
                 );
             }
-            for name in ["xray", "hysteria"] {
+            for name in ["xray", "hysteria", "eravon"] {
                 let p = pins.resolve_one(name, arch).unwrap();
                 assert!(p.url.starts_with("https://github.com/"), "{name}");
             }
@@ -643,6 +648,15 @@ x86_64 = { url = "", sha256 = "" }
         assert!(Pins::parse("[eravon]\nversion = \"1\"\nriscv = {}\n").is_err());
         let odd = Pins::parse("[eravon]\nversion = \"1\"\nunavailable = { riscv = \"no\" }\n");
         assert!(odd.unwrap().resolve_one("eravon", Arch::X86_64).is_err());
+        // An architecture without a build is refused with its reason.
+        let none = Pins::parse(&format!(
+            "[eravon]\nversion = \"1\"\nx86_64 = {{ url = \"https://x/e\", sha256 = \"{ok}\" }}\nunavailable = {{ aarch64 = \"no build\" }}\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            none.resolve_one("eravon", Arch::Aarch64).unwrap_err(),
+            "not available on aarch64: no build"
+        );
     }
 
     #[test]

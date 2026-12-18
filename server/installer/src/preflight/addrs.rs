@@ -408,7 +408,7 @@ fe800000000000005400004ffe1a2b3c 02 40 20 80     eth0
 
     #[test]
     fn one_ip_for_shop_and_node_is_refused_on_mainnet_only() {
-        for net in [Network::OpMainnet, Network::EthereumMainnet] {
+        for net in [Network::Base, Network::OpMainnet, Network::EthereumMainnet] {
             let a = Addresses {
                 network: Some(net),
                 ..Addresses::default()

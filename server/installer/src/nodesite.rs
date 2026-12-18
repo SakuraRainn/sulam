@@ -449,11 +449,7 @@ mod tests {
     #[test]
     fn the_library_is_served_from_its_own_folder() {
         let n = node(Some("notes.example.net"), Some("library"), None);
-        for net in [
-            Network::EthereumMainnet,
-            Network::OpMainnet,
-            Network::Sepolia,
-        ] {
+        for net in Network::ALL {
             let p = plan(&n, net, None, IP, |_| panic!("no folder to check")).unwrap();
             assert_eq!(p.content, Content::Library);
             assert!(p.notes.is_empty(), "{:?}", p.notes);

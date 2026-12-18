@@ -1401,6 +1401,23 @@ mod tests {
         assert!(cfg["name"].is_null());
     }
 
+    /// An install on Base: the control server reads chain 8453 and Base's
+    /// USDC (docs/design/chains.md).
+    #[test]
+    fn a_base_install_writes_base_into_the_control_config() {
+        let t = TestDir::new("service-base");
+        let (res, _, _) = run_in(&t, Role::Control, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            let mut base = State::new(Role::Control, Network::Base, None);
+            base.tls = ctx.state.tls.clone();
+            base.seller = ctx.state.seller.clone();
+            ctx.state = base;
+        });
+        res.unwrap();
+        let cfg = control_config(&t);
+        assert_eq!(cfg["chain_id"], 8453);
+        assert_eq!(cfg["usdc"], "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913");
+    }
+
     #[test]
     fn the_service_name_goes_into_the_control_config() {
         let t = TestDir::new("service-name");

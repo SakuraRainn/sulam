@@ -427,7 +427,9 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
             match row.state.as_str() {
                 // T1: the delivery window ended with nothing delivered. The
                 // credential goes at once; `advance` refunds the buyer.
-                "awaitDelivery" if row.deadline > 0 && now > row.deadline => {
+                // Eravon 0.1.5 says so itself (`deliveryOverdue`), by the
+                // chain's time; else this server's clock decides.
+                "awaitDelivery" if row.overdue || (row.deadline > 0 && now > row.deadline) => {
                     lapse_delivery(app, id).await
                 }
                 "awaitDelivery" => deliver(app, &o).await,
@@ -453,7 +455,8 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 // The confirmation window ended: stamp the seat so the
                 // payment is released to the split. The cap lifts only once
                 // the chain shows the release (next read).
-                "awaitConfirm" if row.deadline > 0 && now > row.deadline => {
+                // `confirmPassed` in Eravon 0.1.5, by the chain's time.
+                "awaitConfirm" if row.overdue || (row.deadline > 0 && now > row.deadline) => {
                     advance(app, &o, &row, Note::ReleasePending).await
                 }
                 "refunded" => end(app, id, OrderStatus::Refunded, "refunded").await,

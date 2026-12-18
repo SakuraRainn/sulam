@@ -75,7 +75,7 @@
 use serde_json::{Value, json};
 
 use crate::config::{Plan, USDC_DECIMALS, units};
-use crate::eravon::str_of;
+use crate::eravon::{Fail, str_of};
 use crate::install::Ctx;
 use crate::secret::SecretFile;
 use crate::state::{Draft, PlanSettings, PublishedPlan};
@@ -441,12 +441,26 @@ fn publish(ctx: &mut Ctx, s: &Session, windows: &mut Windows, p: &Plan) -> Resul
     );
     confirm_send(ctx, &format!("Publish plan {} on the chain", p.id))?;
 
+    // Eravon 0.1.5 refuses a piece that was not posted (a cell missing, a
+    // pre-sign failed, the company's refusal), by that reason, and keeps
+    // its draft (v0.1.5 CLI-SCHEMA.md:1300 `seller-product-publish`;
+    // crates/eravon-cli/src/seller/goods.rs `unsent`). The step stops with
+    // the reason; the draft stays recorded, so the next run publishes it.
     let out = s
         .call(
             "seller-product-publish",
             &[("--id", &id), ("--send", "true")],
         )
-        .map_err(|e| said("seller-product-publish", &e))?;
+        .map_err(|e| {
+            let mut m = said("seller-product-publish", &e);
+            if matches!(e, Fail::Refused { exit: 1, .. }) {
+                m.push_str(
+                    "; nothing was posted and the draft is kept; \
+                     `sulam install --resume` tries again",
+                );
+            }
+            m
+        })?;
     if out.get("sent").and_then(Value::as_bool) == Some(false) {
         let why = out.get("why").map(Value::to_string).unwrap_or_default();
         return Err(format!("seller-product-publish: not posted: {why}"));
@@ -1137,6 +1151,54 @@ price = "5"
         assert_eq!(ids, ["p100", "p1"]);
         assert_eq!(state.seller.plans[1].terms_hash, "0x03");
         assert!(state.seller.drafts.is_empty());
+    }
+
+    /// Eravon 0.1.5: a piece not posted refuses the publish by its reason
+    /// (here no judge candidate usable), its draft kept. The step stops
+    /// with the reason; the next run publishes the same draft again.
+    #[test]
+    fn a_publish_refused_for_a_piece_not_posted_stops_and_resume_tries_again() {
+        let w = World::new("plan-unposted", true);
+        judges(&w);
+        window_answer(&w, 1, "0x02", 172_800);
+        w.fake.answer(
+            "seller-product-new.1",
+            r#"{"ok":true,"id":"pd1","missing":[],"fees":[]}"#,
+            0,
+        );
+        w.fake.answer(
+            "seller-product-publish@send.1",
+            r#"{"ok":false,"reason":"E_V_DOWN","layer":"S1","downToken":"E_GOODS_LINK_UNPOSTED","detail":"pd1 not posted, draft kept"}"#,
+            1,
+        );
+        let (res, state, _) = run_on(&w, w.state(true), "", &["yes"]);
+        let e = res.unwrap_err();
+        assert!(e.contains("E_V_DOWN/E_GOODS_LINK_UNPOSTED"), "{e}");
+        assert!(e.contains("pd1 not posted, draft kept"), "{e}");
+        assert!(e.contains("`sulam install --resume` tries again"), "{e}");
+        assert!(state.seller.plans.is_empty());
+        assert_eq!(saved(&w).seller.drafts["p100"].product, "pd1");
+
+        // The next run publishes the kept draft; no second draft is made.
+        w.fake.answer(
+            "seller-product-publish@send.2",
+            r#"{"ok":true,"sent":true,"link":"eravon://open?e=L2","termsHash":"0x02","postedTx":"0x34"}"#,
+            0,
+        );
+        let (res, state, _) = run_on(&w, saved(&w), "", &["yes"]);
+        res.unwrap();
+        assert_eq!(count(&w, "seller-product-new"), 1);
+        assert_eq!(count(&w, "seller-product-publish"), 2);
+        assert_eq!(state.seller.plans[0].terms_hash, "0x02");
+        let calls = w.fake.calls();
+        let publishes: Vec<_> = calls
+            .iter()
+            .filter(|c| c.starts_with("seller-product-publish "))
+            .collect();
+        assert!(
+            publishes.iter().all(|c| c.contains("--id pd1")),
+            "{publishes:?}"
+        );
     }
 
     #[test]

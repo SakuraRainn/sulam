@@ -52,11 +52,6 @@ impl Role {
         }
     }
 
-    /// True if the role runs a control server, which runs the eravon command line.
-    pub fn needs_eravon(self) -> bool {
-        matches!(self, Role::All | Role::Control)
-    }
-
     /// Ports the role needs free (docs/design/installer.md, "Setup flow", "Ports").
     /// A node serves 80/tcp too: ACME challenges and the redirect of its own
     /// site (docs/design/node.md, "Looking like an ordinary website").
@@ -186,18 +181,6 @@ pub fn run(role: Role, operator_serves_80: bool, addresses: &Addresses) -> Repor
         &ports,
         &rule_loaders(),
     ));
-    if role.needs_eravon() {
-        let getconf = output("getconf", &["GNU_LIBC_VERSION"]);
-        let ldd = match os::glibc_version(getconf.as_deref(), None) {
-            Some(_) => None,
-            None => output("ldd", &["--version"]),
-        };
-        checks.push(os::check_eravon_platform(
-            std::env::consts::ARCH,
-            getconf.as_deref(),
-            ldd.as_deref(),
-        ));
-    }
     checks.push(resources::check_memory(&read("/proc/meminfo")));
     checks.push(resources::check_disk(
         &output("df", &["-Pk", "/var"]).unwrap_or_default(),
@@ -272,12 +255,25 @@ mod tests {
         assert_eq!(names(Role::Node), ["443/tcp", "443/udp", "80/tcp"]);
     }
 
+    /// Eravon's static musl build runs on x86_64 and aarch64 with any libc
+    /// (release-pins.toml, `[eravon]`), so no role is checked for glibc or
+    /// refused on aarch64 any more; `check_platform` alone judges the CPU.
     #[test]
-    fn only_control_roles_check_for_eravon() {
-        // A node does not install eravon, so musl and aarch64 are fine for it.
-        assert!(!Role::Node.needs_eravon());
-        assert!(Role::Control.needs_eravon());
-        assert!(Role::All.needs_eravon());
+    fn no_role_has_an_eravon_platform_check() {
+        for role in [Role::All, Role::Control, Role::Node] {
+            let r = run(role, false, &Addresses::default());
+            assert!(
+                r.checks
+                    .iter()
+                    .all(|c| c.name != "Eravon" && !c.detail.contains("glibc")),
+                "{role:?}: {r}"
+            );
+        }
+        assert_eq!(
+            os::check_platform("linux", "aarch64").status,
+            Status::Ok,
+            "aarch64 is fine for the control role too"
+        );
     }
 
     #[test]

@@ -23,6 +23,11 @@
 //! [install]
 //! confirm_transactions = true  # false: send steps 6–9's transactions unasked
 //!
+//! [eravon]
+//! upgrade = true               # step 1: agree that a newer Eravon upgrades
+//!                              # the seller's data root, which the older
+//!                              # one then cannot open; asked when absent
+//!
 //! [funding]                    # step 5: what the seller address must hold
 //! min_eth = "0.05"             # ETH for gas (default by network, see Funding)
 //! min_usdc = "25"              # USDC for judge fees and deposits
@@ -116,6 +121,8 @@ pub struct Config {
     #[serde(default)]
     pub install: Install,
     #[serde(default)]
+    pub eravon: Eravon,
+    #[serde(default)]
     pub funding: Funding,
     #[serde(default)]
     pub split: Split,
@@ -200,8 +207,8 @@ impl Default for Install {
 /// of init code, 2453 bytes of runtime code and a few recipients; the vault
 /// allowance; posting the plan), and each order about half a million more
 /// (opening, delivery, release or refund). The ETH defaults cover setup and
-/// roughly the first ten orders: on Sepolia at a few gwei, 0.05 ETH; on OP
-/// Mainnet, where gas costs a small fraction of that, 0.002 ETH; on
+/// roughly the first ten orders: on Sepolia at a few gwei, 0.05 ETH; on Base
+/// and OP Mainnet, where gas costs a small fraction of that, 0.002 ETH; on
 /// Ethereum mainnet at 10–15 gwei, 0.1 ETH.
 ///
 /// USDC pays judge fees and deposits when cases open, drawn through the
@@ -234,7 +241,7 @@ impl Funding {
     pub fn min_wei(&self, network: Network) -> Result<u128, String> {
         let text = self.min_eth.as_deref().unwrap_or(match network {
             Network::Sepolia => "0.05",
-            Network::OpMainnet => "0.002",
+            Network::Base | Network::OpMainnet => "0.002",
             Network::EthereumMainnet => "0.1",
         });
         units(text, 18).map_err(|e| format!("funding.min_eth: {e}"))
@@ -635,6 +642,16 @@ pub struct Acme {
     pub accept_terms: Option<bool>,
 }
 
+/// `[eravon]`: step 1's question when a newer Eravon upgrades an existing
+/// seller home for good (docs/design/eravon.md, "Moving to 0.1.5").
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Eravon {
+    /// The operator agrees to the one-way upgrade of the data root. Without
+    /// it, step 1 asks on a terminal, and stops where there is none.
+    pub upgrade: Option<bool>,
+}
+
 /// Denial-of-service limits in Sulam's nftables table. They keep no history:
 /// see `system/nft.rs`.
 ///
@@ -825,6 +842,11 @@ mod tests {
         assert_eq!(c.acme.accept_terms, None);
         let c = Config::parse("[acme]\naccept_terms = true\n").unwrap();
         assert_eq!(c.acme.accept_terms, Some(true));
+        assert_eq!(Config::default().eravon.upgrade, None);
+        let c = Config::parse("[eravon]\nupgrade = true\n").unwrap();
+        assert_eq!(c.eravon.upgrade, Some(true));
+        assert!(Config::parse("[eravon]\nupgrade = \"yes\"\n").is_err());
+        assert!(Config::parse("[eravon]\nupgrad = true\n").is_err());
         assert!(Config::parse("[acme]\naccept_terms = \"yes\"\n").is_err());
     }
 

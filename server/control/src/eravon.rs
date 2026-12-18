@@ -23,6 +23,25 @@
 //! - `seller-watch --scan true` without `--send` enrols cases opened on chain
 //!   by this seller key and sends nothing (watch.rs `watch_scan`,
 //!   crates/eravon-watch/src/scan.rs `startup`).
+//!
+//! Eravon 0.1.5 changes Sulam reads (v0.1.5 CHANGELOG.en.md, "Command line
+//! and AI apps"; CLI-SCHEMA.md):
+//! - `seller-watch --id --send true` answers `ok` false when the order's open
+//!   or send-back was tried and not sent, its reason in `token`
+//!   (CLI-SCHEMA.md:1288; crates/eravon-cli/src/seller/watch.rs `not_sent`).
+//!   Run directly, a refusal with no `reason` has its `token` renamed to
+//!   `reason` (crates/eravon-cli/src/verbwire.rs `family_form`), and it exits
+//!   as that name does: so it reads here as any refusal, for that order only.
+//! - A send every node refused answers `E_SEND_REFUSED`, exit 1, `detail`
+//!   each node's words (CLI-SCHEMA.md:27; crates/eravon-cli/src/send.rs
+//!   `refused_by`, nodes named by scheme and host only,
+//!   crates/eravon-net/src/lib.rs `sayable`). Its words go into the order's
+//!   note ([`EravonError::code`]).
+//! - `seller-claim` refuses a late or early delivery up front:
+//!   `E_DELIVER_LATE`, `E_DELIVER_PHASE`, nothing sent (CLI-SCHEMA.md:1088,
+//!   :1089), as the `downToken` of `E_V_DOWN` run directly (CLI-SCHEMA.md:45).
+//! - `seller-order-list` and `seller-order-show` rows have four overdue
+//!   states ([`known_state`]).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -50,6 +69,8 @@ pub enum EravonError {
         reason: String,
         down_token: Option<String>,
         tx_hash: Option<String>,
+        /// `detail`, cleaned ([`said`]); only shown for `E_SEND_REFUSED`.
+        detail: String,
     },
     /// The answer did not read as CLI-SCHEMA.md says.
     BadAnswer(String),
@@ -66,9 +87,17 @@ impl EravonError {
             EravonError::Timeout => "eravon_timeout".into(),
             EravonError::Misuse(s) => format!("eravon_misuse {}", first_word(s)),
             EravonError::Refused {
-                reason, down_token, ..
+                reason,
+                down_token,
+                detail,
+                ..
             } => match down_token {
                 Some(d) => format!("{reason}/{d}"),
+                // The nodes' own words, for the operator (eravon.md, "Moving
+                // to 0.1.5").
+                None if reason == SEND_REFUSED && !detail.is_empty() => {
+                    format!("{reason}: {detail}")
+                }
                 None => reason.clone(),
             },
             EravonError::BadAnswer(_) => "eravon_bad_answer".into(),
@@ -88,6 +117,32 @@ impl EravonError {
             EravonError::Refused { exit: 4, .. } | EravonError::Timeout | EravonError::Spawn(_)
         )
     }
+}
+
+/// Every node refused the signed send (Eravon 0.1.5, CLI-SCHEMA.md:27).
+/// Nothing is pending; the next pass sends again.
+pub const SEND_REFUSED: &str = "E_SEND_REFUSED";
+
+/// The most of a refusal's `detail` kept for a note.
+const SAID_MAX: usize = 300;
+
+/// A refusal's `detail` as a note can hold it: on one line, control
+/// characters as spaces, at most [`SAID_MAX`] bytes (cut at a character).
+fn said(detail: &str) -> String {
+    let one: String = detail
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let mut one = one.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.len() > SAID_MAX {
+        let mut at = SAID_MAX;
+        while !one.is_char_boundary(at) {
+            at -= 1;
+        }
+        one.truncate(at);
+        one.push('\u{2026}');
+    }
+    one
 }
 
 fn first_word(s: &str) -> &str {
@@ -169,7 +224,12 @@ pub struct OrderRow {
     /// `awaitConfirm`, `confirmHanded`, `disputed`, `awaitRedraw`,
     /// `completed`, `ruled`, `settled`, `refunded`, `lapsed`, `expired`,
     /// `cancelled`, `revoked` (crates/eravon-orders/src/status.rs `Word::word`).
+    /// Eravon 0.1.5's overdue states are read as the state they come from
+    /// ([`known_state`]), with `overdue` set.
     pub state: String,
+    /// The chain's time is past this state's deadline: Eravon said
+    /// `acceptOverdue`, `deliveryOverdue`, `confirmPassed` or `judgeOverdue`.
+    pub overdue: bool,
     /// The order's current deadline, Unix seconds.
     pub deadline: i64,
     /// The buyer's address. Used for screening only, never shown.
@@ -360,6 +420,7 @@ impl Eravon {
                 reason: str_of(&v, "reason"),
                 down_token: v.get("downToken").and_then(Value::as_str).map(String::from),
                 tx_hash: v.get("txHash").and_then(Value::as_str).map(String::from),
+                detail: said(&str_of(&v, "detail")),
             }),
             _ => Err(EravonError::BadAnswer(format!(
                 "{verb}: exit {code} with ok not matching"
@@ -552,12 +613,33 @@ fn need_str(v: &Value, k: &str) -> Result<String, EravonError> {
         .ok_or_else(|| EravonError::BadAnswer(format!("answer has no {k}")))
 }
 
+/// An order state as the flow knows it, and whether Eravon said it is
+/// overdue. Eravon 0.1.5 judges four states by the chain's time and names
+/// them apart once their clock ran out (v0.1.5
+/// crates/eravon-orders/src/status.rs `Word::word` and `overdue`):
+/// `acceptOverdue` is `awaitAccept` past the offer clock, `deliveryOverdue`
+/// `awaitDelivery` past the delivery clock, `confirmPassed` `awaitConfirm`
+/// past the confirmation clock, `judgeOverdue` `disputed` past the ruling
+/// clock. Every other word is kept as it is.
+pub fn known_state(word: &str) -> (&str, bool) {
+    match word {
+        "acceptOverdue" => ("awaitAccept", true),
+        "deliveryOverdue" => ("awaitDelivery", true),
+        "confirmPassed" => ("awaitConfirm", true),
+        "judgeOverdue" => ("disputed", true),
+        w => (w, false),
+    }
+}
+
 fn order_row(o: &Value) -> OrderRow {
+    let word = str_of(o, "state");
+    let (state, overdue) = known_state(&word);
     OrderRow {
         record: str_of(o, "record"),
         instance: str_of(o, "instance"),
         case_id: str_of(o, "caseId"),
-        state: str_of(o, "state"),
+        state: state.to_string(),
+        overdue,
         deadline: o.get("deadline").and_then(Value::as_i64).unwrap_or(0),
         buyer: str_of(o, "buyer"),
         chain_id: o.get("chainId").and_then(Value::as_u64).unwrap_or(0),
@@ -839,6 +921,51 @@ mod tests {
             "{RECEIPT_PREFIX}{}",
             util::b64url(doc.to_string().as_bytes())
         )
+    }
+
+    #[test]
+    fn overdue_states_read_as_the_state_they_come_from() {
+        assert_eq!(known_state("acceptOverdue"), ("awaitAccept", true));
+        assert_eq!(known_state("deliveryOverdue"), ("awaitDelivery", true));
+        assert_eq!(known_state("confirmPassed"), ("awaitConfirm", true));
+        assert_eq!(known_state("judgeOverdue"), ("disputed", true));
+        for w in ["awaitDelivery", "awaitConfirm", "disputed", "completed", ""] {
+            assert_eq!(known_state(w), (w, false));
+        }
+        let row = order_row(&serde_json::json!({"record": "o1", "state": "deliveryOverdue"}));
+        assert_eq!((row.state.as_str(), row.overdue), ("awaitDelivery", true));
+        let row = order_row(&serde_json::json!({"record": "o1", "state": "awaitDelivery"}));
+        assert_eq!((row.state.as_str(), row.overdue), ("awaitDelivery", false));
+    }
+
+    #[test]
+    fn a_refused_send_keeps_the_nodes_words_on_one_short_line() {
+        let refused = |reason: &str, down: Option<&str>, detail: &str| EravonError::Refused {
+            exit: 1,
+            reason: reason.into(),
+            down_token: down.map(String::from),
+            tx_hash: None,
+            detail: said(detail),
+        };
+        let e = refused(
+            SEND_REFUSED,
+            None,
+            "0xab \u{4ea4}\u{7ed9}: https://n1: insufficient funds\n; https://n2: fee too low",
+        );
+        assert_eq!(
+            e.code(),
+            "E_SEND_REFUSED: 0xab \u{4ea4}\u{7ed9}: https://n1: insufficient funds ; https://n2: fee too low"
+        );
+        // Other refusals keep their bare name, as before.
+        assert_eq!(refused("E_UNREACHABLE", None, "x").code(), "E_UNREACHABLE");
+        assert_eq!(
+            refused("E_V_DOWN", Some("E_DELIVER_LATE"), "late").code(),
+            "E_V_DOWN/E_DELIVER_LATE"
+        );
+        assert_eq!(refused(SEND_REFUSED, None, "").code(), SEND_REFUSED);
+        let long = said(&"\u{5b57}".repeat(500));
+        assert!(long.len() <= SAID_MAX + 3, "{}", long.len());
+        assert!(long.ends_with('\u{2026}'));
     }
 
     #[test]

@@ -527,7 +527,7 @@ mod tests {
         let t = TestDir::new("install-local-mainnet");
         let root = t.root();
         with_local_build(&root);
-        for network in [Network::OpMainnet, Network::EthereumMainnet] {
+        for network in [Network::Base, Network::OpMainnet, Network::EthereumMainnet] {
             let start = Start::Fresh {
                 role: Role::All,
                 network,

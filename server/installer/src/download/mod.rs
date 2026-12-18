@@ -29,6 +29,7 @@ mod fetch;
 mod local;
 mod pins;
 pub(crate) mod tar;
+mod upgrade;
 
 use std::fs;
 use std::io::{Cursor, Read};
@@ -127,6 +128,14 @@ fn install_all(
         let data = fs::read(&verified).map_err(|e| format!("{}: {e}", verified.display()))?;
         let program = program_bytes(pin, &data)?;
         check_elf(&program, pin.arch).map_err(|e| format!("{}: {e}", pin.name))?;
+        // A newer Eravon upgrades an existing seller home for good: asked
+        // and backed up first (upgrade.rs). The verified download is kept,
+        // so `--resume` does not fetch it again.
+        if pin.name == "eravon"
+            && let Some(from) = upgrade::needed(ctx, &pin.version)
+        {
+            upgrade::agree_and_back_up(ctx, &from, &pin.version, unix_now())?;
+        }
         let assets = asset_bytes(pin, &data)?;
         drop(data);
         // The data files first, so that a program recorded as installed
@@ -166,6 +175,12 @@ fn install_all(
         sulam_core::outln!("  {} {}: verified and installed.", pin.name, pin.version);
     }
     Ok(())
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// True if the state records this pin as installed and the file on disk still
@@ -928,6 +943,142 @@ mod tests {
         );
     }
 
+    /// Opt-in: the real Eravon archives the shipped pins name, if a folder
+    /// holding them is given with `SULAM_ERAVON_TGZ_DIR=/path/to/dir`
+    /// (`eravon-<version>-linux-<arch>-musl.tar.gz`, as downloaded). Each
+    /// archive found there must match its pin, and so must the program in it.
+    #[test]
+    fn real_eravon_archives_match_the_pins() {
+        let Some(dir) = std::env::var_os("SULAM_ERAVON_TGZ_DIR") else {
+            return;
+        };
+        let pins = Pins::parse(RELEASE_PINS).unwrap();
+        let mut seen = 0;
+        for arch in [Arch::X86_64, Arch::Aarch64] {
+            let p = pins.resolve_one("eravon", arch).unwrap();
+            let name = p.url.rsplit('/').next().unwrap();
+            let Ok(data) = fs::read(Path::new(&dir).join(name)) else {
+                continue;
+            };
+            assert_eq!(sha256(&data), p.sha256, "{name}");
+            let a = p.archive.clone().unwrap();
+            assert_eq!(a.kind, Kind::TarGz);
+            let program = tar::extract_gz(&data, &a.member, MAX_SIZE).unwrap();
+            assert_eq!(Some(sha256(&program)), a.sha256, "{name}: {}", a.member);
+            check_elf(&program, arch).unwrap();
+            seen += 1;
+        }
+        assert!(seen > 0, "no pinned archive in the folder given");
+    }
+
+    /// An existing seller home used by an older Eravon: step 1 stops
+    /// before replacing `eravon` until the operator agrees, then backs the
+    /// data root up and installs it; `--resume` does not ask again.
+    #[test]
+    fn a_newer_eravon_on_an_existing_home_waits_for_a_yes_and_a_backup() {
+        let t = TestDir::new("dl-tgz-upgrade");
+        let root = t.root();
+        let runner = Box::leak(Box::new(crate::runner::Script::ok()));
+        let mut ctx = Ctx::for_test(
+            &root,
+            State::new(Role::Control, Network::Sepolia, None),
+            runner,
+        );
+        // Eravon 0.1.4 installed earlier, and a seller home made with it.
+        let bin = root.path(paths::BIN_DIR);
+        fs::create_dir_all(&bin).unwrap();
+        let old = elf(Arch::X86_64, b"eravon 0.1.4");
+        fs::write(bin.join("eravon"), &old).unwrap();
+        ctx.state.components.insert(
+            "eravon".into(),
+            Installed {
+                version: "0.1.4".into(),
+                download_sha256: "a".repeat(64),
+                sha256: sha256(&old),
+                local: false,
+            },
+        );
+        let data = root.path(paths::ERAVON_DATA);
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("vault.bin"), b"sealed").unwrap();
+
+        let cli = elf(Arch::X86_64, b"eravon 0.1.5");
+        let tgz = eravon_tgz(&cli);
+        let src = t.0.join("e.tar.gz");
+        fs::write(&src, &tgz).unwrap();
+        let mut p = tgz_pin(&src, &tgz, &cli);
+        p.version = "0.1.5".into();
+
+        // No terminal and no `eravon.upgrade`: the step stops, nothing replaced.
+        let e = install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap_err();
+        assert!(e.contains("eravon.upgrade = true"), "{e}");
+        assert_eq!(fs::read(bin.join("eravon")).unwrap(), old);
+        assert_eq!(ctx.state.components["eravon"].version, "0.1.4");
+        let backups = || {
+            fs::read_dir(data.parent().unwrap())
+                .unwrap()
+                .filter_map(|e| {
+                    let n = e.unwrap().file_name().to_string_lossy().into_owned();
+                    n.starts_with("eravon.0.1.4-backup-").then_some(n)
+                })
+                .count()
+        };
+        assert_eq!(backups(), 0);
+
+        // Agreed in sulam.toml: backed up, then installed.
+        ctx.config.eravon.upgrade = Some(true);
+        install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap();
+        assert_eq!(fs::read(bin.join("eravon")).unwrap(), cli);
+        assert_eq!(ctx.state.components["eravon"].version, "0.1.5");
+        assert_eq!(backups(), 1);
+        // A later run has nothing to ask or copy.
+        ctx.config.eravon.upgrade = None;
+        install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap();
+        assert_eq!(backups(), 1);
+    }
+
+    #[test]
+    fn a_tar_gz_with_the_wrong_outer_hash_is_not_opened() {
+        let t = TestDir::new("dl-tgz-outer");
+        let root = t.root();
+        let mut ctx = ctx(&root);
+        let cli = elf(Arch::X86_64, b"eravon server");
+        let good = eravon_tgz(&cli);
+        // The file served differs from the pinned one, but holds the same program.
+        let mut served = eravon_tgz(&cli);
+        served.extend_from_slice(b"\0");
+        let src = t.0.join("e.tar.gz");
+        fs::write(&src, &served).unwrap();
+        let e = install_all(
+            &mut ctx,
+            &[tgz_pin(&src, &good, &cli)],
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap_err();
+        assert!(e.contains("SHA-256 of file://"), "{e}");
+        assert!(!root.path("/opt/sulam/bin/eravon").exists());
+        assert!(ctx.state.components.is_empty());
+    }
+
     #[test]
     fn a_tar_gz_whose_program_has_the_wrong_hash_is_refused() {
         let t = TestDir::new("dl-tgz-inner");
@@ -991,12 +1142,6 @@ mod tests {
         .unwrap_err();
         assert_eq!(e, "eravon: built for aarch64, but this server is x86_64");
         assert!(!root.path("/opt/sulam/bin/eravon").exists());
-        // And on an aarch64 server step 1 refuses before downloading anything.
-        let e = Pins::parse(RELEASE_PINS)
-            .unwrap()
-            .resolve(crate::preflight::Role::Control, Arch::Aarch64)
-            .unwrap_err();
-        assert!(e.contains("eravon: not available on aarch64"), "{e}");
     }
 
     /// Opt-in: installs the real Xray v26.11.9 and Hysteria app/v2.14.0
@@ -1211,7 +1356,7 @@ mod tests {
 
     #[test]
     fn binaries_are_refused_off_sepolia_before_anything_is_installed() {
-        for network in [Network::OpMainnet, Network::EthereumMainnet] {
+        for network in [Network::Base, Network::OpMainnet, Network::EthereumMainnet] {
             let b = bench("local-mainnet");
             let root = b.t.root();
             let mut ctx = ctx_all(&root, network);
