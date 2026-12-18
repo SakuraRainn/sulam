@@ -444,6 +444,15 @@ pub struct State {
     /// no step 3). Absent in a state written before this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_terms_agreed: Option<String>,
+    /// `sulam install --unattended` (docs/design/unattended.md): set by
+    /// the first unattended run and kept, with or without the flag, until
+    /// `sulam hand-back` finishes. Absent, and so false, otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unattended: bool,
+    /// The user who ran the unattended install through sudo (`SUDO_USER`),
+    /// whose `authorized_keys` the hand-back lists. Absent: not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_user: Option<String>,
 }
 
 fn usdc_name() -> String {
@@ -465,6 +474,8 @@ impl State {
             seller: Seller::default(),
             restarts: Vec::new(),
             node_terms_agreed: None,
+            unattended: false,
+            install_user: None,
         }
     }
 
@@ -683,6 +694,8 @@ mod tests {
     fn the_state_holds_no_secret_fields() {
         let mut s = State::new(Role::All, Network::Sepolia, None);
         s.seller.address = Some("0x00000000000000000000000000000000000000a1".into());
+        s.unattended = true;
+        s.install_user = Some("agent".into());
         let json = serde_json::to_string(&s).unwrap();
         for word in ["pass", "phrase", "words", "token", "key\""] {
             assert!(!json.contains(word), "{word} in {json}");

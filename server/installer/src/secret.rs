@@ -248,7 +248,9 @@ impl Drop for SecretFile {
     }
 }
 
-fn wipe(path: &Path) {
+/// Overwrites the file at `path` with zeros and deletes it; nothing when
+/// it is not there.
+pub fn wipe(path: &Path) {
     if let Ok(meta) = fs::metadata(path) {
         // A length that does not fit in memory is not written over; the
         // file is still deleted.
