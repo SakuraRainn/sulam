@@ -298,6 +298,11 @@ pub mod testing {
     }
 
     impl ChainRead for FakeChain {
+        fn balance(&self, address: &str) -> Result<u128, String> {
+            self.reads.borrow_mut().push(format!("balance {address}"));
+            Err("the split check reads no balance".into())
+        }
+
         fn code(&self, address: &str) -> Result<Vec<u8>, String> {
             self.reads.borrow_mut().push(format!("code {address}"));
             Ok(self.code.clone())

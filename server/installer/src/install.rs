@@ -21,6 +21,47 @@ use crate::system;
 use crate::term::{Term, Tty};
 use crate::tls;
 
+/// Why an install run stopped before all its steps were done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stop {
+    /// It failed; the message says why (exit code 1).
+    Failed(String),
+    /// It waits for the owner, who sends funds and then runs `--resume`;
+    /// the message says what to send (exit code 3,
+    /// docs/design/unattended.md#funding-is-a-clean-stop).
+    Waiting(String),
+}
+
+impl Stop {
+    /// The process's exit code: 1 failed, 3 waiting for the owner.
+    pub fn exit_code(&self) -> u8 {
+        match self {
+            Stop::Failed(_) => 1,
+            Stop::Waiting(_) => 3,
+        }
+    }
+}
+
+impl std::fmt::Display for Stop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Stop::Failed(m) | Stop::Waiting(m) => f.write_str(m),
+        }
+    }
+}
+
+impl From<String> for Stop {
+    fn from(e: String) -> Stop {
+        Stop::Failed(e)
+    }
+}
+
+impl From<&str> for Stop {
+    fn from(e: &str) -> Stop {
+        Stop::Failed(e.to_string())
+    }
+}
+
 /// How the install was started.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Start {
@@ -207,34 +248,41 @@ pub fn run(
         reapply,
         steps,
     )
+    .map_err(|e| e.to_string())
 }
 
 /// [`run`] with `--binaries <dir>` and `--join <token>` (`binaries`,
 /// `join`), and with `refresh`, which installs Sulam's own local builds
 /// again on a run after step 1 is done ([`download::refresh_local`]), as a
 /// parameter for tests.
-pub fn run_with(
+pub fn run_with<E: Into<Stop>>(
     state: State,
     root: &Root,
     runner: &mut dyn Runner,
     (binaries, join): (Option<PathBuf>, Option<String>),
     refresh: impl FnOnce(&mut Ctx) -> Result<(), String>,
     reapply: impl FnOnce(&mut Ctx) -> Result<(), String>,
-    mut steps: impl FnMut(Step, &mut Ctx) -> Result<(), String>,
-) -> Result<(), String> {
+    mut steps: impl FnMut(Step, &mut Ctx) -> Result<(), E>,
+) -> Result<(), Stop> {
     // A `sulam plan` command cut off part-way is finished by itself: steps
     // 9 and 10 would otherwise put a plan being retired back on sale.
     if let Some(op) = &state.seller.plan_op {
-        return Err(op.unfinished());
+        return Err(op.unfinished().into());
     }
     let config = Config::load(state.config.as_deref())?;
+    // An unattended install asks nothing, terminal or not.
+    let term: Box<dyn Term> = if state.unattended {
+        Box::new(crate::unattended::Silent)
+    } else {
+        Box::new(Tty)
+    };
     let mut ctx = Ctx {
         root,
         runner,
         config,
         state,
         state_path: root.path(paths::STATE),
-        term: Box::new(Tty),
+        term,
         eravon_bin: None,
         binaries,
         join,
@@ -271,8 +319,12 @@ pub fn run_with(
             continue;
         }
         sulam_core::outln!("{step}");
-        steps(step, &mut ctx).map_err(|e| {
-            format!("{step} failed: {e}\nFix the cause, then run `sulam install --resume`.")
+        steps(step, &mut ctx).map_err(|e| match e.into() {
+            Stop::Failed(e) => Stop::Failed(format!(
+                "{step} failed: {e}\nFix the cause, then run `sulam install --resume`."
+            )),
+            // The message already says what to send and what to run.
+            Stop::Waiting(m) => Stop::Waiting(format!("{step} waits: {m}")),
         })?;
         ctx.state.mark_done(step);
         ctx.save()?;
@@ -291,41 +343,67 @@ pub fn run_with(
 /// no open window recorded (step 9 reads it, step 10 writes it into the
 /// control config). Nothing else is reopened.
 fn reopen_plans(state: &mut State, config: &Config) {
-    const AGAIN: [Step; 3] = [Step::Plan, Step::Start, Step::Done];
-    if !Step::for_role(state.role()).contains(&Step::Plan)
-        || !AGAIN.iter().any(|s| state.is_done(*s))
-    {
+    let Some(why) = reopen_why(state, config) else {
         return;
-    }
-    if state.plans_changed(config) {
-        sulam_core::outln!("Plans changed in sulam.toml: running steps 9–11 again.");
-    } else if state.windows_unread(config) {
-        sulam_core::outln!(
-            "The open window of a published plan is not recorded: running steps 9–11 again."
-        );
-    } else {
-        return;
-    }
-    for s in AGAIN {
+    };
+    sulam_core::outln!("{why}: running steps 9–11 again.");
+    for s in REOPENED {
         state.unmark_done(s);
     }
 }
 
-/// The real steps.
-pub fn step(step: Step, ctx: &mut Ctx) -> Result<(), String> {
-    match step {
-        Step::Download => download::run(ctx),
-        Step::System => system::run(ctx),
-        Step::Tls => tls::run(ctx),
-        Step::SellerKey => seller::key::run(ctx),
-        Step::Funding => seller::funding::run(ctx),
-        Step::Split => seller::split::run(ctx),
-        Step::Opening => seller::opening::run(ctx),
-        Step::Judges => seller::judges::run(ctx),
-        Step::Plan => seller::plan::run(ctx),
-        Step::Start => service::start(ctx),
-        Step::Done => service::done(ctx),
+/// The steps [`reopen_plans`] runs again.
+const REOPENED: [Step; 3] = [Step::Plan, Step::Start, Step::Done];
+
+/// Why steps 9–11 run again on this run, if they do (see [`reopen_plans`]).
+fn reopen_why(state: &State, config: &Config) -> Option<&'static str> {
+    if !Step::for_role(state.role()).contains(&Step::Plan)
+        || !REOPENED.iter().any(|s| state.is_done(*s))
+    {
+        return None;
     }
+    if state.plans_changed(config) {
+        Some("Plans changed in sulam.toml")
+    } else if state.windows_unread(config) {
+        Some("The open window of a published plan is not recorded")
+    } else {
+        None
+    }
+}
+
+/// The steps of the role this run will run: those not done, and steps
+/// 9–11 again when [`reopen_plans`] reopens them.
+pub fn steps_to_run(state: &State, config: &Config) -> Vec<Step> {
+    let again = reopen_why(state, config).is_some();
+    Step::for_role(state.role())
+        .iter()
+        .copied()
+        .filter(|s| !state.is_done(*s) || (again && REOPENED.contains(s)))
+        .collect()
+}
+
+/// The real steps.
+pub fn step(step: Step, ctx: &mut Ctx) -> Result<(), Stop> {
+    match step {
+        Step::Download => download::run(ctx)?,
+        Step::System => system::run(ctx)?,
+        Step::Tls => tls::run(ctx)?,
+        Step::SellerKey => seller::key::run(ctx)?,
+        Step::Funding => seller::funding::run(ctx)?,
+        Step::Split => {
+            seller::split::run(ctx)?;
+            // Nobody will see "send some ETH to it": stop until it has some.
+            if ctx.state.unattended {
+                seller::payout_key::funded(ctx, &seller::split_check::rpc)?;
+            }
+        }
+        Step::Opening => seller::opening::run(ctx)?,
+        Step::Judges => seller::judges::run(ctx)?,
+        Step::Plan => seller::plan::run(ctx)?,
+        Step::Start => service::start(ctx)?,
+        Step::Done => service::done(ctx)?,
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -345,6 +423,69 @@ mod tests {
             token: Token::Usdc,
             config: None,
         }
+    }
+
+    #[test]
+    fn an_unattended_install_runs_on_the_silent_terminal_and_a_wait_is_exit_3() {
+        let t = TestDir::new("install-unattended");
+        let root = t.root();
+        let mut state = prepare(&fresh(Role::All), &root).unwrap();
+        state.unattended = true;
+        let e = run_with(
+            state,
+            &root,
+            &mut DryRun,
+            (None, None),
+            |_| Ok(()),
+            no_reapply,
+            |s, ctx| {
+                assert!(!ctx.term.interactive());
+                let shown = ctx.term.show_secret("x").unwrap_err();
+                assert!(shown.contains("unattended"), "{shown}");
+                if s == Step::Funding {
+                    Err(Stop::Waiting("send 1 ETH".into()))
+                } else {
+                    Ok(())
+                }
+            },
+        )
+        .unwrap_err();
+        assert_eq!(e.exit_code(), 3);
+        assert_eq!(e.to_string(), "Step 5 (Funding) waits: send 1 ETH");
+        // The steps before are recorded; the mark too.
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert!(saved.unattended);
+        assert_eq!(saved.next_step(), Some(Step::Funding));
+        // A failure is exit 1.
+        let e = run_with(
+            saved,
+            &root,
+            &mut DryRun,
+            (None, None),
+            |_| Ok(()),
+            no_reapply,
+            |_, _| Err("no".to_string()),
+        )
+        .unwrap_err();
+        assert_eq!(e.exit_code(), 1);
+        assert!(
+            e.to_string().starts_with("Step 5 (Funding) failed: no"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn steps_to_run_are_the_ones_not_done() {
+        let mut s = State::new(Role::Node, Network::Sepolia, None);
+        assert_eq!(
+            steps_to_run(&s, &Config::default()),
+            Step::for_role(Role::Node)
+        );
+        s.mark_done(Step::Download);
+        assert_eq!(
+            steps_to_run(&s, &Config::default()),
+            [Step::System, Step::Start, Step::Done]
+        );
     }
 
     #[test]
@@ -691,9 +832,10 @@ mod tests {
                 order.borrow_mut().push("reapply");
                 Ok(())
             },
-            |s, _| panic!("{s} ran"),
+            |s, _| -> Result<(), String> { panic!("{s} ran") },
         )
         .map_err(|e| {
+            let e = e.to_string();
             assert!(e.starts_with("Step 1 (Download and verify) failed"), "{e}");
             assert!(e.contains("--binaries <dir>"), "{e}");
         })

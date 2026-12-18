@@ -1,6 +1,9 @@
 //! Two chain reads for checking a split the operator deployed themselves
 //! (step 6, the Sepolia stopgap): the code at an address (`eth_getCode`) and
-//! a view call (`eth_call`), over plain JSON-RPC.
+//! a view call (`eth_call`), over plain JSON-RPC. And one for an unattended
+//! step 6 (docs/design/unattended.md#funding-is-a-clean-stop): the payout
+//! key's ETH (`eth_getBalance`). The payout key is not in Eravon's vault,
+//! so `seller-wallet-balance` cannot read it.
 //!
 //! Why not through Eravon: the `eravon` command line has no verb that reads
 //! an address's code or makes an arbitrary call (../eravon/CLI-SCHEMA.md,
@@ -30,6 +33,8 @@ pub type MakeReader<'a> = dyn Fn(&crate::install::Ctx, Vec<String>) -> Box<dyn C
 
 /// What step 6 reads from the chain. Tests answer it without a network.
 pub trait ChainRead {
+    /// The ETH balance of `address` in wei (`eth_getBalance`, latest block).
+    fn balance(&self, address: &str) -> Result<u128, String>;
     /// The runtime code at `address` (`eth_getCode`, latest block).
     fn code(&self, address: &str) -> Result<Vec<u8>, String>;
     /// The return data of a view call (`eth_call`, latest block).
@@ -103,8 +108,18 @@ impl Rpc {
             return Err(format!("serves chain {id}, not {}", self.chain_id));
         }
         let r = self.post(url, method, params)?;
+        // A quantity (`eth_getBalance`) has no leading zeros, so it may have
+        // an odd number of digits ("0x0"); data always has an even number.
         r.as_str()
-            .and_then(super::split::unhex)
+            .map(|h| {
+                let digits = h.strip_prefix("0x").unwrap_or(h);
+                if digits.len() % 2 == 1 {
+                    format!("0{digits}")
+                } else {
+                    digits.to_string()
+                }
+            })
+            .and_then(|h| super::split::unhex(&h))
             .ok_or_else(|| format!("{method}: the result is not hex"))
     }
 
@@ -146,6 +161,10 @@ fn transport(e: &ureq::Error) -> String {
 }
 
 impl ChainRead for Rpc {
+    fn balance(&self, address: &str) -> Result<u128, String> {
+        quantity(&self.ask("eth_getBalance", json!([address, "latest"]))?)
+    }
+
     fn code(&self, address: &str) -> Result<Vec<u8>, String> {
         self.ask("eth_getCode", json!([address, "latest"]))
     }
@@ -156,9 +175,32 @@ impl ChainRead for Rpc {
     }
 }
 
+/// A quantity's big-endian bytes as a number; more than 128 bits is an
+/// error (no balance is that large).
+fn quantity(bytes: &[u8]) -> Result<u128, String> {
+    let start = bytes.iter().position(|b| *b != 0).unwrap_or(bytes.len());
+    let b = &bytes[start..];
+    if b.len() > 16 {
+        return Err("eth_getBalance: the number is too large".into());
+    }
+    Ok(b.iter().fold(0u128, |a, x| (a << 8) | u128::from(*x)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quantities_read_as_numbers() {
+        assert_eq!(quantity(&[]), Ok(0));
+        assert_eq!(quantity(&[0]), Ok(0));
+        assert_eq!(quantity(&[0, 0, 1, 0]), Ok(256));
+        assert_eq!(
+            quantity(&[0x11, 0xc3, 0x79, 0x37, 0xe0, 0x80, 0x00]),
+            Ok(5_000_000_000_000_000)
+        );
+        assert!(quantity(&[1; 17]).is_err());
+    }
 
     #[test]
     fn with_no_endpoint_nothing_is_asked() {

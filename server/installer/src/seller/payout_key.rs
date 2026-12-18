@@ -15,14 +15,20 @@
 //!   already sit on its address. A file that does not hold a key stops the
 //!   step instead of being replaced.
 //! - The address (public) is recorded in the install state and printed,
-//!   with the note that it needs a little ETH for gas.
+//!   with the note that it needs a little ETH for gas. Nothing checks that
+//!   it got some: the first payout that finds none fails and says so.
+//! - An unattended install does check ([`funded`]): a payout key with no
+//!   ETH stops step 6 waiting for the owner (exit code 3,
+//!   docs/design/unattended.md#funding-is-a-clean-stop), as step 5 does.
 
 use sulam_core::eth::{self, Key};
 
 use crate::fsutil;
-use crate::install::Ctx;
+use crate::install::{Ctx, Stop};
 use crate::paths;
 use crate::secret;
+use crate::seller::chain::MakeReader;
+use crate::seller::split_check;
 
 /// Makes the payout key unless it is there; answers its address (EIP-55).
 pub fn ensure(ctx: &mut Ctx) -> Result<String, String> {
@@ -71,6 +77,39 @@ pub fn ensure(ctx: &mut Ctx) -> Result<String, String> {
     Ok(address)
 }
 
+/// An unattended step 6: the payout key must hold some ETH, read from the
+/// chain (Eravon's nodes for it, else `[control] rpc_urls`) through the
+/// reader `reader` makes. None: [`Stop::Waiting`].
+pub fn funded(ctx: &mut Ctx, reader: &MakeReader) -> Result<(), Stop> {
+    let address = ctx
+        .state
+        .seller
+        .payout_key_address
+        .clone()
+        .ok_or("no payout key recorded; step 6 makes it")?;
+    let endpoints = match split_check::endpoints(ctx) {
+        Ok(e) => e,
+        Err(_) if !ctx.config.control.rpc_urls.is_empty() => ctx.config.control.rpc_urls.clone(),
+        Err(e) => return Err(format!("cannot read the payout key's ETH: {e}").into()),
+    };
+    let wei = reader(ctx, endpoints)
+        .balance(&address)
+        .map_err(|e| format!("cannot read the payout key's ETH: {e}"))?;
+    if wei == 0 {
+        return Err(Stop::Waiting(format!(
+            "the payout key {address} holds no ETH. It pays the gas of the daily payout \
+             and needs only a little: send some ETH to {address} on {}, then run \
+             `sulam install --resume --unattended`.",
+            ctx.state.network().name()
+        )));
+    }
+    sulam_core::outln!(
+        "  payout key: holds {} ETH.",
+        crate::config::decimal(wei, 18)
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +152,48 @@ mod tests {
             Some(address.as_str())
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    }
+
+    struct Holds(u128);
+
+    impl crate::seller::chain::ChainRead for Holds {
+        fn balance(&self, _: &str) -> Result<u128, String> {
+            Ok(self.0)
+        }
+        fn code(&self, _: &str) -> Result<Vec<u8>, String> {
+            unreachable!()
+        }
+        fn call(&self, _: &str, _: &[u8]) -> Result<Vec<u8>, String> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn unattended_a_payout_key_without_eth_waits_for_the_owner() {
+        let t = TestDir::new("payout-key-eth");
+        let root = t.root();
+        let mut r = Script::ok();
+        let mut st = State::new(Role::All, Network::Sepolia, None);
+        st.unattended = true;
+        st.seller.payout_key_address = Some("0x00000000000000000000000000000000000000a5".into());
+        let mut ctx = Ctx::for_test(&root, st, &mut r);
+        // No Eravon home here: the endpoints come from [control] rpc_urls.
+        ctx.config.control.rpc_urls = vec!["https://rpc.example.org/KEY".into()];
+        let asked = std::cell::RefCell::new(Vec::new());
+        let e = funded(&mut ctx, &|_, urls| {
+            asked.borrow_mut().push(urls);
+            Box::new(Holds(0))
+        })
+        .unwrap_err();
+        assert_eq!(e.exit_code(), 3);
+        let m = e.to_string();
+        assert!(
+            m.contains("0x00000000000000000000000000000000000000a5 holds no ETH"),
+            "{m}"
+        );
+        assert!(m.contains("--resume --unattended"), "{m}");
+        assert_eq!(asked.borrow()[0], ["https://rpc.example.org/KEY"]);
+        funded(&mut ctx, &|_, _| Box::new(Holds(5_000_000_000_000_000))).unwrap();
     }
 
     #[test]

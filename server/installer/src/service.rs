@@ -65,7 +65,15 @@
 //!    step 6 has recorded the split and the payout key), and turns sending
 //!    on (`sulam-control send on`, kept in the store across restarts).
 //!
-//! Step 11 prints where everything is.
+//!
+//! An unattended install (docs/design/unattended.md#hand-back) ends closed:
+//! step 10 writes `not_open` into the control config, so the shop says it
+//! is not open yet and makes no checkout, and leaves sending off. Both
+//! stay so, on every rewrite of the config, until `sulam hand-back` opens
+//! the shop ([`open_shop`]).
+//!
+//! Step 11 prints where everything is; after an unattended install, also
+//! that root controls the shop and that the owner runs the hand-back.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -282,11 +290,24 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     sulam_core::outln!("  order watcher: reads orders from the chain.");
 
     sulam_core::outln!("  The seller address is {address}.");
+    payout_timer(ctx)?;
+    if ctx.state.unattended {
+        sulam_core::outln!(
+            "  sending: off, and the shop says it is not open yet. Both change when the \
+             owner runs `sudo sulam hand-back`."
+        );
+        return Ok(());
+    }
+    send_on(ctx)
+}
+
+/// Turns sending on: from now on the control server signs and sends with
+/// the seller key.
+fn send_on(ctx: &mut Ctx) -> Result<(), String> {
     sulam_core::outln!(
         "  From now on this server signs and sends with this key: it delivers and \
          settles orders on its own."
     );
-    payout_timer(ctx)?;
     as_sulam(
         ctx,
         &control_bin(),
@@ -871,6 +892,10 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
     if let Some(apps) = written_import_apps(ctx) {
         config["import_apps"] = apps;
     }
+    // Closed until the hand-back (docs/design/unattended.md#hand-back).
+    if ctx.state.unattended {
+        config["not_open"] = json!(true);
+    }
     let dir = ctx.root.path(paths::ETC_CONTROL);
     fsutil::ensure_dir(&dir, 0o755).map_err(|e| format!("{}: {e}", dir.display()))?;
     let path = ctx.root.path(paths::CONTROL_CONFIG);
@@ -973,6 +998,11 @@ pub fn done(ctx: &mut Ctx) -> Result<(), String> {
     for line in summary(&ctx.state, &ctx.config) {
         sulam_core::outln!("{line}");
     }
+    if ctx.state.unattended {
+        sulam_core::outln!();
+        sulam_core::outln!("{}", crate::unattended::root_controls());
+        crate::unattended::remind(ctx.root);
+    }
     Ok(())
 }
 
@@ -1010,11 +1040,19 @@ fn summary(state: &crate::state::State, config: &crate::config::Config) -> Vec<S
         out.push(format!("  Settings:      {}", c.display()));
     }
     out.push(format!("  Install state: {}", paths::STATE));
-    out.push(
-        "  The recovery words you wrote down are the only copy of the seller key outside \
-         this server."
-            .into(),
-    );
+    if state.unattended {
+        out.push(
+            "  The shop is not open yet and sending is off: the owner runs `sudo sulam \
+             hand-back` in their own SSH session to open it."
+                .into(),
+        );
+    } else {
+        out.push(
+            "  The recovery words you wrote down are the only copy of the seller key \
+             outside this server."
+                .into(),
+        );
+    }
     out
 }
 
@@ -1379,6 +1417,36 @@ mod tests {
             control_config(&t)["rpc_urls"],
             serde_json::json!(["https://other.example/"])
         );
+    }
+
+    #[test]
+    fn unattended_the_shop_ends_closed_with_sending_off() {
+        let t = TestDir::new("start-unattended");
+        let (res, r, _) = run_in(
+            &t,
+            Role::All,
+            404,
+            r#"{"ok":true,"rows":[],"count":0}"#,
+            runner(),
+            |ctx| ctx.state.unattended = true,
+        );
+        res.unwrap();
+        let calls = r.calls.join("\n");
+        assert!(!calls.contains("send on"), "{calls}");
+        // The checks still ran.
+        assert!(calls.contains("ss -Hulnp"), "{calls}");
+        let cfg = control_config(&t);
+        assert_eq!(cfg["not_open"], true);
+        assert_eq!(cfg["eravon"]["send"], false);
+    }
+
+    #[test]
+    fn unattended_step_11_says_the_shop_is_closed_until_the_hand_back() {
+        let mut st = state(Role::All);
+        st.unattended = true;
+        let lines = summary(&st, &crate::config::Config::default()).join("\n");
+        assert!(lines.contains("sudo sulam hand-back"), "{lines}");
+        assert!(!lines.contains("you wrote down"), "{lines}");
     }
 
     #[test]

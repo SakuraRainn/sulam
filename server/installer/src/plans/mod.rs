@@ -157,6 +157,7 @@ pub fn run(cmd: &PlanCmd) -> Result<(), String> {
             paths::STATE
         )
     })?;
+    crate::unattended::remind(&root);
     let mut system = runner::System;
     let mut dry = runner::DryRun;
     let runner: &mut dyn runner::Runner = if root.is_system() {
