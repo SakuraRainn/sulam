@@ -58,9 +58,9 @@ Asked of Eravon's maintainers on 2026-12-13.
 ## Moving to 0.1.5
 
 The installer pins Eravon 0.1.5. Changes in its command line that Sulam handles:
-- `seller-watch --send true` answers `ok:false` for an order whose open or send-back was tried and not sent, with the reason in `token`. The watcher treats this as a failed step for that order only, notes it on the order and tries again on the next pass.
+- `seller-watch --send true` answers `ok:false` for an order whose open or send-back was tried and not sent, with the reason in `reason`. The watcher treats this as a failed step for that order only, notes it on the order and tries again on the next pass.
 - A send that every node refuses answers `E_SEND_REFUSED` (before: `E_UNREACHABLE`). It is shown to the operator with the nodes' words. The order's pending transaction is dropped, so the next pass sends again.
 - `seller-claim` refuses a late or early delivery up front (`E_DELIVER_LATE`, `E_DELIVER_PHASE`); nothing is sent. The control server shows these as order notes.
-- `seller-order-list` has four overdue states (acceptance overdue, delivery overdue, confirmation closed, ruling overdue). The control server maps each to the order state it already knows.
+- `seller-order-list` has four overdue states (acceptance overdue, delivery overdue, confirmation closed, ruling overdue). The control server maps each to the order state it already knows: `acceptOverdue` as `awaitAccept`, `deliveryOverdue` as `awaitDelivery`, `confirmPassed` as `awaitConfirm`, `judgeOverdue` as `disputed`. An overdue delivery lapses, and an overdue confirmation is released, by the chain's time, not this server's clock.
 - `seller-product-publish --send` refuses a piece that was not posted and keeps its draft. Step 9 stops with the reason; the next run tries again.
-- **A data root is upgraded once.** After 0.1.5 has opened a seller home, 0.1.4 cannot open it again. The installer says so before the first 0.1.5 run on an existing home and backs up the data root first.
+- **A data root is upgraded once.** After 0.1.5 has opened a seller home, 0.1.4 cannot open it again. Before step 1 replaces an older `eravon` on a server with a seller home, the installer says so and asks for a yes (or `[eravon] upgrade = true` in sulam.toml). Then it stops the control server, copies the data root next to itself (`eravon.<old version>-backup-<UTC date>`, readable by root only), and starts the server again. Without the yes the step stops; `--resume` asks again. A fresh install is not asked.
