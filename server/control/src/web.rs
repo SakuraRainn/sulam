@@ -105,6 +105,7 @@ fn site<'a>(app: &'a App, lang: Lang) -> Site<'a> {
         lang,
         name: site_name(app),
         chain_id: app.cfg.chain_id,
+        token: app.cfg.token_symbol(),
         import_apps: crate::import::shown(app.cfg.import_apps.as_deref()),
     }
 }

@@ -387,6 +387,7 @@ mod tests {
             lang,
             name: "夜行 & <Co>",
             chain_id: 11_155_111,
+            token: "USDC",
             import_apps: apps,
         }
     }

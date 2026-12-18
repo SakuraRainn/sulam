@@ -237,6 +237,9 @@ pub struct Site<'a> {
     /// The service's name, or the host of its address.
     pub name: &'a str,
     pub chain_id: u64,
+    /// The symbol of the token the service is paid in ("USDC", "USDT";
+    /// [`crate::config::Config::token_symbol`]).
+    pub token: &'a str,
     /// The apps the order page offers to add the subscription to, in page
     /// order ([`crate::import::shown`]).
     pub import_apps: Vec<ImportApp>,
@@ -333,13 +336,18 @@ impl Site<'_> {
         plans: impl Iterator<Item = &'p Plan>,
         places: Option<&NodePlaces>,
     ) -> String {
+        let token = esc(self.token);
         let mut b = format!(
             "<h1>{}</h1>\n<p class=\"lead\">{}</p>\n<ul class=\"plans\">\n",
             self.t("Plans", "套餐"),
-            self.t(
-                "Proxy subscriptions (VLESS, Hysteria 2). You pay in USDC from your own wallet, through the Eravon app.",
-                "代理订阅（VLESS、Hysteria 2）。用你自己控制的钱包，通过 Eravon 应用以 USDC 付款。"
-            )
+            match self.lang {
+                Lang::En => format!(
+                    "Proxy subscriptions (VLESS, Hysteria 2). You pay in {token} from your own wallet, through the Eravon app."
+                ),
+                Lang::Zh => format!(
+                    "代理订阅（VLESS、Hysteria 2）。用你自己控制的钱包，通过 Eravon 应用以 {token} 付款。"
+                ),
+            }
         );
         for p in plans {
             b.push_str(&format!(
@@ -374,10 +382,10 @@ impl Site<'_> {
             ),
             pay = match self.lang {
                 Lang::En => format!(
-                    "<dt>Payment</dt><dd>USDC on {chain} only. It waits in the order's own escrow contract.</dd>\n"
+                    "<dt>Payment</dt><dd>{token} on {chain} only. It waits in the order's own escrow contract.</dd>\n"
                 ),
                 Lang::Zh => format!(
-                    "<dt>付款</dt><dd>只收 {chain} 上的 USDC。货款存放在这笔订单自己的托管合约里。</dd>\n"
+                    "<dt>付款</dt><dd>只收 {chain} 上的 {token}。货款存放在这笔订单自己的托管合约里。</dd>\n"
                 ),
             },
             disputes = self.t(
@@ -1317,6 +1325,7 @@ mod tests {
             lang,
             name: "shop.example",
             chain_id: 11_155_111,
+            token: "USDC",
             import_apps: crate::import::shown(Some(apps)),
         };
         let body = |s: &Site, v: &OrderView| {
@@ -1405,6 +1414,7 @@ mod tests {
             lang,
             name: "s",
             chain_id: 1,
+            token: "USDC",
             import_apps: Vec::new(),
         };
         let p = |r: &[&str], unnamed| Places {

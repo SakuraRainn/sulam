@@ -29,8 +29,10 @@ pub struct Env {
     pub chain: FakeChain,
 }
 
-/// Sepolia USDC (../eravon/crates/eravon-literals/src/constants.rs).
+/// Sepolia USDC (Eravon v0.1.5 crates/eravon-literals/src/constants.rs:91).
 pub const USDC: &str = "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238";
+/// Sepolia USDT (Eravon v0.1.5 crates/eravon-literals/src/constants.rs:93).
+pub const USDT: &str = "0xaa8e23fb1079ea71e0a56f48a2aa51851d8433d0";
 /// The access key in the fake endpoint's URL; it must never be logged.
 pub const RPC_KEY: &str = "SECRETRPCKEY";
 /// The fake chain's latest block; one block every 12 s, the latest at T0 + 1 h.
@@ -41,8 +43,11 @@ pub const GENESIS: i64 = T0 + 3_600 - LATEST as i64 * 12;
 #[derive(Debug, Default)]
 pub struct ChainState {
     pub chain_id: u64,
-    /// `(block, from, to)` USDC transfers.
+    /// `(block, from, to)` transfers of [`ChainState::token`].
     pub transfers: Vec<(u64, String, String)>,
+    /// The token the transfers are in, lowercase; `None`: [`USDC`].
+    /// `eth_getLogs` for another token's address finds none of them.
+    pub token: Option<String>,
     /// Largest `eth_getLogs` range answered; above it, a JSON-RPC error.
     pub max_range: u64,
     /// Answers HTTP 503 with no JSON.
@@ -66,7 +71,7 @@ pub struct SplitSim {
     /// `(address lowercase, bps)`: the first is the donation recipient
     /// (`donationRecipients()`), the others the contributors.
     pub recipients: Vec<(String, u128)>,
-    /// USDC held by the split.
+    /// The token held by the split.
     pub balance: u128,
     /// `owed`, by recipient index.
     pub owed: Vec<u128>,
@@ -332,7 +337,8 @@ impl FakeChain {
         FakeChain { url, state }
     }
 
-    /// One USDC transfer from `from` to the order, a little before T0.
+    /// One transfer of the chain's token from `from` to the order, a
+    /// little before T0.
     pub fn pay(&self, from: &str) {
         self.state.lock().unwrap().transfers.push((
             LATEST - 10,
@@ -386,12 +392,16 @@ fn answer(s: &mut ChainState, req: &Value) -> (u16, String) {
                 return (200, e.to_string());
             }
             let want_to = f["topics"][2].as_str().unwrap_or("").to_string();
+            let token = s.token.clone().unwrap_or_else(|| USDC.into());
+            let of_token = f["address"]
+                .as_str()
+                .is_some_and(|a| a.eq_ignore_ascii_case(&token));
             let logs: Vec<Value> = s
                 .transfers
                 .iter()
-                .filter(|(b, _, t)| (from..=to).contains(b) && topic(t) == want_to)
+                .filter(|(b, _, t)| of_token && (from..=to).contains(b) && topic(t) == want_to)
                 .map(|(b, from, t)| {
-                    json!({"address": USDC, "blockNumber": hex(*b), "removed": false,
+                    json!({"address": token, "blockNumber": hex(*b), "removed": false,
                            "topics": ["0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef", topic(from), topic(t)],
                            "data": "0x00000000000000000000000000000000000000000000000000000000004c4b40"})
                 })
@@ -496,7 +506,9 @@ impl Env {
             },
             sanctions_list: Some(list),
             rpc_urls: vec![format!("{}/v3/{RPC_KEY}?key={RPC_KEY}", chain.url)],
-            usdc: Some(USDC.into()),
+            token: Some(USDC.into()),
+            usdc: None,
+            token_symbol: Some("USDC".into()),
             watch_interval_secs: 30,
             payout: None,
             import_apps: None,
