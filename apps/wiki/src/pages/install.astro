@@ -29,7 +29,7 @@ import { pageHref } from '../lib/wiki';
   <div class="call">
     <p>
       <strong>Sepolia only, for now.</strong> Run everything on the Sepolia
-      testnet with test USDC before anything else. Today a mainnet install
+      testnet with test USDC (or test USDT) before anything else. Today a mainnet install
       cannot finish: the installer cannot yet deploy the revenue split from the
       seller key, and deploying it yourself is accepted on Sepolia only.
     </p>
@@ -153,7 +153,7 @@ id = "p100"
 title = "100 GB / 30 days"
 gb = 100
 days = 30
-price = "5"                    # USDC
+price = "5"                    # in the token chosen with --token
 
 [[plans]]
 id = "p1"
@@ -174,8 +174,12 @@ price = "5"`}</code>
   </div>
   <p>Then install the control server and one node on the same server:</p>
   <div class="cmd">
-    <code>/root/sulam-bin/sulam install --role all --network sepolia --config /root/sulam.toml --binaries /root/sulam-bin</code>
+    <code>/root/sulam-bin/sulam install --role all --network sepolia --token usdc --config /root/sulam.toml --binaries /root/sulam-bin</code>
   </div>
+  <p>
+    <code>--token usdc</code> or <code>--token usdt</code> picks what buyers pay in
+    (default <code>usdc</code>). It cannot change later: another token needs a new install.
+  </p>
   <p>
     Each step records its progress in{' '}
     <code>/var/lib/sulam/install-state.json</code>. If a step fails or stops,
@@ -218,8 +222,8 @@ price = "5"`}</code>
     </li>
     <li>
       <strong>Funding.</strong> Shows the seller address and waits until it
-      holds ETH for gas and USDC for judge fees and deposits. The defaults on
-      Sepolia are 0.05 ETH and 25 USDC. On Sepolia it lists faucets. Ctrl-C
+      holds ETH for gas and the service's token (USDC or USDT) for judge fees and deposits. The defaults on
+      Sepolia are 0.05 ETH and 25 of the token. On Sepolia it lists faucets for USDC. Ctrl-C
       stops the wait; <code>--resume</code> waits again.
     </li>
     <li>
@@ -236,9 +240,9 @@ price = "5"`}</code>
       <a href="#payout">Fund the payout key</a>).
     </li>
     <li>
-      <strong>Vault and opening.</strong> Sets how much USDC{' '}
+      <strong>Vault and opening.</strong> Sets how much of the token{' '}
       <b class="zk">Eravon</b> may draw from the vault for judge fees and
-      deposits (25 USDC by default). Turns off “open on payment”, so every paid
+      deposits (25 by default). Turns off “open on payment”, so every paid
       order is screened first.
     </li>
     <li>
@@ -282,7 +286,7 @@ price = "5"`}</code>
 
   <h2 id="payout">Fund the payout key</h2>
   <p>
-    Once a day, when the split holds 50 USDC or more (a setting,{' '}
+    Once a day, when the split holds 50 of the token or more (a setting,{' '}
     <code>[split] payout_threshold</code>), a short run of the control server
     pays the split out: it calls <code>distribute()</code> and then{' '}
     <code>withdraw</code> for each recipient owed something.

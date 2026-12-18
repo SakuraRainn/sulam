@@ -27,7 +27,7 @@ import { pageHref } from '../../lib/wiki';
   <h2 id="status">目前进展</h2>
   <div class="call">
     <p>
-      <strong>目前只支持 Sepolia。</strong>任何操作都先在 Sepolia 测试网上用测试 USDC
+      <strong>目前只支持 Sepolia。</strong>任何操作都先在 Sepolia 测试网上用测试 USDC（或测试 USDT）
       跑通。目前主网安装无法完成：安装程序还不能用卖家密钥部署分账合约，而自行部署只在
       Sepolia 上接受。
     </p>
@@ -138,7 +138,7 @@ id = "p100"
 title = "100 GB / 30 days"
 gb = 100
 days = 30
-price = "5"                    # USDC
+price = "5"                    # 以 --token 选定的代币计
 
 [[plans]]
 id = "p1"
@@ -158,8 +158,11 @@ price = "5"`}</code>
   </div>
   <p>然后把控制服务器和一个节点装在同一台服务器上：</p>
   <div class="cmd">
-    <code>/root/sulam-bin/sulam install --role all --network sepolia --config /root/sulam.toml --binaries /root/sulam-bin</code>
+    <code>/root/sulam-bin/sulam install --role all --network sepolia --token usdc --config /root/sulam.toml --binaries /root/sulam-bin</code>
   </div>
+  <p>
+    <code>--token usdc</code> 或 <code>--token usdt</code> 选择买家用哪种代币付款（默认 <code>usdc</code>）。之后不能更改：换代币需要重新安装。
+  </p>
   <p>
     每一步都把进度记在 <code>/var/lib/sulam/install-state.json</code>{' '}
     里。某一步失败或停下时，排除原因后从这一步继续：
@@ -192,7 +195,7 @@ price = "5"`}</code>
     </li>
     <li>
       <strong>充值。</strong>显示卖家地址，等它收到用作 gas 的 ETH，以及用于判官费和押金的
-      USDC。Sepolia 上的默认值是 0.05 ETH 和 25 USDC，并列出水龙头。Ctrl-C
+      该机场代币（USDC 或 USDT）。Sepolia 上的默认值是 0.05 ETH 和 25 个该代币，并列出 USDC 水龙头。Ctrl-C
       停止等待；<code>--resume</code> 会重新等待。
     </li>
     <li>
@@ -206,7 +209,7 @@ price = "5"`}</code>
     </li>
     <li>
       <strong>资金库与开案。</strong>设定 <b class="zk">Eravon</b>{' '}
-      可从资金库提取多少 USDC 用于判官费和押金（默认 25 USDC）。关闭「付款即开案」，每笔已付款订单都先经过筛查。
+      可从资金库提取多少该代币用于判官费和押金（默认 25）。关闭「付款即开案」，每笔已付款订单都先经过筛查。
     </li>
     <li>
       <strong>判官。</strong>添加文件里列出的判官和行会，或询问一位判官的地址和名称。
@@ -238,7 +241,7 @@ price = "5"`}</code>
 
   <h2 id="payout">为提取密钥充值</h2>
   <p>
-    每天一次，当分账合约里有 50 USDC 或更多（可设置，<code>[split] payout_threshold</code>）时，控制服务器的一次短时运行会执行提取：先调用{' '}
+    每天一次，当分账合约里有 50 个该代币或更多（可设置，<code>[split] payout_threshold</code>）时，控制服务器的一次短时运行会执行提取：先调用{' '}
     <code>distribute()</code>，再为每位有待领余额的收款方调用 <code>withdraw</code>。
   </p>
   <ul>

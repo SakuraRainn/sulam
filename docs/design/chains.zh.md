@@ -25,5 +25,5 @@ Sulam 运行在 Eravon 接受订单的链上（[G4](../../PROPOSAL.zh.md#承诺)
 - `--token usdc|usdt` 选定机场收款所用的代币，默认为 `usdc`。和链一样，这个选择记在安装状态里；之后用不同的代币运行会被拒绝。想收第二种代币，再做一次安装。
 - 所有与钱有关的部分都用这一种代币：套餐价格、仲裁费和保证金的充值检查、资金库授权额度、sulam-split（部署时固定代币）、每日提取及其阈值，以及读取该代币 `Transfer` 日志的付款人筛查。
 - 买家页面写明代币，例如「只收 Base 上的 USDT」。
-- **以太坊主网上的 USDT 不是标准的 ERC-20 代币。** 它的 `transfer` 不返回值。sulam-split 已能处理这种情况（`_safeTransfer`）。Eravon 给自己合约的授权由 Eravon 负责，这里不检查。
+- **以太坊主网上的 USDT 不是标准的 ERC-20 代币。** 它的 `transfer` 不返回值。sulam-split 已能处理这种情况（`_safeTransfer`）。Eravon 给自己合约的授权由 Eravon 负责。Eravon 改额度前会先把非零额度清零（v0.1.5 `crates/eravon-goods/src/fund.rs` `setup`），正符合这种 USDT 的要求。OP Mainnet 上 Eravon 列出的 USDT 是旧的桥接 USDT，不是 USD₮0。
 - **测试。** Sepolia 上两种代币都有，所以两种都在那里测试。OP Sepolia 没有 USDT；Sulam 不在 OP Sepolia 上测试，所以没有影响。
