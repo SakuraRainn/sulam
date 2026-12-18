@@ -182,6 +182,56 @@ pub struct Seller {
     /// The control server's management CA fingerprint (step 10).
     #[serde(default)]
     pub control_ca: Option<String>,
+    /// A `sulam plan add` or `retire` that has not finished
+    /// (docs/design/plans.md, "Rules"): the next run of the same command
+    /// finishes it without sending its transaction again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_op: Option<PlanOp>,
+}
+
+/// A `sulam plan` command under way. What is done is read from the other
+/// records: the plan published (`plans`), revoked (`PublishedPlan::revoked`),
+/// in sulam.toml or not, and written for sale or not (`for_sale`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case", tag = "op")]
+pub enum PlanOp {
+    /// `sulam plan add`, with the settings it was asked for.
+    Add { id: String, settings: PlanSettings },
+    /// `sulam plan retire`.
+    Retire { id: String },
+}
+
+impl PlanOp {
+    pub fn id(&self) -> &str {
+        match self {
+            PlanOp::Add { id, .. } | PlanOp::Retire { id } => id,
+        }
+    }
+
+    /// What to do about it: run the same command again.
+    pub fn unfinished(&self) -> String {
+        match self {
+            PlanOp::Add { id, settings } => format!(
+                "`sulam plan add` of plan {id} has not finished. Run it again with the same \
+                 values to finish it: {}",
+                add_command(&settings.plan(id))
+            ),
+            PlanOp::Retire { id } => format!(
+                "`sulam plan retire {id}` has not finished. Run it again to finish it (with \
+                 --last if it was given)."
+            ),
+        }
+    }
+}
+
+/// The `sulam plan add` command line for `p`, quoted for a shell.
+pub fn add_command(p: &Plan) -> String {
+    let title = format!("'{}'", p.title.replace('\'', "'\\''"));
+    format!(
+        "`sulam plan add --id {} --title {title} --gb {} --days {} --price {} \
+         --delivery-hours {}`",
+        p.id, p.gb, p.days, p.price, p.delivery_hours
+    )
 }
 
 /// The one plan published by an installer from before `[[plans]]`
@@ -286,6 +336,13 @@ pub struct PublishedPlan {
     /// that failed); step 9 reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_window_secs: Option<u64>,
+    /// The published offer's `expiry`, seconds since the Unix epoch, as
+    /// `buyer-open` read it with the window. `None`: not read yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expiry: Option<u64>,
+    /// `sulam plan retire` revoked the offer (`seller-product-revoke`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub revoked: bool,
 }
 
 impl Seller {
@@ -330,6 +387,8 @@ impl Seller {
                     settings: PlanSettings::of(p),
                     from_file: true,
                     open_window_secs: None,
+                    expiry: None,
+                    revoked: false,
                 });
             }
             // The old draft id is the product just moved.

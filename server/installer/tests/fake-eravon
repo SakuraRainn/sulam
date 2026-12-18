@@ -20,17 +20,20 @@
 #   as `<file>`; the environment of the last call is in env.log there. For
 #   each call, data.log there gets `<verb> <data> <mode> <entries>`: the data
 #   root as given, its permission bits and how many entries it held.
+#   The file given as `--draft-file` (a plan's draft; no secret) is
+#   appended to drafts.log there, one line each.
 
 verb="$1"
 [ $# -gt 0 ] && shift
 
-data=""; now=""; send=""; prev=""; line="$verb"
+data=""; now=""; send=""; draft=""; prev=""; line="$verb"
 for a in "$@"; do
   shown="$a"
   case "$prev" in
     --data) data="$a" ;;
     --now) now="$a" ;;
     --send) send="$a" ;;
+    --draft-file) draft="$a" ;;
     --passcode-file|--phrase-file)
       shown="<file>"
       mode=$(stat -c %a "$a" 2>/dev/null)
@@ -60,6 +63,7 @@ printf '%s\n' "$line" >> "$dir/calls.log"
 printf '%s %s %s %s\n' "$verb" "$data" "$(stat -c %a "$data" 2>/dev/null)" \
   "$(ls -A "$data" 2>/dev/null | wc -l)" >> "$dir/data.log"
 env | sort > "$dir/env.log"
+if [ -n "$draft" ]; then { cat "$draft"; echo; } >> "$dir/drafts.log"; fi
 
 count=0
 [ -f "$dir/count-$verb" ] && count=$(cat "$dir/count-$verb")

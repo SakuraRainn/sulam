@@ -69,6 +69,9 @@
 //! days = 30
 //! price = "1"
 //!
+//! # plans = []                 # at the top: no plan for sale (written by
+//!                              # `sulam plan retire --last`)
+//!
 //! # The older single plan, instead of [[plans]] (not both). Every key is
 //! # optional; these are the defaults, also used with no plan at all.
 //! # [plan]
@@ -485,7 +488,7 @@ impl Plan {
 
     /// Checks the settings; `at` names the plan in errors (`plan`,
     /// `plans[1]`).
-    fn check(&self, at: &str) -> Result<(), String> {
+    pub(crate) fn check(&self, at: &str) -> Result<(), String> {
         if self.title.trim().is_empty() || self.title.contains('\n') {
             return Err(format!("{at}.title: one line, not empty"));
         }
@@ -517,7 +520,7 @@ fn check_legacy_id(id: &str) -> Result<(), String> {
 /// A `[[plans]]` id: 1 to [`PLAN_ID_MAX`] of `a`–`z`, `0`–`9` and `-`. It
 /// goes into the control server's pages and forms, and names the plan in
 /// the install state for good.
-fn check_plan_id(id: &str) -> Result<(), String> {
+pub(crate) fn check_plan_id(id: &str) -> Result<(), String> {
     let ok = !id.is_empty()
         && id.len() <= PLAN_ID_MAX
         && id
@@ -782,7 +785,8 @@ impl Config {
     }
 
     /// The plans of step 9, in file order: `[[plans]]`, or else the single
-    /// `[plan]`, or else the default plan.
+    /// `[plan]`, or else the default plan. `plans = []` is no plan at all:
+    /// `sulam plan retire --last` writes it (docs/design/plans.md).
     pub fn plans(&self) -> Vec<Plan> {
         match &self.plans {
             Some(list) => list.clone(),
@@ -809,9 +813,8 @@ impl Config {
                 p.check("plan")
             }
             (None, Some(list)) => {
-                if list.is_empty() {
-                    return Err("plans: no plan listed".into());
-                }
+                // An empty list is no plan for sale (`sulam plan retire
+                // --last`); the published plans stay known, not for sale.
                 let mut ids = std::collections::BTreeSet::new();
                 for (i, p) in list.iter().enumerate() {
                     check_plan_id(&p.id).map_err(|e| format!("plans[{i}].id: {e}"))?;
@@ -1113,11 +1116,8 @@ price = "5"
         ] {
             assert!(Config::parse(&bad).is_err(), "{bad}");
         }
-        assert!(
-            Config::parse("plans = []\n")
-                .unwrap_err()
-                .contains("no plan")
-        );
+        // `plans = []`: no plan for sale, not the default plan.
+        assert!(Config::parse("plans = []\n").unwrap().plans().is_empty());
     }
 
     #[test]

@@ -173,7 +173,7 @@ fn backup_shown(p: &Path) -> String {
 }
 
 /// `YYYYMMDD-HHMMSS` in UTC.
-fn stamp(secs: u64) -> String {
+pub(crate) fn stamp(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
     // Days to a civil date (H. Hinnant, "chrono-Compatible Low-Level Date

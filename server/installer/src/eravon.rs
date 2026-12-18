@@ -311,6 +311,15 @@ pub mod testing {
                 .collect()
         }
 
+        /// The `--draft-file` of every call so far, one each.
+        pub fn drafts(&self) -> Vec<Value> {
+            fs::read_to_string(self.dir.join("drafts.log"))
+                .unwrap_or_default()
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect()
+        }
+
         /// Every call so far, one line each, secrets' files shown as `<file>`.
         pub fn calls(&self) -> Vec<String> {
             fs::read_to_string(self.dir.join("calls.log"))

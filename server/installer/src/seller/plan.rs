@@ -148,10 +148,13 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     }
     sulam_core::outln!("  Yearly plans (12 monthly installments) are not set up by the installer.");
     for p in new {
-        publish(ctx, &s, &mut windows, p)?;
+        publish(ctx, &s, &mut windows, p, false, INSTALL_AGAIN)?;
     }
     Ok(())
 }
+
+/// What a step says to run again after a refusal it can recover from.
+const INSTALL_AGAIN: &str = "`sulam install --resume`";
 
 /// Reads the open window of each published plan that has none recorded,
 /// and records it at once. A read that fails stops the step for a plan in
@@ -163,10 +166,8 @@ fn read_windows(ctx: &mut Ctx, s: &Session, windows: &mut Windows) -> Result<(),
         if rec.open_window_secs.is_some() {
             continue;
         }
-        match windows.read(ctx, s, &rec) {
+        match read_window(ctx, s, windows, &rec.id) {
             Ok(found) => {
-                ctx.state.seller.plans[i].open_window_secs = Some(found.window);
-                ctx.save()?;
                 sulam_core::outln!(
                     "  Plan {}: its published offer's open window is {}.",
                     rec.id,
@@ -192,6 +193,29 @@ fn read_windows(ctx: &mut Ctx, s: &Session, windows: &mut Windows) -> Result<(),
     Ok(())
 }
 
+/// Reads the published plan `id`'s offer and records its open window and
+/// expiry at once.
+pub(crate) fn read_window(
+    ctx: &mut Ctx,
+    s: &Session,
+    windows: &mut Windows,
+    id: &str,
+) -> Result<Found, String> {
+    let i = ctx
+        .state
+        .seller
+        .plans
+        .iter()
+        .position(|p| p.id == id)
+        .ok_or_else(|| format!("plan {id} is not published"))?;
+    let rec = ctx.state.seller.plans[i].clone();
+    let found = windows.read(ctx, s, &rec)?;
+    ctx.state.seller.plans[i].open_window_secs = Some(found.window);
+    ctx.state.seller.plans[i].expiry = Some(found.expiry);
+    ctx.save()?;
+    Ok(found)
+}
+
 /// The one-line note for an offer whose expiry has passed.
 fn expired_note(id: &str) {
     sulam_core::outln!("  Plan {id}: its offer has expired, so no new order can be paid for it.");
@@ -199,18 +223,20 @@ fn expired_note(id: &str) {
 
 /// What a read of a published offer found.
 #[derive(Debug, PartialEq, Eq)]
-struct Found {
+pub(crate) struct Found {
     /// The offer's open window, in seconds.
-    window: u64,
+    pub window: u64,
+    /// The offer's `expiry`, seconds since the Unix epoch.
+    pub expiry: u64,
     /// Its `expiry` is at or before the `--now` the read was given.
-    expired: bool,
+    pub expired: bool,
 }
 
 /// Reads published offers with `buyer-open`, through the nodes Eravon's
 /// home lists for the chain, written once per step into an endpoint table
 /// file.
 #[derive(Default)]
-struct Windows {
+pub(crate) struct Windows {
     table: Option<SecretFile>,
 }
 
@@ -291,6 +317,7 @@ fn found_in(out: &Value, terms_hash: &str, now: u64) -> Result<Found, String> {
     };
     Ok(Found {
         window,
+        expiry,
         expired: expiry <= now,
     })
 }
@@ -314,7 +341,7 @@ fn window_of(out: &Value, terms_hash: &str) -> Result<u64, String> {
 }
 
 /// A window in days and hours, as the operator reads it.
-fn span(secs: u64) -> String {
+pub(crate) fn span(secs: u64) -> String {
     let (d, h, rest) = (secs / 86_400, secs % 86_400 / 3_600, secs % 3_600);
     match (d, h, rest) {
         (d, 0, 0) => format!("{d} days ({secs} s)"),
@@ -406,7 +433,7 @@ fn changed(now: &Plan, published: &Plan, symbol: &str) -> String {
     )
 }
 
-fn shown(p: &Plan, symbol: &str) -> String {
+pub(crate) fn shown(p: &Plan, symbol: &str) -> String {
     format!(
         "\"{}\", {} GB, {} days, {} {symbol}, delivery within {} h",
         p.title, p.gb, p.days, p.price, p.delivery_hours
@@ -415,7 +442,17 @@ fn shown(p: &Plan, symbol: &str) -> String {
 
 /// Drafts (once), shows, asks and publishes one plan, then records it at
 /// once, so a failure on a later plan does not publish this one again.
-fn publish(ctx: &mut Ctx, s: &Session, windows: &mut Windows, p: &Plan) -> Result<(), String> {
+/// `asked`: the caller has shown the plan and had its yes already
+/// (`sulam plan add`). `again` is the command that tries again after a
+/// refusal.
+pub(crate) fn publish(
+    ctx: &mut Ctx,
+    s: &Session,
+    windows: &mut Windows,
+    p: &Plan,
+    asked: bool,
+    again: &str,
+) -> Result<(), String> {
     let settings = PlanSettings::of(p);
     // A product saved by an earlier run is used again, unless the plan's
     // settings changed since: then it is drafted afresh.
@@ -442,26 +479,10 @@ fn publish(ctx: &mut Ctx, s: &Session, windows: &mut Windows, p: &Plan) -> Resul
         }
     };
 
-    sulam_core::outln!(
-        "  Plan {} (Eravon product {id}) on {}:",
-        p.id,
-        ctx.state.network().name()
-    );
-    sulam_core::outln!(
-        "    {}: {} {}",
-        p.title,
-        p.price,
-        ctx.state.token().symbol()
-    );
-    sulam_core::outln!(
-        "    delivery within {} h; full refund on request for {CONFIRM_DAYS} days after delivery",
-        p.delivery_hours
-    );
-    sulam_core::outln!(
-        "    refund levels a judge can rule: {}",
-        LADDER.map(|(_, pct)| format!("{pct}%")).join(", ")
-    );
-    confirm_send(ctx, &format!("Publish plan {} on the chain", p.id))?;
+    if !asked {
+        show(ctx, p, Some(&id));
+        confirm_send(ctx, &format!("Publish plan {} on the chain", p.id))?;
+    }
 
     // Eravon 0.1.5 refuses a piece that was not posted (a cell missing, a
     // pre-sign failed, the company's refusal), by that reason, and keeps
@@ -476,10 +497,9 @@ fn publish(ctx: &mut Ctx, s: &Session, windows: &mut Windows, p: &Plan) -> Resul
         .map_err(|e| {
             let mut m = said("seller-product-publish", &e);
             if matches!(e, Fail::Refused { exit: 1, .. }) {
-                m.push_str(
-                    "; nothing was posted and the draft is kept; \
-                     `sulam install --resume` tries again",
-                );
+                m.push_str(&format!(
+                    "; nothing was posted and the draft is kept; {again} tries again"
+                ));
             }
             m
         })?;
@@ -500,22 +520,20 @@ fn publish(ctx: &mut Ctx, s: &Session, windows: &mut Windows, p: &Plan) -> Resul
         settings,
         from_file: false,
         open_window_secs: None,
+        expiry: None,
+        revoked: false,
     };
     ctx.state.seller.plans.push(rec.clone());
     ctx.state.seller.drafts.remove(&p.id);
     ctx.save()?;
     // Recorded as published first: a failed read is retried on the next
     // run, which publishes nothing again.
-    let found = windows.read(ctx, s, &rec).map_err(|e| {
+    let found = read_window(ctx, s, windows, &rec.id).map_err(|e| {
         format!(
             "plan {} is published, but the open window of its offer could not be read: {e}",
             p.id
         )
     })?;
-    if let Some(last) = ctx.state.seller.plans.last_mut() {
-        last.open_window_secs = Some(found.window);
-    }
-    ctx.save()?;
     sulam_core::outln!(
         "  open window: {} after the buyer signs.",
         span(found.window)
@@ -524,6 +542,35 @@ fn publish(ctx: &mut Ctx, s: &Session, windows: &mut Windows, p: &Plan) -> Resul
         expired_note(&p.id);
     }
     Ok(())
+}
+
+/// Shows plan `p` as it will be published (Eravon product `product`, when
+/// it is saved already).
+pub(crate) fn show(ctx: &Ctx, p: &Plan, product: Option<&str>) {
+    let product = product
+        .map(|id| format!(" (Eravon product {id})"))
+        .unwrap_or_default();
+    sulam_core::outln!(
+        "  Plan {}{product} on {}:",
+        p.id,
+        ctx.state.network().name()
+    );
+    sulam_core::outln!(
+        "    {}: {} GB over {} days, {} {}",
+        p.title,
+        p.gb,
+        p.days,
+        p.price,
+        ctx.state.token().symbol()
+    );
+    sulam_core::outln!(
+        "    delivery within {} h; full refund on request for {CONFIRM_DAYS} days after delivery",
+        p.delivery_hours
+    );
+    sulam_core::outln!(
+        "    refund levels a judge can rule: {}",
+        LADDER.map(|(_, pct)| format!("{pct}%")).join(", ")
+    );
 }
 
 /// Saves the plan's draft; answers the product id.
@@ -842,6 +889,8 @@ price = "5"
             settings: PlanSettings::of(&Plan::default()),
             from_file: false,
             open_window_secs: None,
+            expiry: None,
+            revoked: false,
         }
     }
 
@@ -868,6 +917,7 @@ price = "5"
             windows.read(&ctx, &s, &recorded("p100", 1)),
             Ok(Found {
                 window: 172_800,
+                expiry: 4_000_000_000,
                 expired: false
             })
         );
@@ -961,6 +1011,7 @@ price = "5"
             found(json!(100), 99),
             Ok(Found {
                 window: 60,
+                expiry: 100,
                 expired: false
             })
         );
@@ -968,6 +1019,7 @@ price = "5"
             found(json!(100), 100),
             Ok(Found {
                 window: 60,
+                expiry: 100,
                 expired: true
             })
         );

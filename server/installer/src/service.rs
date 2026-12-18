@@ -296,6 +296,30 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     Ok(())
 }
 
+/// Step 10's control config again, for `sulam plan add` and `retire`
+/// (docs/design/plans.md): writes it from the state and `ctx.config` (the
+/// plans for sale), records them as written for sale, and restarts a
+/// running control server so it loads them, as step 10 does. Nothing else
+/// of step 10 runs.
+pub fn rewrite_control(ctx: &mut Ctx) -> Result<(), String> {
+    let domain = ctx
+        .state
+        .tls
+        .as_ref()
+        .map(|t| t.domain.clone())
+        .ok_or("no domain recorded; step 3 gets the certificate")?;
+    let rpc_urls = rpc_urls(ctx)?;
+    write_config(ctx, &domain, &rpc_urls)?;
+    ctx.state.seller.for_sale = Some(ctx.config.plans().into_iter().map(|p| p.id).collect());
+    ctx.save()?;
+    ctx.runner
+        .run_ok("systemctl", &["try-restart", unit::CONTROL])?;
+    sulam_core::outln!(
+        "  control server: restarted with the config just written (if it was running)."
+    );
+    system::restart::restarted(ctx, unit::CONTROL)
+}
+
 /// The node's part of step 10 (`--role all` and `--role node`): its site
 /// (checked against the shop's domain `shop`, on `--role all`), the ACME
 /// agreement (first, so a missing yes stops the step before any download),
@@ -453,7 +477,7 @@ fn wait_n(
     Err(format!("{what}: not up after {tries} s"))
 }
 
-fn control_bin() -> String {
+pub(crate) fn control_bin() -> String {
     format!("{}/sulam-control", paths::BIN_DIR)
 }
 
@@ -462,7 +486,7 @@ fn node_bin() -> String {
 }
 
 /// Runs a program as `sulam`; answers its stdout.
-fn as_sulam(ctx: &mut Ctx, program: &str, args: &[&str]) -> Result<String, String> {
+pub(crate) fn as_sulam(ctx: &mut Ctx, program: &str, args: &[&str]) -> Result<String, String> {
     let mut all = vec!["-u", system::USER, "--", program];
     all.extend_from_slice(args);
     Ok(ctx.runner.run_ok("runuser", &all)?.stdout)
@@ -1145,6 +1169,8 @@ mod tests {
             settings: PlanSettings::of(&crate::config::Plan::default()),
             from_file: false,
             open_window_secs: Some(172_800),
+            expiry: None,
+            revoked: false,
         }];
         s
     }
@@ -2093,6 +2119,8 @@ price = "5"
             },
             from_file: false,
             open_window_secs: Some(172_800),
+            expiry: None,
+            revoked: false,
         };
         ctx.state.seller.plans = vec![rec("p50", 50, 1), rec("p1", 1, 2), rec("p100", 100, 3)];
         // p100 was published before step 7 set 2 days; p50's window was
@@ -2199,6 +2227,8 @@ price = "5"
                     settings: PlanSettings::of(&p),
                     from_file: false,
                     open_window_secs: Some(172_800),
+                    expiry: None,
+                    revoked: false,
                 }
             })
             .collect();
