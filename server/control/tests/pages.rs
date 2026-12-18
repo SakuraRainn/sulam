@@ -173,6 +173,16 @@ async fn every_order_state_has_its_english_and_chinese_heading() {
             "未按时交付",
         ),
         (
+            Box::new(|o| o.eravon_state = "awaitAccept".into()),
+            "The judge did not take the case",
+            "判官未接单",
+        ),
+        (
+            Box::new(|o| o.eravon_state = "awaitRedraw".into()),
+            "The judge did not take the case",
+            "判官未接单",
+        ),
+        (
             Box::new(|o| o.status = OrderStatus::Expired),
             "Ended",
             "已结束",

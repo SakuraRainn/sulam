@@ -23,6 +23,11 @@ pub enum Note {
     /// `t1_refund_pending[:<error>]`: the T1 refund is due but sending is
     /// off, or the send failed with the error code given.
     T1Pending(Option<String>),
+    /// `judge_not_accepted[:<error>]`: the judge never accepted the case
+    /// (`acceptOverdue`); the credential is revoked and the full refund
+    /// (`seller-refund`) is due, but sending is off, or the send failed with
+    /// the error code given.
+    JudgeNotAccepted(Option<String>),
     /// `ruling_after_refund_request`: the buyer asked for a refund
     /// (credential revoked), then a ruling or settlement paid the seller a
     /// share. Not applied by itself.
@@ -59,6 +64,7 @@ pub enum Note {
 
 const RELEASE_PENDING: &str = "release_pending";
 const T1_PENDING: &str = "t1_refund_pending";
+const JUDGE_NOT_ACCEPTED: &str = "judge_not_accepted";
 const RULING_AFTER_REFUND: &str = "ruling_after_refund_request";
 const COMPLETED_AFTER_REFUND: &str = "completed_after_refund_request";
 const OUTCOME_PENDING: &str = "outcome_pending";
@@ -79,6 +85,7 @@ impl Note {
             self,
             Note::ReleasePending(_)
                 | Note::T1Pending(_)
+                | Note::JudgeNotAccepted(_)
                 | Note::RulingAfterRefund
                 | Note::CompletedAfterRefund
         )
@@ -96,6 +103,7 @@ impl From<&str> for Note {
             "" => return Note::None,
             RELEASE_PENDING => return Note::ReleasePending(None),
             T1_PENDING => return Note::T1Pending(None),
+            JUDGE_NOT_ACCEPTED => return Note::JudgeNotAccepted(None),
             RULING_AFTER_REFUND => return Note::RulingAfterRefund,
             COMPLETED_AFTER_REFUND => return Note::CompletedAfterRefund,
             OUTCOME_UNREAD => return Note::OutcomeUnread,
@@ -110,6 +118,8 @@ impl From<&str> for Note {
             Note::ReleasePending(Some(e))
         } else if let Some(e) = tagged(T1_PENDING) {
             Note::T1Pending(Some(e))
+        } else if let Some(e) = tagged(JUDGE_NOT_ACCEPTED) {
+            Note::JudgeNotAccepted(Some(e))
         } else if let Some(st) = tagged(OUTCOME_PENDING) {
             Note::OutcomePending(st)
         } else if let Some(st) = tagged(NOT_OPENED) {
@@ -146,6 +156,7 @@ impl fmt::Display for Note {
             Note::None => Ok(()),
             Note::ReleasePending(e) => tagged(f, RELEASE_PENDING, e),
             Note::T1Pending(e) => tagged(f, T1_PENDING, e),
+            Note::JudgeNotAccepted(e) => tagged(f, JUDGE_NOT_ACCEPTED, e),
             Note::RulingAfterRefund => f.write_str(RULING_AFTER_REFUND),
             Note::CompletedAfterRefund => f.write_str(COMPLETED_AFTER_REFUND),
             Note::OutcomePending(st) => write!(f, "{OUTCOME_PENDING}:{st}"),
@@ -180,6 +191,11 @@ mod tests {
             (
                 "t1_refund_pending:WrongPhase/x",
                 Note::T1Pending(Some("WrongPhase/x".into())),
+            ),
+            ("judge_not_accepted", Note::JudgeNotAccepted(None)),
+            (
+                "judge_not_accepted:E_SEND_REFUSED",
+                Note::JudgeNotAccepted(Some("E_SEND_REFUSED".into())),
             ),
             ("ruling_after_refund_request", Note::RulingAfterRefund),
             ("completed_after_refund_request", Note::CompletedAfterRefund),
@@ -243,6 +259,8 @@ mod tests {
                 "release_pending:eravon_timeout",
                 "t1_refund_pending",
                 "t1_refund_pending:WrongPhase/x",
+                "judge_not_accepted",
+                "judge_not_accepted:E_SEND_REFUSED",
                 "ruling_after_refund_request",
                 "completed_after_refund_request",
                 "release_pending:",

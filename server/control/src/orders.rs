@@ -11,6 +11,9 @@
 //!   → Opened ── judge accepted (awaitDelivery): seller-claim ──→ Delivered
 //!   → Opened ── delivery window ended undelivered (T1) ──→ DeliveryLapsed:
 //!                  credential revoked; seller-advance refunds the buyer ──→ Refunded
+//!   → Opened ── the judge never accepted (acceptOverdue) ──→ DeliveryLapsed
+//!                  (note judge_not_accepted): credential revoked;
+//!                  seller-refund refunds the buyer in full ──→ Refunded
 //!   → Delivered ── confirmation window ended: seller-advance releases to the split;
 //!                  the chain shows `completed` ──→ Unlocked: full plan
 //!   → Delivered ── Keep and unlock (seller-confirm-bysig landed) ──→ Unlocked
@@ -433,6 +436,14 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                     lapse_delivery(app, id).await
                 }
                 "awaitDelivery" => deliver(app, &o).await,
+                // The judge never accepted the case in its offer window
+                // (`acceptOverdue`). Ended like T1: the credential goes at
+                // once, and `seller-refund` returns the whole price
+                // (DeliveryLapsed arm). Only Eravon's word, by the chain's
+                // time, decides: unlike `advance`, a refund is not held back
+                // by the contract's clock, so this server's clock must not
+                // end a case the judge may still accept.
+                "awaitAccept" if row.overdue => lapse_not_accepted(app, id).await,
                 // Delivered already (a claim that landed before a crash).
                 "awaitConfirm" | "confirmHanded" => delivered(app, &o, now, None).await,
                 "completed" => completed(app, id, &row).await,
@@ -476,7 +487,14 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 "refunded" | "cancelled" | "expired" | "revoked" => {
                     end(app, id, OrderStatus::Refunded, &row.state).await
                 }
-                "awaitDelivery" | "awaitAccept" => advance(app, &o, &row, Note::T1Pending).await,
+                "awaitDelivery" => advance(app, &o, &row, Note::T1Pending).await,
+                // The judge never accepted (or a new judge is being drawn).
+                // `advance` would not always refund here: on a guild with
+                // seats left it draws another judge and the case goes on
+                // (../eravon base/eravon-standard/src/Eravon.sol `_due`,
+                // `advance`). `refund` returns the whole price on every
+                // judge track (`_refund`).
+                "awaitAccept" | "awaitRedraw" => refund_not_accepted(app, &o).await,
                 _ => Ok(()),
             }
         }
@@ -617,6 +635,22 @@ async fn advance(
 /// T1: nothing was delivered in the delivery window. Revokes the credential
 /// at once; the refund follows from `seller-advance` (or anyone's `advance`).
 async fn lapse_delivery(app: &App, id: &str) -> Result<(), FlowError> {
+    lapse(app, id, None).await?;
+    crate::log::line("delivery window ended undelivered; credential revoked");
+    Ok(())
+}
+
+/// The judge never accepted the case. Revokes the credential at once and
+/// notes why; the refund follows from `seller-refund` (`refund_not_accepted`).
+async fn lapse_not_accepted(app: &App, id: &str) -> Result<(), FlowError> {
+    lapse(app, id, Some(Note::JudgeNotAccepted(None))).await?;
+    crate::log::line("judge did not accept the case; credential revoked");
+    Ok(())
+}
+
+/// Revokes the credential and marks the order `DeliveryLapsed`, with `note`
+/// if given.
+async fn lapse(app: &App, id: &str, note: Option<Note>) -> Result<(), FlowError> {
     let now = app.now();
     app.write(|d| {
         let cred = d.orders.get(id).and_then(|o| o.credential_id.clone());
@@ -625,13 +659,44 @@ async fn lapse_delivery(app: &App, id: &str) -> Result<(), FlowError> {
         }
         if let Some(o) = d.orders.get_mut(id) {
             o.status = OrderStatus::DeliveryLapsed;
+            if let Some(n) = note {
+                o.note = n;
+            }
             o.updated_at = now;
         }
     })
     .await?;
     forget_delivery(app, id);
-    crate::log::line("delivery window ended undelivered; credential revoked");
     Ok(())
+}
+
+/// Sends `seller-refund` for an order whose judge never accepted. With
+/// sending off, or a send that failed, notes `judge_not_accepted` (with the
+/// error code) for the operator; the next pass tries again.
+async fn refund_not_accepted(app: &App, o: &OrderRec) -> Result<(), FlowError> {
+    let id = o.id.as_str();
+    if !app.eravon.sends() {
+        return update(app, id, |o| o.note = Note::JudgeNotAccepted(None)).await;
+    }
+    match app.eravon.refund(&o.instance).await {
+        Ok(s) if s.sent => {
+            let tx = s.tx_hash.clone();
+            update(app, id, |o| o.refund_tx = tx).await?;
+            // Mined: the chain now reads `refunded`. Recorded here, since a
+            // refunded order is not read again.
+            if s.mined {
+                note_state(app, id, "refunded").await?;
+            }
+            crate::log::line("refund sent: the judge did not accept the case");
+            end(app, id, OrderStatus::Refunded, "refunded").await
+        }
+        Ok(_) => update(app, id, |o| o.note = Note::JudgeNotAccepted(None)).await,
+        Err(EravonError::Stopping) => Err(stopping()),
+        Err(e) => {
+            let n = Note::JudgeNotAccepted(Some(e.code()));
+            update(app, id, |o| o.note = n).await
+        }
+    }
 }
 
 async fn note_state(app: &App, id: &str, state: &str) -> Result<(), FlowError> {
