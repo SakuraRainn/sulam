@@ -29,6 +29,7 @@ mod fetch;
 mod local;
 mod pins;
 pub(crate) mod tar;
+mod upgrade;
 
 use std::fs;
 use std::io::{Cursor, Read};
@@ -127,6 +128,14 @@ fn install_all(
         let data = fs::read(&verified).map_err(|e| format!("{}: {e}", verified.display()))?;
         let program = program_bytes(pin, &data)?;
         check_elf(&program, pin.arch).map_err(|e| format!("{}: {e}", pin.name))?;
+        // A newer Eravon upgrades an existing seller home for good: asked
+        // and backed up first (upgrade.rs). The verified download is kept,
+        // so `--resume` does not fetch it again.
+        if pin.name == "eravon"
+            && let Some(from) = upgrade::needed(ctx, &pin.version)
+        {
+            upgrade::agree_and_back_up(ctx, &from, &pin.version, unix_now())?;
+        }
         let assets = asset_bytes(pin, &data)?;
         drop(data);
         // The data files first, so that a program recorded as installed
@@ -166,6 +175,12 @@ fn install_all(
         sulam_core::outln!("  {} {}: verified and installed.", pin.name, pin.version);
     }
     Ok(())
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// True if the state records this pin as installed and the file on disk still
@@ -954,6 +969,90 @@ mod tests {
             seen += 1;
         }
         assert!(seen > 0, "no pinned archive in the folder given");
+    }
+
+    /// An existing seller home used by an older Eravon: step 1 stops
+    /// before replacing `eravon` until the operator agrees, then backs the
+    /// data root up and installs it; `--resume` does not ask again.
+    #[test]
+    fn a_newer_eravon_on_an_existing_home_waits_for_a_yes_and_a_backup() {
+        let t = TestDir::new("dl-tgz-upgrade");
+        let root = t.root();
+        let runner = Box::leak(Box::new(crate::runner::Script::ok()));
+        let mut ctx = Ctx::for_test(
+            &root,
+            State::new(Role::Control, Network::Sepolia, None),
+            runner,
+        );
+        // Eravon 0.1.4 installed earlier, and a seller home made with it.
+        let bin = root.path(paths::BIN_DIR);
+        fs::create_dir_all(&bin).unwrap();
+        let old = elf(Arch::X86_64, b"eravon 0.1.4");
+        fs::write(bin.join("eravon"), &old).unwrap();
+        ctx.state.components.insert(
+            "eravon".into(),
+            Installed {
+                version: "0.1.4".into(),
+                download_sha256: "a".repeat(64),
+                sha256: sha256(&old),
+                local: false,
+            },
+        );
+        let data = root.path(paths::ERAVON_DATA);
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("vault.bin"), b"sealed").unwrap();
+
+        let cli = elf(Arch::X86_64, b"eravon 0.1.5");
+        let tgz = eravon_tgz(&cli);
+        let src = t.0.join("e.tar.gz");
+        fs::write(&src, &tgz).unwrap();
+        let mut p = tgz_pin(&src, &tgz, &cli);
+        p.version = "0.1.5".into();
+
+        // No terminal and no `eravon.upgrade`: the step stops, nothing replaced.
+        let e = install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap_err();
+        assert!(e.contains("eravon.upgrade = true"), "{e}");
+        assert_eq!(fs::read(bin.join("eravon")).unwrap(), old);
+        assert_eq!(ctx.state.components["eravon"].version, "0.1.4");
+        let backups = || {
+            fs::read_dir(data.parent().unwrap())
+                .unwrap()
+                .filter_map(|e| {
+                    let n = e.unwrap().file_name().to_string_lossy().into_owned();
+                    n.starts_with("eravon.0.1.4-backup-").then_some(n)
+                })
+                .count()
+        };
+        assert_eq!(backups(), 0);
+
+        // Agreed in sulam.toml: backed up, then installed.
+        ctx.config.eravon.upgrade = Some(true);
+        install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap();
+        assert_eq!(fs::read(bin.join("eravon")).unwrap(), cli);
+        assert_eq!(ctx.state.components["eravon"].version, "0.1.5");
+        assert_eq!(backups(), 1);
+        // A later run has nothing to ask or copy.
+        ctx.config.eravon.upgrade = None;
+        install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &ZikaronRecord,
+        )
+        .unwrap();
+        assert_eq!(backups(), 1);
     }
 
     #[test]
