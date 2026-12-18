@@ -49,22 +49,33 @@ An unattended install ends closed: step 10 leaves sending off, and the shop says
 `sudo sulam hand-back`, run by the owner in their own SSH session on a terminal (it refuses `--unattended` and a session without a terminal):
 
 1. **Take root back.** It lists the SSH keys in root's and the install user's `authorized_keys` and asks which to remove. Then it asks the owner to set a new root password with `passwd`. It never reads or prints a password.
-2. **Rotate the seller key.** It shows what `eravon seller-vault-rotate` lists: the old and new address, the transactions, and any orders, offers or deposits that move. After a yes, it sends the rotation (`seller-vault-rotate --send true`) and shows the new 12 words once, on the terminal only, asking three of them back as step 4 does. The old words and `/root/sulam-recovery-words.txt` are then worthless; it deletes the file.
-3. **New vault passcode.** It makes a new passcode and changes it with `eravon seller-vault-passcode`, then replaces `/etc/sulam/control/eravon.pass`.
-4. **Put the new key in place.** It moves what the old address still holds to the new key (`seller-wallet-former-move`), sets the split as the new key's payout address (`seller-payout-set`), and writes the new seller address into the control server's config.
-5. **Open the shop.** It turns sending on and restarts the control server.
+2. **Make the new seller key.** `eravon seller-vault-rotate --continue false` makes the new key and sends nothing. The new 12 words are shown once, on the terminal only, and three are asked back, as in step 4.
+3. **Move the token to the new key.** Eravon refuses to rotate while the seller key holds any token (`E_V_ROTATE_HELD`), and the seller key holds the token for deposits. After a yes, it sends the whole token balance to the new key (`seller-wallet-send --token … --to <new> --to-again <new>`). The ETH stays, to pay for the rotation.
+4. **Rotate.** It shows what `seller-vault-rotate` lists, then after a yes sends it (`--send true`). The rotation hands the seller's record to the new key on the succession book, and registers each running order and published offer for the new key. Offers are not signed again, so they keep their terms, their payout address and their links. If the vault is a separate address, it is told to accept the new key (`acceptFunding`). No offer is revoked: `--revoke` is not given.
+5. **Move the ETH.** `seller-wallet-former-move` moves what the old address still holds to the new key.
+6. **Set the payout again.** A key made by rotation pays out to itself, so `seller-payout-set` sets the split as the new key's payout address, for the offers signed from now on.
+7. **New vault passcode.** It makes a new passcode, changes it with `eravon seller-vault-passcode`, and replaces `/etc/sulam/control/eravon.pass`. The old words and `/root/sulam-recovery-words.txt` are now worthless; it deletes the file.
+8. **Open the shop.** It writes the new seller address into the control server's config, turns sending on and restarts the control server.
 
 Each step is recorded in the install state, so a cut-off run continues where it stopped. Hand-back can also be run after a terminal install, for an owner who wants a fresh key.
 
 The rotation is a race: until it is done, whoever holds the old key can rotate it to a key of their own (`../galeed` v0.1.4 `GaleedSuccessionBook.sol`, `declare` and `accede`), and nothing can undo that. So the owner should run hand-back as soon as the install ends. If the agent rotates first, the shop is lost; the installer cannot prevent that, only say it.
 
-Sources: `../eravon` v0.1.5 CLI-SCHEMA.md:1187 (`vault-rotate`, which answers the new words as `phrase`), :1172 (`vault-passcode`), :1188 (`payout-set`), :1250 (`wallet-former-move`).
+Sources: `../eravon` v0.1.5 CLI-SCHEMA.md:1187 (`vault-rotate`, which answers the new words as `phrase`), :1172 (`vault-passcode`), :1188 (`payout-set`), :1250 (`wallet-former-move`); `crates/eravon-cli/src/vaultverbs/rotate.rs` (`held_gate`, `hand_on` REGISTER, `fund_new`, and the test `an_identity_made_by_rotating_without_keeping_takes_the_seller_key_as_payout`); `seller-wallet-send` :1249.
 
 ### To check on Sepolia before building
 
-- What rotation does to published offers and their payout address: whether the plans must be published again under the new key, which would change their links.
-- Whether the vault allowance (`seller-fund-setup`) and payways settings carry over to the new key.
-- What rotation costs in gas, and how it treats an open order or judge case.
+Read from Eravon 0.1.5's source, not yet seen on chain:
+- Published offers are registered for the new key, not signed again, so plan links stay the same.
+- A separate vault accepts the new key. With the seller key as its own vault (the installer's setup), step 3 moves the token instead.
+
+Still open:
+- What a rotation costs. The source counts at most 2 transactions for each running order, offer and amount owed, plus 2 for a separate vault.
+- How an open judge case goes on after the rotation. The listing counts cases; no rule was found that blocks the rotation for one.
+- Whether the shop's Buy button keeps working with the offers it recorded at step 9 once they are registered for the new key.
+- Whether `--continue false` gives the new words in its answer, or only the later `--send true` run does (`phrase` is listed there). Step 2 depends on it.
+
+The check should run on a fresh Sepolia install, not the test shop: a rotation cannot be undone.
 
 ## Not in unattended mode
 
