@@ -2181,3 +2181,248 @@ async fn refund_requested_then_completed_waits_for_the_operator() {
     );
     assert_eq!(refund_calls(&env), 1);
 }
+
+// Eravon 0.1.5 command-line changes (docs/design/eravon.md, "Moving to
+// 0.1.5"). Answers in the shapes of Eravon v0.1.5 CLI-SCHEMA.md.
+
+async fn note(app: &App) -> String {
+    app.read(|d| d.orders[ORDER_ID].note.to_string()).await
+}
+
+/// `seller-watch --id --send true` that tried to open the order and could
+/// not: `ok` false with the reason, the order's members kept
+/// (CLI-SCHEMA.md:1288). Here every node refused the send (`E_SEND_REFUSED`,
+/// exit 1, each node's words in `detail`, CLI-SCHEMA.md:27).
+fn watch_not_sent() -> Value {
+    let mut v = watch_answer("ready", "");
+    v["ok"] = json!(false);
+    v["reason"] = json!("E_SEND_REFUSED");
+    v["detail"] = json!(
+        "0xd1 every node refused: https://n1.example: insufficient funds for gas; https://n2.example: fee too low"
+    );
+    v["tx"] = json!("0xd1");
+    v
+}
+
+#[tokio::test]
+async fn an_open_every_node_refused_is_noted_and_sent_again_next_pass() {
+    let env = Env::new("watch-refused", true);
+    env.order_ready(BUYER);
+    env.answer(
+        &format!("seller-watch@{ORDER_ID}@send"),
+        &watch_not_sent(),
+        1,
+    );
+    let app = env.open();
+    let c = checkout(&app).await;
+    let (s, _, _) = call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 303, "the buyer's return is not refused");
+    // A failed step for this order only: screened, not opened, the nodes'
+    // words noted for the operator.
+    assert_eq!(status(&app).await, OrderStatus::Cleared);
+    let n = note(&app).await;
+    assert!(n.starts_with("E_SEND_REFUSED: 0xd1 every node refused"), "{n}");
+    assert!(n.contains("fee too low"), "{n}");
+    assert!(app.read(|d| d.credentials.is_empty()).await);
+
+    // The pass goes on and ends; the next one sends again.
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Cleared);
+    env.answer(
+        &format!("seller-watch@{ORDER_ID}@send"),
+        &watch_answer("deployed", "deploy"),
+        0,
+    );
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+    assert_eq!(note(&app).await, "");
+    let sends = env
+        .calls()
+        .lines()
+        .filter(|l| l.starts_with("seller-watch") && l.contains("--send true"))
+        .count();
+    assert_eq!(sends, 3, "tried at the return, at each pass until it took");
+}
+
+/// The same with another reason in `token` (a node gave no clear answer:
+/// `E_UNREACHABLE`, exit 4): noted by its name, tried again.
+#[tokio::test]
+async fn an_open_not_sent_for_another_reason_is_noted_by_its_name() {
+    let env = Env::new("watch-unsent", true);
+    env.order_ready(BUYER);
+    let mut v = watch_answer("ready", "");
+    v["ok"] = json!(false);
+    v["reason"] = json!("E_UNREACHABLE");
+    v["detail"] = json!("0xd1: E_CHAIN_TRANSPORT:connect refused");
+    env.answer(&format!("seller-watch@{ORDER_ID}@send"), &v, 4);
+    let app = env.open();
+    let c = checkout(&app).await;
+    call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(status(&app).await, OrderStatus::Cleared);
+    assert_eq!(note(&app).await, "E_UNREACHABLE");
+}
+
+/// `seller-claim` refusing up front (`E_DELIVER_LATE`, CLI-SCHEMA.md:1088),
+/// run directly as the `downToken` of `E_V_DOWN`: nothing sent, an order
+/// note. Once Eravon reads the order as `deliveryOverdue`, it lapses (T1)
+/// by the chain's time, though this server's clock is not past the deadline.
+#[tokio::test]
+async fn a_late_delivery_is_refused_then_the_overdue_order_lapses() {
+    let env = Env::new("deliver-late", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let late = json!({"ok": false, "reason": "E_V_DOWN", "layer": "S5",
+                      "downToken": "E_DELIVER_LATE", "detail": "the delivery window has passed on chain"});
+    opened_order(&env, &app, (late, 1)).await;
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+    assert_eq!(note(&app).await, "E_V_DOWN/E_DELIVER_LATE");
+    assert!(env.calls().lines().any(|l| l.starts_with("seller-claim")));
+    assert!(app.read(|d| d.orders[ORDER_ID].claim_tx.is_none()).await);
+
+    env.answer(
+        &format!("seller-advance@{INSTANCE}@send"),
+        &sent_answer("advance", "0xad"),
+        0,
+    );
+    env.show("deliveryOverdue", T0 + 86400);
+    assert!(env.clock.now() < T0 + 86400);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::DeliveryLapsed);
+    assert!(app.read(|d| d.credentials.is_empty()).await, "revoked at T1");
+    assert!(advance_line(&env).is_some(), "advance sent");
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].eravon_state.clone()).await,
+        "awaitDelivery"
+    );
+
+    // The judge never accepted: `acceptOverdue` reads as `awaitAccept`, and
+    // a lapsed order is advanced again.
+    let before = env.calls().matches("seller-advance").count();
+    env.show("acceptOverdue", T0 + 86400);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::DeliveryLapsed);
+    assert_eq!(env.calls().matches("seller-advance").count(), before + 1);
+}
+
+/// `E_DELIVER_PHASE` (CLI-SCHEMA.md:1089): the judge has not accepted;
+/// nothing sent, an order note, tried again next pass.
+#[tokio::test]
+async fn a_delivery_before_acceptance_is_refused_and_noted() {
+    let env = Env::new("deliver-phase", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let early = json!({"ok": false, "reason": "E_V_DOWN", "layer": "S5",
+                       "downToken": "E_DELIVER_PHASE", "detail": "not accepted"});
+    opened_order(&env, &app, (early, 1)).await;
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+    assert_eq!(note(&app).await, "E_V_DOWN/E_DELIVER_PHASE");
+    env.answer(
+        &format!("seller-claim@{INSTANCE}"),
+        &sent_answer("claimDelivery", "0xc1"),
+        0,
+    );
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    assert_eq!(note(&app).await, "");
+}
+
+/// `confirmPassed`: the confirmation window closed by the chain's time; the
+/// release is sent though this server's clock is not past the deadline.
+#[tokio::test]
+async fn confirm_passed_sends_the_release() {
+    let env = Env::new("confirm-passed", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    opened_order(&env, &app, (sent_answer("claimDelivery", "0xc1"), 0)).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    env.answer(
+        &format!("seller-advance@{INSTANCE}@send"),
+        &sent_answer("advance", "0xad"),
+        0,
+    );
+    env.show("confirmPassed", T0 + 3 * 86400);
+    orders::tick_all(&app).await;
+    assert!(advance_line(&env).is_some(), "release sent");
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].eravon_state.clone()).await,
+        "awaitConfirm"
+    );
+}
+
+/// `judgeOverdue`: a dispute past its ruling clock is still a dispute here:
+/// no refund, no keep, left to the operator.
+#[tokio::test]
+async fn judge_overdue_is_a_dispute() {
+    let env = Env::new("judge-overdue", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = opened_order(&env, &app, (sent_answer("claimDelivery", "0xc1"), 0)).await;
+    env.show("judgeOverdue", T0 + 4 * 86400);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    assert_eq!(note(&app).await, "operator_check:disputed");
+    let (s, v, _) = call(
+        &app,
+        "POST",
+        &format!("/api/orders/{c}/refund"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!((s, v["error"].as_str()), (409, Some("in_dispute")));
+    assert!(!env.calls().lines().any(|l| l.starts_with("seller-refund")));
+}
+
+/// A refund every node refused: the order stays asked-for, with the
+/// nodes' words noted; the next pass sends again.
+#[tokio::test]
+async fn a_refund_every_node_refused_is_sent_again_next_pass() {
+    let env = Env::new("refund-refused", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = opened_order(&env, &app, (sent_answer("claimDelivery", "0xc1"), 0)).await;
+    env.show("awaitConfirm", T0 + 3 * 86400);
+    env.answer(
+        &format!("seller-refund@{INSTANCE}"),
+        &json!({"ok": false, "reason": "E_SEND_REFUSED", "tx": "0xr1",
+                "detail": "0xr1: https://n1.example: max fee per gas less than block base fee"}),
+        1,
+    );
+    let (s, _, _) = call(
+        &app,
+        "POST",
+        &format!("/api/orders/{c}/refund"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 200);
+    assert_eq!(status(&app).await, OrderStatus::RefundRequested);
+    let n = note(&app).await;
+    assert!(n.starts_with("E_SEND_REFUSED: 0xr1"), "{n}");
+    env.answer(
+        &format!("seller-refund@{INSTANCE}"),
+        &sent_answer("refund", "0xref"),
+        0,
+    );
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+    assert_eq!(
+        env.calls()
+            .lines()
+            .filter(|l| l.starts_with("seller-refund"))
+            .count(),
+        2
+    );
+}
