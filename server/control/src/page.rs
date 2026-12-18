@@ -19,11 +19,10 @@ pub const STYLE: &str = include_str!("site.css");
 /// The Copy buttons, served at `/copy.js`.
 pub const COPY_JS: &str = include_str!("copy.js");
 
-/// Where to get the Eravon app: its releases page, the same for every
-/// seller (never a link to a single file).
-pub const ERAVON_APP_URL: &str = "https://github.com/kaptonia/eravon/releases/latest";
+/// Where to get the Eravon app, the same for every seller.
+pub const ERAVON_APP_URL: &str = "https://galeed.xyz/eravon";
 /// How to install the Eravon app.
-pub const ERAVON_INSTALL_URL: &str = "https://github.com/kaptonia/eravon#readme";
+pub const ERAVON_INSTALL_URL: &str = "https://galeed.xyz/download#eravon";
 
 /// A short hash of the stylesheet and script, put in their addresses
 /// (`/style.css?v=…`) so they can be cached for long: a new build with

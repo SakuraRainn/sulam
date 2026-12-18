@@ -332,11 +332,11 @@ async fn the_unpaid_page_and_the_shop_in_both_languages() {
     assert!(en.contains("100 GB · 30 days"), "{en}");
     assert!(en.contains("USDC on Sepolia (test) only."), "{en}");
     assert!(en.contains("No-logs</dt><dd>Claimed."), "{en}");
-    assert!(
-        en.contains("href=\"https://github.com/kaptonia/eravon/releases/latest\""),
-        "{en}"
-    );
     let zh = page(&app, "/?lang=zh").await;
+    for shop in [&en, &zh] {
+        assert!(shop.contains(r#"href="https://galeed.xyz/eravon""#));
+        assert!(shop.contains(r#"href="https://galeed.xyz/download#eravon""#));
+    }
     assert_eq!(heading(&zh), "套餐");
     assert!(zh.contains("100 GB · 30 天"), "{zh}");
     assert!(zh.contains("不记日志</dt><dd>自称。"), "{zh}");
