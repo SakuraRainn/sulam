@@ -473,6 +473,33 @@ contract SulamSplitTest is Test {
         assertEq(t.balanceOf(operator), 300e6);
     }
 
+    /// USDT on Ethereum: no return value, and a blocked recipient's
+    /// transfer reverts. Its share stays owed; the others are paid in full.
+    function test_withdraw_tokenReturningNothing_blockedRecipient() public {
+        NoReturnToken t = new NoReturnToken();
+        SulamSplit s = _deploy(address(t));
+        t.mint(address(s), 1000e6);
+        s.distribute();
+        t.setBlocked(hostA, true);
+        vm.expectRevert(abi.encodeWithSelector(SulamSplit.TransferFailed.selector, hostA, 335e6));
+        s.withdraw(hostA);
+        assertEq(s.owed(hostA), 335e6);
+        s.withdraw(operator);
+        s.withdraw(hostB);
+        s.withdraw(xtls);
+        s.withdraw(apernet);
+        assertEq(t.balanceOf(operator), 300e6);
+        assertEq(t.balanceOf(hostB), 335e6);
+        assertEq(t.balanceOf(xtls), 15e6);
+        assertEq(t.balanceOf(apernet), 15e6);
+        assertEq(t.balanceOf(address(s)), 335e6);
+        // Unblocked later: paid.
+        t.setBlocked(hostA, false);
+        s.withdraw(hostA);
+        assertEq(t.balanceOf(hostA), 335e6);
+        assertEq(s.owed(hostA), 0);
+    }
+
     function test_withdraw_tokenReturningFalse() public {
         FalseToken t = new FalseToken();
         SulamSplit s = _deploy(address(t));

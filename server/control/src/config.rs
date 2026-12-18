@@ -91,10 +91,21 @@ pub struct Config {
     /// waits for the operator (`payer_unread`).
     #[serde(default)]
     pub rpc_urls: Vec<String>,
-    /// The USDC token on `chain_id`, whose `Transfer` logs show the payers.
-    /// Written by the installer from Eravon's token table.
-    #[serde(default)]
+    /// The token the service is paid in (USDC or USDT on `chain_id`; one
+    /// per install, docs/design/chains.md#one-token-per-install): its
+    /// `Transfer` logs show the payers. Written by the installer from
+    /// Eravon's token table. Read it with [`Config::token`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    /// The older name of `token`, from when Sulam took USDC only. Still
+    /// read; set with `token` to another address, the config is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usdc: Option<String>,
+    /// The token's symbol, shown with every amount ("USDC", "USDT"). Read
+    /// it with [`Config::token_symbol`]; absent: "USDC", as a config
+    /// written before it is a USDC install.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_symbol: Option<String>,
     /// Seconds between two passes of the order watcher.
     #[serde(default = "default_watch_interval")]
     pub watch_interval_secs: u64,
@@ -111,7 +122,8 @@ pub struct Config {
     pub import_apps: Option<Vec<ImportApp>>,
 }
 
-/// docs/design/split.md, "Payout": 50 USDC, in its smallest units.
+/// docs/design/split.md, "Payout": 50 of the service's token (USDC or
+/// USDT, both with 6 decimals), in its smallest units.
 pub const PAYOUT_THRESHOLD: u64 = 50_000_000;
 
 /// The daily payout's settings, written by the installer (step 10).
@@ -126,8 +138,8 @@ pub struct PayoutConfig {
     /// `$CREDENTIALS_DIRECTORY`): tests and manual runs.
     #[serde(default)]
     pub key_file: Option<PathBuf>,
-    /// `distribute()` is sent from this much `undistributed()`, in USDC's
-    /// smallest units.
+    /// `distribute()` is sent from this much `undistributed()`, in the
+    /// token's smallest units.
     #[serde(default = "default_payout_threshold")]
     pub threshold: u64,
 }
@@ -151,7 +163,7 @@ pub struct Plan {
     pub bytes: u64,
     /// Length of the subscription, in days.
     pub days: u32,
-    /// Price as shown, e.g. "5 USDC".
+    /// Price as shown, e.g. "5 USDC" or "5 USDT".
     pub price: String,
     /// The Eravon payment link, `eravon://open?e=…`.
     pub link: String,
@@ -231,7 +243,21 @@ fn default_eravon_timeout() -> u64 {
 /// timeout, for the step running to record its result.
 pub const STOP_MARGIN_SECS: u64 = 15;
 
+/// The longest `token_symbol`: it is shown on the buyer pages.
+pub const TOKEN_SYMBOL_MAX: usize = 11;
+
 impl Config {
+    /// The address of the token the service is paid in: `token`, else the
+    /// older `usdc`. `None`: payers cannot be read.
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref().or(self.usdc.as_deref())
+    }
+
+    /// The token's symbol, shown with amounts: `token_symbol`, else "USDC".
+    pub fn token_symbol(&self) -> &str {
+        self.token_symbol.as_deref().unwrap_or("USDC")
+    }
+
     /// How long `serve` waits on SIGTERM for the running order step
     /// (docs/design/control.md): one `eravon` run at most, since no new run
     /// starts once stopping, and [`STOP_MARGIN_SECS`] to record its result.
@@ -262,12 +288,32 @@ impl Config {
                 return Err("rpc_urls: an entry is not an http:// or https:// URL".into());
             }
         }
-        if let Some(a) = &self.usdc
-            && !(a.len() == 42
-                && a.starts_with("0x")
-                && a[2..].bytes().all(|b| b.is_ascii_hexdigit()))
+        let address = |a: &str| {
+            a.len() == 42 && a.starts_with("0x") && a[2..].bytes().all(|b| b.is_ascii_hexdigit())
+        };
+        for (key, a) in [("token", &self.token), ("usdc", &self.usdc)] {
+            if let Some(a) = a
+                && !address(a)
+            {
+                return Err(format!("{key}: not an address (0x and 40 hex digits)"));
+            }
+        }
+        if let (Some(t), Some(u)) = (&self.token, &self.usdc)
+            && !t.eq_ignore_ascii_case(u)
         {
-            return Err("usdc: not an address (0x and 40 hex digits)".into());
+            return Err(
+                "token and usdc (its older name) name different addresses; keep token only".into(),
+            );
+        }
+        if let Some(s) = &self.token_symbol
+            && !(1..=TOKEN_SYMBOL_MAX).contains(&s.len())
+        {
+            return Err(format!("token_symbol: 1 to {TOKEN_SYMBOL_MAX} characters"));
+        }
+        if let Some(s) = &self.token_symbol
+            && !s.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            return Err("token_symbol: letters and digits only".into());
         }
         if let Some(p) = &self.payout {
             let addr = |a: &str| sulam_core::eth::parse_address(a).is_some();
@@ -394,6 +440,59 @@ mod tests {
         let mut bad = base;
         bad["import_apps"] = serde_json::json!(["clash", "nekobox"]);
         assert!(serde_json::from_value::<Config>(bad).is_err());
+    }
+
+    #[test]
+    fn the_token_and_its_older_name_usdc() {
+        const USDC: &str = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238";
+        const USDT: &str = "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0";
+        let base = serde_json::json!({
+            "state_dir": "/s", "pki_dir": "/p", "web_listen": "127.0.0.1:0",
+            "public_url": "https://x", "admin_socket": "/a", "chain_id": 11155111,
+            "eravon": {"bin": "/e", "data": "/d"},
+        });
+        let with = |extra: serde_json::Value| {
+            let mut v = base.clone();
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            let cfg: Config = serde_json::from_value(v).unwrap();
+            cfg.check().map(|()| cfg)
+        };
+        // Neither: no payer reads; amounts in USDC.
+        let cfg = with(serde_json::json!({})).unwrap();
+        assert_eq!((cfg.token(), cfg.token_symbol()), (None, "USDC"));
+        // A config written before `token`: `usdc` is the token.
+        let cfg = with(serde_json::json!({"usdc": USDC})).unwrap();
+        assert_eq!((cfg.token(), cfg.token_symbol()), (Some(USDC), "USDC"));
+        // The installer now writes `token` and `token_symbol`.
+        let cfg = with(serde_json::json!({"token": USDT, "token_symbol": "USDT"})).unwrap();
+        assert_eq!((cfg.token(), cfg.token_symbol()), (Some(USDT), "USDT"));
+        let text = serde_json::to_string(&cfg).unwrap();
+        assert!(!text.contains("usdc"), "{text}");
+        // Both, the same address in any case: fine.
+        let cfg =
+            with(serde_json::json!({"token": USDC, "usdc": USDC.to_ascii_lowercase()})).unwrap();
+        assert_eq!(cfg.token(), Some(USDC));
+        // Both, different addresses: refused.
+        let e = with(serde_json::json!({"token": USDT, "usdc": USDC})).unwrap_err();
+        assert!(e.contains("different addresses"), "{e}");
+        for (extra, key) in [
+            (serde_json::json!({"token": "0x12"}), "token:"),
+            (serde_json::json!({"usdc": "USDC"}), "usdc:"),
+            (serde_json::json!({"token_symbol": ""}), "token_symbol:"),
+            (
+                serde_json::json!({"token_symbol": "<b>USDT"}),
+                "token_symbol:",
+            ),
+            (
+                serde_json::json!({"token_symbol": "A".repeat(TOKEN_SYMBOL_MAX + 1)}),
+                "token_symbol:",
+            ),
+        ] {
+            let e = with(extra).unwrap_err();
+            assert!(e.starts_with(key), "{e}");
+        }
     }
 
     #[test]

@@ -412,6 +412,7 @@ mod tests {
         let start = Start::Fresh {
             role: Role::Control,
             network: Network::Sepolia,
+            token: sulam_core::Token::Usdc,
             config: None,
         };
         let no_terminal = || acme::agree(None, false, |_| panic!("no terminal"));

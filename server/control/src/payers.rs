@@ -1,4 +1,5 @@
-//! Who paid an order: the wallets that sent USDC to its budget address
+//! Who paid an order: the wallets that sent the service's token (USDC or
+//! USDT, `token` in the config) to its budget address
 //! (docs/design/control.md#sanctions-list). Eravon reads funding only as a
 //! balance and reports no sender (docs/design/eravon.md, "What Sulam needs
 //! from Eravon", item 3), so the control server reads the token's
@@ -35,16 +36,18 @@ pub const CHUNK: u64 = 10_000;
 /// The smallest chunk tried before an endpoint counts as not answering.
 pub const CHUNK_MIN: u64 = 100;
 
-/// The lowercase senders of USDC to `budget` (each once), from the first
-/// endpoint that answers. `Err` when none does, or none shows a payment.
+/// The lowercase senders of the service's token to `budget` (each once),
+/// from the first endpoint that answers. `Err` when none does, or none
+/// shows a payment.
 pub async fn senders(cfg: &Config, budget: &str, seen_at: i64) -> Result<Vec<String>, ()> {
     let urls = cfg.rpc_urls.clone();
-    let usdc = cfg.usdc.clone();
+    let token = cfg.token().map(str::to_string);
+    let symbol = cfg.token_symbol().to_string();
     let chain = cfg.chain_id;
     let budget = budget.to_ascii_lowercase();
     tokio::task::spawn_blocking(move || {
-        let Some(usdc) = usdc else {
-            crate::log::line("payer screening: no USDC token address (usdc) in the config");
+        let Some(token) = token else {
+            crate::log::line("payer screening: no token address (token) in the config");
             return Err(());
         };
         if urls.is_empty() {
@@ -52,7 +55,8 @@ pub async fn senders(cfg: &Config, budget: &str, seen_at: i64) -> Result<Vec<Str
             return Err(());
         }
         for url in &urls {
-            match Rpc::new(url).senders(chain, &usdc, &budget, seen_at - LOOKBACK_SECS) {
+            match Rpc::new(url).senders(chain, (&symbol, &token), &budget, seen_at - LOOKBACK_SECS)
+            {
                 Ok(s) => return Ok(s),
                 Err(why) => crate::log::line(&format!(
                     "payer screening: endpoint {} gave no answer ({why})",
@@ -95,10 +99,11 @@ impl Rpc<'_> {
         Ok(lo)
     }
 
+    /// The senders of the token at `token`, named `symbol` in errors.
     fn senders(
         &self,
         chain: u64,
-        usdc: &str,
+        (symbol, token): (&str, &str),
         budget: &str,
         since: i64,
     ) -> Result<Vec<String>, Why> {
@@ -106,14 +111,14 @@ impl Rpc<'_> {
         let latest = self.quantity("eth_blockNumber", json!([]))?;
         let from = self.first_block_at(since, latest)?;
         let to_topic = format!("0x{:0>64}", budget.trim_start_matches("0x"));
-        let usdc = usdc.to_ascii_lowercase();
+        let token = token.to_ascii_lowercase();
         let mut out: Vec<String> = Vec::new();
         let mut found = false;
         let (mut start, mut chunk) = (from, CHUNK);
         while start <= latest {
             let end = latest.min(start.saturating_add(chunk - 1));
             let filter = json!([{
-                "address": usdc,
+                "address": token,
                 "fromBlock": format!("0x{start:x}"),
                 "toBlock": format!("0x{end:x}"),
                 "topics": [TRANSFER_TOPIC, Value::Null, to_topic],
@@ -144,7 +149,7 @@ impl Rpc<'_> {
                         .unwrap_or("")
                         .to_ascii_lowercase()
                 };
-                if !addr.eq_ignore_ascii_case(&usdc)
+                if !addr.eq_ignore_ascii_case(&token)
                     || topic(0) != TRANSFER_TOPIC
                     || topic(2) != to_topic
                 {
@@ -161,7 +166,7 @@ impl Rpc<'_> {
             start = end + 1;
         }
         if !found {
-            return Err("no USDC transfer to the order found".into());
+            return Err(format!("no {symbol} transfer to the order found"));
         }
         Ok(out)
     }

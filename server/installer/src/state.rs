@@ -12,9 +12,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use sulam_core::Network;
+use sulam_core::{Network, Token};
 
-use crate::config::{Config, Plan, USDC_DECIMALS, units};
+use crate::config::{Config, Plan, TOKEN_DECIMALS, units};
 use crate::fsutil;
 use crate::preflight::Role;
 
@@ -207,7 +207,7 @@ pub struct PlanSettings {
     pub title: String,
     pub gb: u64,
     pub days: u32,
-    /// Price in USDC, as written in sulam.toml.
+    /// Price in the install's token, as written in sulam.toml.
     pub price: String,
     pub delivery_hours: u32,
 }
@@ -238,7 +238,7 @@ impl PlanSettings {
     /// Whether `p` has these settings. Prices are compared as amounts, so
     /// "5" and "5.0" are the same.
     pub fn same_as(&self, p: &Plan) -> bool {
-        let amount = |t: &str| units(t, USDC_DECIMALS).ok();
+        let amount = |t: &str| units(t, TOKEN_DECIMALS).ok();
         self.title == p.title
             && self.gb == p.gb
             && self.days == p.days
@@ -358,6 +358,12 @@ pub struct State {
     pub schema: u32,
     role: String,
     network: String,
+    /// The token the service is paid in (`--token`, "usdc" or "usdt";
+    /// docs/design/chains.md, "One token per install"). A state written
+    /// before this field reads as "usdc". Not named "token": the state
+    /// never holds the word, so a join token cannot hide in it.
+    #[serde(default = "usdc_name")]
+    currency: String,
     /// The `--config` file, as an absolute path, read again on `--resume`.
     pub config: Option<PathBuf>,
     /// The steps done, in the order they finished.
@@ -381,12 +387,18 @@ pub struct State {
     pub node_terms_agreed: Option<String>,
 }
 
+fn usdc_name() -> String {
+    Token::Usdc.name().into()
+}
+
 impl State {
+    /// A new state, paid in USDC; [`State::paid_in`] picks another token.
     pub fn new(role: Role, network: Network, config: Option<PathBuf>) -> State {
         State {
             schema: SCHEMA,
             role: role.name().into(),
             network: network.name().into(),
+            currency: usdc_name(),
             config,
             done: Vec::new(),
             components: BTreeMap::new(),
@@ -403,6 +415,17 @@ impl State {
 
     pub fn network(&self) -> Network {
         Network::from_name(&self.network).expect("checked in load")
+    }
+
+    /// The same state, paid in `token`.
+    pub fn paid_in(mut self, token: Token) -> State {
+        self.currency = token.name().into();
+        self
+    }
+
+    /// The token the service is paid in.
+    pub fn token(&self) -> Token {
+        Token::from_name(&self.currency).expect("checked in load")
     }
 
     /// The programs installed from local builds (`--binaries`), by name.
@@ -484,9 +507,12 @@ impl State {
                 state.schema
             ));
         }
-        if Role::parse(&state.role).is_none() || Network::from_name(&state.network).is_none() {
+        if Role::parse(&state.role).is_none()
+            || Network::from_name(&state.network).is_none()
+            || Token::from_name(&state.currency).is_none()
+        {
             return Err(format!(
-                "{} names an unknown role or network",
+                "{} names an unknown role, network or currency",
                 path.display()
             ));
         }
@@ -538,6 +564,28 @@ mod tests {
         .unwrap();
         let s = State::load(&path).unwrap().unwrap();
         assert_eq!(s.seller, Seller::default());
+        // Written before --token: paid in USDC.
+        assert_eq!(s.token(), Token::Usdc);
+    }
+
+    #[test]
+    fn the_token_is_kept_and_an_unknown_one_refused() {
+        let t = TestDir::new("state-token");
+        let path = t.0.join("s.json");
+        let s = State::new(Role::All, Network::Sepolia, None).paid_in(Token::Usdt);
+        s.save(&path).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"currency\": \"usdt\""), "{text}");
+        let back = State::load(&path).unwrap().unwrap();
+        assert_eq!(back.token(), Token::Usdt);
+        assert_eq!(back, s);
+
+        fs::write(&path, text.replace("\"usdt\"", "\"dai\"")).unwrap();
+        assert!(
+            State::load(&path)
+                .unwrap_err()
+                .contains("unknown role, network or currency")
+        );
     }
 
     #[test]

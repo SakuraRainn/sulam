@@ -280,6 +280,25 @@ async fn an_ended_order_never_opened_keeps_the_refund_guidance() {
     assert!(en.contains(ENDED_EN), "{en}");
 }
 
+/// A USDT shop says USDT, in both languages, and never USDC.
+#[tokio::test]
+async fn a_usdt_shop_names_usdt() {
+    let mut env = Env::new("pages-usdt", true);
+    env.cfg.token = Some(USDT.into());
+    env.cfg.token_symbol = Some("USDT".into());
+    env.cfg.plans[0].price = "5 USDT".into();
+    let app = env.open();
+    let en = page(&app, "/?lang=en").await;
+    assert!(en.contains("USDT on Sepolia (test) only."), "{en}");
+    assert!(en.contains("You pay in USDT from your own wallet"), "{en}");
+    assert!(en.contains("5 USDT"), "{en}");
+    assert!(!en.contains("USDC"), "{en}");
+    let zh = page(&app, "/?lang=zh").await;
+    assert!(zh.contains("只收 Sepolia（测试网） 上的 USDT。"), "{zh}");
+    assert!(zh.contains("通过 Eravon 应用以 USDT 付款"), "{zh}");
+    assert!(!zh.contains("USDC"), "{zh}");
+}
+
 #[tokio::test]
 async fn the_unpaid_page_and_the_shop_in_both_languages() {
     let env = Env::new("pages-unpaid", true);

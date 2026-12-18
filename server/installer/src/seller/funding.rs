@@ -1,11 +1,12 @@
 //! Step 5: funding (docs/design/installer.md, "Setup flow").
 //!
-//! Shows the seller address and waits until it holds ETH for gas and USDC
-//! for judge fees and deposits. Reads, every `funding.poll_seconds`:
+//! Shows the seller address and waits until it holds ETH for gas and the
+//! service's token (USDC or USDT, `--token`) for judge fees and deposits.
+//! Reads, every `funding.poll_seconds`:
 //!
-//! - USDC: `seller-fund-check --token <USDC>` answers `balance`, the vault's
-//!   token balance in smallest units (CLI-SCHEMA.md §5; the vault's balance is
-//!   the ERC-20 balance of the fund address,
+//! - The token: `seller-fund-check --token <address>` answers `balance`, the
+//!   vault's token balance in smallest units (CLI-SCHEMA.md §5; the vault's
+//!   balance is the ERC-20 balance of the fund address,
 //!   ../eravon/crates/eravon-goods/src/fund.rs `state`). The vault here is
 //!   the seller key itself: `seller-payways-set --fund-own true` first, a
 //!   local setting that sends nothing (its answer has no send members,
@@ -23,19 +24,20 @@
 use std::time::Duration;
 
 use serde_json::Value;
-use sulam_core::Network;
+use sulam_core::{Network, Token};
 
-use crate::config::{USDC_DECIMALS, decimal};
+use crate::config::{TOKEN_DECIMALS, decimal};
 use crate::eravon::Fail;
 use crate::install::Ctx;
 
-use super::{Session, open, said, seller_address, usdc};
+use super::{Session, open, said, seller_address};
 
 pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     let address = seller_address(ctx)?;
     let network = ctx.state.network();
     let need_wei = ctx.config.funding.min_wei(network)?;
-    let need_usdc = ctx.config.funding.min_usdc_units(&ctx.config.vault)?;
+    let token = ctx.state.token();
+    let need_token = ctx.config.funding.min_token_units(&ctx.config.vault)?;
     let every = Duration::from_secs(ctx.config.funding.poll_seconds);
     let s = open(ctx)?;
     s.call("seller-payways-set", &[("--fund-own", "true")])
@@ -46,10 +48,11 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         network.name()
     );
     sulam_core::outln!(
-        "    at least {} ETH for gas, and {} USDC ({}) for judge fees and deposits.",
+        "    at least {} ETH for gas, and {} {} ({}) for judge fees and deposits.",
         decimal(need_wei, 18),
-        decimal(need_usdc, USDC_DECIMALS),
-        usdc(network)
+        decimal(need_token, TOKEN_DECIMALS),
+        token.symbol(),
+        token.address(network)
     );
     if network == Network::Sepolia {
         sulam_core::outln!("  Sepolia faucets (test coins, no value):");
@@ -57,7 +60,16 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
             "    ETH:  https://cloud.google.com/application/web3/faucet/ethereum/sepolia"
         );
         sulam_core::outln!("    ETH:  https://www.alchemy.com/faucets/ethereum-sepolia");
-        sulam_core::outln!("    USDC: https://faucet.circle.com/ (Ethereum Sepolia)");
+        match token {
+            Token::Usdc => {
+                sulam_core::outln!("    USDC: https://faucet.circle.com/ (Ethereum Sepolia)")
+            }
+            // No faucet for this test USDT is linked: none was checked.
+            Token::Usdt => sulam_core::outln!(
+                "    USDT: Sulam links no faucet for the test USDT; it must be {}.",
+                token.address(network)
+            ),
+        }
     }
     sulam_core::outln!(
         "  Waiting for the funds. Ctrl-C stops; `sulam install --resume` waits again."
@@ -65,23 +77,25 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
 
     let mut last = None;
     loop {
-        match read(&s, network) {
-            Ok((wei, usdc_units)) => {
-                if wei >= need_wei && usdc_units >= need_usdc {
+        match read(&s, network, token) {
+            Ok((wei, held)) => {
+                if wei >= need_wei && held >= need_token {
                     sulam_core::outln!(
-                        "  funded: {} ETH, {} USDC.",
+                        "  funded: {} ETH, {} {}.",
                         decimal(wei, 18),
-                        decimal(usdc_units, USDC_DECIMALS)
+                        decimal(held, TOKEN_DECIMALS),
+                        token.symbol()
                     );
                     return Ok(());
                 }
-                if last != Some((wei, usdc_units)) {
+                if last != Some((wei, held)) {
                     sulam_core::outln!(
-                        "  holds {} ETH and {} USDC; waiting…",
+                        "  holds {} ETH and {} {}; waiting…",
                         decimal(wei, 18),
-                        decimal(usdc_units, USDC_DECIMALS)
+                        decimal(held, TOKEN_DECIMALS),
+                        token.symbol()
                     );
-                    last = Some((wei, usdc_units));
+                    last = Some((wei, held));
                 }
             }
             Err(Retry(e)) => {
@@ -107,8 +121,8 @@ fn sort(verb: &str, e: Fail) -> ReadError {
     }
 }
 
-/// The seller key's ETH (wei) and the vault's USDC (smallest units).
-fn read(s: &Session, network: Network) -> Result<(u128, u128), ReadError> {
+/// The seller key's ETH (wei) and the vault's `token` (smallest units).
+fn read(s: &Session, network: Network, token: Token) -> Result<(u128, u128), ReadError> {
     let chain = network.chain_id();
     let w = s
         .call("seller-wallet-balance", &[])
@@ -119,7 +133,7 @@ fn read(s: &Session, network: Network) -> Result<(u128, u128), ReadError> {
         ))
     })?;
     let f = s
-        .call("seller-fund-check", &[("--token", usdc(network))])
+        .call("seller-fund-check", &[("--token", token.address(network))])
         .map_err(|e| sort("seller-fund-check", e))?;
     let bal = amount(f.get("balance"))
         .ok_or_else(|| Stop("seller-fund-check: no balance in its answer".into()))?;
@@ -154,7 +168,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn reads_eth_by_chain_and_usdc_from_the_vault() {
+    fn reads_eth_by_chain_and_the_token_from_the_vault() {
         let v = json!({"chains":[{"chainId":1,"native":"5"},{"chainId":11155111,"native":"70000000000000000"}],"native":"5"});
         assert_eq!(native_of(&v, 11_155_111), Some(70_000_000_000_000_000));
         assert_eq!(native_of(&json!({"native":"9"}), 10), Some(9));
@@ -164,12 +178,44 @@ mod tests {
     }
 
     fn run_with(w: &World) -> Result<(), String> {
+        run_in(w, Token::Usdc)
+    }
+
+    fn run_in(w: &World, token: Token) -> Result<(), String> {
         let root = w.t.root();
         let mut r = runner();
-        let mut ctx = Ctx::for_test(&root, w.state(true), &mut r);
+        let mut ctx = Ctx::for_test(&root, w.state(true).paid_in(token), &mut r);
         ctx.eravon_bin = Some(w.fake.seat.bin.clone());
         ctx.config.funding.poll_seconds = 0;
         run(&mut ctx)
+    }
+
+    #[test]
+    fn a_usdt_install_checks_the_vault_for_usdt() {
+        let w = World::new("funding-usdt", true);
+        w.fake.answer("seller-payways-set", r#"{"ok":true}"#, 0);
+        w.fake.answer(
+            "seller-wallet-balance",
+            r#"{"ok":true,"native":"60000000000000000"}"#,
+            0,
+        );
+        w.fake.answer(
+            "seller-fund-check",
+            r#"{"ok":true,"balance":"25000000"}"#,
+            0,
+        );
+        run_in(&w, Token::Usdt).unwrap();
+        let checks: Vec<_> = w
+            .fake
+            .calls()
+            .into_iter()
+            .filter(|c| c.starts_with("seller-fund-check"))
+            .collect();
+        assert_eq!(checks.len(), 1);
+        assert!(
+            checks[0].contains("--token 0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0"),
+            "{checks:?}"
+        );
     }
 
     #[test]

@@ -36,7 +36,8 @@
 //! distribution, `owed(r)` is 0 after a withdrawal).
 //!
 //! No custody (AGENTS.md): the key only pays gas; `distribute()` and
-//! `withdraw()` move USDC only to the split's fixed recipients.
+//! `withdraw()` move the service's token (USDC or USDT) only to the split's
+//! fixed recipients.
 //!
 //! Logs: amounts and transaction hashes (public, on chain, not buyers'
 //! data); an endpoint by its host only; never the key, never a URL. The
@@ -50,6 +51,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use sulam_core::eth::{self, Fee, Key, Tx};
 
+use sulam_core::TOKEN_DECIMALS;
+
 use crate::config::{Config, PayoutConfig};
 use crate::rpc::{Fail, Why, host_of};
 
@@ -61,7 +64,8 @@ pub const STATUS_FILE: &str = "payout.status";
 const LOCK_FILE: &str = "payout.lock";
 /// Gas counted for one `withdraw` before `distribute()` is sent. A
 /// withdrawal is a token transfer and a few storage writes, under 80 000
-/// gas with USDC; this leaves room for a token that costs more.
+/// gas with USDC; this leaves room for a token that costs more, such as
+/// USDT.
 pub const WITHDRAW_GAS: u64 = 150_000;
 /// The tip when the node does not answer `eth_maxPriorityFeePerGas`.
 const DEFAULT_TIP: u128 = 1_000_000_000;
@@ -286,19 +290,20 @@ pub fn run_with(cfg: &Config, key: &Key, now: i64, timing: Timing) -> Report {
         rep.error = Some(e);
     }
     record(cfg, now, &rep);
-    log_outcome(p, key, &rep);
+    log_outcome(p, key, cfg.token_symbol(), &rep);
     drop(lock);
     rep
 }
 
-fn log_outcome(p: &PayoutConfig, key: &Key, r: &Report) {
-    let usdc = |n: Option<u128>| n.map_or("?".into(), |n| decimal(n, 6));
+/// Logs how the run ended; amounts in the token named `symbol`.
+fn log_outcome(p: &PayoutConfig, key: &Key, symbol: &str, r: &Report) {
+    let amount = |n: Option<u128>| n.map_or("?".into(), |n| decimal(n, TOKEN_DECIMALS));
     let line = match r.outcome {
         Outcome::Below => format!(
-            "payout: below the threshold (undistributed {} USDC, owed {} USDC, threshold {} USDC); nothing sent",
-            usdc(r.undistributed),
-            usdc(r.total_owed),
-            decimal(p.threshold.into(), 6)
+            "payout: below the threshold (undistributed {} {symbol}, owed {} {symbol}, threshold {} {symbol}); nothing sent",
+            amount(r.undistributed),
+            amount(r.total_owed),
+            decimal(p.threshold.into(), TOKEN_DECIMALS)
         ),
         Outcome::Paid => format!(
             "payout: done, {} transaction(s){}",
@@ -554,8 +559,9 @@ impl Job<'_> {
                 }),
             )?;
             crate::log::line(&format!(
-                "payout: distribute() of {} USDC mined, tx {tx}",
-                decimal(undistributed, 6)
+                "payout: distribute() of {} {} mined, tx {tx}",
+                decimal(undistributed, TOKEN_DECIMALS),
+                self.cfg.token_symbol()
             ));
             nonce += 1;
         }
@@ -595,9 +601,10 @@ impl Job<'_> {
                 }),
             )?;
             crate::log::line(&format!(
-                "payout: withdraw {} of {n} ({} USDC) mined, tx {tx}",
+                "payout: withdraw {} of {n} ({} {}) mined, tx {tx}",
                 i + 1,
-                decimal(amount, 6)
+                decimal(amount, TOKEN_DECIMALS),
+                self.cfg.token_symbol()
             ));
             nonce += 1;
         }
@@ -718,7 +725,7 @@ impl<'a> Rpc<'a> {
             .ok_or_else(|| "eth_call: not hex".into())
     }
 
-    /// A `uint256` view of the split, as u128 (USDC amounts fit).
+    /// A `uint256` view of the split, as u128 (token amounts fit).
     fn uint(&self, to: &[u8; 20], sig: &str, args: &[[u8; 32]]) -> Result<u128, String> {
         let b = self.eth_call(to, &eth::call_data(sig, args))?;
         word_u128(&b, 0).ok_or_else(|| format!("{sig}: not a number below 2^128"))

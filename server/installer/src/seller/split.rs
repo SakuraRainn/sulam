@@ -43,7 +43,7 @@ use crate::config::{Share, check_address};
 use crate::install::Ctx;
 
 use super::chain::MakeReader;
-use super::{open, said, seller_address, usdc};
+use super::{open, said, seller_address, token_address};
 use super::{payout_key, split_check};
 
 /// Keccak-256 of the deployed (runtime) code of `SulamSplit`.
@@ -97,10 +97,11 @@ pub fn run_on(ctx: &mut Ctx, reader: &MakeReader) -> Result<(), String> {
         ask_contributors(ctx, &donations)?
     };
     check_shares(&donations, &contributors)?;
-    let token = usdc(network);
+    let symbol = ctx.state.token().symbol();
+    let token = token_address(ctx);
 
     sulam_core::outln!(
-        "  The split contract (SulamSplit) for USDC {token} on {}:",
+        "  The split contract (SulamSplit) for {symbol} {token} on {}:",
         network.name()
     );
     show("donation", &donations);
@@ -110,7 +111,7 @@ pub fn run_on(ctx: &mut Ctx, reader: &MakeReader) -> Result<(), String> {
         sulam_core::outln!("  Checking the split you deployed at {split} on Sepolia.");
         let endpoints = split_check::endpoints(ctx)?;
         let chain = reader(ctx, endpoints);
-        split_check::verify(&*chain, &split, token, &donations, &contributors)?;
+        split_check::verify(&*chain, &split, (symbol, token), &donations, &contributors)?;
         sulam_core::outln!("  The code hash, the token and the shares match.");
         ctx.state.seller.split = Some(split.clone());
         ctx.save()?;
@@ -597,6 +598,51 @@ mod tests {
         assert!(e.contains("token"), "{e}");
         assert!(e.contains(&format!("expected {USDC}")), "{e}");
         assert!(e.contains(&format!("found {C}")), "{e}");
+    }
+
+    const USDT: &str = "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0";
+
+    #[test]
+    fn a_usdt_install_refuses_a_usdc_split_and_takes_a_usdt_one() {
+        let w = World::new("split-usdt-wrong", true);
+        w.fake.answer("seller-chain-list", CHAINS, 0);
+        let st = w.state(true).paid_in(sulam_core::Token::Usdt);
+        // The fake chain's split holds USDC.
+        let (res, _, split) = given(&w, st, None, |_| {});
+        let e = res.unwrap_err();
+        assert!(e.contains("token (the install's USDT)"), "{e}");
+        assert!(e.contains(&format!("expected {USDT}")), "{e}");
+        assert_eq!(split, None);
+
+        let w = World::new("split-usdt", true);
+        w.fake.answer("seller-chain-list", CHAINS, 0);
+        w.fake.answer("seller-payout-set", PAYOUT, 0);
+        let st = w.state(true).paid_in(sulam_core::Token::Usdt);
+        let (res, _, split) = given(&w, st, None, |c| c.token = USDT.to_ascii_lowercase());
+        res.unwrap();
+        assert_eq!(split.as_deref(), Some(S));
+    }
+
+    #[test]
+    fn a_usdt_install_prints_a_usdt_deployment() {
+        let w = World::new("split-usdt-stop", true);
+        let root = w.t.root();
+        let mut r = runner();
+        let st = w.state(true).paid_in(sulam_core::Token::Usdt);
+        let mut ctx = Ctx::for_test(&root, st, &mut r);
+        ctx.config.split.donations = vec![share(A, 300)];
+        ctx.config.split.contributors = vec![share(B, 9700)];
+        let token = super::super::token_address(&ctx);
+        assert_eq!(token, USDT);
+        let e = run(&mut ctx).unwrap_err();
+        assert!(e.contains("not available yet"), "{e}");
+        // The constructor's token is the install's.
+        let (initcode, _) = artifact().unwrap();
+        let usdt = deployment(&initcode, USDT, &[share(A, 300)], &[share(B, 9700)]).unwrap();
+        let usdc = deployment(&initcode, USDC, &[share(A, 300)], &[share(B, 9700)]).unwrap();
+        assert_ne!(usdt, usdc);
+        let word = &usdt[initcode.len()..initcode.len() + 32];
+        assert_eq!(hex(&word[12..]), USDT.to_ascii_lowercase());
     }
 
     #[test]

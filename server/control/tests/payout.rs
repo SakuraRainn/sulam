@@ -22,10 +22,11 @@ const R: [&str; 3] = [
 const SECRET: &str = "0x4646464646464646464646464646464646464646464646464646464646464646";
 /// The address of [`SECRET`] (EIP-155's example key).
 const KEY_ADDRESS: &str = "0x9d8A62f656a8d1615C1294fd71e9CFb3E4855A4F";
-const USDC_1: u128 = 1_000_000;
+/// One whole token (USDC or USDT: 6 decimals).
+const ONE_TOKEN: u128 = 1_000_000;
 const ETH_1: u128 = 1_000_000_000_000_000_000;
 
-fn setup(tag: &str, split_usdc: u128) -> Env {
+fn setup(tag: &str, split_balance: u128) -> Env {
     let mut env = Env::new(tag, false);
     let key = env.root.join("payout.key");
     std::fs::write(&key, format!("{SECRET}\n")).unwrap();
@@ -34,12 +35,12 @@ fn setup(tag: &str, split_usdc: u128) -> Env {
         split: SPLIT.into(),
         key_address: KEY_ADDRESS.into(),
         key_file: Some(key),
-        threshold: 50 * USDC_1 as u64,
+        threshold: 50 * ONE_TOKEN as u64,
     });
     env.chain.state.lock().unwrap().split = Some(SplitSim {
         address: SPLIT.into(),
         recipients: vec![(R[0].into(), 300), (R[1].into(), 6700), (R[2].into(), 3000)],
-        balance: split_usdc,
+        balance: split_balance,
         owed: vec![0; 3],
         eth: ETH_1 / 10,
         base_fee: 10_000_000_000,
@@ -82,10 +83,10 @@ fn status(env: &Env) -> serde_json::Value {
 
 #[test]
 fn below_the_threshold_nothing_is_sent() {
-    let env = setup("payout-below", 50 * USDC_1 - 1);
+    let env = setup("payout-below", 50 * ONE_TOKEN - 1);
     let r = run(&env);
     assert_eq!(r.outcome, Outcome::Below);
-    assert_eq!(r.undistributed, Some(50 * USDC_1 - 1));
+    assert_eq!(r.undistributed, Some(50 * ONE_TOKEN - 1));
     assert!(sent(&env).is_empty());
     assert!(
         !env.chain
@@ -101,7 +102,7 @@ fn below_the_threshold_nothing_is_sent() {
 
 #[test]
 fn at_the_threshold_it_distributes_then_withdraws_in_order() {
-    let env = setup("payout-paid", 100 * USDC_1);
+    let env = setup("payout-paid", 100 * ONE_TOKEN);
     let r = run(&env);
     assert_eq!(r.outcome, Outcome::Paid, "{:?}", r.error);
     assert_eq!(
@@ -122,7 +123,7 @@ fn at_the_threshold_it_distributes_then_withdraws_in_order() {
     });
     let s = status(&env);
     assert_eq!(s["outcome"], "paid");
-    // What the split holds after the run, not the 100 USDC read before it.
+    // What the split holds after the run, not the 100 read before it.
     assert_eq!(r.undistributed, Some(0));
     assert_eq!(s["undistributed"], "0");
     assert_eq!(s["total_owed"], "0");
@@ -147,7 +148,7 @@ fn at_the_threshold_it_distributes_then_withdraws_in_order() {
 
 #[test]
 fn without_enough_gas_it_warns_and_sends_nothing() {
-    let env = setup("payout-nogas", 100 * USDC_1);
+    let env = setup("payout-nogas", 100 * ONE_TOKEN);
     sim(&env, |s| s.eth = 1_000);
     let r = run(&env);
     assert_eq!(r.outcome, Outcome::NoGas);
@@ -161,7 +162,7 @@ fn without_enough_gas_it_warns_and_sends_nothing() {
 
 #[test]
 fn a_run_cut_off_after_distribute_sends_only_the_remaining_withdraws() {
-    let env = setup("payout-resume", 100 * USDC_1);
+    let env = setup("payout-resume", 100 * ONE_TOKEN);
     // The fourth transaction (the last withdraw) is refused.
     sim(&env, |s| s.refuse_send = Some(3));
     let r = run(&env);
@@ -177,13 +178,13 @@ fn a_run_cut_off_after_distribute_sends_only_the_remaining_withdraws() {
     );
     let s = status(&env);
     assert_eq!(s["pending_withdraws"], true);
-    // Read again after the sends: distributed, 30 USDC still owed.
+    // Read again after the sends: distributed, 30 still owed.
     assert_eq!(s["undistributed"], "0");
     assert_eq!(s["total_owed"], "30000000");
     assert!(s["warning"].as_str().unwrap().contains("failed"));
-    // What is left (30 USDC) is below the threshold: the status file says
+    // What is left (30) is below the threshold: the status file says
     // the run was cut off, so the next one finishes it.
-    assert_eq!(sim(&env, |s| s.total_owed()), 30 * USDC_1);
+    assert_eq!(sim(&env, |s| s.total_owed()), 30 * ONE_TOKEN);
 
     let r = run(&env);
     assert_eq!(r.outcome, Outcome::Paid, "{:?}", r.error);
@@ -203,7 +204,7 @@ fn a_run_cut_off_after_distribute_sends_only_the_remaining_withdraws() {
 
 #[test]
 fn a_pending_transaction_stops_the_run() {
-    let env = setup("payout-pending", 100 * USDC_1);
+    let env = setup("payout-pending", 100 * ONE_TOKEN);
     sim(&env, |s| s.pending = 1);
     let r = run(&env);
     assert_eq!(r.outcome, Outcome::Pending);
@@ -218,7 +219,7 @@ fn a_pending_transaction_stops_the_run() {
 
 #[test]
 fn a_second_run_at_the_same_time_sends_nothing() {
-    let env = setup("payout-lock", 100 * USDC_1);
+    let env = setup("payout-lock", 100 * ONE_TOKEN);
     std::fs::create_dir_all(&env.cfg.state_dir).unwrap();
     let held = std::fs::OpenOptions::new()
         .create(true)
@@ -236,7 +237,7 @@ fn a_second_run_at_the_same_time_sends_nothing() {
 
 #[test]
 fn a_frozen_recipient_is_skipped_and_blocks_no_one() {
-    let env = setup("payout-frozen", 100 * USDC_1);
+    let env = setup("payout-frozen", 100 * ONE_TOKEN);
     sim(&env, |s| s.frozen = Some(R[1].into()));
     let r = run(&env);
     assert_eq!(r.outcome, Outcome::Paid, "{:?}", r.error);
@@ -246,7 +247,7 @@ fn a_frozen_recipient_is_skipped_and_blocks_no_one() {
     );
     assert_eq!(r.skipped.len(), 1);
     assert!(status(&env)["warning"].as_str().unwrap().contains("revert"));
-    // Its 67 USDC stay owed; the next run sends nothing for it.
+    // Its 67 stay owed; the next run sends nothing for it.
     let r = run(&env);
     assert_eq!(r.skipped.len(), 1);
     assert_eq!(sent(&env).len(), 3);
@@ -254,7 +255,7 @@ fn a_frozen_recipient_is_skipped_and_blocks_no_one() {
 
 #[test]
 fn a_chain_without_a_base_fee_gets_legacy_transactions() {
-    let env = setup("payout-legacy", 60 * USDC_1);
+    let env = setup("payout-legacy", 60 * ONE_TOKEN);
     sim(&env, |s| s.legacy = true);
     let r = run(&env);
     assert_eq!(r.outcome, Outcome::Paid, "{:?}", r.error);
@@ -266,7 +267,7 @@ fn a_chain_without_a_base_fee_gets_legacy_transactions() {
 
 #[tokio::test]
 async fn the_queue_shows_the_payout() {
-    let env = setup("payout-queue", 100 * USDC_1);
+    let env = setup("payout-queue", 100 * ONE_TOKEN);
     let app = env.open();
     let q = sulam_control::admin::run(&app, sulam_control::admin::Cmd::Queue).await;
     assert_eq!(q["payout"]["configured"], true);
@@ -295,7 +296,7 @@ async fn the_queue_shows_the_payout() {
 #[test]
 fn the_logs_hold_amounts_and_hashes_never_the_key_or_the_url() {
     let logs = sulam_control::log::capture();
-    let env = setup("payout-logs", 100 * USDC_1);
+    let env = setup("payout-logs", 100 * ONE_TOKEN);
     // An endpoint that does not answer (nothing listens on port 1) comes
     // first: it is named by its host only.
     let mut cfg = env.cfg.clone();
@@ -317,6 +318,32 @@ fn the_logs_hold_amounts_and_hashes_never_the_key_or_the_url() {
     assert!(!text.contains(&SECRET[2..]), "{text}");
     let status = std::fs::read_to_string(payout::status_path(&env.cfg)).unwrap();
     assert!(!status.contains(&SECRET[2..]) && !status.contains(RPC_KEY));
+
+    // A USDT shop: the same lines name USDT. In this test, as the log
+    // capture is one for the whole binary.
+    let mut env = setup("payout-logs-usdt", 100 * ONE_TOKEN);
+    env.cfg.token = Some(USDT.into());
+    env.cfg.token_symbol = Some("USDT".into());
+    let r = payout::run_with(&env.cfg, &key(&env), T0, timing());
+    assert_eq!(r.outcome, Outcome::Paid, "{:?}", r.error);
+    let text = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
+    assert!(
+        text.contains("payout: distribute() of 100 USDT mined, tx 0x"),
+        "{text}"
+    );
+    assert!(text.contains("withdraw 2 of 3 (67 USDT) mined"), "{text}");
+    let env = setup("payout-below-usdt", 10 * ONE_TOKEN);
+    let mut cfg = env.cfg.clone();
+    cfg.token_symbol = Some("USDT".into());
+    let r = payout::run_with(&cfg, &key(&env), T0, timing());
+    assert_eq!(r.outcome, Outcome::Below);
+    let text = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
+    assert!(
+        text.contains(
+            "payout: below the threshold (undistributed 10 USDT, owed 0 USDT, threshold 50 USDT)"
+        ),
+        "{text}"
+    );
 }
 
 #[test]

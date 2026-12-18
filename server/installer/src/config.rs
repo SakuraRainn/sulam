@@ -30,7 +30,8 @@
 //!
 //! [funding]                    # step 5: what the seller address must hold
 //! min_eth = "0.05"             # ETH for gas (default by network, see Funding)
-//! min_usdc = "25"              # USDC for judge fees and deposits
+//! min_token = "25"             # USDC or USDT (--token) for judge fees and
+//!                              # deposits; the older min_usdc still reads
 //! poll_seconds = 15
 //!
 //! [split]                      # step 6 (docs/proposal/mechanisms.md, G2)
@@ -43,10 +44,10 @@
 //! ]
 //! address = "0x…"              # Sepolia only: a split you deployed yourself
 //! rpc_url = "https://…"        # Sepolia node for checking it, if Eravon has none
-//! payout_threshold = "50"      # USDC: the daily payout runs from this much
+//! payout_threshold = "50"      # in the token: the daily payout runs from this much
 //!
 //! [vault]
-//! allowance = "25"             # step 7: USDC Eravon may draw for deposits
+//! allowance = "25"             # step 7: the token Eravon may draw for deposits
 //!
 //! [[judges]]                   # step 8: no default; at least one
 //! address = "0x…"              # a judge, or
@@ -58,7 +59,7 @@
 //! title = "100 GB / 30 days"   # published plan cannot change: give a
 //! gb = 100                     # changed plan a new id. One taken out stays
 //! days = 30                    # known to the control server, not for sale.
-//! price = "5"                  # USDC
+//! price = "5"                  # in the token (--token): USDC or USDT
 //! delivery_hours = 1           # Eravon's delivery window; default 1
 //!
 //! [[plans]]                    # id, title, gb, days and price are needed
@@ -211,16 +212,21 @@ impl Default for Install {
 /// and OP Mainnet, where gas costs a small fraction of that, 0.002 ETH; on
 /// Ethereum mainnet at 10–15 gwei, 0.1 ETH.
 ///
-/// USDC pays judge fees and deposits when cases open, drawn through the
-/// vault allowance of step 7; the default is that allowance, so the vault
-/// can be used in full. Keep it small: the server's key can spend the vault
+/// The service's token (USDC or USDT, `--token`) pays judge fees and
+/// deposits when cases open, drawn through the vault allowance of step 7;
+/// the default is that allowance, so the vault can be used in full. Keep it
+/// small: the server's key can spend the vault
 /// (docs/design/operations.md, "Keys and signing").
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Funding {
     /// ETH for gas, in ETH (e.g. "0.05"). Default by network.
     pub min_eth: Option<String>,
-    /// USDC for fees and deposits, in USDC. Default: `vault.allowance`.
+    /// The service's token for fees and deposits, in whole tokens.
+    /// Default: `vault.allowance`.
+    pub min_token: Option<String>,
+    /// The older name of `min_token`, from when Sulam took USDC only.
+    /// Still read; setting both is refused.
     pub min_usdc: Option<String>,
     /// Seconds between two balance reads.
     pub poll_seconds: u64,
@@ -230,6 +236,7 @@ impl Default for Funding {
     fn default() -> Funding {
         Funding {
             min_eth: None,
+            min_token: None,
             min_usdc: None,
             poll_seconds: 15,
         }
@@ -247,18 +254,26 @@ impl Funding {
         units(text, 18).map_err(|e| format!("funding.min_eth: {e}"))
     }
 
-    /// The USDC needed, in its smallest units.
-    pub fn min_usdc_units(&self, vault: &Vault) -> Result<u128, String> {
-        match &self.min_usdc {
-            Some(t) => units(t, USDC_DECIMALS).map_err(|e| format!("funding.min_usdc: {e}")),
-            None => vault.allowance_units(),
+    /// The service's token needed, in its smallest units.
+    pub fn min_token_units(&self, vault: &Vault) -> Result<u128, String> {
+        match (&self.min_token, &self.min_usdc) {
+            (Some(_), Some(_)) => Err(
+                "funding: min_token and min_usdc are the same setting; keep min_token only".into(),
+            ),
+            (Some(t), None) => {
+                units(t, TOKEN_DECIMALS).map_err(|e| format!("funding.min_token: {e}"))
+            }
+            (None, Some(t)) => {
+                units(t, TOKEN_DECIMALS).map_err(|e| format!("funding.min_usdc: {e}"))
+            }
+            (None, None) => vault.allowance_units(),
         }
     }
 }
 
-/// USDC has 6 decimals on every chain Sulam takes
-/// (../eravon/crates/eravon-literals/src/constants.rs, settlement tokens).
-pub const USDC_DECIMALS: u32 = 6;
+/// USDC and USDT have 6 decimals on every chain Sulam takes
+/// (sulam_core::TOKEN_DECIMALS).
+pub const TOKEN_DECIMALS: u32 = sulam_core::TOKEN_DECIMALS;
 
 /// One recipient of the split.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -292,20 +307,22 @@ pub struct Split {
     #[serde(default)]
     pub rpc_url: Option<String>,
     /// The daily payout (docs/design/split.md, "Payout") calls the split's
-    /// `distribute()` and `withdraw()` once it holds this much, in USDC.
+    /// `distribute()` and `withdraw()` once it holds this much, in the
+    /// service's token.
     /// Default [`PAYOUT_THRESHOLD`].
     #[serde(default)]
     pub payout_threshold: Option<String>,
 }
 
-/// The default payout threshold, in USDC (docs/design/split.md, "Payout").
+/// The default payout threshold, in the service's token
+/// (docs/design/split.md, "Payout").
 pub const PAYOUT_THRESHOLD: &str = "50";
 
 impl Split {
-    /// The payout threshold in USDC's smallest units.
+    /// The payout threshold in the token's smallest units.
     pub fn payout_threshold_units(&self) -> Result<u128, String> {
         let t = self.payout_threshold.as_deref().unwrap_or(PAYOUT_THRESHOLD);
-        let n = units(t, USDC_DECIMALS).map_err(|e| format!("split.payout_threshold: {e}"))?;
+        let n = units(t, TOKEN_DECIMALS).map_err(|e| format!("split.payout_threshold: {e}"))?;
         if n == 0 {
             return Err("split.payout_threshold: must be above 0".into());
         }
@@ -317,8 +334,9 @@ impl Split {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Vault {
-    /// The USDC allowance Eravon's logic contract may draw for judge fees
-    /// and deposits (`seller-fund-setup --amount`), in USDC.
+    /// The allowance of the service's token Eravon's logic contract may
+    /// draw for judge fees and deposits (`seller-fund-setup --amount`), in
+    /// whole tokens.
     pub allowance: String,
 }
 
@@ -332,7 +350,7 @@ impl Default for Vault {
 
 impl Vault {
     pub fn allowance_units(&self) -> Result<u128, String> {
-        units(&self.allowance, USDC_DECIMALS).map_err(|e| format!("vault.allowance: {e}"))
+        units(&self.allowance, TOKEN_DECIMALS).map_err(|e| format!("vault.allowance: {e}"))
     }
 }
 
@@ -401,7 +419,7 @@ pub struct Plan {
     /// Traffic, in GB of [`BYTES_PER_GB`] bytes.
     pub gb: u64,
     pub days: u32,
-    /// Price in USDC.
+    /// Price in the service's token (USDC or USDT), in whole tokens.
     pub price: String,
     /// Eravon's delivery window, in hours (docs/proposal/mechanisms.md:
     /// "Short (proposed: 1 hour), since provisioning is automatic").
@@ -477,7 +495,7 @@ impl Plan {
         if self.bytes().is_none() {
             return Err(format!("{at}.gb: at most {}", u64::MAX / BYTES_PER_GB));
         }
-        if units(&self.price, USDC_DECIMALS).map_err(|e| format!("{at}.price: {e}"))? == 0 {
+        if units(&self.price, TOKEN_DECIMALS).map_err(|e| format!("{at}.price: {e}"))? == 0 {
             return Err(format!("{at}.price: must be above 0"));
         }
         if self.delivery_hours == 0 || self.delivery_hours > 24 * 7 {
@@ -517,7 +535,7 @@ fn check_plan_id(id: &str) -> Result<(), String> {
 #[serde(deny_unknown_fields)]
 pub struct Control {
     /// JSON-RPC endpoints of the install's network, tried in order. The
-    /// control server reads the USDC `Transfer` logs to each order's budget
+    /// control server reads the token's `Transfer` logs to each order's budget
     /// address through them, to screen every payer
     /// (docs/design/control.md#sanctions-list); Eravon does not share its
     /// own. Asked at a prompt when absent. They may carry an access key:
@@ -709,7 +727,7 @@ impl Config {
         if let Some(t) = &c.funding.min_eth {
             units(t, 18).map_err(|e| format!("funding.min_eth: {e}"))?;
         }
-        c.funding.min_usdc_units(&c.vault)?;
+        c.funding.min_token_units(&c.vault)?;
         for s in c.split.donations.iter().chain(&c.split.contributors) {
             check_address(&s.address).map_err(|e| format!("split: {e}"))?;
             if s.bps == 0 || s.bps > 10_000 {
@@ -870,12 +888,25 @@ mod tests {
     }
 
     #[test]
+    fn min_token_and_the_older_min_usdc() {
+        let c = Config::parse("[funding]\nmin_token = \"10\"\n").unwrap();
+        assert_eq!(c.funding.min_token_units(&c.vault), Ok(10_000_000));
+        // A sulam.toml from before --token still reads.
+        let c = Config::parse("[funding]\nmin_usdc = \"12.5\"\n").unwrap();
+        assert_eq!(c.funding.min_token_units(&c.vault), Ok(12_500_000));
+        let e = Config::parse("[funding]\nmin_token = \"10\"\nmin_usdc = \"10\"\n").unwrap_err();
+        assert!(e.contains("min_token and min_usdc"), "{e}");
+        let e = Config::parse("[funding]\nmin_token = \"x\"\n").unwrap_err();
+        assert!(e.starts_with("funding.min_token:"), "{e}");
+    }
+
+    #[test]
     fn seller_sections_have_defaults() {
         let c = Config::parse("").unwrap();
         assert!(c.install.confirm_transactions);
         assert_eq!(c.plans(), [Plan::default()]);
         assert_eq!(c.vault.allowance_units(), Ok(25_000_000));
-        assert_eq!(c.funding.min_usdc_units(&c.vault), Ok(25_000_000));
+        assert_eq!(c.funding.min_token_units(&c.vault), Ok(25_000_000));
         assert_eq!(
             c.funding.min_wei(Network::Sepolia),
             Ok(50_000_000_000_000_000)
@@ -923,7 +954,7 @@ price = "7.5"
         );
         assert_eq!(c.plans()[0].price, "7.5");
         assert_eq!(c.plans()[0].title, "100 GB / 30 days");
-        // docs/design/split.md, "Payout": 50 USDC unless set.
+        // docs/design/split.md, "Payout": 50 of the token unless set.
         assert_eq!(c.split.payout_threshold_units(), Ok(50_000_000));
         let p = Config::parse("[split]\npayout_threshold = \"12.5\"\n").unwrap();
         assert_eq!(p.split.payout_threshold_units(), Ok(12_500_000));

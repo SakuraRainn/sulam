@@ -136,12 +136,56 @@ async fn no_endpoint_configured_flags_payer_unread() {
         outcome(&app).await,
         (OrderStatus::Flagged, Some("payer_unread".into()))
     );
-    let mut env = Env::new("payer-nousdc", true);
-    env.cfg.usdc = None;
+    let mut env = Env::new("payer-notoken", true);
+    env.cfg.token = None;
     let app = paid(&env).await;
     assert_eq!(
         outcome(&app).await,
         (OrderStatus::Flagged, Some("payer_unread".into()))
+    );
+}
+
+/// A USDT shop reads USDT's `Transfer` logs: a sanctioned USDT payer is
+/// found.
+#[tokio::test]
+async fn a_usdt_shop_reads_usdt_transfers() {
+    let mut env = Env::new("payer-usdt", true);
+    env.cfg.token = Some(USDT.into());
+    env.cfg.token_symbol = Some("USDT".into());
+    env.chain.state.lock().unwrap().token = Some(USDT.into());
+    env.chain.pay(BAD_PAYER);
+    let app = paid(&env).await;
+    assert_eq!(
+        outcome(&app).await,
+        (OrderStatus::Flagged, Some("sanctions_list_match".into()))
+    );
+}
+
+/// Payments in the other token are not the shop's: a USDC shop finds no
+/// USDT transfer, and the order waits for the operator.
+#[tokio::test]
+async fn another_tokens_transfers_are_not_read() {
+    let env = Env::new("payer-othertoken", true);
+    env.chain.state.lock().unwrap().token = Some(USDT.into());
+    let app = paid(&env).await;
+    assert_eq!(
+        outcome(&app).await,
+        (OrderStatus::Flagged, Some("payer_unread".into()))
+    );
+}
+
+/// A config written before `token` names the token `usdc`; it is read.
+#[tokio::test]
+async fn the_older_usdc_key_still_names_the_token() {
+    let mut env = Env::new("payer-legacy-usdc", true);
+    env.cfg.token = None;
+    env.cfg.token_symbol = None;
+    env.cfg.usdc = Some(USDC.into());
+    env.chain.pay(BAD_PAYER);
+    let app = paid(&env).await;
+    assert_eq!(
+        outcome(&app).await,
+        (OrderStatus::Flagged, Some("sanctions_list_match".into()))
     );
 }
 

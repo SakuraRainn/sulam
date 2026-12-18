@@ -6,7 +6,8 @@
 //! `0x…` address a line (`#` starts a comment), written by
 //! `sulam-control sanctions-fetch` (`crate::sanctions`). Three kinds of
 //! address are checked: the buyer's key and payout address from the
-//! receipt, and every wallet that sent USDC to the order's budget address
+//! receipt, and every wallet that sent the service's token (USDC or USDT)
+//! to the order's budget address
 //! (`crate::payers`).
 //!
 //! A hit, a missing, unreadable or stale list, or payers that cannot be
@@ -79,7 +80,7 @@ fn hit(set: &BTreeSet<String>, addresses: &[&str]) -> Option<String> {
 }
 
 /// Screens an order: `known` are the buyer's key and payout address; the
-/// payers are read from the chain (USDC sent to `budget` since
+/// payers are read from the chain (the service's token sent to `budget` since
 /// [`crate::payers::LOOKBACK_SECS`] before `seen_at`, when Sulam first saw
 /// the order). Never logs an address.
 pub async fn check(app: &App, known: &[&str], budget: &str, seen_at: i64) -> Option<String> {
