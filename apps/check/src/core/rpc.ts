@@ -3,7 +3,8 @@
 //
 // - POST JSON-RPC only, with no credentials, no referrer and no cache.
 // - At most 4 requests at a time per endpoint.
-// - On HTTP 429, 5xx or a network failure: back off 1, 2, then 4 seconds,
+// - On HTTP 429, a JSON-RPC "rate limit" answer, 5xx or a network failure:
+//   back off 1, 2, then 4 seconds,
 //   then move to the next endpoint (list reads) or give up (verdict reads).
 // - JSON-RPC batches of up to 20 calls where the endpoint takes them.
 // - Every request is noted in an in-memory log (method and params) that is
@@ -81,6 +82,17 @@ class Gate {
 
 class HttpFailure extends Error {}
 
+const RATE_LIMITED = /rate.?limit|too many requests|request limit|exceeded .*(quota|capacity)/i;
+
+/** A JSON-RPC answer that says "slow down": treated as HTTP 429. */
+function rateLimited(json: unknown): boolean {
+  const one = (r: unknown) => {
+    const e = (r as { error?: { code?: unknown; message?: unknown } } | null)?.error;
+    return !!e && (e.code === 429 || RATE_LIMITED.test(String(e.message ?? '')));
+  };
+  return Array.isArray(json) ? json.some(one) : one(json);
+}
+
 interface Call {
   readonly method: string;
   readonly params: readonly unknown[];
@@ -129,6 +141,7 @@ export class Endpoint {
         if (res.status >= 400) throw new RpcError(-32000, `http ${res.status}`);
         throw new HttpFailure('not JSON');
       }
+      if (rateLimited(json)) throw new HttpFailure('rate limited');
       return json;
     });
   }
@@ -245,10 +258,16 @@ export class Rpc {
         return await f(this.main);
       } catch (e) {
         if (!(e instanceof HttpFailure)) throw e;
-        if (this.current + 1 >= this.endpoints.length) throw new UnreachableError(`no endpoint answered (${e.message})`);
-        this.current++;
+        if (!this.next()) throw new UnreachableError(`no endpoint answered (${e.message})`);
       }
     }
+  }
+
+  /** Moves list reads to the next endpoint, if there is one. */
+  next(): boolean {
+    if (this.current + 1 >= this.endpoints.length) return false;
+    this.current++;
+    return true;
   }
 
   /** A list read: moves to the next endpoint when one fails. */
@@ -299,6 +318,8 @@ export interface RawLog {
 /** Anything that answers list reads: an Rpc, or one endpoint pinned for a cross-check. */
 export interface Lister {
   list(method: string, params: readonly unknown[]): Promise<unknown>;
+  /** Moves to another endpoint; absent where the reader is pinned to one. */
+  next?(): boolean;
 }
 
 /** One endpoint, no failover: for the cross-check reads. */
@@ -313,7 +334,8 @@ const hexNum = (n: number) => `0x${n.toString(16)}`;
 
 /**
  * `eth_getLogs` over [from, to] in chunks: start at 10,000 blocks, halve on a
- * refusal down to 1 block (then fail), double after 3 successes up to 500,000.
+ * refusal down to 1 block (then the next endpoint, or fail), double after 3
+ * successes up to 500,000, but never again past a span the endpoint refused.
  */
 export async function getLogs(
   rpc: Lister,
@@ -325,6 +347,7 @@ export async function getLogs(
   const out: RawLog[] = [];
   const seen = new Set<string>();
   let span = START_SPAN;
+  let cap = MAX_SPAN;
   let wins = 0;
   let at = from;
   while (at <= to) {
@@ -335,8 +358,17 @@ export async function getLogs(
       if (!Array.isArray(logs)) throw new RpcError(-32603, 'logs not a list');
     } catch (e) {
       if (!(e instanceof RpcError)) throw e;
-      if (span === 1) throw e;
+      if (span === 1) {
+        // The endpoint refuses even one block (some refuse eth_getLogs without
+        // an address): list reads move to the next endpoint.
+        if (!rpc.next?.()) throw e;
+        span = START_SPAN;
+        cap = MAX_SPAN;
+        wins = 0;
+        continue;
+      }
       span = Math.max(1, Math.floor(span / 2));
+      cap = span; // the endpoint refused more: never grow past what it took
       wins = 0;
       continue;
     }
@@ -349,7 +381,7 @@ export async function getLogs(
     at = end + 1;
     onProgress?.(at - from, to - from + 1);
     if (++wins >= 3) {
-      span = Math.min(MAX_SPAN, span * 2);
+      span = Math.min(cap, span * 2);
       wins = 0;
     }
   }

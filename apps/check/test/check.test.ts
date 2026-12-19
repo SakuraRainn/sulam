@@ -189,6 +189,19 @@ test('test 13: three 429 answers move list reads to the next endpoint', async ()
   assert.ok(rpc.log.some((x) => x.url === 'https://a.example'));
 });
 
+test('a JSON-RPC rate-limit answer is backed off and retried like HTTP 429', async () => {
+  const c = await shop();
+  let limited = 2;
+  const waits: number[] = [];
+  const { report } = await runCheck({ chain: SEPOLIA, seller: K.seller!, from: 12_000_000, endpoints: EPS }, {
+    sleep: async (ms) => { waits.push(ms); },
+    fetchImpl: c.fetch((_m, _p, r) => (limited-- > 0 ? { error: { code: -32005, message: 'rate-limit exceeded' } } : r)),
+  });
+  assert.deepEqual(waits.slice(0, 2), [1000, 2000]);
+  assert.equal(report.endpoints.main, EPS[0]);
+  assert.equal(report.level1.verdict, 'met');
+});
+
 test('test 13: the second endpoint disagrees on donationBps: L1.2 could not check', async () => {
   const c = await shop();
   let main = true;
@@ -233,11 +246,39 @@ test('test 14: an endpoint that refuses ranges above 2,000 blocks still yields e
   const want = c.logs.filter((l) => l.topics[0] === TOPIC.Transfer && l.topics[2] === addressTopic(K.split!));
   assert.equal(logs.length, want.length);
   assert.equal(new Set(logs.map((l) => `${l.transactionHash}:${l.logIndex}`)).size, logs.length);
+  // After a refusal the span never grows past what the endpoint took.
+  const before = rpc.log.length;
+  await getLogs(rpc, { address: USDC, topics: [TOPIC.Transfer] }, 12_000_000, 12_000_000 + 99_999);
+  const spans = rpc.log.slice(before).map((r) => {
+    const f = (r.params as { fromBlock: string; toBlock: string }[])[0]!;
+    return Number(BigInt(f.toBlock)) - Number(BigInt(f.fromBlock)) + 1;
+  });
+  const refused = spans.filter((n) => n > 2_000).length;
+  assert.ok(refused <= 3, `refused spans asked ${refused} times`);
   // A whole run under the same limit gives the same report as without it.
   const limited = await run(c);
   c.maxRange = Infinity;
   const free = await run(c);
   assert.equal(toJson(limited.report), toJson(free.report));
+});
+
+test('an endpoint that refuses eth_getLogs without an address: list reads move to the next one', async () => {
+  const c = await shop();
+  const { report, rpc } = await run(c, undefined, EPS);
+  const refusing = await runCheck({ chain: SEPOLIA, seller: K.seller!, from: 12_000_000, endpoints: EPS }, {
+    sleep: noSleep,
+    fetchImpl: async (url, init) => c.fetch((method, params, r) => {
+      const f = params[0] as { address?: unknown };
+      if (url === EPS[0] && method === 'eth_getLogs' && f.address === undefined) return { error: { code: -32600, message: 'Please specify an address' } };
+      return r;
+    })(url, init),
+  });
+  assert.equal(refusing.report.endpoints.main, EPS[1]);
+  assert.equal(refusing.report.orders.length, report.orders.length);
+  // The first endpoint still answers the views, so it serves as the cross-check.
+  assert.equal(refusing.report.endpoints.crossCheck, EPS[0]);
+  assert.equal(refusing.report.level1.verdict, 'met');
+  void rpc;
 });
 
 test('JSON-RPC batches: used where taken, one at a time where refused', async () => {
