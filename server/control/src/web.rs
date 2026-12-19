@@ -25,7 +25,28 @@ use crate::store::{CheckoutRec, Data, OrderRec, OrderStatus};
 use crate::subscription::{self, Format};
 use crate::util;
 
-pub const BODY_LIMIT: usize = 64 * 1024;
+/// The largest body of a public request (Finding 4 of the 2026-12-18
+/// review): a checkout, a Refund or Keep form, a signature.
+pub const BODY_LIMIT: usize = 4 * 1024;
+/// The largest body of a receipt paste: the receipt
+/// ([`crate::eravon::RECEIPT_MAX`]), percent-encoded at worst, and the
+/// form's other fields.
+pub const RECEIPT_BODY_LIMIT: usize = 3 * crate::eravon::RECEIPT_MAX + 1024;
+/// Connections the web listener serves at once.
+pub const MAX_CONNS: usize = 1024;
+
+/// The body each route takes, decided before it is read: receipt pastes
+/// their own limit, other posts [`BODY_LIMIT`], everything else none.
+pub fn gate(method: &str, path: &str, _peer: Option<&[u8]>) -> Result<usize, Resp> {
+    Ok(match (method, path) {
+        ("POST", "/api/receipt" | "/order/receipt") => RECEIPT_BODY_LIMIT,
+        ("POST", _) => BODY_LIMIT,
+        _ => 0,
+    })
+}
+
+/// The web listener's limits.
+pub const LIMITS: crate::http::Limits = crate::http::Limits::new(MAX_CONNS, gate);
 
 pub async fn handle(app: Arc<App>, req: Req) -> Resp {
     let path = req.path.clone();
@@ -684,5 +705,24 @@ async fn sub(app: &App, token: &str, req: &Req) -> Resp {
             .header("profile-update-interval", "12")
             .header("content-disposition", PROFILE_DISPOSITION),
         None => Resp::error(404, "not_found"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Finding 4 of the 2026-12-18 review: small bodies on public routes;
+    /// only a receipt paste takes a receipt's size.
+    #[test]
+    fn public_routes_take_small_bodies() {
+        assert_eq!(gate("GET", "/", None).unwrap(), 0);
+        assert_eq!(gate("GET", "/sub/x", None).unwrap(), 0);
+        assert_eq!(gate("POST", "/buy", None).unwrap(), BODY_LIMIT);
+        assert_eq!(gate("POST", "/api/checkout", None).unwrap(), BODY_LIMIT);
+        for p in ["/api/receipt", "/order/receipt"] {
+            let l = gate("POST", p, None).unwrap();
+            assert!(l > 3 * crate::eravon::RECEIPT_MAX && l < 64 * 1024, "{p}");
+        }
     }
 }

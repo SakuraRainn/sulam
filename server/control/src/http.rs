@@ -98,18 +98,53 @@ impl Resp {
     }
 }
 
+/// How long a client may take to send a request's headers, and then its
+/// body (Finding 4 of the 2026-12-18 review: a slow client holds a
+/// connection and its file descriptor only this long).
+pub const HEADER_READ_SECS: u64 = 15;
+pub const BODY_READ_SECS: u64 = 15;
+/// How long a TLS handshake may take.
+pub const HANDSHAKE_SECS: u64 = 10;
+
+/// The largest body of one request, decided from its method, path and
+/// client certificate (DER) before any byte of the body is read. `Err`
+/// is the answer, given without reading the body.
+pub type Gate = fn(&str, &str, Option<&[u8]>) -> Result<usize, Resp>;
+
+/// What one listener takes.
+#[derive(Clone, Copy)]
+pub struct Limits {
+    /// Connections served at once. One more is closed as soon as it is
+    /// accepted, before TLS.
+    pub max_conns: usize,
+    pub gate: Gate,
+    /// How long the body may take ([`BODY_READ_SECS`]).
+    pub body_read: Duration,
+}
+
+impl Limits {
+    pub const fn new(max_conns: usize, gate: Gate) -> Limits {
+        Limits {
+            max_conns,
+            gate,
+            body_read: Duration::from_secs(BODY_READ_SECS),
+        }
+    }
+}
+
 /// Serves one listener until the process ends. `handler` gets the client's
 /// certificate (DER) when TLS gave one, and the request.
 pub async fn serve<H, F>(
     listener: TcpListener,
     tls: Option<TlsAcceptor>,
-    body_limit: usize,
+    limits: Limits,
     handler: H,
 ) where
     H: Fn(Option<Vec<u8>>, Req) -> F + Send + Sync + 'static,
     F: Future<Output = Resp> + Send + 'static,
 {
     let handler = Arc::new(handler);
+    let slots = Arc::new(tokio::sync::Semaphore::new(limits.max_conns));
     loop {
         // The peer address is dropped here (G6).
         let (stream, _) = match listener.accept().await {
@@ -120,13 +155,22 @@ pub async fn serve<H, F>(
                 continue;
             }
         };
+        let Ok(slot) = slots.clone().try_acquire_owned() else {
+            // Full: closed at once, nothing read or logged.
+            drop(stream);
+            continue;
+        };
         let handler = handler.clone();
         let tls = tls.clone();
         tokio::spawn(async move {
+            let _slot = slot;
             match tls {
                 Some(acc) => {
-                    let Ok(Ok(s)) =
-                        tokio::time::timeout(Duration::from_secs(10), acc.accept(stream)).await
+                    let Ok(Ok(s)) = tokio::time::timeout(
+                        Duration::from_secs(HANDSHAKE_SECS),
+                        acc.accept(stream),
+                    )
+                    .await
                     else {
                         return;
                     };
@@ -136,15 +180,15 @@ pub async fn serve<H, F>(
                         .peer_certificates()
                         .and_then(|c| c.first())
                         .map(|c| c.as_ref().to_vec());
-                    conn(s, peer, body_limit, handler).await;
+                    conn(s, peer, limits, handler).await;
                 }
-                None => conn(stream, None, body_limit, handler).await,
+                None => conn(stream, None, limits, handler).await,
             }
         });
     }
 }
 
-async fn conn<S, H, F>(io: S, peer: Option<Vec<u8>>, body_limit: usize, handler: Arc<H>)
+async fn conn<S, H, F>(io: S, peer: Option<Vec<u8>>, limits: Limits, handler: Arc<H>)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     H: Fn(Option<Vec<u8>>, Req) -> F + Send + Sync + 'static,
@@ -154,7 +198,7 @@ where
         let handler = handler.clone();
         let peer = peer.clone();
         async move {
-            let resp = match to_req(req, body_limit).await {
+            let resp = match to_req(req, limits, peer.as_deref()).await {
                 // The handler runs in its own task, so a client that closes
                 // the connection does not cancel it halfway: a handler may be
                 // running Eravon, which can be sending a transaction and
@@ -169,12 +213,16 @@ where
     });
     let _ = hyper::server::conn::http1::Builder::new()
         .timer(TokioTimer::new())
-        .header_read_timeout(Duration::from_secs(15))
+        .header_read_timeout(Duration::from_secs(HEADER_READ_SECS))
         .serve_connection(TokioIo::new(io), svc)
         .await;
 }
 
-async fn to_req(req: hyper::Request<Incoming>, limit: usize) -> Result<Req, Resp> {
+async fn to_req(
+    req: hyper::Request<Incoming>,
+    limits: Limits,
+    peer: Option<&[u8]>,
+) -> Result<Req, Resp> {
     let (parts, body) = req.into_parts();
     let header = |name: hyper::header::HeaderName| -> String {
         parts
@@ -188,10 +236,13 @@ async fn to_req(req: hyper::Request<Incoming>, limit: usize) -> Result<Req, Resp
     };
     let user_agent = header(hyper::header::USER_AGENT);
     let accept_language = header(hyper::header::ACCEPT_LANGUAGE);
-    let body = Limited::new(body, limit)
-        .collect()
+    let limit = (limits.gate)(parts.method.as_str(), parts.uri.path(), peer)
+        .map_err(|r| r.header("connection", "close"))?;
+    let read = tokio::time::timeout(limits.body_read, Limited::new(body, limit).collect())
         .await
-        .map_err(|_| Resp::error(413, "body_too_large"))?
+        .map_err(|_| Resp::error(408, "body_timeout").header("connection", "close"))?;
+    let body = read
+        .map_err(|_| Resp::error(413, "body_too_large").header("connection", "close"))?
         .to_bytes()
         .to_vec();
     let mut r = Req::new(
@@ -244,7 +295,94 @@ pub fn web_tls(cert: &std::path::Path, key: &std::path::Path) -> Result<TlsAccep
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use tokio::io::AsyncWriteExt as _;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    const ANY: Limits = Limits::new(8, |_, _, _| Ok(1024));
+
+    async fn start(limits: Limits) -> std::net::SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(serve(listener, None, limits, |_, r: Req| async move {
+            Resp::error(200, &format!("got {}", r.body.len()))
+        }));
+        addr
+    }
+
+    async fn answer(s: &mut tokio::net::TcpStream) -> String {
+        let mut buf = Vec::new();
+        let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut buf)).await;
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    /// Finding 4: a body sent too slowly is cut off; the connection does
+    /// not stay open waiting for it.
+    #[tokio::test]
+    async fn a_slow_body_is_cut_off() {
+        let mut l = ANY;
+        l.body_read = Duration::from_millis(300);
+        let addr = start(l).await;
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        s.write_all(b"POST /x HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\nab")
+            .await
+            .unwrap();
+        let t = std::time::Instant::now();
+        let a = answer(&mut s).await;
+        assert!(a.starts_with("HTTP/1.1 408"), "{a}");
+        assert!(a.contains("body_timeout"), "{a}");
+        assert!(t.elapsed() < Duration::from_secs(3));
+    }
+
+    /// Finding 4: a refused path is answered from its headers, before its
+    /// (large) body is read.
+    #[tokio::test]
+    async fn the_gate_answers_before_the_body_is_read() {
+        let addr = start(Limits::new(8, |_, p, peer| {
+            if p == "/open" {
+                Ok(16)
+            } else if peer.is_none() {
+                Err(Resp::error(401, "client_certificate_required"))
+            } else {
+                Ok(1 << 20)
+            }
+        }))
+        .await;
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        s.write_all(b"POST /v1/report HTTP/1.1\r\nHost: x\r\nContent-Length: 8000000\r\n\r\n")
+            .await
+            .unwrap();
+        let a = answer(&mut s).await;
+        assert!(a.starts_with("HTTP/1.1 401"), "{a}");
+        // A small path takes only its own small body.
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        s.write_all(
+            b"POST /open HTTP/1.1\r\nHost: x\r\nContent-Length: 17\r\n\r\n01234567890123456",
+        )
+        .await
+        .unwrap();
+        let a = answer(&mut s).await;
+        assert!(a.starts_with("HTTP/1.1 413"), "{a}");
+    }
+
+    /// Finding 4: past the cap a new connection is closed at once; once a
+    /// connection ends, its slot is free again.
+    #[tokio::test]
+    async fn connections_past_the_cap_are_closed() {
+        let addr = start(Limits::new(1, |_, _, _| Ok(16))).await;
+        let held = tokio::net::TcpStream::connect(addr).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let _ = s.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n").await;
+        let a = answer(&mut s).await;
+        assert!(a.is_empty(), "{a}");
+        drop(held);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        s.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let a = answer(&mut s).await;
+        assert!(a.starts_with("HTTP/1.1 200"), "{a}");
+    }
 
     /// A buyer who closes the page while the order step runs must not stop
     /// it halfway: the handler finishes after the connection is gone.
@@ -254,7 +392,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let finished = Arc::new(AtomicBool::new(false));
         let f = finished.clone();
-        tokio::spawn(serve(listener, None, 1024, move |_, _| {
+        tokio::spawn(serve(listener, None, ANY, move |_, _| {
             let f = f.clone();
             async move {
                 tokio::time::sleep(Duration::from_millis(300)).await;

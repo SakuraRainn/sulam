@@ -303,14 +303,14 @@ async fn run(cfg: Config) -> Result<(), String> {
     tokio::spawn(http::serve(
         mgmt_l,
         Some(mgmt_tls),
-        mgmt::BODY_LIMIT,
+        mgmt::LIMITS,
         move |peer, req| mgmt::handle(a.clone(), peer, req),
     ));
     let a = app.clone();
     tokio::spawn(http::serve(
         web_l,
         web_tls,
-        web::BODY_LIMIT,
+        web::LIMITS,
         move |_peer, req| web::handle(a.clone(), req),
     ));
     let a = app.clone();
