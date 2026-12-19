@@ -4,7 +4,7 @@
 import { sameAddress } from './abi.ts';
 import type { Chain } from './chains.ts';
 import type { ReleaseLookup } from './release.ts';
-import type { SplitViews, ViewsRead } from './split.ts';
+import type { Proof, SplitViews, ViewsRead } from './split.ts';
 import type { Item, Rung, Verdict } from './types.ts';
 
 const pass = (id: Item['id']): Item => ({ id, status: 'pass' });
@@ -25,12 +25,24 @@ export function crossChecked(main: ViewsRead, second: ViewsRead | null, same: (a
   return { kind: 'read', views: main.views };
 }
 
-/** L1.1: the split's runtime code hash is one the release record lists. */
-export function checkL11(ev: SplitEvidence, release: ReleaseLookup): Item {
+/** Whether the split's runtime code hash is one the release record lists. */
+export function hashListed(ev: SplitEvidence, release: ReleaseLookup): boolean {
+  return release.ok && ev.kind === 'read'
+    && release.release.splitCodeHashes.some((h) => h.toLowerCase() === ev.views.codeHash.toLowerCase());
+}
+
+/**
+ * L1.1: the split's runtime code hash is one the release record lists, and
+ * the transaction that created it is proved (docs/design/split.md#proving-a-split).
+ * `proof` is null where it was not read; it is read only for a listed hash.
+ */
+export function checkL11(ev: SplitEvidence, release: ReleaseLookup, proof: Proof | null): Item {
   if (!release.ok) return unknown('L1.1', release.reason);
   if (ev.kind === 'failed') return ev.reason === 'no-code' ? fail('L1.1', 'no-code') : unknown('L1.1', ev.reason);
-  const ok = release.release.splitCodeHashes.some((h) => h.toLowerCase() === ev.views.codeHash.toLowerCase());
-  return ok ? pass('L1.1') : fail('L1.1', 'code-hash', { hash: ev.views.codeHash });
+  if (!hashListed(ev, release)) return fail('L1.1', 'code-hash', { hash: ev.views.codeHash });
+  if (!proof) return unknown('L1.1', 'creation-not-found');
+  if (!proof.ok) return proof.status === 'fail' ? fail('L1.1', proof.reason) : unknown('L1.1', proof.reason);
+  return pass('L1.1');
 }
 
 /** L1.2: the donation is at least the minimum, goes to the maintainers only, and the shares make the whole. */

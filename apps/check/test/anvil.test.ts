@@ -12,7 +12,7 @@ import { chainByKey } from '../src/core/chains.ts';
 import { checkL11, checkL12, crossChecked } from '../src/core/level1.ts';
 import { releaseFor } from '../src/core/release.ts';
 import { Rpc } from '../src/core/rpc.ts';
-import { readViews, sameViews } from '../src/core/split.ts';
+import { proveCreation, readViews, sameViews } from '../src/core/split.ts';
 import { K, USDC, XRAY } from './fixtures/chain.ts';
 
 const has = (bin: string) => {
@@ -56,7 +56,7 @@ before(async () => {
 });
 after(() => anvil?.kill());
 
-async function deploySplit(donation: [string, number][], contributors: [string, number][]): Promise<string> {
+async function deploySplit(donation: [string, number][], contributors: [string, number][], trailing = ''): Promise<string> {
   const dir = fileURLToPath(new URL('../../../contracts/split', import.meta.url));
   const creation = execFileSync('forge', ['inspect', 'SulamSplit', 'bytecode'], { cwd: dir, encoding: 'utf8' }).trim();
   const args = encode(
@@ -64,7 +64,7 @@ async function deploySplit(donation: [string, number][], contributors: [string, 
     [USDC, donation.map((d) => d[0]), donation.map((d) => BigInt(d[1])), contributors.map((d) => d[0]), contributors.map((d) => BigInt(d[1]))],
   );
   const [from] = (await raw('eth_accounts', [])) as string[];
-  const tx = await raw('eth_sendTransaction', [{ from, data: creation + args.slice(2), gas: '0x989680' }]);
+  const tx = await raw('eth_sendTransaction', [{ from, data: creation + args.slice(2) + trailing, gas: '0x989680' }]);
   type Receipt = { contractAddress: string; status: string };
   for (let i = 0; i < 100; i++) {
     const receipt = (await raw('eth_getTransactionReceipt', [tx])) as Receipt | null;
@@ -80,7 +80,11 @@ async function deploySplit(donation: [string, number][], contributors: [string, 
 async function level1(split: string) {
   const rpc = new Rpc([URL_A, URL_B]);
   const ev = crossChecked(await readViews(rpc.main, split), await readViews(rpc.crossCheck!, split), sameViews);
-  return [checkL11(ev, release), checkL12(ev, release, sepolia, USDC)].map((i) => [i.status, i.reason ?? null]);
+  const head = Number(BigInt((await raw('eth_blockNumber', [])) as string));
+  const proof = ev.kind === 'read' && release.ok
+    ? await proveCreation(rpc, rpc.crossCheck, split, ev.views, release.release.splitCreationCodes, 0, head)
+    : null;
+  return [checkL11(ev, release, proof), checkL12(ev, release, sepolia, USDC)].map((i) => [i.status, i.reason ?? null]);
 }
 
 test('anvil: a deployed sulam-split passes; 299 in storage fails L1.2; other code fails L1.1', { skip }, async () => {
@@ -103,6 +107,13 @@ test('anvil: a split paying a non-maintainer fails L1.2', { skip }, async () => 
   await raw('anvil_setCode', [USDC, '0x00']);
   const split = await deploySplit([[K.maintainer!, 300]], [[K.other!, 9700]]);
   assert.deepEqual(await level1(split), [['pass', null], ['fail', 'not-maintainer']]);
+});
+
+test('anvil: a split created with bytes after the arguments is not proved (L1.1)', { skip }, async () => {
+  await raw('anvil_setCode', [USDC, '0x00']);
+  // The constructor ignores the extra bytes: same runtime code, same views.
+  const split = await deploySplit([[XRAY, 300]], [[K.other!, 9700]], '00');
+  assert.deepEqual(await level1(split), [['fail', 'creation-not-proved'], ['pass', null]]);
 });
 
 test('anvil: whether the public CREATE2 deployer is present (reported, not required)', { skip }, async () => {

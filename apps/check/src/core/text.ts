@@ -141,6 +141,8 @@ const REASONS: Words = {
   'cross-check-failed': { en: 'the second endpoint did not answer', zh: '第二个节点没有回答' },
   'endpoints-disagree': { en: 'the endpoints disagree', zh: '节点的答案不一致' },
   'code-hash': { en: 'the split’s code is not the released sulam-split', zh: '分账合约的代码不是发布的 sulam-split' },
+  'creation-not-found': { en: 'the transaction that created the split was not found', zh: '没有找到创建分账合约的交易' },
+  'creation-not-proved': { en: 'the transaction that created the split is not a plain creation of sulam-split with these shares', zh: '创建分账合约的交易不是用这些份额对 sulam-split 的普通创建' },
   'donation-low': { en: 'the donation is below the minimum', zh: '捐赠低于最低份额' },
   'donation-sum': { en: 'donationBps is not the sum of the donation shares', zh: 'donationBps 不等于各捐赠份额之和' },
   'shares-not-whole': { en: 'the shares do not sum to 10000', zh: '份额之和不是 10000' },

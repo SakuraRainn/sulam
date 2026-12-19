@@ -8,13 +8,19 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  SEL, T, TOPIC, addressTopic, decode, encode, encodeCall, hexToBytes, bytesToHex, type AbiValue,
+  SEL, T, TOPIC, addressTopic, decode, encode, encodeCall, eventTopic, hexToBytes, bytesToHex, type AbiValue,
 } from '../../src/core/abi.ts';
 import { BOARD, MULTICALL3, chainByKey } from '../../src/core/chains.ts';
 import type { FetchLike } from '../../src/core/rpc.ts';
+import { SPLIT_INITCODE } from '../../src/core/split-initcode.ts';
+import { constructorArgs, createAddress } from '../../src/core/split.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const K = JSON.parse(readFileSync(join(here, 'keys.json'), 'utf8')) as Record<string, string>;
+// The splits are created by the seller's key with nonces 0 and 1, so their
+// creation can be proved (docs/design/split.md#proving-a-split).
+K.split = createAddress(K.seller!, 0n);
+K.split2 = createAddress(K.seller!, 1n);
 export const BUYER_ADDRESSES = Object.entries(K).filter(([k]) => k.startsWith('buyer')).map(([, v]) => v);
 export const BOARD_CODE = readFileSync(join(here, 'board-runtime.hex'), 'utf8').trim();
 export const SPLIT_CODE = readFileSync(join(here, 'split-runtime.hex'), 'utf8').trim();
@@ -73,14 +79,22 @@ export interface SplitSpec {
   donation: [string, number][];
   contributors: [string, number][];
   revert?: string[];
+  /**
+   * How the split was created. Default: a plain creation by the seller's key
+   * with the nonce that gives this address, the creation code and these
+   * shares. null: no RecipientSet logs, so no creation is found.
+   */
+  creation?: null | { from?: string; nonce?: number; to?: string | null; input?: string; status?: string; contractAddress?: string; block?: number; twoTxs?: boolean };
 }
+
+const RECIPIENT_SET = eventTopic('RecipientSet(address,uint256,bool)');
 
 export class FakeChain {
   head = 12_100_000;
   code = new Map<string, string>();
   logs: Log[] = [];
-  txs = new Map<string, { to: string; input: string; from: string }>();
-  receipts = new Map<string, { logs: { address: string; topics: string[]; data: string }[] }>();
+  txs = new Map<string, { to: string | null; input: string; from: string; nonce?: string }>();
+  receipts = new Map<string, { logs: { address: string; topics: string[]; data: string }[]; status?: string; contractAddress?: string | null }>();
   orders = new Map<string, OrderSpec>();
   splits = new Map<string, SplitSpec>();
   revokedSet = new Set<string>();
@@ -114,6 +128,26 @@ export class FakeChain {
   addSplit(s: SplitSpec): void {
     this.splits.set(lc(s.address), s);
     this.code.set(lc(s.address), s.code ?? SPLIT_CODE);
+    // Adding a split again replaces its creation.
+    this.logs = this.logs.filter((l) => !(lc(l.address) === lc(s.address) && l.topics[0] === RECIPIENT_SET));
+    if (s.creation === null) return;
+    const c = s.creation ?? {};
+    const from = c.from ?? K.seller!;
+    let nonce = c.nonce;
+    for (let n = 0; nonce === undefined && n < 16; n++) if (createAddress(from, BigInt(n)) === lc(s.address)) nonce = n;
+    const views = {
+      codeHash: '', token: s.token, donationBps: s.donationBps,
+      donation: s.donation.map(([address, shareBps]) => ({ address, shareBps })),
+      contributors: s.contributors.map(([address, shareBps]) => ({ address, shareBps })),
+    };
+    const block = c.block ?? 11_999_000;
+    const tx = this.txHash();
+    this.txs.set(tx, { to: c.to ?? null, from, nonce: hex(nonce ?? 99), input: c.input ?? `${SPLIT_INITCODE}${constructorArgs(views).slice(2)}` });
+    this.receipts.set(tx, { logs: [], status: c.status ?? '0x1', contractAddress: c.contractAddress ?? lc(s.address) });
+    [...s.donation.map((d) => [...d, true] as const), ...s.contributors.map((d) => [...d, false] as const)].forEach(([r, bps, don], i) => {
+      const t = c.twoTxs && i > 0 ? this.txHash() : tx;
+      this.pushLog({ address: s.address, topics: [RECIPIENT_SET, addressTopic(r)], data: encode([T.uint(256), T.bool], [BigInt(bps), don]), blockNumber: block, transactionHash: t });
+    });
   }
 
   addOrder(o: OrderSpec): void {

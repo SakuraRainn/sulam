@@ -22,11 +22,18 @@ const views = (over: Partial<SplitViews> = {}): SplitViews => ({
 const read = (v: SplitViews): SplitEvidence => ({ kind: 'read', views: v });
 const st = (i: Item) => [i.status, i.reason ?? null];
 
-test('L1.1: the released code hash passes, another fails, an unrecorded chain could not check', () => {
-  assert.deepEqual(st(checkL11(read(views()), rel)), ['pass', null]);
-  assert.deepEqual(st(checkL11(read(views({ codeHash: `0x${'00'.repeat(32)}` })), rel)), ['fail', 'code-hash']);
-  assert.deepEqual(st(checkL11({ kind: 'failed', reason: 'no-code' }, rel)), ['fail', 'no-code']);
-  assert.deepEqual(st(checkL11(read(views()), releaseFor(base))), ['unknown', 'no-release-recorded']);
+test('L1.1: the released code hash with a proved creation passes, another fails, an unrecorded chain could not check', () => {
+  const proved = { ok: true as const, tx: `0x${'11'.repeat(32)}` };
+  assert.deepEqual(st(checkL11(read(views()), rel, proved)), ['pass', null]);
+  assert.deepEqual(st(checkL11(read(views({ codeHash: `0x${'00'.repeat(32)}` })), rel, proved)), ['fail', 'code-hash']);
+  assert.deepEqual(st(checkL11({ kind: 'failed', reason: 'no-code' }, rel, null)), ['fail', 'no-code']);
+  assert.deepEqual(st(checkL11(read(views()), releaseFor(base), proved)), ['unknown', 'no-release-recorded']);
+});
+
+test('L1.1: the code hash alone is not enough (docs/design/split.md#proving-a-split)', () => {
+  assert.deepEqual(st(checkL11(read(views()), rel, null)), ['unknown', 'creation-not-found']);
+  assert.deepEqual(st(checkL11(read(views()), rel, { ok: false, status: 'fail', reason: 'creation-not-proved' })), ['fail', 'creation-not-proved']);
+  assert.deepEqual(st(checkL11(read(views()), rel, { ok: false, status: 'unknown', reason: 'endpoints-disagree' })), ['unknown', 'endpoints-disagree']);
 });
 
 test('L1.2: 300 to the Xray address passes', () => {

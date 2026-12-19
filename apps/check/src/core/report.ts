@@ -7,12 +7,12 @@ import {
   findOrders, listingFor, readListings, readOrderEvents, readState, readTerms,
   type Found, type Listing, type OrderEvents, type OrderState, type TermsRead,
 } from './eravon.ts';
-import { checkL11, checkL12, checkL13, crossChecked, verdict, type SplitEvidence } from './level1.ts';
+import { checkL11, checkL12, checkL13, crossChecked, hashListed, verdict, type SplitEvidence } from './level1.ts';
 import { releaseFor } from './release.ts';
 import { Rpc, RpcError, getLogs, pinned, type RpcOptions } from './rpc.ts';
 import { TOPIC, addressTopic } from './abi.ts';
 import { BOARD } from './chains.ts';
-import { readMoney, readViews, sameViews, type SplitMoney } from './split.ts';
+import { proveCreation, readMoney, readViews, sameViews, type Proof, type SplitMoney } from './split.ts';
 import type { Item, OrderRow, Phase, PlanRow, Report, SplitRow, Totals } from './types.ts';
 
 export interface CheckInput {
@@ -101,7 +101,13 @@ export async function runCheck(input: CheckInput, options: RpcOptions & { progre
     const [a, b] = await Promise.all([readViews(rpc.main, s), second ? readViews(second, s) : Promise.resolve(null)]);
     const ev = crossChecked(a, b, sameViews);
     evidence.set(s, ev);
-    items.set(s, [checkL11(ev, release), checkL12(ev, release, chain, shopToken)]);
+    // The creation proof, for a listed code hash only. Its transaction is
+    // searched from Eravon's first block: a split is made before its first order.
+    let proof: Proof | null = null;
+    if (ev.kind === 'read' && release.ok && hashListed(ev, release)) {
+      proof = await proveCreation(rpc, second, s, ev.views, release.release.splitCreationCodes, Math.min(from, chain.firstBlock), head);
+    }
+    items.set(s, [checkL11(ev, release, proof), checkL12(ev, release, chain, shopToken)]);
   }
 
   // 4. State.

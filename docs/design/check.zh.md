@@ -38,11 +38,19 @@
 
 | # | 检查项 | 怎样读取 | 何时通过 |
 |---|---|---|---|
-| L1.1 | 分账合约就是发布的 sulam-split | `eth_getCode(分账合约)`，再算 keccak-256 | 哈希是发布记录列出的值之一（目前为 `0xcd2645…daab`，`contracts/split/README.md`） |
+| L1.1 | 分账合约就是发布的 sulam-split | `eth_getCode(分账合约)`，再算 keccak-256；以及创建分账合约的那笔交易（见下文） | 哈希是发布记录列出的值之一（目前为 `0xcd2645…daab`，`contracts/split/README.md`），并且分账合约的创建已被证明 |
 | L1.2 | 捐赠不低于 3%，且给维护者 | 分账合约上的 `donationBps()`、`donationRecipients()`、`contributors()`、`token()` | `donationBps` ≥ 300 且等于各捐赠份额之和；全部份额之和为 10000；每个捐赠接收方都是发布记录中的维护者地址；没有地址重复；`token()` 是订单的代币，并且是 G4 在这条链上允许的代币（[链](chains.zh.md)） |
 | L1.3 | 每笔订单都有 3 天期限和 100% 退款档位 | 订单自己的条款，从发出其 `Opened` 事件的那笔交易的 calldata 解码（`init(OrderTerms,…)`；Eravon v0.1.5 `Eravon.sol`：“the terms are in the init calldata and the Opened event”） | `confirmWindow` = 259200 秒（D5）；最后一档的 `buyerBps` = 10000（D6）；`sellerPayout` 是通过 L1.1 和 L1.2 的分账合约；`token` 是这个机场的代币 |
 
-只比对代码哈希是不够的。它只覆盖运行时代码，部署者可以用别的初始化代码写入别的存储（`contracts/split/README.md`，“Code hash”）。所以 L1.2 要读份额。
+只比对代码哈希是不够的。它只覆盖运行时代码，别的创建代码可以写入别的存储，例如预先记下已欠的金额（`contracts/split/README.md`，“Code hash”）。只有证明了创建交易的分账合约才算符合规范，只凭代码哈希和读取函数不算（[证明一个分账合约](split.zh.md#证明一个分账合约)）。页面和安装器一样地证明它：
+
+- 它通过分账合约的 `RecipientSet` 事件找到这笔交易，这个事件只有构造函数会发出（`contracts/split/src/SulamSplit.sol`）。这些事件必须都来自同一笔交易。页面从这条链上 Eravon 的第一个区块开始查找。
+- 这笔交易必须是成功的普通创建交易（没有 `to`）。它的回执必须把这个分账合约列为 `contractAddress`。
+- 分账合约的地址必须是 keccak-256(rlp([发送者, nonce])) 的最后 20 个字节。
+- 它的输入必须正好是 sulam-split 的创建代码，后面跟着分账合约视图所返回的代币和份额的 ABI 编码，之后没有别的内容。创建代码由发布记录列出。Sepolia 预览版用的是 `server/installer/assets/sulam-split.initcode.hex`。
+- 交易和回执在两个节点上都读取，两者必须一致（D3）。
+
+找不到创建交易或读取失败，结果是“无法检查”。创建交易违反其中任何一条，L1.1 不通过。L1.2 仍从视图读取份额。创建已被证明，就说明视图返回的正是构造函数收到的参数。
 
 L1.3 读的是订单真实的条款，不是挂单。合约不检查报价与它所指的文件是否一致，只有 calldata 才说明订单按什么条款运行。Eravon 直接从当事方的密钥发送 `init`，不经过 Multicall3（Eravon v0.1.5 `crates/eravon-standard/src/call.rs` 第 289 行）。所以这笔交易的 `to` 就是订单合约，输入就是 `init` 调用。如果 `to` 是别的地址，页面读不到条款，这笔订单显示“无法检查”，而不是“通过”。
 
@@ -66,7 +74,7 @@ L1.3 读的是订单真实的条款，不是挂单。合约不检查报价与它
 4. **状态。** 通过 Multicall3（`0xcA11…CA11`，Eravon v0.1.5 `constants.rs`）在每个订单合约上读取：`status()`（阶段、`claimedAt`）和 `stage()`（是否结束、买家所得份额，以基点计）。`stage()` 也返回买家密钥，解码器将其丢弃。
 5. **订单的事件。** 以订单合约列表为地址调用 `eth_getLogs`：`Refunded(cause)`、`Closed(…)`、`Settled`、`Ruled`、`Lapsed`、`Resigned`、`Disputed`、`DeliveryClaimed`。`Swept` 只在其 `who` topic 为分账合约时读取。
 6. **进入分账合约的钱。** 在代币合约上调用 `eth_getLogs`：第 2 个 topic = 分账合约的 `Transfer`。来自这个卖家真实订单的转账算收入。其他转入分账合约的钱单独显示为“不是来自本机场的订单”。
-7. **分账合约。** 视图：`donationBps`、`donationRecipients`、`contributors`、`token`、`totalCredited`、`totalWithdrawn`、`owed`、`totalOwed`、`undistributed`。事件：`Withdrawn`、`Distributed`。
+7. **分账合约。** 视图：`donationBps`、`donationRecipients`、`contributors`、`token`、`totalCredited`、`totalWithdrawn`、`owed`、`totalOwed`、`undistributed`。事件：`Withdrawn`、`Distributed`。创建：在分账合约上用 `eth_getLogs` 查询 `RecipientSet`，再对那笔交易调用 `eth_getTransactionByHash` 和 `eth_getTransactionReceipt`。
 8. **在售套餐。** 先对 Eravon 看板（`0x62D4…6420`，`CODEHASH.md`）调用 `eth_getCode`：它的代码哈希必须是看板的代码哈希。再在看板上调用 `eth_getLogs`：第 1 个 topic = 卖家密钥的 `Posted`。再在逻辑合约上调用 `revoked(seller, termsHash)`。
 9. **时间。** 对 `Opened` 和 `Closed` 所在区块调用 `eth_getBlockByNumber`，每个区块一次。
 
@@ -99,7 +107,7 @@ L1.3 读的是订单真实的条款，不是挂单。合约不检查报价与它
 
 在 Zikaron 中记录发布版本的设计另行起草中。sulam-check 需要它提供：
 
-1. 每个版本一份机器可读的记录，至少包括：认可的分账合约运行时代码哈希；最低捐赠份额（300）；各链的维护者地址；要求的确认期限（259200 秒）和退款规则（D5、D6）；G4 在各链允许的代币；该版本认可的 Eravon 逻辑合约与代理代码哈希。
+1. 每个版本一份机器可读的记录，至少包括：认可的分账合约运行时代码哈希和创建代码；最低捐赠份额（300）；各链的维护者地址；要求的确认期限（259200 秒）和退款规则（D5、D6）；G4 在各链允许的代币；该版本认可的 Eravon 逻辑合约与代理代码哈希。
 2. 这份记录的哈希由作者的 Zikaron 身份锚定，并能判断它未被撤销。Zikaron 在以太坊主网上的登记合约为 `0x36Ea…809A`，起始区块 26,087,229（Zikaron v0.2.4 `README.en.md`，“Networks”）。它的 `Anchored(author, hash)` 事件两个字段都是 indexed（`ZikaronRegistry.sol`），一次 `eth_getLogs` 即可核对。
 3. 作者的 Zikaron 身份地址，发布在本仓库中，供检查页的构建固定下来。
 
@@ -107,7 +115,7 @@ L1.3 读的是订单真实的条款，不是挂单。合约不检查报价与它
 
 在第一个版本被记录之前：
 
-- **Sepolia：** 页面对照本仓库构建出的值（`contracts/split/README.md` 中的分账合约代码哈希，[分账（G2）](../proposal/mechanisms.zh.md#分账g2)中的 Xray 地址），并标为“Sepolia 预览版：不是 Zikaron 记录”（D11）。
+- **Sepolia：** 页面对照本仓库构建出的值（`contracts/split/README.md` 中的分账合约代码哈希，`server/installer/assets/sulam-split.initcode.hex` 中的分账合约创建代码，[分账（G2）](../proposal/mechanisms.zh.md#分账g2)中的 Xray 地址），并标为“Sepolia 预览版：不是 Zikaron 记录”（D11）。
 - **Base、OP Mainnet、以太坊主网：** L1.1 和 L1.2 显示“无法检查：Zikaron 中尚无发布记录”。
 
 在代码中，只有 `apps/check/src/core/release.ts` 保存这些值。它对每条链返回一份发布记录，或者没有记录的原因。发布记录的设计写成之后，这个文件改为读取打包的记录和它的锚定，检查的其余部分不变。

@@ -1,7 +1,7 @@
 // Reading sulam-split (contracts/split/src/SulamSplit.sol): its code, its
 // views and its events, and the token transfers into it.
 
-import { SEL, T, TOPIC, addressTopic, decode, encodeCall, hexToBytes, keccakHex, type AbiValue } from './abi.ts';
+import { SEL, T, TOPIC, addressTopic, decode, encode, encodeCall, eventTopic, hexToBytes, keccakHex, type AbiValue } from './abi.ts';
 import { Endpoint, Rpc, RpcError, UnreachableError, getLogs } from './rpc.ts';
 
 /** What L1.1 and L1.2 read: the code hash and the share views. */
@@ -129,4 +129,96 @@ export async function readMoney(
     } catch { /* left unread */ }
   }
   return { perRecipient, totalOwed: word(res[0]), undistributed: word(res[1]), withdrawals, transfersIn };
+}
+
+// ---------- proving a split by its creation (docs/design/split.md#proving-a-split) ----------
+
+const RECIPIENT_SET = eventTopic('RecipientSet(address,uint256,bool)');
+
+/** The address CREATE gives: keccak(rlp([sender, nonce]))[12:]. */
+export function createAddress(sender: string, nonce: bigint): string {
+  const n = nonce === 0n ? new Uint8Array() : hexToBytes(`0x${nonce.toString(16).padStart(Math.ceil(nonce.toString(16).length / 2) * 2, '0')}`);
+  const nonceRlp = n.length === 1 && n[0]! < 0x80 ? n : new Uint8Array([0x80 + n.length, ...n]);
+  const payload = new Uint8Array([0x94, ...hexToBytes(sender), ...nonceRlp]);
+  return `0x${keccakHex(new Uint8Array([0xc0 + payload.length, ...payload])).slice(26)}`;
+}
+
+/** The one ABI encoding of the constructor's arguments for these views. */
+export function constructorArgs(v: SplitViews): string {
+  return encode(
+    [T.address, T.array(T.address), T.array(T.uint(256)), T.array(T.address), T.array(T.uint(256))],
+    [v.token, v.donation.map((d) => d.address), v.donation.map((d) => BigInt(d.shareBps)), v.contributors.map((d) => d.address), v.contributors.map((d) => BigInt(d.shareBps))],
+  );
+}
+
+export type Proof =
+  | { ok: true; tx: string }
+  | { ok: false; status: 'fail' | 'unknown'; reason: string };
+
+interface CreationFacts {
+  to: string | null;
+  from: string;
+  nonce: string;
+  input: string;
+  status: string;
+  contractAddress: string | null;
+}
+
+async function creationFacts(endpoint: Endpoint, tx: string): Promise<CreationFacts | null> {
+  const [t, r] = await Rpc.onMany(endpoint, [
+    { method: 'eth_getTransactionByHash', params: [tx] },
+    { method: 'eth_getTransactionReceipt', params: [tx] },
+  ]);
+  if (!t || !r || t instanceof RpcError || r instanceof RpcError) return null;
+  const tt = t as { to?: string | null; from?: string; nonce?: string; input?: string };
+  const rr = r as { status?: string; contractAddress?: string | null };
+  if (typeof tt.from !== 'string' || typeof tt.nonce !== 'string' || typeof tt.input !== 'string' || typeof rr.status !== 'string') return null;
+  // Only the fields the proof needs; the rest of the answer is dropped here.
+  return { to: tt.to ?? null, from: tt.from, nonce: tt.nonce, input: tt.input.toLowerCase(), status: rr.status, contractAddress: rr.contractAddress ?? null };
+}
+
+/**
+ * Proves a split by the transaction that created it: a plain creation that
+ * succeeded, whose receipt and sender-and-nonce both give the split's
+ * address, and whose input is exactly sulam-split's creation code followed by
+ * the constructor arguments the views show. The transaction is found by the
+ * constructor's RecipientSet events. Read on two endpoints, which must agree.
+ */
+export async function proveCreation(
+  rpc: Rpc, second: Endpoint | null, split: string, views: SplitViews, creationCodes: readonly string[], from: number, to: number,
+): Promise<Proof> {
+  const unknown = (reason: string): Proof => ({ ok: false, status: 'unknown', reason });
+  const fail = (reason: string): Proof => ({ ok: false, status: 'fail', reason });
+  if (!second) return unknown('no-cross-check');
+  let txs: string[];
+  try {
+    const logs = await getLogs(rpc, { address: split, topics: [RECIPIENT_SET] }, from, to);
+    txs = [...new Set(logs.map((l) => l.transactionHash.toLowerCase()))];
+  } catch (e) {
+    if (e instanceof RpcError || e instanceof UnreachableError) return unknown('read-failed');
+    throw e;
+  }
+  if (txs.length === 0) return unknown('creation-not-found');
+  if (txs.length > 1) return fail('creation-not-proved');
+  const tx = txs[0]!;
+  let a: CreationFacts | null;
+  let b: CreationFacts | null;
+  try {
+    [a, b] = await Promise.all([creationFacts(rpc.main, tx), creationFacts(second, tx)]);
+  } catch (e) {
+    if (e instanceof UnreachableError) return unknown('read-failed');
+    throw e;
+  }
+  if (!a) return unknown('read-failed');
+  if (!b) return unknown('cross-check-failed');
+  if (JSON.stringify({ ...a, from: a.from.toLowerCase(), contractAddress: a.contractAddress?.toLowerCase() ?? null })
+    !== JSON.stringify({ ...b, from: b.from.toLowerCase(), contractAddress: b.contractAddress?.toLowerCase() ?? null })) {
+    return unknown('endpoints-disagree');
+  }
+  if (a.to !== null || a.status !== '0x1') return fail('creation-not-proved');
+  if (!a.contractAddress || a.contractAddress.toLowerCase() !== split.toLowerCase()) return fail('creation-not-proved');
+  if (createAddress(a.from, BigInt(a.nonce)) !== split.toLowerCase()) return fail('creation-not-proved');
+  const args = constructorArgs(views).slice(2);
+  if (!creationCodes.some((c) => a!.input === `${c.toLowerCase()}${args}`)) return fail('creation-not-proved');
+  return { ok: true, tx };
 }

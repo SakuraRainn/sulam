@@ -38,11 +38,19 @@ Level 1 has three items ([Transparency and conformance (G1)](../proposal/mechani
 
 | # | Item | How it is read | Passes when |
 |---|---|---|---|
-| L1.1 | The split is sulam-split as released | `eth_getCode(split)`, then keccak-256 of the code | The hash is one the release record lists (today `0xcd2645…daab`, `contracts/split/README.md`) |
+| L1.1 | The split is sulam-split as released | `eth_getCode(split)`, then keccak-256 of the code; the transaction that created the split (below) | The hash is one the release record lists (today `0xcd2645…daab`, `contracts/split/README.md`), and the split's creation is proved |
 | L1.2 | The donation is at least 3% and goes to the maintainers | `donationBps()`, `donationRecipients()`, `contributors()`, `token()` on the split | `donationBps` ≥ 300 and equals the sum of the donation shares; all shares sum to 10000; every donation recipient is a maintainer address in the release record; no address appears twice; `token()` is the order's token and a token G4 allows on this chain ([Chains](chains.md)) |
 | L1.3 | Each order has the 3-day window and the 100% refund level | The order's own terms, decoded from the calldata of the transaction that emitted its `Opened` event (`init(OrderTerms,…)`; Eravon v0.1.5 `Eravon.sol`, "the terms are in the init calldata and the Opened event") | `confirmWindow` = 259200 seconds (D5); the last rung's `buyerBps` = 10000 (D6); `sellerPayout` is a split that passes L1.1 and L1.2; `token` is the shop's token |
 
-The code-hash check alone is not enough. It covers only the runtime code, and a deployer could write other storage with other init code (`contracts/split/README.md`, "Code hash"). That is why L1.2 reads the shares.
+The code hash alone is not enough. It covers only the runtime code, and other creation code could write other storage, for example amounts already owed (`contracts/split/README.md`, "Code hash"). A split counts as conformant only when its creation transaction is proved, not on its code hash and getters alone ([Proving a split](split.md#proving-a-split)). The page proves it as the installer does:
+
+- It finds the transaction by the split's `RecipientSet` events, which only the constructor emits (`contracts/split/src/SulamSplit.sol`). All of them must come from one transaction. It searches from Eravon's first block on the chain.
+- The transaction must be a plain creation (no `to`) that succeeded. Its receipt must name the split as `contractAddress`.
+- The split's address must be the last 20 bytes of keccak-256(rlp([sender, nonce])).
+- Its input must be exactly sulam-split's creation code, followed by the ABI encoding of the token and the shares that the split's views return, with nothing after them. The release record lists the creation code. For the Sepolia preview it is `server/installer/assets/sulam-split.initcode.hex`.
+- The transaction and the receipt are read on both endpoints, and the two must agree (D3).
+
+A creation that is not found, or a read that fails, is "could not check". A creation that breaks any of these rules fails L1.1. L1.2 still reads the shares from the views. A proved creation means the views return the arguments the constructor was given.
 
 L1.3 reads the order's real terms, not the listing. The contract does not check that an offer matches the document it names, so only the calldata shows what the order runs under. Eravon sends `init` straight from the party's key, not through Multicall3 (Eravon v0.1.5 `crates/eravon-standard/src/call.rs`, line 289). So the transaction's `to` is the order contract and its input is the `init` call. If `to` is anything else, the page cannot read the terms. That order shows "could not check", not "passed".
 
@@ -66,7 +74,7 @@ All reads are JSON-RPC: `eth_blockNumber`, `eth_getLogs`, `eth_getCode`, `eth_ca
 4. **State.** On each order contract, through Multicall3 (`0xcA11…CA11`, Eravon v0.1.5 `constants.rs`): `status()` (phase, `claimedAt`) and `stage()` (ended, buyer share in basis points). `stage()` also returns the buyer key; the decoder drops it.
 5. **Events of the order.** `eth_getLogs` with the order contracts as the address list: `Refunded(cause)`, `Closed(…)`, `Settled`, `Ruled`, `Lapsed`, `Resigned`, `Disputed`, `DeliveryClaimed`. `Swept` is read only where its `who` topic is the split.
 6. **Money into the split.** `eth_getLogs` on the token contract: `Transfer` with topic 2 = the split. A transfer from a genuine order of this seller is revenue. Any other transfer into the split is shown apart, as "not from this shop's orders".
-7. **The split.** Views: `donationBps`, `donationRecipients`, `contributors`, `token`, `totalCredited`, `totalWithdrawn`, `owed`, `totalOwed`, `undistributed`. Events: `Withdrawn`, `Distributed`.
+7. **The split.** Views: `donationBps`, `donationRecipients`, `contributors`, `token`, `totalCredited`, `totalWithdrawn`, `owed`, `totalOwed`, `undistributed`. Events: `Withdrawn`, `Distributed`. Creation: `eth_getLogs` for `RecipientSet` on the split, then `eth_getTransactionByHash` and `eth_getTransactionReceipt` of that transaction.
 8. **Plans on sale.** First `eth_getCode` of the Eravon board (`0x62D4…6420`, `CODEHASH.md`): its code hash must be the board's. Then `eth_getLogs` on the board: `Posted` with topic 1 = the seller key. Then `revoked(seller, termsHash)` on the logic.
 9. **Times.** `eth_getBlockByNumber` for the blocks of `Opened` and `Closed`, once per block.
 
@@ -99,7 +107,7 @@ Results are kept in memory for the visit only (D7). Leaving the page forgets the
 
 A separate design for recording releases in Zikaron is being drafted. sulam-check needs from it:
 
-1. A machine-readable record per release, with at least: the accepted split runtime code hashes; the minimum donation share (300); the maintainer addresses per chain; the required confirmation window (259200 seconds) and the refund rule (D5, D6); the tokens G4 allows per chain; the Eravon logic and proxy code hashes the release accepts.
+1. A machine-readable record per release, with at least: the accepted split runtime code hashes and creation codes; the minimum donation share (300); the maintainer addresses per chain; the required confirmation window (259200 seconds) and the refund rule (D5, D6); the tokens G4 allows per chain; the Eravon logic and proxy code hashes the release accepts.
 2. The record's hash anchored by the authors' Zikaron identity, and a way to tell that it was not revoked. Zikaron's registry on Ethereum mainnet is `0x36Ea…809A`, from block 26,087,229 (Zikaron v0.2.4 `README.en.md`, "Networks"). Its `Anchored(author, hash)` event has both fields indexed (`ZikaronRegistry.sol`), so one `eth_getLogs` checks it.
 3. The authors' Zikaron identity address, published in this repository, so the check build can pin it.
 
@@ -107,7 +115,7 @@ The check build bundles the record's bytes, so the page fetches no file at run t
 
 Until a release is recorded:
 
-- **Sepolia:** the page compares against the values built from this repository (the split code hash in `contracts/split/README.md`, the Xray address in [Revenue split (G2)](../proposal/mechanisms.md#revenue-split-g2)). It labels them "Sepolia preview: not a Zikaron record" (D11).
+- **Sepolia:** the page compares against the values built from this repository (the split code hash in `contracts/split/README.md`, the split creation code in `server/installer/assets/sulam-split.initcode.hex`, the Xray address in [Revenue split (G2)](../proposal/mechanisms.md#revenue-split-g2)). It labels them "Sepolia preview: not a Zikaron record" (D11).
 - **Base, OP Mainnet, Ethereum mainnet:** L1.1 and L1.2 are "could not check: no release recorded in Zikaron yet".
 
 In the code, `apps/check/src/core/release.ts` is the only place that holds these values. It returns, per chain, either a release record or the reason there is none. When the release-recording design is written, that file reads the bundled record and its anchor, and nothing else in the check changes.
