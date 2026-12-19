@@ -194,6 +194,9 @@ pub struct Pasted {
     pub case_id: String,
     pub buyer_key: String,
     pub open_by: u64,
+    /// The product opens on payment: this run may have opened the order
+    /// before screening (`opens`, CLI-SCHEMA.md:1287).
+    pub opens: bool,
 }
 
 /// What `seller-watch --id` answers (pre-opening state of one order).
@@ -507,7 +510,20 @@ impl Eravon {
             case_id: str_of(&v, "caseId"),
             buyer_key: str_of(&v, "buyerKey"),
             open_by: v.get("openBy").and_then(Value::as_u64).unwrap_or(0),
+            opens: v.get("opens").and_then(Value::as_bool) == Some(true),
         })
+    }
+
+    /// Eravon's "Open on payment" for the seller seat: `seller-payways-set`
+    /// with no setting given saves nothing new and answers the saved
+    /// settings (`saved.autoOpen`; v0.1.5 crates/eravon-cli/src/seller/desk.rs
+    /// `payways_set`). Local; sends nothing.
+    pub async fn auto_open(&self) -> Result<bool, EravonError> {
+        let v = self.run("seller-payways-set", &[]).await?;
+        v.get("saved")
+            .and_then(|s| s.get("autoOpen"))
+            .and_then(Value::as_bool)
+            .ok_or_else(|| EravonError::BadAnswer("seller-payways-set: no saved.autoOpen".into()))
     }
 
     /// `seller-watch --id <id>`: reads one order's budget address on chain.

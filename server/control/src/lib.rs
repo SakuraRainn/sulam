@@ -12,6 +12,7 @@ pub mod import;
 pub mod log;
 pub mod mgmt;
 pub mod note;
+pub mod opening;
 pub mod orders;
 pub mod page;
 pub mod paste;

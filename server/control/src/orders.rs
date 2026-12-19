@@ -101,6 +101,11 @@ pub async fn accept_receipt(
     if app.stopping() {
         return Err(stopping());
     }
+    // Finding 11: never while Eravon would open a paid order on the paste,
+    // before screening (opening.rs).
+    if app.open_check.blocks(&peek.terms_hash) {
+        return Err(FlowError::Unavailable("auto_open_on".into()));
+    }
     // Finding 2 of the 2026-12-18 review: limits first (paste.rs); the
     // paste gives way to the order flow and holds no order-flow lock.
     let known_terms = app.cfg.plan_by_terms(&peek.terms_hash).is_some();
@@ -117,6 +122,9 @@ pub async fn accept_receipt(
         Err(e) => return Err(e.into()),
     };
     drop(ticket);
+    if pasted.opens && app.open_check.opened_on_paste(&peek.terms_hash) {
+        crate::log::line(crate::opening::WARNING_OPENED);
+    }
     // Only to record it: a step of the watcher for this order (one found
     // in Eravon's list meanwhile) does not run halfway across the write.
     let Some(_flow) = app.flow_step().await else {
@@ -334,6 +342,9 @@ pub async fn tick_all(app: &App) {
         tick_order(app, &id).await;
     }
     expire(app).await;
+    if !app.stopping() {
+        crate::opening::check_if_due(app).await;
+    }
 }
 
 /// Orders Eravon knows that Sulam does not (a buyer who did not come back

@@ -515,6 +515,12 @@ impl Env {
         };
         let clock = Arc::new(Clock::default());
         clock.set(T0);
+        // Eravon's "Open on payment", off as installer step 7 leaves it.
+        std::fs::write(
+            cfg.eravon.data.join("fake/seller-payways-set.json"),
+            payways(false).to_string(),
+        )
+        .unwrap();
         Env {
             root,
             cfg,
@@ -665,4 +671,11 @@ pub fn receipt(terms: &str, buyer: &str) -> String {
         "eravon-receipt:{}",
         util::b64url(doc.to_string().as_bytes())
     )
+}
+
+/// `seller-payways-set`'s answer with "Open on payment" `on`.
+pub fn payways(on: bool) -> Value {
+    json!({"ok": true, "address": "0x00000000000000000000000000000000000000a1",
+           "saved": {"autoOpen": on, "buyerMayOpen": false, "crypto": "always",
+                     "fund": "", "fundOwn": true, "openWindow": 172800, "vault": ""}})
 }

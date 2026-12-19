@@ -19,6 +19,8 @@ pub struct App {
     pub checkout_key: crate::checkout::Key,
     /// Limits on receipt pastes (`paste.rs`).
     pub pastes: crate::paste::Gate,
+    /// Eravon's "Open on payment", read daily (`opening.rs`).
+    pub open_check: crate::opening::OpenCheck,
     store: Store,
     data: Mutex<Data>,
     rev_tx: watch::Sender<u64>,
@@ -52,6 +54,7 @@ impl App {
             eravon,
             checkout_key,
             pastes: crate::paste::Gate::default(),
+            open_check: crate::opening::OpenCheck::default(),
             store,
             data: Mutex::new(data),
             rev_tx,

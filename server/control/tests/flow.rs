@@ -2860,3 +2860,63 @@ async fn keep_lifts_the_cap_only_once_the_confirm_is_on_chain() {
     assert_eq!(status(&app).await, OrderStatus::Unlocked);
     assert_eq!(cap(&app).await, Some(PLAN_BYTES));
 }
+
+/// Finding 11 of the 2026-12-18 review: the watcher reads Eravon's "Open
+/// on payment" at start and daily; while it reads on, receipts are
+/// refused and the queue warns. A paste that answers `opens: true` stops
+/// further pastes for that plan's terms.
+#[tokio::test]
+async fn open_on_payment_is_checked_daily_and_stops_pastes() {
+    use sulam_control::admin::{Cmd, run};
+    let env = Env::new("auto-open", true);
+    env.order_ready(BUYER);
+    env.answer("seller-payways-set", &payways(true), 0);
+    let app = env.open();
+    orders::tick_all(&app).await;
+    assert!(env.calls().contains("seller-payways-set"));
+    let q = run(&app, Cmd::Queue).await;
+    assert_eq!(q["auto_open"]["on"], true, "{q}");
+    assert!(
+        q["auto_open"]["warning"]
+            .as_str()
+            .unwrap()
+            .contains("Open on payment is on")
+    );
+    let c = checkout(&app).await;
+    let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 503);
+    assert!(!env.calls().contains("seller-receipt-paste"));
+
+    // Turned off: read again a day later; pastes work again.
+    env.answer("seller-payways-set", &payways(false), 0);
+    orders::tick_all(&app).await;
+    assert_eq!(
+        env.calls().matches("seller-payways-set").count(),
+        1,
+        "once a day"
+    );
+    env.clock.set(T0 + 86_400);
+    orders::tick_all(&app).await;
+    assert_eq!(run(&app, Cmd::Queue).await["auto_open"]["on"], false);
+
+    // A product of its own opened on payment: noted, its terms stopped.
+    let mut pasted: Value = serde_json::from_str(
+        &std::fs::read_to_string(env.fake_dir().join("seller-receipt-paste.json")).unwrap(),
+    )
+    .unwrap();
+    pasted["opens"] = json!(true);
+    env.answer("seller-receipt-paste", &pasted, 0);
+    let c = checkout(&app).await;
+    let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 303);
+    let q = run(&app, Cmd::Queue).await;
+    assert!(
+        q["auto_open"]["warning"]
+            .as_str()
+            .unwrap()
+            .contains("opened an order on payment")
+    );
+    let c = checkout(&app).await;
+    let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 503);
+}
