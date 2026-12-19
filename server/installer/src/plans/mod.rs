@@ -626,6 +626,7 @@ pub fn list(ctx: &mut Ctx) -> Result<Vec<String>, String> {
     let config = Config::load(ctx.state.config.as_deref())?;
     let now = crate::eravon::now();
     let orders = running_orders(ctx);
+    let judges = judge_check(ctx);
     let symbol = ctx.state.token().symbol();
     let mut out = vec![format!(
         "Plans of this shop ({symbol} on {}), for sale first, in shop order:",
@@ -638,7 +639,10 @@ pub fn list(ctx: &mut Ctx) -> Result<Vec<String>, String> {
     let file = config.plans();
     for p in &file {
         match ctx.state.seller.published(&p.id) {
-            Some(rec) => out.push(row(&ctx.state, &config, rec, now, &running(&p.id))),
+            Some(rec) => out.push(
+                row(&ctx.state, &config, rec, now, &running(&p.id))
+                    + &resign_note(&judges, &rec.id),
+            ),
             None => out.push(format!(
                 "  {}  {}; in sulam.toml, not published yet (`sulam install --resume` \
                  publishes it)",
@@ -649,11 +653,23 @@ pub fn list(ctx: &mut Ctx) -> Result<Vec<String>, String> {
     }
     for rec in &ctx.state.seller.plans {
         if !file.iter().any(|p| p.id == rec.id) {
-            out.push(row(&ctx.state, &config, rec, now, &running(&rec.id)));
+            out.push(
+                row(&ctx.state, &config, rec, now, &running(&rec.id))
+                    + &resign_note(&judges, &rec.id),
+            );
         }
     }
     if let Some(op) = &ctx.state.seller.plan_op {
         out.push(format!("Not finished: {}", unfinished(op)));
+    }
+    match &judges {
+        Ok(j) => {
+            out.extend(j.failing.iter().map(|l| format!("Judge check: {l}")));
+            if !j.resign.is_empty() {
+                out.push(format!("To sign a plan's offers again: {}", j.fix));
+            }
+        }
+        Err(e) => out.push(format!("Judge check: unknown ({e}).")),
     }
     if let Err(e) = &orders {
         out.push(format!("Running orders are unknown: {e}."));
@@ -721,6 +737,102 @@ fn running_orders(ctx: &mut Ctx) -> Result<BTreeMap<String, usize>, String> {
         }
     }
     Ok(m)
+}
+
+/// The control server's last judge check, as `sulam-control queue`
+/// answers it (`judges`, server/control/src/judges.rs `status`).
+struct Judges {
+    /// One line for each candidate that did not pass.
+    failing: Vec<String>,
+    /// (plan id, the judge's label) for each plan whose offers name a
+    /// judge's old document (`needs_resign`).
+    resign: Vec<(String, String)>,
+    fix: String,
+}
+
+fn judge_check(ctx: &mut Ctx) -> Result<Judges, String> {
+    let out = service::as_sulam(
+        ctx,
+        &service::control_bin(),
+        &["--config", paths::CONTROL_CONFIG, "queue"],
+    )?;
+    let v: Value = serde_json::from_str(&out)
+        .map_err(|_| "`sulam-control queue` did not answer as expected".to_string())?;
+    let j = v
+        .get("judges")
+        .ok_or("`sulam-control queue` has no judge check")?;
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let rows = |k: &str| {
+        j.get(k)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let failing = rows("judges")
+        .iter()
+        .filter(|r| text(r, "result") != "pass")
+        .map(|r| {
+            let failed: Vec<String> = r
+                .get("failed")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect();
+            format!(
+                "{} {} ({}): {}{}",
+                text(r, "kind"),
+                text(r, "address"),
+                text(r, "label"),
+                text(r, "result"),
+                if failed.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", failed.join("; "))
+                }
+            )
+        })
+        .collect();
+    let mut resign = Vec::new();
+    let mut fix = String::new();
+    for r in rows("needs_resign") {
+        fix = text(&r, "fix");
+        for p in r
+            .get("plans")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(p) = p.as_str() {
+                resign.push((p.to_string(), text(&r, "label")));
+            }
+        }
+    }
+    Ok(Judges {
+        failing,
+        resign,
+        fix,
+    })
+}
+
+/// Added to a plan's row when its offers name a judge's old document.
+fn resign_note(judges: &Result<Judges, String>, id: &str) -> String {
+    let Ok(j) = judges else {
+        return String::new();
+    };
+    let who: Vec<&str> = j
+        .resign
+        .iter()
+        .filter(|(p, _)| p == id)
+        .map(|(_, l)| l.as_str())
+        .collect();
+    if who.is_empty() {
+        return String::new();
+    }
+    format!(
+        "; needs_resign: its offers name an old document of {}",
+        who.join(", ")
+    )
 }
 
 /// `YYYY-MM-DD HH:MM UTC`.

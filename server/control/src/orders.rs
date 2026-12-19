@@ -349,6 +349,9 @@ pub async fn tick_all(app: &App) {
     if !app.stopping() {
         crate::opening::check_if_due(app).await;
     }
+    if !app.stopping() {
+        crate::judges::check_if_due(app).await;
+    }
 }
 
 /// Orders Eravon knows that Sulam does not (a buyer who did not come back

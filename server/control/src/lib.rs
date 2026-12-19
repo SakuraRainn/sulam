@@ -9,6 +9,7 @@ pub mod config;
 pub mod eravon;
 pub mod http;
 pub mod import;
+pub mod judges;
 pub mod log;
 pub mod mgmt;
 pub mod note;

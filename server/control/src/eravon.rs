@@ -526,6 +526,23 @@ impl Eravon {
             .ok_or_else(|| EravonError::BadAnswer("seller-payways-set: no saved.autoOpen".into()))
     }
 
+    /// `seller-candidate-list`: the candidate table, each row read again on
+    /// chain (CLI-SCHEMA.md:1309). Reads only; gives way to the order flow.
+    pub async fn candidate_list(&self) -> Result<Value, EravonError> {
+        self.run_as(sulam_core::judges::LIST, &[], true).await
+    }
+
+    /// `seller-candidate-show --candidate <address>`: one candidate as read
+    /// on chain (CLI-SCHEMA.md:1310). Reads only; gives way to the order flow.
+    pub async fn candidate_show(&self, candidate: &str) -> Result<Value, EravonError> {
+        self.run_as(
+            sulam_core::judges::SHOW,
+            &[arg("--candidate", candidate)],
+            true,
+        )
+        .await
+    }
+
     /// `seller-watch --id <id>`: reads one order's budget address on chain.
     /// With `open` and sending on, opens it once funded (`--send true`).
     pub async fn watch_order(&self, id: &str, open: bool) -> Result<Watched, EravonError> {

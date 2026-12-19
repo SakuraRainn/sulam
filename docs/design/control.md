@@ -55,6 +55,7 @@ One per service.
 - A watcher pass reads every opened order, and at most 20 orders that wait for payment, the longest unread first.
 - The control unit raises its open file limit to 65536 (`LimitNOFILE`).
 - Once a day, and at start, the server reads Eravon's **Open on payment** setting (`seller-payways-set` with no setting given, which answers the saved settings). Step 7 turns it off, so every paid order is screened before it opens. If it reads on, or a paste answers that Eravon opened the order itself (`opens`), `queue` warns and receipt pastes are refused until it is off. A product's own setting cannot be read through the command line; only a paste's `opens` shows it.
+- Once a day, and at start, the server checks the named judges and guilds through Eravon ([Judge check](eravon.md#judge-check)). `queue` shows the result under `judges`; a failing one is a warning and no plan is taken off sale.
 
 ## Refunds
 

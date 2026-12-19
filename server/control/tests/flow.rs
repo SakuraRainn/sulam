@@ -3029,3 +3029,71 @@ async fn open_on_payment_is_checked_daily_and_stops_pastes() {
     let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
     assert_eq!(s, 503);
 }
+
+/// Finding G1 of the 2026-12-18 review: the watcher checks the named
+/// judges through Eravon at start and daily; one that fails is a warning
+/// in the queue (plans stay on sale), and plans signed over a judge's old
+/// document are named with the fix.
+#[tokio::test]
+async fn judges_are_checked_daily_and_shown_in_the_queue() {
+    use sulam_control::admin::{Cmd, run};
+    const J: &str = "0x4444444444444444444444444444444444444444";
+    let env = Env::new("judge-check", true);
+    env.answer(
+        "seller-candidate-list",
+        &json!({"ok": true, "count": 1, "rows": [],
+                "candidates": [{"addedAt": 1, "address": J, "kind": "judge", "label": "Ann"}]}),
+        0,
+    );
+    let shown = |selectable: bool, resign: Value| {
+        json!({"ok": true, "address": J, "kind": "judge", "label": "Ann", "detail": {
+            "judge": {"accepting": true, "selectable": selectable,
+                      "needsResign": resign.as_array().is_some_and(|a| !a.is_empty()),
+                      "resignItems": resign,
+                      "quotes": [{"token": USDC, "usable": true, "cells": {}}],
+                      "ledger": {"ok": true, "inLineage": true, "amanahFound": true, "unadded": []}}}})
+    };
+    env.answer("seller-candidate-show", &shown(false, json!([])), 0);
+    let app = env.open();
+    orders::tick_all(&app).await;
+    assert!(env.calls().contains("seller-candidate-show --data"));
+    assert!(env.calls().contains(&format!("--candidate {J}")));
+    let q = run(&app, Cmd::Queue).await;
+    let j = &q["judges"];
+    assert_eq!(j["judges"][0]["result"], "fail", "{q}");
+    assert!(
+        j["warning"]
+            .as_str()
+            .unwrap()
+            .contains("fails the judge check")
+    );
+    assert!(
+        j["judges"][0]["not_checked"]
+            .as_array()
+            .is_some_and(|a| a.len() == 2)
+    );
+    // The plan stays on sale.
+    assert!(app.cfg.plan_for_sale("p100", app.now()).is_some());
+
+    // Once a day; then it passes, and the plan signed over the old
+    // document is named.
+    env.answer(
+        "seller-candidate-show",
+        &shown(true, json!(["100 GB / 30 days"])),
+        0,
+    );
+    orders::tick_all(&app).await;
+    assert_eq!(env.calls().matches("seller-candidate-show").count(), 1);
+    env.clock.set(T0 + 86_400);
+    orders::tick_all(&app).await;
+    let q = run(&app, Cmd::Queue).await;
+    assert_eq!(q["judges"]["judges"][0]["result"], "pass", "{q}");
+    assert!(q["judges"].get("warning").is_none());
+    assert_eq!(q["judges"]["needs_resign"][0]["plans"], json!(["p100"]));
+    assert!(
+        q["judges"]["needs_resign"][0]["fix"]
+            .as_str()
+            .unwrap()
+            .contains("sulam plan retire")
+    );
+}

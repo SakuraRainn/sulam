@@ -47,6 +47,13 @@ days = 30
 price = \"1\"
 ";
 
+/// What `sulam-control queue` answers about the judges.
+const QUEUE: &str = r#"{"ok": true, "judges": {"checked_at": 1, "judges": [
+    {"label": "Ann", "address": "0x44", "kind": "judge", "result": "pass", "failed": [], "not_checked": []},
+    {"label": "G", "address": "0x55", "kind": "guild", "result": "fail", "failed": ["no usable quote"], "not_checked": []}],
+  "needs_resign": [{"label": "Ann", "address": "0x44", "products": ["x"], "plans": ["p1"],
+                    "fix": "Retire each plan and add it again under a new id."}]}}"#;
+
 /// A later order's answers in the control server, as `sulam-control
 /// orders` prints them.
 const ORDERS: &str = r#"{"ok": true, "send": true, "orders": [
@@ -198,6 +205,10 @@ fn run_on(
             Some(o) => Output::code(0, o),
             None => Output::code(1, ""),
         },
+        c if c.ends_with(" queue") => match orders {
+            Some(_) => Output::code(0, QUEUE),
+            None => Output::code(1, ""),
+        },
         _ => Output::code(0, ""),
     });
     let term = Scripted::new(answers);
@@ -303,7 +314,7 @@ fn list_shows_each_plan_its_state_expiry_and_running_orders() {
         assert!(p100.contains("; for sale; offer expires 2096-"), "{p100}");
         assert!(p100.ends_with("running orders: 2"), "{p100}");
         assert!(
-            line("p1").ends_with("for sale; offer expires 2096-10-02 07:06 UTC; running orders: 0")
+            line("p1").contains("for sale; offer expires 2096-10-02 07:06 UTC; running orders: 0;")
         );
         assert!(line("p50").contains("revoked; "), "{}", line("p50"));
         assert!(line("p50").ends_with("running orders: 1"));
@@ -313,9 +324,26 @@ fn list_shows_each_plan_its_state_expiry_and_running_orders() {
             line("p7")
         );
         assert!(line("p8").contains("offer expiry not read yet"));
+        // The control server's judge check: p1 was signed over a judge's
+        // old document; a guild fails.
+        assert!(
+            line("p1").ends_with("; needs_resign: its offers name an old document of Ann"),
+            "{}",
+            line("p1")
+        );
+        assert!(!line("p100").contains("needs_resign"));
+        assert!(
+            text.contains("Judge check: guild 0x55 (G): fail: no usable quote"),
+            "{text}"
+        );
+        assert!(
+            text.contains("To sign a plan's offers again: Retire"),
+            "{text}"
+        );
         // For sale first, in file order; then the others.
         let order: Vec<_> = lines[1..]
             .iter()
+            .filter(|l| l.starts_with("  "))
             .map(|l| l.split_whitespace().next().unwrap())
             .collect();
         assert_eq!(order, ["p100", "p1", "p50", "p7", "p8"]);
@@ -327,7 +355,8 @@ fn list_shows_each_plan_its_state_expiry_and_running_orders() {
     assert_eq!(
         ran.calls,
         [
-            "runuser -u sulam -- /opt/sulam/bin/sulam-control --config /etc/sulam/control/control.json orders"
+            "runuser -u sulam -- /opt/sulam/bin/sulam-control --config /etc/sulam/control/control.json orders",
+            "runuser -u sulam -- /opt/sulam/bin/sulam-control --config /etc/sulam/control/control.json queue"
         ]
     );
     assert_eq!(shop.text(), FILE);

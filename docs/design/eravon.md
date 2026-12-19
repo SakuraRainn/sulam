@@ -44,6 +44,15 @@ During the 3 days the subscription is capped at 10% of the plan's traffic. The c
 - Sending (`--send true`) only after the operator turns it on. Retries are safe because a repeated send first checks the earlier one (Eravon `CLI-SCHEMA.md` §12).
 - Server programs are static (musl), for x86_64 and aarch64. The installer checks each download's SHA-256 against pinned values ([Setup flow](installer.md#setup-flow)). Until Eravon's server build exists, `eravon` comes from its x86_64 `.deb` (same section).
 
+## Judge check
+
+Sulam does not check a judge itself. It asks Eravon: `seller-candidate-show --candidate <address>` reads one candidate on chain and answers whether a buyer can choose it (`selectable`), the judge's ledger (`ledger.ok`, `ledger.inLineage`) and its quotes by token (`quotes[].token`, `usable`) (Eravon v0.1.5 `crates/eravon-cli/src/deskops/candsview.rs`).
+- A candidate passes when it is selectable, a judge's ledger reads and holds its address in its lineage, and it has a usable quote in the shop's token. A guild has no ledger in the answer, so for a guild only the other two are checked.
+- Not checked: the quote's windows and its lapse default. Eravon shows them only as Chinese text, so Sulam does not parse them; each result says so.
+- Installer step 8 runs the check after adding the candidates. A candidate that fails, or that Eravon cannot read now, stops the step with what failed. The step asks nothing, also unattended, and is safe to run again.
+- The control server runs it at start and once a day, for every row of the candidate table (`seller-candidate-list`). `sulam-control queue` shows `judges`: each candidate's label, `pass`, `fail` or `unread`, what failed, and what was not checked. A failing candidate is a warning: the operator replaces it before the next offers are signed. Plans stay on sale.
+- **A judge's new document.** When a judge publishes its document again after a plan was signed, the plan's offers name the old one, and Eravon lists the products in `resignItems`. Eravon's command line has no product-level re-sign (`seller-product-resign` needs a terms block; only the desktop app signs again on its own). So `queue` shows `needs_resign` with the plans and the fix: retire the plan and add it again under a new id (`sulam plan retire <id>`, then `sulam plan add …`). `sulam plan list` shows it on the plan's row.
+
 ## What Sulam needs from Eravon
 
 Asked of Eravon's maintainers on 2026-12-13.

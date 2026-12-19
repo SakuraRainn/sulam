@@ -8,7 +8,7 @@ An operator adds and retires plans with `sulam plan …`, run as root on the con
 
 ## Commands
 
-- `sulam plan list`: each plan with its `id`, title, size, days and price; whether it is for sale, retired or revoked; its offer's expiry; and how many orders for it are still running. Reads only.
+- `sulam plan list`: each plan with its `id`, title, size, days and price; whether it is for sale, retired or revoked; its offer's expiry; how many orders for it are still running; and `needs_resign` when its offers name a judge's old document ([Judge check](eravon.md#judge-check)). Failing judges are listed after the plans. Reads only.
 - `sulam plan add --id <id> --title <text> --gb <n> --days <n> --price <amount> [--delivery-hours <n>] [--order-limit <n>]`: checks the plan as step 9 does (its order limit defaults to 50, 0 for none; a price low for the chain's gas is warned about and asked about, see [Gas per order](chains.md#gas-per-order)), publishes it as an Eravon product, reads its open window, adds a `[[plans]]` block at the end of `sulam.toml`, writes the control server's config and restarts the control server. The new plan is listed last in the shop.
 - `sulam plan retire <id>`: takes the plan off the shop, revokes its Eravon offer (`seller-product-revoke`), and takes its block out of `sulam.toml`. Orders already paid for it are served until they end. Revoking stops new payments only: Eravon checks it when an order starts (v0.1.5 `base/eravon-standard/src/Eravon.sol`, `init`).
 

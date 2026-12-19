@@ -472,8 +472,20 @@ pub fn check_name(n: &str) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A small valid config with one plan, `p1` titled "Monthly".
+    pub(crate) fn sample() -> Config {
+        serde_json::from_value(serde_json::json!({
+            "state_dir": "/s", "pki_dir": "/p", "web_listen": "127.0.0.1:0",
+            "public_url": "https://x", "admin_socket": "/a", "chain_id": 1,
+            "eravon": {"bin": "/e", "data": "/d"},
+            "plans": [{"id": "p1", "title": "Monthly", "bytes": 1, "days": 1, "price": "1 USDC",
+                       "link": "eravon://open?e=A", "terms_hashes": [], "for_sale": true}],
+        }))
+        .unwrap()
+    }
 
     #[test]
     fn the_name_is_optional_and_checked() {
