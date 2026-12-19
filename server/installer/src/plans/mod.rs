@@ -50,6 +50,7 @@ use crate::preflight::{self, Role};
 use crate::runner;
 use crate::seller::{self, Session, plan as step9};
 use crate::service;
+use crate::state::Step;
 use crate::state::{PlanOp, PlanSettings, PublishedPlan, State};
 use crate::term::Tty;
 
@@ -95,9 +96,8 @@ fn parse_add(rest: &[String]) -> Result<Plan, String> {
     let mut it = rest.iter();
     while let Some(flag) = it.next() {
         let key = match flag.as_str() {
-            "--id" | "--title" | "--gb" | "--days" | "--price" | "--delivery-hours" => {
-                &flag.as_str()[2..]
-            }
+            "--id" | "--title" | "--gb" | "--days" | "--price" | "--delivery-hours"
+            | "--order-limit" => &flag.as_str()[2..],
             other => return Err(format!("unknown option {other:?}")),
         };
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
@@ -122,7 +122,11 @@ fn parse_add(rest: &[String]) -> Result<Plan, String> {
     };
     let delivery_hours = match v.remove("delivery-hours") {
         Some(t) => small("delivery-hours", &t)?,
-        None => Plan::default().delivery_hours,
+        None => config::DELIVERY_HOURS_DEFAULT,
+    };
+    let order_limit = match v.remove("order-limit") {
+        Some(t) => num("order-limit", &t)?,
+        None => config::ORDER_LIMIT_DEFAULT,
     };
     Ok(Plan {
         id,
@@ -131,6 +135,7 @@ fn parse_add(rest: &[String]) -> Result<Plan, String> {
         days: small("days", &days)?,
         price,
         delivery_hours,
+        order_limit,
     })
 }
 
@@ -193,7 +198,9 @@ fn add_command(p: &Plan) -> String {
 
 /// The recorded install's sulam.toml, after the checks `add` and `retire`
 /// make: a control server whose install has finished, with a config file.
-fn installed(ctx: &Ctx) -> Result<PathBuf, String> {
+/// `at_plans`: an install whose next step is step 9 will do too (`add`, for
+/// a file that lists no plan yet).
+fn installed(ctx: &Ctx, at_plans: bool) -> Result<PathBuf, String> {
     if ctx.state.role() == Role::Node {
         return Err(
             "this server is a node only (--role node): plans are managed on its control server"
@@ -204,7 +211,9 @@ fn installed(ctx: &Ctx) -> Result<PathBuf, String> {
         "the install recorded no sulam.toml (it ran without --config), so there is no \
          file to change: `sulam plan add` and `retire` need one",
     )?;
-    if let Some(next) = ctx.state.next_step() {
+    if let Some(next) = ctx.state.next_step()
+        && !(at_plans && next == Step::Plan)
+    {
         return Err(format!(
             "the install has not finished ({next} is next): run `sulam install --resume` first"
         ));
@@ -213,7 +222,8 @@ fn installed(ctx: &Ctx) -> Result<PathBuf, String> {
     // unattended install had: no offer is signed with it.
     if ctx.state.unattended || ctx.state.seller.plans_wait {
         return Err(
-            "the shop waits for `sudo sulam hand-back`, which publishes the plans of              sulam.toml under the new key: run it first"
+            "the shop waits for `sudo sulam hand-back`, which publishes the plans of \
+             sulam.toml under the new key: run it first"
                 .into(),
         );
     }
@@ -237,15 +247,28 @@ fn plans_form(config: &Config, path: &Path) -> Result<(), String> {
             path.display()
         ));
     }
-    if config.plans.is_none() {
-        return Err(format!(
-            "{} lists no plan, so the installer's default plan is the one for sale. Write \
-             it out as [[plans]] first, then run this again:\n{}",
-            path.display(),
-            edit::block(&Plan::default()).trim_end()
-        ));
-    }
     Ok(())
+}
+
+/// A file that lists no plan while plans are published: an earlier
+/// installer published its default plan from such a file. They must be
+/// written out first, with the settings they were published with, or
+/// `add` would take them off sale.
+fn earlier_plans_written(state: &State, config: &Config, path: &Path) -> Result<(), String> {
+    let earlier: Vec<_> = state.seller.plans.iter().filter(|r| !r.revoked).collect();
+    if config.lists_plans() || earlier.is_empty() {
+        return Ok(());
+    }
+    let blocks: Vec<String> = earlier
+        .iter()
+        .map(|r| edit::block(&r.settings.plan(&r.id)))
+        .collect();
+    Err(format!(
+        "{} lists no plan, but an earlier run published these. Write them out as \
+         [[plans]] with the settings they were published with, then run this again:\n\n{}",
+        path.display(),
+        blocks.join("\n").trim_end()
+    ))
 }
 
 /// The plan ids the control config was last written with as for sale.
@@ -271,9 +294,11 @@ fn takes_over(state: &State, resumed: impl Fn(&PlanOp) -> bool) -> Result<bool, 
 
 /// `sulam plan add`.
 pub fn add(ctx: &mut Ctx, p: &Plan) -> Result<(), String> {
-    let path = installed(ctx)?;
+    let path = installed(ctx, true)?;
     let (text, config) = read(&path)?;
     plans_form(&config, &path)?;
+    earlier_plans_written(&ctx.state, &config, &path)?;
+    let installing = ctx.state.next_step().is_some();
     ctx.config = config.clone();
     let again = add_command(p);
     let symbol = ctx.state.token().symbol();
@@ -282,7 +307,7 @@ pub fn add(ctx: &mut Ctx, p: &Plan) -> Result<(), String> {
     })?;
     if resumed {
         if let Some(PlanOp::Add { settings, .. }) = &ctx.state.seller.plan_op
-            && !settings.same_as(p)
+            && !settings.same_draft_as(p)
         {
             return Err(format!(
                 "`sulam plan add` of plan {} was started with other values: {}",
@@ -292,6 +317,16 @@ pub fn add(ctx: &mut Ctx, p: &Plan) -> Result<(), String> {
         }
         sulam_core::outln!("Finishing the earlier `sulam plan add` of plan {}.", p.id);
     } else {
+        // During the install, step 9 publishes the plans the file lists:
+        // `add` then only adds the first one.
+        if installing && !config.plans().is_empty() {
+            return Err(format!(
+                "the install has not finished ({} is next) and {} lists plans: run \
+                 `sulam install --resume` first",
+                Step::Plan,
+                path.display()
+            ));
+        }
         config::check_plan_id(&p.id).map_err(|e| format!("--id {e}"))?;
         p.check("plan")?;
         if let Some(rec) = ctx.state.seller.published(&p.id) {
@@ -322,7 +357,12 @@ pub fn add(ctx: &mut Ctx, p: &Plan) -> Result<(), String> {
 
     // 1. Publish, once.
     if ctx.state.seller.published(&p.id).is_none() {
+        // Revenue of the new offer goes to the split (docs/design/split.md,
+        // "Payout address"): read back first, never set here. Stops,
+        // before anything is asked or sent, if it is not.
+        seller::split::recheck(ctx)?;
         step9::show(ctx, p, None);
+        step9::warn_price(ctx, p, &again)?;
         seller::confirm_send_again(ctx, &format!("Publish plan {} on the chain", p.id), &again)?;
         ctx.state.seller.plan_op = Some(PlanOp::Add {
             id: p.id.clone(),
@@ -384,7 +424,17 @@ pub fn add(ctx: &mut Ctx, p: &Plan) -> Result<(), String> {
         }
     }
 
-    // 3. The control server.
+    // 3. The control server, once step 10 has set it up.
+    if installing {
+        ctx.state.seller.plan_op = None;
+        ctx.save()?;
+        sulam_core::outln!(
+            "Plan {} is published. Run `sulam install --resume` to finish the install: \
+             step 10 puts it on sale.",
+            p.id
+        );
+        return Ok(());
+    }
     service::rewrite_control(ctx)?;
     ctx.state.seller.plan_op = None;
     ctx.save()?;
@@ -394,9 +444,10 @@ pub fn add(ctx: &mut Ctx, p: &Plan) -> Result<(), String> {
 
 /// `sulam plan retire`.
 pub fn retire(ctx: &mut Ctx, id: &str, last: bool) -> Result<(), String> {
-    let path = installed(ctx)?;
+    let path = installed(ctx, false)?;
     let (text, config) = read(&path)?;
     plans_form(&config, &path)?;
+    earlier_plans_written(&ctx.state, &config, &path)?;
     ctx.config = config.clone();
     let again = format!(
         "`sulam plan retire {id}{}`",

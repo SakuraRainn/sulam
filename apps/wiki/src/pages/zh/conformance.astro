@@ -1,6 +1,7 @@
 ---
 import WikiLayout from '../../layouts/WikiLayout.astro';
 import { pageHref } from '../../lib/wiki';
+import { withBase } from '../../lib/paths';
 ---
 
 <WikiLayout
@@ -83,6 +84,12 @@ import { pageHref } from '../../lib/wiki';
       </tbody>
     </table>
   </div>
+
+  <p>
+    你可以用{' '}
+    <a href={withBase('check/zh/')}><code>sulam-check</code></a>{' '}
+    自己检查一个机场的等级 1。它在你的浏览器里读取链上数据，不要求任何钱包。
+  </p>
 
   <h2 id="nologs">「自称」与「经证明」</h2>
   <p>

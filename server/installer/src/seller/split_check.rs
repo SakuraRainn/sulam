@@ -334,6 +334,15 @@ pub fn instructions(
     };
     let name = chain_name(network);
     let rpc = format!("<a {name} RPC URL>");
+    // docs/design/chains.md#gas-per-order: Sepolia's Glamsterdam upgrade
+    // (EIP-8037) charges more for new code and storage.
+    let gas = if network == Network::Sepolia {
+        "about 5.5 million gas on Sepolia, which charges more for new code and storage \
+         since its Glamsterdam upgrade (EIP-8037; about 0.9 to 1.15 million gas on Base, \
+         OP Mainnet and Ethereum mainnet, which have not made that upgrade)"
+    } else {
+        "about 0.9 to 1.15 million gas (1 to 5 recipients)"
+    };
     let eth = if network == Network::Sepolia {
         "the key needs about 0.01 Sepolia ETH".to_string()
     } else {
@@ -347,7 +356,7 @@ pub fn instructions(
          \x20        nix develop\n\
          \x20        cd contracts/split\n\
          \x20   2. Deploy (forge asks for the private key; it is not put on the command line). \
-         It uses about 5.5 million gas; {eth}. \
+         It uses {gas}; {eth}. \
          The gas price is given, since forge's own estimate can ask for more ETH than the \
          key holds (\"insufficient funds\"):\n\
          \x20        forge create src/SulamSplit.sol:SulamSplit --rpc-url {rpc} \\\n\
@@ -691,7 +700,9 @@ mod tests {
             t.contains("--gas-price \"$(cast gas-price --rpc-url"),
             "{t}"
         );
-        assert!(t.contains("5.5 million gas"), "{t}");
+        assert!(t.contains("5.5 million gas on Sepolia"), "{t}");
+        // That figure holds on Sepolia only (docs/design/chains.md#gas-per-order).
+        assert!(t.contains("0.9 to 1.15 million gas"), "{t}");
         assert!(t.contains(RUNTIME_HASH), "{t}");
     }
 
@@ -705,6 +716,8 @@ mod tests {
             &[share(B, 9700)],
         );
         assert!(t.contains("on Base"), "{t}");
+        assert!(t.contains("about 0.9 to 1.15 million gas"), "{t}");
+        assert!(!t.contains("5.5 million"), "{t}");
         assert!(t.contains("--rpc-url <a Base RPC URL>"), "{t}");
         assert!(!t.contains("Sepolia"), "{t}");
         assert!(t.contains("tx = \"<transaction hash>\""), "{t}");

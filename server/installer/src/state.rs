@@ -240,8 +240,8 @@ pub fn add_command(p: &Plan) -> String {
     let title = format!("'{}'", p.title.replace('\'', "'\\''"));
     format!(
         "`sulam plan add --id {} --title {title} --gb {} --days {} --price {} \
-         --delivery-hours {}`",
-        p.id, p.gb, p.days, p.price, p.delivery_hours
+         --delivery-hours {} --order-limit {}`",
+        p.id, p.gb, p.days, p.price, p.delivery_hours, p.order_limit
     )
 }
 
@@ -271,6 +271,13 @@ pub struct PlanSettings {
     /// Price in the install's token, as written in sulam.toml.
     pub price: String,
     pub delivery_hours: u32,
+    /// The order limit set in Eravon for the product: as drafted or
+    /// published, or as step 9 changed it later (`seller-product-left`).
+    /// It is not part of the terms, so a change is not a changed plan.
+    /// `Some(0)`: no limit. `None`: recorded before Sulam set limits, so
+    /// published without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_limit: Option<u64>,
 }
 
 impl PlanSettings {
@@ -281,7 +288,13 @@ impl PlanSettings {
             days: p.days,
             price: p.price.clone(),
             delivery_hours: p.delivery_hours,
+            order_limit: Some(p.order_limit),
         }
+    }
+
+    /// The order limit in Eravon: 0 for none.
+    pub fn limit(&self) -> u64 {
+        self.order_limit.unwrap_or(0)
     }
 
     /// The plan `id` with these settings.
@@ -293,6 +306,7 @@ impl PlanSettings {
             days: self.days,
             price: self.price.clone(),
             delivery_hours: self.delivery_hours,
+            order_limit: self.limit(),
         }
     }
 
@@ -306,6 +320,12 @@ impl PlanSettings {
             && self.delivery_hours == p.delivery_hours
             && amount(&self.price).is_some()
             && amount(&self.price) == amount(&p.price)
+    }
+
+    /// [`same_as`](Self::same_as), and the same order limit: a draft not
+    /// posted yet is made again when its limit changed.
+    pub fn same_draft_as(&self, p: &Plan) -> bool {
+        self.same_as(p) && self.order_limit == Some(p.order_limit)
     }
 }
 
@@ -351,7 +371,9 @@ pub struct PublishedPlan {
     /// `buyer-open` read it with the window. `None`: not read yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expiry: Option<u64>,
-    /// `sulam plan retire` revoked the offer (`seller-product-revoke`).
+    /// The offer is revoked: by `sulam plan retire`
+    /// (`seller-product-revoke`), or by Eravon once the plan's order limit
+    /// was reached (step 9 reads it when it changes a limit).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub revoked: bool,
 }
@@ -418,6 +440,15 @@ impl Seller {
         // posted, and step 9 drafts the file's plans afresh.
         Ok(true)
     }
+}
+
+/// The order limit step 9 sets for the published plan `rec`, when the
+/// file's plan `p` asks for another one that Eravon can take: both on
+/// (above 0), the offer not revoked. Turning a limit on or off for a
+/// published product is not done: step 9 says so.
+pub fn limit_change(rec: &PublishedPlan, p: &Plan) -> Option<u64> {
+    let now = rec.settings.limit();
+    (!rec.revoked && now > 0 && p.order_limit > 0 && p.order_limit != now).then_some(p.order_limit)
 }
 
 pub const SCHEMA: u32 = 1;
@@ -596,11 +627,25 @@ impl State {
     /// Whether sulam.toml's plans differ from what steps 9 and 10 last
     /// did: a plan in the file not published yet, or a for-sale list (ids
     /// and order) other than the one step 10 last wrote, as when a plan
-    /// was taken out of the file. A changed published plan is not looked
-    /// at here: step 9 stops on it.
+    /// was taken out of the file, or an order limit that step 9 can change
+    /// ([`limit_change`]). A changed published plan is not looked at here:
+    /// step 9 stops on it. A file that lists no plan at all counts as
+    /// changed, so step 9 says what to write.
     pub fn plans_changed(&self, config: &Config) -> bool {
-        let file: Vec<String> = config.plans().into_iter().map(|p| p.id).collect();
+        if !config.lists_plans() {
+            return true;
+        }
+        let plans = config.plans();
+        let file: Vec<String> = plans.iter().map(|p| p.id.clone()).collect();
         if file.iter().any(|id| self.seller.published(id).is_none()) {
+            return true;
+        }
+        if plans.iter().any(|p| {
+            self.seller
+                .published(&p.id)
+                .and_then(|rec| limit_change(rec, p))
+                .is_some()
+        }) {
             return true;
         }
         let written = self

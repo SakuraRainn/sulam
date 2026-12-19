@@ -142,6 +142,7 @@ fn plan(id: &str) -> Plan {
         days: 30,
         price: price.into(),
         delivery_hours: 1,
+        order_limit: 50,
     }
 }
 
@@ -167,6 +168,7 @@ fn new_plan() -> Plan {
         days: 30,
         price: "20".into(),
         delivery_hours: 2,
+        order_limit: 50,
     }
 }
 
@@ -573,7 +575,7 @@ fn the_single_plan_form_and_no_plan_at_all_are_refused() {
     for (tag, text, said) in [
         (
             "plan-legacy",
-            "[plan]\nprice = \"5\"\n",
+            "[plan]\ntitle = \"100 GB / 30 days\"\ngb = 100\ndays = 30\nprice = \"5\"\n",
             "older single [plan]",
         ),
         (
@@ -995,6 +997,69 @@ fn only_a_finished_control_server_install_with_a_file() {
     assert_eq!(shop.text(), FILE);
 }
 
+/// During the install, a file with no plan stops step 9; `plan add` then
+/// publishes the first plan and adds its block, and leaves step 10 to
+/// `sulam install --resume`.
+#[test]
+fn add_during_the_install_publishes_the_first_plan_only() {
+    let text = "[server]\ndomain = \"vpn.example.org\"\n";
+    let shop = Shop::new("plan-add-installing", text);
+    publish_answers(&shop);
+    let mut st = shop.state(&[]);
+    for s in [Step::Plan, Step::Start, Step::Done] {
+        st.unmark_done(s);
+    }
+    let ran = run_on(&shop, st.clone(), &["yes"], Some(ORDERS), |ctx| {
+        add(ctx, &new_plan())
+    });
+    ran.res.unwrap();
+    assert!(ran.state.seller.published("p500").is_some());
+    assert_eq!(ran.state.seller.plan_op, None);
+    assert_eq!(shop.text(), format!("{text}\n{}", edit::block(&new_plan())));
+    // Step 10 has not run: no control config, no restart.
+    assert!(!shop.w.t.root().path(paths::CONTROL_CONFIG).exists());
+    assert!(!ran.calls.iter().any(|c| c.starts_with("systemctl")));
+    // With plans in the file already, step 9 publishes them: refused.
+    let shop = Shop::new("plan-add-installing-listed", FILE);
+    let ran = run_on(&shop, st, &["yes"], Some(ORDERS), |ctx| {
+        add(ctx, &new_plan())
+    });
+    let e = ran.res.unwrap_err();
+    assert!(e.contains("sulam install --resume"), "{e}");
+    assert!(shop.w.fake.calls().is_empty());
+}
+
+/// `plan add` warns about a price low for the chain and asks to keep it,
+/// as step 9 does.
+#[test]
+fn add_warns_about_a_low_price_for_the_chain() {
+    let shop = Shop::new("plan-add-low", FILE);
+    publish_answers(&shop);
+    let mut st = shop.state(&["p100", "p1"]);
+    st = {
+        let mut m = State::new(Role::All, Network::EthereumMainnet, None);
+        m.config = st.config.clone();
+        m.tls = st.tls.clone();
+        m.seller = st.seller.clone();
+        m.done = st.done.clone();
+        m
+    };
+    let ran = run_on(&shop, st, &["n"], Some(ORDERS), |ctx| add(ctx, &new_plan()));
+    let e = ran.res.unwrap_err();
+    assert!(
+        e.contains("nothing sent") && e.contains("sulam plan add --id p500"),
+        "{e}"
+    );
+    assert_eq!(ran.asked.len(), 1);
+    assert!(
+        ran.asked[0].starts_with("Keep this price for plan p500?"),
+        "{:?}",
+        ran.asked
+    );
+    assert!(shop.w.fake.calls().is_empty());
+    assert_eq!(shop.text(), FILE);
+}
+
 #[test]
 fn before_the_hand_back_no_plan_is_added_or_retired() {
     let shop = Shop::new("plan-unattended", FILE);
@@ -1008,4 +1073,50 @@ fn before_the_hand_back_no_plan_is_added_or_retired() {
     assert!(ran.res.unwrap_err().contains("sudo sulam hand-back"));
     assert!(shop.w.fake.calls().is_empty());
     assert_eq!(shop.text(), FILE);
+}
+
+/// `plan add` reads the payout address back before it publishes: the new
+/// offer's revenue must go to the split (docs/design/split.md, "Payout
+/// address"). A payout moved elsewhere stops it before anything is asked.
+#[test]
+fn add_checks_that_the_payout_is_still_the_split_first() {
+    const SPLIT: &str = "0x00000000000000000000000000000000000000c5";
+    let payout = |shop: &Shop, to: &str| {
+        shop.w.fake.answer(
+            "seller-payout-show",
+            &json!({"ok": true, "key": crate::seller::testing::SELLER, "payout": to,
+                "payoutOwn": false})
+            .to_string(),
+            0,
+        );
+    };
+    let shop = Shop::new("plan-add-payout-moved", FILE);
+    publish_answers(&shop);
+    payout(&shop, "0x00000000000000000000000000000000000000d6");
+    let mut st = shop.state(&["p100", "p1"]);
+    st.seller.split = Some(SPLIT.into());
+    let ran = run_on(&shop, st.clone(), &["yes"], Some(ORDERS), |ctx| {
+        add(ctx, &new_plan())
+    });
+    let e = ran.res.unwrap_err();
+    assert!(e.contains(SPLIT), "{e}");
+    assert!(ran.asked.is_empty(), "{:?}", ran.asked);
+    assert_eq!(shop.count("seller-product-publish"), 0);
+    assert_eq!(shop.text(), FILE);
+
+    let shop = Shop::new("plan-add-payout-split", FILE);
+    publish_answers(&shop);
+    payout(&shop, SPLIT);
+    let ran = run_on(&shop, st, &["yes"], Some(ORDERS), |ctx| {
+        add(ctx, &new_plan())
+    });
+    ran.res.unwrap();
+    let calls = shop.w.fake.calls();
+    let show = calls
+        .iter()
+        .position(|c| c.starts_with("seller-payout-show "));
+    let publish = calls
+        .iter()
+        .position(|c| c.starts_with("seller-product-publish "));
+    assert!(show.is_some() && show < publish, "{calls:?}");
 }

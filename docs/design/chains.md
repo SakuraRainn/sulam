@@ -20,6 +20,26 @@ Sulam runs on the chains where Eravon takes orders ([G4](../../PROPOSAL.md#guara
 - **The default.** Production docs and examples use `--network base`. Without `--network` the installer still means `sepolia`, until the first Sulam release is pinned. A pinned release changes the default to `base`.
 - **Testing Base.** Eravon's test mode is fixed to Sepolia and OP Sepolia, so Base cannot be tested before production. Sulam's code for Base differs from Sepolia only in settings: the chain id, the token's address, the nodes and sulam-split's address. The flows are tested on Sepolia. A first Base service starts small: one cheap plan, and the operator checks the first opened order, the first release and the first payout on chain before selling more.
 
+## Gas per order
+
+Measured 2026-12-19 with forge on forks of Base, OP Mainnet and Ethereum mainnet, against the Eravon logic already deployed there (v0.1.5) and each chain's real USDC. No transaction was sent. The chains differ by under 0.1%; USDT on Ethereum mainnet is about 1% cheaper.
+
+| Path of one order | Seller | Buyer | Together |
+|---|---|---|---|
+| Normal: pay, open, deliver, release | 1,062,077 | 62,159 | 1,124,236 |
+| The buyer unlocks early | 1,078,166 | 62,159 | 1,140,325 |
+| Refund in the window | 1,080,384 | 62,159 | 1,142,543 |
+| Dispute and ruling | 846,309 | 251,860 | 1,098,169 |
+
+Opening the order (`init`) is about 62% of it. The judge pays its own gas from its fee.
+
+At the gas prices read on 2026-12-19, with ETH at $1,557, one normal order costs about $0.01 on Base (0.006 gwei) and $0.002 on OP Mainnet (0.001 gwei). On Ethereum mainnet it costs about $1.75 on a typical day (1 gwei) and $17.50 on a busy one (10 gwei). The L1 data fee on Base and OP Mainnet is under $0.0001 an order.
+
+- **The operator sets prices.** Sulam has no default plan or price. Step 9 and `sulam plan add` warn when one order's gas on a typical day is more than 2% of a plan's price, and ask whether to keep the price. They never refuse it. The warning starts below about 0.53 USDC on Base, 0.09 on OP Mainnet and 88 on Ethereum mainnet. On Ethereum mainnet, plans under about 100 USDC lose a large share of their price to gas. The code keeps these numbers in one place (`server/installer/src/seller/gas.rs`).
+- **Setup.** Deploying sulam-split takes about 0.9 million gas (one donation, one co-owner) to 1.15 million (five recipients). The vault allowance takes about 56,000, and posting a plan 100,000 to 350,000, by its size.
+- **Sepolia costs more.** Since Sepolia's Glamsterdam upgrade (EIP-8037), new code, accounts and storage cost more there: deploying sulam-split takes about 5.5 million gas. Base, OP Mainnet and Ethereum mainnet have not made that upgrade. When they do, an order may take about three times as much gas.
+- **Not measured:** a guild's track (it adds a redraw and a larger `init`), and whether `seller-payout-set` and `seller-payways-set` send transactions.
+
 ## One token per install
 
 - `--token usdc|usdt` picks the token the service is paid in. The default is `usdc`. Like the network, the choice is kept in the install state; a later run with a different token is refused. A second token means a second install.

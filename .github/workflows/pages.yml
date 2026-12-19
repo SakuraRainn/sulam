@@ -1,4 +1,4 @@
-name: Deploy Wiki to GitHub Pages
+name: Deploy the wiki and sulam-check to GitHub Pages
 
 on:
   push:
@@ -6,10 +6,11 @@ on:
       - main
     paths:
       - "apps/wiki/**"
+      - "apps/check/**"
       - "package.json"
       - "pnpm-workspace.yaml"
       - "pnpm-lock.yaml"
-      - ".github/workflows/wiki-pages.yml"
+      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
@@ -49,6 +50,19 @@ jobs:
           SITE_URL: ${{ vars.WIKI_SITE_URL || steps.pages.outputs.origin }}
           BASE_PATH: ${{ vars.WIKI_BASE_PATH || steps.pages.outputs.base_path || '/' }}
         run: pnpm --filter @sulam/wiki build
+
+      # sulam-check is its own app, published under check/ in the same site
+      # (docs/design/check.md#hosting-and-running-locally).
+      - name: Build sulam-check
+        env:
+          SITE_URL: ${{ vars.WIKI_SITE_URL || steps.pages.outputs.origin }}
+          WIKI_BASE: ${{ vars.WIKI_BASE_PATH || steps.pages.outputs.base_path || '/' }}
+        run: BASE_PATH="${WIKI_BASE%/}/check" pnpm --filter @sulam/check build
+
+      - name: Put sulam-check under check/
+        run: |
+          rm -rf apps/wiki/dist/check
+          cp -R apps/check/dist apps/wiki/dist/check
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

@@ -7,8 +7,7 @@
 //! - `retire` removes the `[[plans]]` table whose `id` matches, from its
 //!   header to the next table header. Comment lines right above that next
 //!   header stay: they describe it. Retiring the last plan writes
-//!   `plans = []` at the top, so the file holds no plan rather than the
-//!   installer's default one.
+//!   `plans = []` at the top: no plan for sale, said on purpose.
 //!
 //! Each new text is parsed again before it is written: its plans must be
 //! the old ones with exactly that plan added or removed, and every other
@@ -106,13 +105,15 @@ fn quoted(s: &str) -> String {
 /// The `[[plans]]` block for `p`, every key written out.
 pub fn block(p: &Plan) -> String {
     format!(
-        "[[plans]]\nid = {}\ntitle = {}\ngb = {}\ndays = {}\nprice = {}\ndelivery_hours = {}\n",
+        "[[plans]]\nid = {}\ntitle = {}\ngb = {}\ndays = {}\nprice = {}\ndelivery_hours = {}\n\
+         order_limit = {}\n",
         quoted(&p.id),
         quoted(&p.title),
         p.gb,
         p.days,
         quoted(&p.price),
-        p.delivery_hours
+        p.delivery_hours,
+        p.order_limit
     )
 }
 
@@ -371,6 +372,7 @@ rpc_urls = [\"https://rpc.example.org\"]
             days: 30,
             price: "20".into(),
             delivery_hours: 2,
+            order_limit: 50,
         }
     }
 
