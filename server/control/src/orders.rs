@@ -25,6 +25,9 @@
 //!                  share of the price (10000 − stage() buyerBps) 0 ──→ Refunded;
 //!                  whole ──→ Unlocked: full plan;
 //!                  between ──→ Unlocked: cap at that share of the plan
+//!   → every "──→ Refunded" above: only once the chain reads the refund and
+//!                  the order contract owes the buyer nothing; else
+//!                  RefundOwed (credential revoked), read again ──→ Refunded
 //!   → any live order ── credential expiry ──→ Expired (wallet link deleted)
 //! ```
 //!
