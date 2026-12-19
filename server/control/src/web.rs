@@ -651,8 +651,15 @@ async fn keep(app: &App, c: &str, body: &[u8]) -> Resp {
         }
     };
     match orders::keep(app, &h, b.sig.as_deref()).await {
-        Ok(true) => order_json(app, c).await,
-        Ok(false) => Resp::json(
+        Ok(orders::Kept::Unlocked) => order_json(app, c).await,
+        Ok(orders::Kept::Pending) => Resp::json(
+            202,
+            &json!({
+                "status": "confirm_pending",
+                "say": "The confirmation was sent. The cap lifts once it is on chain.",
+            }),
+        ),
+        Ok(orders::Kept::ConfirmInEravon) => Resp::json(
             202,
             &json!({
                 "status": "confirm_in_eravon",

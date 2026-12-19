@@ -58,6 +58,9 @@ pub enum Note {
     ClaimNotSent,
     /// `refund_not_sent`: the refund was not sent.
     RefundNotSent,
+    /// `confirm_sent`: the buyer's signed confirmation (Keep and unlock)
+    /// was relayed; the cap lifts once the chain shows it.
+    ConfirmSent,
     /// Any other text: a flow error code, or the state an order ended in.
     Other(String),
 }
@@ -77,6 +80,7 @@ const FOUND_WITHOUT_RECEIPT: &str = "found_without_receipt";
 const NO_CREDENTIAL: &str = "no_credential";
 const CLAIM_NOT_SENT: &str = "claim_not_sent";
 const REFUND_NOT_SENT: &str = "refund_not_sent";
+const CONFIRM_SENT: &str = "confirm_sent";
 
 impl Note {
     /// The order waits for the operator: it shows in the console's queue.
@@ -112,6 +116,7 @@ impl From<&str> for Note {
             NO_CREDENTIAL => return Note::NoCredential,
             CLAIM_NOT_SENT => return Note::ClaimNotSent,
             REFUND_NOT_SENT => return Note::RefundNotSent,
+            CONFIRM_SENT => return Note::ConfirmSent,
             _ => {}
         }
         if let Some(e) = tagged(RELEASE_PENDING) {
@@ -169,6 +174,7 @@ impl fmt::Display for Note {
             Note::NoCredential => f.write_str(NO_CREDENTIAL),
             Note::ClaimNotSent => f.write_str(CLAIM_NOT_SENT),
             Note::RefundNotSent => f.write_str(REFUND_NOT_SENT),
+            Note::ConfirmSent => f.write_str(CONFIRM_SENT),
             Note::Other(s) => f.write_str(s),
         }
     }
@@ -218,6 +224,7 @@ mod tests {
             ("no_credential", Note::NoCredential),
             ("claim_not_sent", Note::ClaimNotSent),
             ("refund_not_sent", Note::RefundNotSent),
+            ("confirm_sent", Note::ConfirmSent),
             ("expired", Note::Other("expired".into())),
             ("eravon_misuse bad", Note::Other("eravon_misuse bad".into())),
             (

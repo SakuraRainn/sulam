@@ -1314,17 +1314,32 @@ pub async fn request_refund(app: &App, checkout_hash: &str) -> Result<(), FlowEr
     Ok(())
 }
 
+/// What "Keep and unlock" did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    /// The cap is lifted.
+    Unlocked,
+    /// No signature: the buyer confirms in the Eravon app.
+    ConfirmInEravon,
+    /// The signed confirmation was sent but is not seen on chain yet; the
+    /// cap lifts once the chain shows the order completed.
+    Pending,
+}
+
 /// "Keep and unlock". Without a signature the buyer confirms in the Eravon
 /// app and the watcher sees it on chain. With Eravon's signed confirmation
 /// (`buyer-confirm` signs a `confirmBySig`), the server relays it with
-/// `seller-confirm-bysig` so the buyer pays no gas.
-pub async fn keep(app: &App, checkout_hash: &str, sig: Option<&str>) -> Result<bool, FlowError> {
+/// `seller-confirm-bysig` so the buyer pays no gas. The cap lifts only once
+/// the confirmation is mined, or the chain reads the order `completed`
+/// (Finding 8 of the 2026-12-18 review): a send that is dropped or
+/// overtaken by a dispute leaves the cap where it was.
+pub async fn keep(app: &App, checkout_hash: &str, sig: Option<&str>) -> Result<Kept, FlowError> {
     let o = app
         .read(|d| d.order_by_checkout(checkout_hash).cloned())
         .await
         .ok_or(FlowError::NotFound)?;
     match o.status {
-        OrderStatus::Unlocked => return Ok(true),
+        OrderStatus::Unlocked => return Ok(Kept::Unlocked),
         OrderStatus::Delivered if in_dispute(&o) => {
             return Err(FlowError::Conflict("in_dispute"));
         }
@@ -1332,7 +1347,7 @@ pub async fn keep(app: &App, checkout_hash: &str, sig: Option<&str>) -> Result<b
         _ => return Err(FlowError::Conflict("not_delivered")),
     }
     let Some(sig) = sig else {
-        return Ok(false);
+        return Ok(Kept::ConfirmInEravon);
     };
     let s = sig.trim();
     let hex = s.strip_prefix("0x").unwrap_or("");
@@ -1356,9 +1371,25 @@ pub async fn keep(app: &App, checkout_hash: &str, sig: Option<&str>) -> Result<b
         return Err(FlowError::Unavailable("confirm_not_sent".into()));
     }
     let tx = sent.tx_hash.clone();
-    update(app, &o.id, |o| o.confirm_tx = tx).await?;
-    unlock(app, &o.id).await?;
-    Ok(true)
+    update(app, &o.id, |o| {
+        o.confirm_tx = tx;
+        o.note = Note::ConfirmSent;
+    })
+    .await?;
+    if sent.mined {
+        unlock(app, &o.id).await?;
+        return Ok(Kept::Unlocked);
+    }
+    // Not waited for: the chain as it is now decides; else the watcher's
+    // next read of the order (`completed`) lifts the cap.
+    if let Ok(row) = app.eravon.order_show(&o.instance).await {
+        note_state(app, &o.id, &row.state).await?;
+        if row.state == "completed" {
+            completed(app, &o.id, &row).await?;
+            return Ok(Kept::Unlocked);
+        }
+    }
+    Ok(Kept::Pending)
 }
 
 /// Expiry: a credential whose time is up is revoked; the order's wallet

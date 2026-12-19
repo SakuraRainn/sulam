@@ -2816,3 +2816,47 @@ async fn an_order_of_an_unknown_plan_is_still_screened() {
     orders::decide(&app, ORDER_ID, true, None).await.unwrap();
     assert_eq!(status(&app).await, OrderStatus::Opened);
 }
+
+/// Finding 8 of the 2026-12-18 review: Keep and unlock lifts the cap only
+/// once the relayed confirmation is mined, or the chain reads the order
+/// completed; a send not waited for leaves the cap at the trial share.
+#[tokio::test]
+async fn keep_lifts_the_cap_only_once_the_confirm_is_on_chain() {
+    let env = Env::new("keep-mined", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = delivered_order(&env, &app).await;
+    let mut sent = sent_answer("confirmBySig", "0xc0f");
+    sent["receipt"] = json!({"waited": false});
+    env.answer(&format!("seller-confirm-bysig@{INSTANCE}"), &sent, 0);
+    let sig = format!("0x{}", "1b".repeat(65));
+    let (s, v, _) = call(
+        &app,
+        "POST",
+        &format!("/api/orders/{c}/keep"),
+        &json!({"sig": sig}),
+    )
+    .await;
+    assert_eq!(
+        (s, v["status"].as_str()),
+        (202, Some("confirm_pending")),
+        "{v}"
+    );
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    assert_eq!(
+        cap(&app).await,
+        Some(PLAN_BYTES / 10),
+        "still the trial cap"
+    );
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].confirm_tx.clone())
+            .await
+            .as_deref(),
+        Some("0xc0f")
+    );
+    // The chain reads it completed: the next pass lifts the cap.
+    env.show("completed", 0);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Unlocked);
+    assert_eq!(cap(&app).await, Some(PLAN_BYTES));
+}
