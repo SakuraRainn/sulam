@@ -41,6 +41,15 @@ sulam install --role control                    # 或只装控制服务器
 
 `--role node --join <令牌>` 执行第 0–2、10、11 步：第 10 步用令牌加入，第 11 步说明节点文件的位置。已加入的节点再次运行时不需要令牌。`--role all` 把控制服务器和一个节点装在同一台服务器上，用于测试或很小的服务。
 
+### 修改过的 sulam.toml
+
+之后的每次运行（包括对已完成安装的 `--resume`）都会重新读取 `sulam.toml`。第 10 步完成时，安装状态为第 10 步写入的每一组设置记录一个 SHA-256。只记录摘要，从不记录值本身：RPC 地址里可能带有访问密钥。这些设置是：
+
+- 控制服务器上（`control`、`all`）：`[server]` 的 `name` 和 `ip`、`[control]` 的 `rpc_urls`、`[split]` 的 `payout_threshold`，第 10 步把它们写进 `/etc/sulam/control/control.json`；
+- 节点上（`node`、`all`）：`[node]`（不含 `ip_check`，它只由第 0 步读取）、`[acme]` 的 `directory`，以及 `[server]` 的 `public_ip`，第 10 步把它们交给 `sulam-node join` 或 `configure`。
+
+其中任何一组变了，安装程序会指出是哪一组，并重新执行第 10 和第 11 步，例如：“[control] in sulam.toml changed since step 10 last ran: running steps 10–11 again.” 第 10 步不发送任何交易，其他步骤也不会重新执行。套餐的改动另有规则（第 9 步）。第 10 步在有这项记录之前就已完成的安装，会把第 10 和第 11 步执行一次，然后记录下来。无人值守运行也一样，并且什么都不问。改动其他任何设置，都不会让已完成的步骤重新执行。
+
 **端口**
 
 | 端口 | 用途 |

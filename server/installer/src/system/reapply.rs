@@ -529,6 +529,12 @@ mod tests {
             &[Step::Download, Step::System, Step::Start, Step::Done],
         );
         let root = t.root();
+        let mut state = state;
+        // Step 10 recorded what it wrote: only step 2 is applied again.
+        state.start_settings = Some(crate::install::start_settings(
+            Role::Node,
+            &crate::config::Config::default(),
+        ));
         state.save(&root.path(paths::STATE)).unwrap();
         age(
             &unit_path(&t, units::NODE),

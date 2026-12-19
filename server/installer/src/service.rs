@@ -2484,6 +2484,11 @@ price = "5"
             })
             .collect();
         s.seller.for_sale = Some(ids.iter().map(|i| i.to_string()).collect());
+        // What step 10 wrote, from this sulam.toml.
+        s.start_settings = Some(crate::install::start_settings(
+            Role::All,
+            &crate::config::Config::parse(toml).unwrap(),
+        ));
         s
     }
 
@@ -2620,6 +2625,34 @@ price = "5"
         assert!(!read.contains("https://n1"), "the nodes go by file: {read}");
         assert_eq!(saved.seller.plans[0].open_window_secs, Some(604_800));
         assert_eq!(control_config(&t)["plans"][0]["open_window_secs"], 604_800);
+        let (ran, calls, _) = rerun(&t, saved);
+        assert!(ran.is_empty() && calls.is_empty(), "{ran:?} {calls:?}");
+    }
+
+    /// Seen on a test server: `[control] rpc_urls` added to sulam.toml of
+    /// a finished install. `--resume` runs steps 10 and 11 again, the
+    /// control config gets the new endpoints, and nothing is published.
+    #[test]
+    fn a_changed_rpc_url_in_a_finished_install_reaches_the_control_config() {
+        use crate::state::Step;
+        let t = TestDir::new("rerun-rpc");
+        let mut state = finished(&t, &format!("{ONE_PLAN}{RPC}"), &["p100"]);
+        let cfg = state.config.clone().unwrap();
+        std::fs::write(
+            &cfg,
+            format!("{ONE_PLAN}[control]\nrpc_urls = [\"https://rpc.example/\", \"https://rpc2.example/\"]\n"),
+        )
+        .unwrap();
+        state.config = Some(cfg);
+        let (ran, calls, saved) = rerun(&t, state);
+        assert_eq!(ran, [Step::Start, Step::Done]);
+        assert_eq!(verbs(&calls, "seller-product-new"), 0);
+        assert_eq!(verbs(&calls, "seller-product-publish"), 0);
+        assert_eq!(
+            control_config(&t)["rpc_urls"],
+            serde_json::json!(["https://rpc.example/", "https://rpc2.example/"])
+        );
+        // Recorded: the next run changes nothing.
         let (ran, calls, _) = rerun(&t, saved);
         assert!(ran.is_empty() && calls.is_empty(), "{ran:?} {calls:?}");
     }

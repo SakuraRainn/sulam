@@ -41,6 +41,15 @@ Every step records its progress in `/var/lib/sulam/install-state.json`; after a 
 
 `--role node --join <token>` runs steps 0–2, 10 and 11. Step 10 joins with the token, and step 11 says where the node's files are. A node that joined earlier needs no token on a rerun. `--role all` puts the control server and one node on the same server, for testing or a very small service.
 
+### A changed sulam.toml
+
+Every later run, `--resume` of a finished install included, reads `sulam.toml` again. When step 10 finishes, the install state records a SHA-256 of each table of settings that step 10 writes. It records digests only, never the values: an RPC URL may carry an access key. The tables are:
+
+- on a control server (`control`, `all`): `[server]` `name` and `ip`, `[control]` `rpc_urls` and `[split]` `payout_threshold`, which step 10 writes into `/etc/sulam/control/control.json`;
+- on a node (`node`, `all`): `[node]` without `ip_check` (only step 0 reads it), `[acme]` `directory`, and `[server]` `public_ip`, which step 10 gives to `sulam-node join` or `configure`.
+
+If one of them changed, the installer names it and runs steps 10 and 11 again, for example: "[control] in sulam.toml changed since step 10 last ran: running steps 10–11 again." Step 10 sends no transaction, and no other step runs again. Changed plans have their own rule (step 9). An install whose step 10 ran before this record existed runs steps 10 and 11 once, then records it. An unattended run does the same and asks nothing. A change to any other setting does not make a done step run again.
+
 **Ports**
 
 | Port | Use |

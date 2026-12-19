@@ -499,6 +499,14 @@ pub struct State {
     /// (docs/design/unattended.md#hand-back).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hand_back: Option<HandBack>,
+    /// The sulam.toml settings step 10 last wrote into the control
+    /// server's config and the node's, as a SHA-256 per table
+    /// (`install::start_settings`), so a later run sees when one changed and
+    /// runs steps 10 and 11 again. Digests only: an RPC URL may carry an
+    /// access key. Absent: not recorded (step 10 not done yet, or done by
+    /// an installer from before this field).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_settings: Option<BTreeMap<String, String>>,
 }
 
 /// A step of `sulam hand-back`, in order (docs/design/unattended.md#hand-back,
@@ -578,6 +586,7 @@ impl State {
             unattended: false,
             install_user: None,
             hand_back: None,
+            start_settings: None,
         }
     }
 
