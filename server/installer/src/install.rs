@@ -230,7 +230,9 @@ fn absolute(p: &Path) -> Result<PathBuf, String> {
 /// Runs the role's steps that are not done yet. `reapply` applies step 2's
 /// files again when step 2 is done ([`system::reapply`]); `steps` runs one
 /// step. Both are parameters so tests can run the loop with stand-ins;
-/// `sulam install` itself calls [`run_with`].
+/// `sulam install` itself calls [`run_with`]. Step 1's check of the
+/// programs on a later run ([`download::refresh`]) is left out here: it
+/// has its own tests.
 #[cfg(test)]
 pub fn run(
     state: State,
@@ -244,7 +246,7 @@ pub fn run(
         root,
         runner,
         (None, None),
-        download::refresh_local,
+        |_| Ok(()),
         reapply,
         steps,
     )
@@ -252,9 +254,9 @@ pub fn run(
 }
 
 /// [`run`] with `--binaries <dir>` and `--join <token>` (`binaries`,
-/// `join`), and with `refresh`, which installs Sulam's own local builds
-/// again on a run after step 1 is done ([`download::refresh_local`]), as a
-/// parameter for tests.
+/// `join`), and with `refresh`, which checks step 1's programs again on a
+/// run after step 1 is done ([`download::refresh`]: newly pinned downloads
+/// and changed local builds), as a parameter for tests.
 pub fn run_with<E: Into<Stop>>(
     state: State,
     root: &Root,
@@ -296,8 +298,8 @@ pub fn run_with<E: Into<Stop>>(
     // Before step 2's files: the units run these programs.
     refresh(&mut ctx).map_err(|e| {
         format!(
-            "{} failed while installing local builds again: {e}\nFix the cause, then run \
-             `sulam install --resume --binaries <dir>`.",
+            "{} failed while checking its programs again: {e}\nFix the cause, then run \
+             `sulam install --resume` (with --binaries <dir> for local builds).",
             Step::Download
         )
     })?;
@@ -474,6 +476,53 @@ mod tests {
             e.to_string().starts_with("Step 5 (Funding) failed: no"),
             "{e}"
         );
+
+        // The resume checks step 1's programs again first, on the silent
+        // terminal, then step 2's files, then the steps left.
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        let order = std::cell::RefCell::new(Vec::new());
+        run_with(
+            saved.clone(),
+            &root,
+            &mut DryRun,
+            (None, None),
+            |ctx| {
+                assert!(!ctx.term.interactive());
+                order.borrow_mut().push("refresh".to_string());
+                Ok(())
+            },
+            |_| {
+                order.borrow_mut().push("reapply".to_string());
+                Ok(())
+            },
+            |s, _| -> Result<(), Stop> {
+                order.borrow_mut().push(s.to_string());
+                Ok(())
+            },
+        )
+        .unwrap();
+        let order = order.into_inner();
+        assert_eq!(
+            order[..3],
+            [
+                "refresh".to_string(),
+                "reapply".into(),
+                Step::Funding.to_string()
+            ]
+        );
+        // A refresh that fails is exit 1, before anything else runs.
+        let e = run_with(
+            saved,
+            &root,
+            &mut DryRun,
+            (None, None),
+            |_| Err("eravon: pin changed".into()),
+            |_| -> Result<(), String> { panic!("reapply ran") },
+            |s, _| -> Result<(), Stop> { panic!("{s} ran") },
+        )
+        .unwrap_err();
+        assert_eq!(e.exit_code(), 1);
+        assert!(e.to_string().contains("checking its programs again"), "{e}");
     }
 
     #[test]
