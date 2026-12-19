@@ -146,11 +146,16 @@ fn pin_b64(hex: &str) -> String {
     STANDARD.encode(bytes)
 }
 
+/// The host as a URI's authority holds it: an IPv6 address in brackets,
+/// anything else percent-encoded. Endpoints are checked when a node joins
+/// and reports ([`sulam_core::protocol::Endpoints::check`]), and nodes
+/// whose endpoints fail are not listed; this is the second guard, so a
+/// host can never add a query, a fragment or a line of its own.
 fn host_in_uri(h: &str) -> String {
-    if h.contains(':') && !h.starts_with('[') {
-        format!("[{h}]")
-    } else {
-        h.to_string()
+    match sulam_core::protocol::ip_literal(h) {
+        Some(std::net::IpAddr::V6(ip)) => format!("[{ip}]"),
+        Some(ip) => ip.to_string(),
+        None => percent_encode(h),
     }
 }
 
@@ -407,6 +412,10 @@ mod tests {
             refused_totals: 0,
             trial: false,
             region: None,
+            accounted_at: None,
+            over_rate_reports: 0,
+            refused_host: None,
+            shares_shop_address: false,
         }
     }
 
@@ -455,6 +464,34 @@ mod tests {
             userinfo(&c),
             format!("upload=0; download=0; total=100; expire=99")
         );
+    }
+
+    #[test]
+    fn a_host_cannot_add_a_query_a_fragment_or_a_line() {
+        let mut d = Data::default();
+        let id = d.create_credential(1000, 99);
+        let c = d.credentials[&id].clone();
+        // Such a node is refused at join and on report, and left out of
+        // subscriptions; were one stored anyway, its links stay one each.
+        let evil = "evil.example:443?security=none&x=#n\nvless://x@evil.example:1#node1";
+        let n = node("A", evil);
+        for uri in [vless_uri(&c, &n, "A VLESS"), hy2_uri(&c, &n, "A Hysteria2")] {
+            assert!(!uri.contains('\n'), "{uri}");
+            assert_eq!(uri.matches('#').count(), 1, "{uri}");
+            assert_eq!(uri.matches('?').count(), 1, "{uri}");
+            assert_eq!(uri.matches("://").count(), 1, "{uri}");
+            assert!(
+                uri.contains("@evil.example%3A443%3Fsecurity%3Dnone"),
+                "{uri}"
+            );
+        }
+        let list = String::from_utf8(STANDARD.decode(v2rayn(&c, &[&n])).unwrap()).unwrap();
+        assert_eq!(list.lines().count(), 2);
+        // IPv6 keeps its brackets, given with or without them.
+        for h in ["2001:db8::5", "[2001:db8::5]"] {
+            assert!(vless_uri(&c, &node("B", h), "b").contains("@[2001:db8::5]:443?"));
+        }
+        assert!(hy2_uri(&c, &node("C", "n.example"), "c").contains("@n.example:443/?"));
     }
 
     const PIN: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
