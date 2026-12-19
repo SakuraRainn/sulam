@@ -686,3 +686,50 @@ async fn the_order_json_keeps_its_fields() {
     );
     assert_eq!(v["status"], "opened");
 }
+
+/// A plan whose offer expires leaves the shop a day before (E5 of the
+/// 2026-12-18 review): not listed, refused for a new checkout, and shown
+/// in `queue`. Orders already bound keep their plan.
+#[tokio::test]
+async fn a_plan_whose_offer_expires_leaves_the_shop() {
+    use sulam_control::admin::{self, Cmd};
+    use sulam_control::config::SALE_MARGIN_SECS;
+    let mut env = Env::new("pages-offer-expiry", true);
+    let expiry = T0 + SALE_MARGIN_SECS + 3_600;
+    env.cfg.plans[0].expiry = Some(expiry);
+    let app = env.open();
+    let shop = page(&app, "/?lang=en").await;
+    assert!(shop.contains("action=\"/buy\""), "{shop}");
+    let q = admin::run(&app, Cmd::Queue).await;
+    assert_eq!(q["offers_expiring"][0]["state"], "expires_soon");
+
+    env.clock.set(T0 + 3_600);
+    let shop = page(&app, "/?lang=en").await;
+    assert!(!shop.contains("action=\"/buy\""), "{shop}");
+    let r = web::handle(app.clone(), Req::new("POST", "/buy", b"plan=p100")).await;
+    assert_eq!(r.status, 404);
+    let r = web::handle(
+        app.clone(),
+        Req::new(
+            "POST",
+            "/api/checkout",
+            json!({"plan": "p100"}).to_string().as_bytes(),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, 404);
+    let r = get(&app, "/api/plans", "").await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&r.body).unwrap()["plans"],
+        json!([])
+    );
+    let q = admin::run(&app, Cmd::Queue).await;
+    assert_eq!(
+        q["offers_expiring"],
+        json!([{"plan": "p100", "expiry": expiry, "state": "off_sale"}])
+    );
+    assert!(
+        app.cfg.plan("p100").is_some(),
+        "orders still find their plan"
+    );
+}

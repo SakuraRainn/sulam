@@ -192,7 +192,22 @@ pub struct Plan {
     /// [`CHECKOUT_TTL_SECS`] holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_window_secs: Option<u64>,
+    /// The published offer's `expiry`, seconds since the Unix epoch, as the
+    /// installer read it at step 9 (`buyer-open`). An order can open only
+    /// before it (../eravon crates/eravon-cli/src/shared.rs `open_by_at`),
+    /// so the shop stops offering the plan [`SALE_MARGIN_SECS`] before it.
+    /// Absent: not known, and the plan is offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expiry: Option<i64>,
 }
+
+/// How long before its offer's expiry a plan leaves the shop: time for a
+/// buyer who checks out at the last moment to pay and for the order to be
+/// screened and opened.
+pub const SALE_MARGIN_SECS: i64 = 86_400;
+
+/// How long before its offer's expiry a plan for sale is shown in `queue`.
+pub const EXPIRY_WARNING_SECS: i64 = 7 * 86_400;
 
 fn for_sale_default() -> bool {
     true
@@ -203,6 +218,11 @@ fn for_sale_default() -> bool {
 pub const OPEN_WINDOW_MAX_SECS: u64 = u32::MAX as u64;
 
 impl Plan {
+    /// For sale and its offer not about to expire ([`SALE_MARGIN_SECS`]).
+    pub fn on_sale(&self, now: i64) -> bool {
+        self.for_sale && self.expiry.is_none_or(|e| now < e - SALE_MARGIN_SECS)
+    }
+
     /// How long an unbound checkout for this plan is kept: the plan's open
     /// window plus a day, or [`CHECKOUT_TTL_SECS`] when the window is not
     /// known.
@@ -374,16 +394,39 @@ impl Config {
             .map_or(CHECKOUT_TTL_SECS, Plan::checkout_ttl_secs)
     }
 
-    /// The plan `id` if it is for sale: what a new checkout may take.
-    /// None while the shop is not open ([`Config::not_open`]).
-    pub fn plan_for_sale(&self, id: &str) -> Option<&Plan> {
-        self.plan(id).filter(|p| p.for_sale && !self.not_open)
+    /// The plan `id` if it is for sale at `now`: what a new checkout may
+    /// take. None while the shop is not open ([`Config::not_open`]).
+    pub fn plan_for_sale(&self, id: &str, now: i64) -> Option<&Plan> {
+        self.plan(id).filter(|p| p.on_sale(now) && !self.not_open)
     }
 
-    /// The plans for sale, in config order (the order of `sulam.toml`).
-    /// None while the shop is not open ([`Config::not_open`]).
-    pub fn plans_for_sale(&self) -> impl Iterator<Item = &Plan> {
-        self.plans.iter().filter(|p| p.for_sale && !self.not_open)
+    /// The plans for sale at `now`, in config order (the order of
+    /// `sulam.toml`). None while the shop is not open ([`Config::not_open`]).
+    pub fn plans_for_sale(&self, now: i64) -> impl Iterator<Item = &Plan> {
+        self.plans
+            .iter()
+            .filter(move |p| p.on_sale(now) && !self.not_open)
+    }
+
+    /// Plans marked for sale whose offer has expired or expires within
+    /// [`EXPIRY_WARNING_SECS`], for `queue`: the operator publishes a new
+    /// offer (`sulam plan`).
+    pub fn offers_expiring(&self, now: i64) -> Vec<serde_json::Value> {
+        self.plans
+            .iter()
+            .filter(|p| p.for_sale)
+            .filter_map(|p| {
+                let e = p.expiry?;
+                let state = if !p.on_sale(now) {
+                    "off_sale"
+                } else if e - now <= EXPIRY_WARNING_SECS {
+                    "expires_soon"
+                } else {
+                    return None;
+                };
+                Some(serde_json::json!({"plan": p.id, "expiry": e, "state": state}))
+            })
+            .collect()
     }
 
     /// The plan whose published versions include `terms_hash`, for sale or
@@ -430,6 +473,20 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_leaves_the_shop_a_day_before_its_offer_expires() {
+        let mut p = plan(None);
+        assert!(p.on_sale(i64::MAX / 2), "no expiry known: offered");
+        p.expiry = Some(1_000_000);
+        assert!(p.on_sale(1_000_000 - SALE_MARGIN_SECS - 1));
+        assert!(!p.on_sale(1_000_000 - SALE_MARGIN_SECS));
+        assert!(!p.on_sale(2_000_000));
+        p.for_sale = false;
+        assert!(!p.on_sale(0));
+        let v = serde_json::to_value(plan(None)).unwrap();
+        assert!(v.get("expiry").is_none());
+    }
+
+    #[test]
     fn a_config_without_not_open_is_an_open_shop() {
         let base = serde_json::json!({
             "state_dir": "/s", "pki_dir": "/p", "web_listen": "127.0.0.1:0",
@@ -440,14 +497,14 @@ mod tests {
         });
         let cfg: Config = serde_json::from_value(base.clone()).unwrap();
         assert!(!cfg.not_open);
-        assert_eq!(cfg.plans_for_sale().count(), 1);
-        assert!(cfg.plan_for_sale("p1").is_some());
+        assert_eq!(cfg.plans_for_sale(0).count(), 1);
+        assert!(cfg.plan_for_sale("p1", 0).is_some());
         assert!(!serde_json::to_string(&cfg).unwrap().contains("not_open"));
         let mut closed = base;
         closed["not_open"] = serde_json::json!(true);
         let cfg: Config = serde_json::from_value(closed).unwrap();
-        assert_eq!(cfg.plans_for_sale().count(), 0);
-        assert!(cfg.plan_for_sale("p1").is_none());
+        assert_eq!(cfg.plans_for_sale(0).count(), 0);
+        assert!(cfg.plan_for_sale("p1", 0).is_none());
         // Orders still find their plan.
         assert!(cfg.plan("p1").is_some());
     }
@@ -555,6 +612,7 @@ mod tests {
             terms_hashes: vec![],
             for_sale: true,
             open_window_secs: window,
+            expiry: None,
         }
     }
 

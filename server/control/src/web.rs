@@ -159,7 +159,7 @@ async fn home(app: &App, req: &Req) -> Resp {
             title,
             "/",
             false,
-            &s.shop(app.cfg.plans_for_sale(), places.as_ref()),
+            &s.shop(app.cfg.plans_for_sale(app.now()), places.as_ref()),
         ),
     )
 }
@@ -167,7 +167,7 @@ async fn home(app: &App, req: &Req) -> Resp {
 fn plans(app: &App) -> Resp {
     let list: Vec<_> = app
         .cfg
-        .plans_for_sale()
+        .plans_for_sale(app.now())
         .map(|p| {
             json!({
                 "id": p.id, "title": p.title, "bytes": p.bytes, "days": p.days,
@@ -195,7 +195,7 @@ async fn checkout(app: &App, body: &[u8]) -> Resp {
     if app.cfg.not_open {
         return Resp::error(503, "not_open");
     }
-    let Some(plan) = app.cfg.plan_for_sale(&b.plan) else {
+    let Some(plan) = app.cfg.plan_for_sale(&b.plan, app.now()) else {
         return Resp::error(404, "unknown_plan");
     };
     let secret = new_checkout(app, &plan.id);
@@ -224,7 +224,7 @@ async fn buy(app: &App, req: &Req) -> Resp {
         return Resp::error(503, "not_open");
     }
     let form = util::parse_query(&String::from_utf8_lossy(&req.body));
-    let plan = util::query_get(&form, "plan").and_then(|id| app.cfg.plan_for_sale(id));
+    let plan = util::query_get(&form, "plan").and_then(|id| app.cfg.plan_for_sale(id, app.now()));
     let Some(plan) = plan else {
         return Resp::error(404, "unknown_plan");
     };

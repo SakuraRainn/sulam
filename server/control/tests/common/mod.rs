@@ -535,6 +535,7 @@ impl Env {
                 terms_hashes: vec![TERMS.into()],
                 for_sale: true,
                 open_window_secs: None,
+                expiry: None,
             }],
             eravon: EravonConfig {
                 bin: fake_bin(),

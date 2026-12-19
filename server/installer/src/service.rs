@@ -998,6 +998,11 @@ fn control_plan(done: &PublishedPlan, for_sale: bool, symbol: &str) -> Result<Va
     if let Some(w) = done.open_window_secs {
         plan["open_window_secs"] = json!(w);
     }
+    // The published offer's expiry (step 9): the control server stops
+    // offering the plan before it (E5 of the 2026-12-18 review).
+    if let Some(e) = done.expiry {
+        plan["expiry"] = json!(e);
+    }
     Ok(plan)
 }
 
@@ -2256,6 +2261,7 @@ price = "5"
         // never read.
         ctx.state.seller.plans[2].open_window_secs = Some(7 * 86_400);
         ctx.state.seller.plans[0].open_window_secs = None;
+        ctx.state.seller.plans[1].expiry = Some(4_000_000_000);
         ctx.config = crate::config::Config::parse(TWO_PLANS).unwrap();
     }
 
@@ -2299,6 +2305,9 @@ price = "5"
         assert_eq!(cfg["plans"][0]["open_window_secs"], 604_800);
         assert_eq!(cfg["plans"][1]["open_window_secs"], 172_800);
         assert!(cfg["plans"][2].get("open_window_secs").is_none());
+        // The offer's expiry, as step 9 read it; none when unread.
+        assert_eq!(cfg["plans"][1]["expiry"], 4_000_000_000u64);
+        assert!(cfg["plans"][0].get("expiry").is_none());
 
         // The summary shows the links of the plans for sale only.
         let lines = summary(&st, &crate::config::Config::parse(TWO_PLANS).unwrap());
