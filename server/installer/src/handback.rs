@@ -78,7 +78,9 @@
 //!    is published now, under the new key, after its own yes on the
 //!    terminal, as step 9 does it (`seller::plan`), and recorded at once:
 //!    a rerun does not publish it again. After a terminal install every
-//!    plan is published already and nothing is sent.
+//!    plan is published already and nothing is sent. First the payout
+//!    address in force is read back (`seller::split::recheck`): if it is
+//!    not the split, nothing is published.
 //! 8. **Open the shop.** The new seller address goes into the install
 //!    state, the unattended mark is cleared, the control config is written
 //!    again without `not_open` and with the plans for sale, the control
@@ -978,6 +980,9 @@ fn plans(ctx: &mut Ctx) -> Result<(), String> {
     // all that follows names it.
     ctx.state.seller.address = Some(recorded_new(ctx)?);
     ctx.save()?;
+    // Revenue of every offer signed now goes to the split
+    // (docs/design/split.md#payout-address): read back, never set here.
+    seller::split::recheck(ctx)?;
     seller::plan::publish_at_hand_back(ctx, AGAIN)
 }
 

@@ -63,7 +63,7 @@ Each step is recorded in the install state, so a cut-off run continues where it 
 
 An unattended install publishes no plan. Step 9 records that publishing waits for the hand-back and says so: "Plans are published at hand-back, under the new key." Step 10 writes the control config with no plan for sale, and the shop says it is not open yet. `sulam plan add` and `retire` refuse until the hand-back is done.
 
-The hand-back publishes the plans of `sulam.toml` under the new key, as its last step before the shop opens: after the rotation, the token and ETH move, the payout and the passcode. Each publish is asked for on the terminal, like every other hand-back transaction, and is recorded in the state at once, so a rerun does not publish it again. Then the control config is written with the plans for sale, and the shop opens.
+The hand-back publishes the plans of `sulam.toml` under the new key, as its last step before the shop opens: after the rotation, the token and ETH move, the payout and the passcode. Before the first publish it reads the payout address back and stops, publishing nothing, if it is not the split ([Payout address](split.md#payout-address)). Each publish is asked for on the terminal, like every other hand-back transaction, and is recorded in the state at once, so a rerun does not publish it again. Then the control config is written with the plans for sale, and the shop opens.
 
 So no offer that can take payment is ever signed by the key the agent had. A terminal install is unchanged: step 9 publishes the plans.
 
