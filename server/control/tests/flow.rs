@@ -1542,6 +1542,7 @@ async fn a_plan_no_longer_for_sale_is_not_sold_but_its_orders_are_served() {
         for_sale: true,
         open_window_secs: None,
         expiry: None,
+        order_limit: None,
     });
     env.cfg.plans.push(Plan {
         id: "p2".into(),
@@ -1554,6 +1555,7 @@ async fn a_plan_no_longer_for_sale_is_not_sold_but_its_orders_are_served() {
         for_sale: true,
         open_window_secs: None,
         expiry: None,
+        order_limit: None,
     });
     // A buyer pressed Buy while p100 was for sale ...
     let c = checkout(&env.open()).await;

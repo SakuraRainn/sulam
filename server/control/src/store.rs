@@ -985,6 +985,25 @@ impl Data {
         (of_plan, all)
     }
 
+    /// Orders of plan `plan` that count against its order limit: opened
+    /// (now or before, whatever came after), or paid and screened on their
+    /// way to opening (`Cleared`, `Flagged`). As Eravon counts, an order
+    /// opened once counts for good (../eravon v0.1.5
+    /// crates/eravon-watch/src/limit.rs `tally_of`). Unpaid and rejected
+    /// orders do not count.
+    pub fn orders_taken(&self, plan: &str) -> u64 {
+        use OrderStatus as S;
+        self.orders
+            .values()
+            .filter(|o| o.plan_id.as_deref() == Some(plan))
+            .filter(|o| match o.status {
+                S::AwaitingPayment | S::Rejected => false,
+                S::Ended => o.open_tx.is_some() || o.credential_id.is_some(),
+                _ => true,
+            })
+            .count() as u64
+    }
+
     pub fn order_by_instance(&self, instance: &str) -> Option<&OrderRec> {
         self.orders
             .values()

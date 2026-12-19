@@ -55,7 +55,7 @@ pub async fn handle(app: Arc<App>, req: Req) -> Resp {
         ("GET", [""]) => home(&app, &req).await,
         ("GET", ["style.css"]) => asset("text/css; charset=utf-8", page::STYLE),
         ("GET", ["copy.js"]) => asset("text/javascript; charset=utf-8", page::COPY_JS),
-        ("GET", ["api", "plans"]) => plans(&app),
+        ("GET", ["api", "plans"]) => plans(&app).await,
         ("POST", ["api", "checkout"]) => checkout(&app, &req.body).await,
         ("POST", ["buy"]) => buy(&app, &req).await,
         ("GET", ["paid"]) => paid(&app, &req).await,
@@ -153,18 +153,40 @@ async fn home(app: &App, req: &Req) -> Resp {
     }
     let title = s.lang.t("Plans", "套餐");
     let places = app.read(|d| d.node_places()).await;
+    let sold = sold_out(app).await;
+    let plans = app
+        .cfg
+        .plans_for_sale(app.now())
+        .map(|p| (p, sold.contains(&p.id)));
     html(
         200,
-        s.doc(
-            title,
-            "/",
-            false,
-            &s.shop(app.cfg.plans_for_sale(app.now()), places.as_ref()),
-        ),
+        s.doc(title, "/", false, &s.shop(plans, places.as_ref())),
     )
 }
 
-fn plans(app: &App) -> Resp {
+/// The plans for sale whose order limit is reached (E1 of the 2026-12-18
+/// review): shown sold out, and no checkout is made for them.
+async fn sold_out(app: &App) -> Vec<String> {
+    let limits: Vec<(String, u64)> = app
+        .cfg
+        .plans_for_sale(app.now())
+        .filter_map(|p| Some((p.id.clone(), p.order_limit?)))
+        .collect();
+    if limits.is_empty() {
+        return Vec::new();
+    }
+    app.read(|d| {
+        limits
+            .into_iter()
+            .filter(|(id, limit)| d.orders_taken(id) >= *limit)
+            .map(|(id, _)| id)
+            .collect()
+    })
+    .await
+}
+
+async fn plans(app: &App) -> Resp {
+    let sold = sold_out(app).await;
     let list: Vec<_> = app
         .cfg
         .plans_for_sale(app.now())
@@ -174,6 +196,7 @@ fn plans(app: &App) -> Resp {
                 "price": p.price, "link": p.link,
                 "trial_cap_bytes": crate::store::trial_cap(p.bytes),
                 "refund_window_secs": REFUND_WINDOW_SECS,
+                "sold_out": sold.contains(&p.id),
             })
         })
         .collect();
@@ -198,6 +221,9 @@ async fn checkout(app: &App, body: &[u8]) -> Resp {
     let Some(plan) = app.cfg.plan_for_sale(&b.plan, app.now()) else {
         return Resp::error(404, "unknown_plan");
     };
+    if sold_out(app).await.contains(&plan.id) {
+        return Resp::error(409, "sold_out");
+    }
     let secret = new_checkout(app, &plan.id);
     let launch = launch_link(app, &plan.link, &secret);
     Resp::json(
@@ -228,6 +254,9 @@ async fn buy(app: &App, req: &Req) -> Resp {
     let Some(plan) = plan else {
         return Resp::error(404, "unknown_plan");
     };
+    if sold_out(app).await.contains(&plan.id) {
+        return Resp::error(409, "sold_out");
+    }
     let secret = new_checkout(app, &plan.id);
     Resp::redirect(&keep_lang(
         &format!("/order?c={secret}"),

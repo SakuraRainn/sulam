@@ -199,6 +199,12 @@ pub struct Plan {
     /// Absent: not known, and the plan is offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expiry: Option<i64>,
+    /// How many orders of this plan may be opened, as the seller set it on
+    /// the Eravon product (written by the installer). Reached: the shop
+    /// shows the plan sold out and makes no checkout for it. Absent: no
+    /// limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_limit: Option<u64>,
 }
 
 /// How long before its offer's expiry a plan leaves the shop: time for a
@@ -613,6 +619,7 @@ mod tests {
             for_sale: true,
             open_window_secs: window,
             expiry: None,
+            order_limit: None,
         }
     }
 

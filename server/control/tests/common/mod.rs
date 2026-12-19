@@ -536,6 +536,7 @@ impl Env {
                 for_sale: true,
                 open_window_secs: None,
                 expiry: None,
+                order_limit: None,
             }],
             eravon: EravonConfig {
                 bin: fake_bin(),

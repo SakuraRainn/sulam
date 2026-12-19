@@ -341,9 +341,11 @@ impl Site<'_> {
 
     /// The shop. `places`: where the trial nodes and all nodes are, when
     /// trial nodes are marked (docs/design/control.md#trial-nodes).
+    /// The shop: each plan for sale, with whether it is sold out (its
+    /// order limit reached).
     pub fn shop<'p>(
         &self,
-        plans: impl Iterator<Item = &'p Plan>,
+        plans: impl Iterator<Item = (&'p Plan, bool)>,
         places: Option<&NodePlaces>,
     ) -> String {
         let token = esc(self.token);
@@ -360,7 +362,17 @@ impl Site<'_> {
                 ),
             }
         );
-        for p in plans {
+        for (p, sold_out) in plans {
+            if sold_out {
+                b.push_str(&format!(
+                    "<li><span class=\"what\">{}</span><span class=\"price\">{}</span>\
+                     <span class=\"sold\">{}</span></li>\n",
+                    esc(&plan_name(self.lang, p.bytes, p.days)),
+                    esc(&p.price),
+                    self.t("Sold out", "已售罄")
+                ));
+                continue;
+            }
             b.push_str(&format!(
                 "<li><span class=\"what\">{}</span><span class=\"price\">{}</span>\
                  <form method=\"post\" action=\"/buy\"><input type=\"hidden\" name=\"plan\" value=\"{}\">\
@@ -1541,10 +1553,10 @@ mod tests {
         assert_eq!(zh.places(&p(&[], 2)), "（位于 2 个未注明的地点）");
         // No trial node, no sentence: the shop is as before.
         let plans: Vec<Plan> = Vec::new();
-        let none = en.shop(plans.iter(), None);
+        let none = en.shop(plans.iter().map(|p| (p, false)), None);
         assert!(!none.contains("<dt>Nodes</dt>"));
         let with = en.shop(
-            plans.iter(),
+            plans.iter().map(|p| (p, false)),
             Some(&NodePlaces {
                 trial: p(&["Tokyo"], 0),
                 all: p(&["Osaka", "Tokyo"], 0),

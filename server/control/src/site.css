@@ -145,6 +145,7 @@ textarea {
 .what { color: var(--ink2); font-weight: 550; }
 .price { font-size: 1.65rem; font-weight: 650; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
 .plans form { grid-area: 1 / 2 / 3; margin: 0; }
+.plans .sold { grid-area: 1 / 2 / 3; color: var(--ink2); font-weight: 550; }
 .plans button { width: 100%; gap: .65rem; }
 .plans button::after {
   content: ""; width: .45rem; height: .45rem; transform: rotate(45deg);
@@ -162,7 +163,7 @@ textarea {
 }
 @container (min-width: 31rem) {
   .plans li:not(:only-child) { display: flex; flex-direction: column; align-items: stretch; }
-  .plans li:not(:only-child) form { margin-top: auto; padding-top: .75rem; }
+  .plans li:not(:only-child) form, .plans li:not(:only-child) .sold { margin-top: auto; padding-top: .75rem; }
 }
 
 dl { display: grid; grid-template-columns: minmax(0, 25%) minmax(0, 1fr); gap: .6rem 1rem; margin: 1rem 0; }
