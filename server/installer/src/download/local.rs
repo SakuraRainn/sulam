@@ -22,7 +22,7 @@ use super::{check_elf, sha256_file};
 use crate::fsutil;
 use crate::install::Ctx;
 use crate::paths;
-use crate::state::{Installed, State, Step};
+use crate::state::{Installed, State};
 use crate::system::restart;
 
 /// The version recorded for a local build.
@@ -86,19 +86,36 @@ fn read_build(dir: &Path, name: &str, arch: Arch) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
+/// The local builds of a run, read and checked, not yet installed.
+pub struct Builds(Vec<(&'static str, Vec<u8>)>);
+
+/// Reads and checks each of `names` from `dir`. Installs nothing.
+pub fn read_all(dir: &Path, names: &[&'static str], arch: Arch) -> Result<Builds, String> {
+    names
+        .iter()
+        .map(|&n| read_build(dir, n, arch).map(|d| (n, d)))
+        .collect::<Result<Vec<_>, _>>()
+        .map(Builds)
+}
+
 /// Installs each of `names` from `dir` into `/opt/sulam/bin` whose hash
 /// differs from the one installed. Every file is checked before any is
 /// installed. Answers the names installed anew in place of another build.
+#[cfg(test)]
 pub fn install(
     ctx: &mut Ctx,
     dir: &Path,
-    names: &[&str],
+    names: &[&'static str],
     arch: Arch,
 ) -> Result<Vec<String>, String> {
-    let builds = names
-        .iter()
-        .map(|&n| read_build(dir, n, arch).map(|d| (n, d)))
-        .collect::<Result<Vec<_>, _>>()?;
+    let builds = read_all(dir, names, arch)?;
+    place(ctx, builds)
+}
+
+/// Installs each build read by [`read_all`] whose hash differs from the
+/// one installed. Answers the names installed anew in place of another
+/// build.
+pub fn place(ctx: &mut Ctx, Builds(builds): Builds) -> Result<Vec<String>, String> {
     let bin = ctx.root.path(paths::BIN_DIR);
     fsutil::ensure_dir(&bin, 0o755).map_err(|e| format!("{}: {e}", bin.display()))?;
     let mut replaced = Vec::new();
@@ -173,30 +190,4 @@ pub fn kept(ctx: &Ctx, names: &[&'static str]) -> Result<Vec<&'static str>, Stri
         );
     }
     Ok(kept)
-}
-
-/// On a run after step 1 is done: with `--binaries`, installs Sulam's own
-/// programs again where the files changed (the services that run them are
-/// restarted once step 2's files are in place: system/restart.rs);
-/// without, says that the local builds are kept. Step 1 itself does both
-/// when it runs.
-pub fn refresh(ctx: &mut Ctx, arch: Arch) -> Result<(), String> {
-    if !ctx.state.is_done(Step::Download) {
-        return Ok(());
-    }
-    let names = super::pins::own_programs(ctx.state.role());
-    let Some(dir) = ctx.binaries.clone() else {
-        let local = ctx.state.local_builds();
-        if !local.is_empty() {
-            sulam_core::outln!(
-                "Kept local builds of {}; pass --binaries <dir> to update.",
-                local.join(", ")
-            );
-        }
-        return Ok(());
-    };
-    require_sepolia(ctx.state.network())?;
-    sulam_core::outln!("{}", notice(&dir));
-    install(ctx, &dir, &names, arch)?;
-    Ok(())
 }

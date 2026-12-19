@@ -48,7 +48,7 @@ use pins::{Arch, Kind, Pin, Pins, RELEASE_PINS, RecordCheck, ReleaseRecord, Zika
 use crate::fsutil;
 use crate::install::Ctx;
 use crate::paths;
-use crate::state::Installed;
+use crate::state::{Installed, Step};
 
 fn this_arch() -> Result<Arch, String> {
     Arch::from_std(std::env::consts::ARCH)
@@ -62,6 +62,12 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
 
 /// Step 1 with the given pins: Sulam's own programs from `--binaries`
 /// (or kept from an earlier run that used it), the rest downloaded.
+///
+/// Every pinned download that is not in place yet is fetched and verified,
+/// and the Eravon upgrade is agreed to, before any program is replaced:
+/// a run that stops there (no network, a bad file, no yes) leaves every
+/// program as it was. Only then are the downloads and the local builds
+/// put in place.
 fn run_with(
     ctx: &mut Ctx,
     pins: &Pins,
@@ -70,40 +76,94 @@ fn run_with(
     record: &dyn ReleaseRecord,
 ) -> Result<(), String> {
     let own = pins::own_programs(ctx.state.role());
-    let local = match ctx.binaries.clone() {
+    let builds = match ctx.binaries.clone() {
         Some(dir) => {
             local::require_sepolia(ctx.state.network())?;
             sulam_core::outln!("  {}", local::notice(&dir));
-            local::install(ctx, &dir, &own, arch)?;
-            own
+            Some(local::read_all(&dir, &own, arch)?)
         }
+        None => None,
+    };
+    let local = match builds {
+        Some(_) => own,
         None => local::kept(ctx, &own)?,
     };
     let pins = pins.resolve_except(ctx.state.role(), arch, &local)?;
-    install_all(ctx, &pins, agent, record)
+    let fetched = fetch_all(ctx, &pins, agent, record)?;
+    agree_upgrade(ctx, &fetched)?;
+    place_all(ctx, fetched)?;
+    if let Some(builds) = builds {
+        local::place(ctx, builds)?;
+    }
+    Ok(())
 }
 
-/// On a later run, Sulam's own programs from `--binaries` again where they
-/// changed (see `local::refresh`). Does nothing before step 1 is done.
-pub fn refresh_local(ctx: &mut Ctx) -> Result<(), String> {
-    if ctx.binaries.is_none() && ctx.state.local_builds().is_empty() {
+/// On a run after step 1 is done (including `--resume` of a finished
+/// install): step 1 again, with the same pins. A pinned download already
+/// in place is not fetched; one whose pin changed is, and replaces the old
+/// one; Sulam's own programs come from `--binaries` again where they
+/// changed. The services that run a replaced program are restarted once
+/// step 2's files are in place (system/restart.rs). Does nothing before
+/// step 1 is done: step 1 itself runs then.
+pub fn refresh(ctx: &mut Ctx) -> Result<(), String> {
+    if !ctx.state.is_done(Step::Download) {
         return Ok(());
     }
-    local::refresh(ctx, this_arch()?)
+    let pins = Pins::parse(RELEASE_PINS)?;
+    refresh_with(ctx, &pins, this_arch()?, &fetch::agent(), &ZikaronRecord)
 }
 
+/// [`refresh`] with the given pins.
+fn refresh_with(
+    ctx: &mut Ctx,
+    pins: &Pins,
+    arch: Arch,
+    agent: &Agent,
+    record: &dyn ReleaseRecord,
+) -> Result<(), String> {
+    if !ctx.state.is_done(Step::Download) {
+        return Ok(());
+    }
+    sulam_core::outln!("{}: checking the programs again.", Step::Download);
+    run_with(ctx, pins, arch, agent, record)
+}
+
+/// Fetches, verifies and installs `pins` (see [`run_with`] for the order).
+#[cfg(test)]
 fn install_all(
     ctx: &mut Ctx,
     pins: &[Pin],
     agent: &Agent,
     record: &dyn ReleaseRecord,
 ) -> Result<(), String> {
+    let fetched = fetch_all(ctx, pins, agent, record)?;
+    agree_upgrade(ctx, &fetched)?;
+    place_all(ctx, fetched)
+}
+
+/// A pinned download fetched and checked, not yet put in place: the
+/// verified file in the downloads folder.
+struct Fetched<'p> {
+    pin: &'p Pin,
+    verified: PathBuf,
+}
+
+/// Fetches and checks each pin that is not in place yet: its hash, the
+/// release record, the program and data files in it, and the program's
+/// architecture. Replaces nothing. The verified files stay in the downloads
+/// folder, so a run that stops later does not fetch them again.
+fn fetch_all<'p>(
+    ctx: &mut Ctx,
+    pins: &'p [Pin],
+    agent: &Agent,
+    record: &dyn ReleaseRecord,
+) -> Result<Vec<Fetched<'p>>, String> {
     let downloads = ctx.root.path(paths::DOWNLOADS);
     let bin = ctx.root.path(paths::BIN_DIR);
     fsutil::ensure_dir(&downloads, 0o700).map_err(|e| format!("{}: {e}", downloads.display()))?;
-    fsutil::ensure_dir(&bin, 0o755).map_err(|e| format!("{}: {e}", bin.display()))?;
 
     let mut noted = false;
+    let mut fetched = Vec::new();
     for pin in pins {
         let dest = bin.join(&pin.name);
         if already_installed(ctx, pin, &dest) && assets_in_place(pin, &bin) {
@@ -130,14 +190,37 @@ fn install_all(
         let data = fs::read(&verified).map_err(|e| format!("{}: {e}", verified.display()))?;
         let program = program_bytes(pin, &data)?;
         check_elf(&program, pin.arch).map_err(|e| format!("{}: {e}", pin.name))?;
-        // A newer Eravon upgrades an existing seller home for good: asked
-        // and backed up first (upgrade.rs). The verified download is kept,
-        // so `--resume` does not fetch it again.
-        if pin.name == "eravon"
-            && let Some(from) = upgrade::needed(ctx, &pin.version)
+        asset_bytes(pin, &data)?;
+        sulam_core::outln!("  {} {}: verified.", pin.name, pin.version);
+        fetched.push(Fetched { pin, verified });
+    }
+    Ok(fetched)
+}
+
+/// A newer Eravon upgrades an existing seller home for good: asked and
+/// backed up (upgrade.rs) once every download is verified, before any
+/// program is replaced. Without the yes the run stops; the verified
+/// downloads are kept, so `--resume` does not fetch them again.
+fn agree_upgrade(ctx: &mut Ctx, fetched: &[Fetched]) -> Result<(), String> {
+    for f in fetched {
+        if f.pin.name == "eravon"
+            && let Some(from) = upgrade::needed(ctx, &f.pin.version)
         {
-            upgrade::agree_and_back_up(ctx, &from, &pin.version, unix_now())?;
+            upgrade::agree_and_back_up(ctx, &from, &f.pin.version, unix_now())?;
         }
+    }
+    Ok(())
+}
+
+/// Puts each fetched download in place: its data files, then the program.
+/// The verified file is read and checked again, then removed.
+fn place_all(ctx: &mut Ctx, fetched: Vec<Fetched>) -> Result<(), String> {
+    let bin = ctx.root.path(paths::BIN_DIR);
+    fsutil::ensure_dir(&bin, 0o755).map_err(|e| format!("{}: {e}", bin.display()))?;
+    for Fetched { pin, verified } in fetched {
+        let dest = bin.join(&pin.name);
+        let data = fs::read(&verified).map_err(|e| format!("{}: {e}", verified.display()))?;
+        let program = program_bytes(pin, &data)?;
         let assets = asset_bytes(pin, &data)?;
         drop(data);
         // The data files first, so that a program recorded as installed
@@ -174,7 +257,7 @@ fn install_all(
         );
         ctx.save()?;
         let _ = fs::remove_file(&verified);
-        sulam_core::outln!("  {} {}: verified and installed.", pin.name, pin.version);
+        sulam_core::outln!("  {} {}: installed.", pin.name, pin.version);
     }
     Ok(())
 }
@@ -215,7 +298,8 @@ fn download_verified(agent: &Agent, pin: &Pin, downloads: &Path) -> Result<PathB
     }
     let part = downloads.join(part_name(pin));
     sulam_core::outln!("  {} {}: downloading {}", pin.name, pin.version, pin.url);
-    fetch::fetch(agent, &pin.url, &part)?;
+    fetch::fetch(agent, &pin.url, &part)
+        .map_err(|e| format!("{} {}: the download failed: {e}", pin.name, pin.version))?;
     let got = sha256_file(&part).map_err(|e| format!("{}: {e}", part.display()))?;
     if got != pin.sha256 {
         // Start from nothing next time: the part file may be what is wrong.
@@ -1255,7 +1339,10 @@ mod tests {
     struct Bench {
         t: TestDir,
         builds: PathBuf,
+        served: PathBuf,
         pins: Pins,
+        /// The pins file, one section per program.
+        sections: Vec<(&'static str, String)>,
         third: Vec<(&'static str, Vec<u8>)>,
     }
 
@@ -1279,26 +1366,67 @@ mod tests {
             &elf(Arch::X86_64, b"not the pinned xray"),
             0o755,
         );
-        let mut text = String::from(
-            "[sulam-control]\nversion = \"UNPINNED\"\nx86_64 = { url = \"\", sha256 = \"\" }\n\
-             [sulam-node]\nversion = \"UNPINNED\"\nx86_64 = { url = \"\", sha256 = \"\" }\n",
-        );
-        let mut third = Vec::new();
-        for name in ["eravon", "xray", "hysteria"] {
-            let data = elf(Arch::X86_64, format!("pinned {name}").as_bytes());
-            fs::write(served.join(name), &data).unwrap();
-            text.push_str(&format!(
-                "[{name}]\nversion = \"9\"\nx86_64 = {{ url = \"file://{}\", sha256 = \"{}\" }}\n",
-                served.join(name).display(),
-                sha256(&data)
+        let mut sections = Vec::new();
+        for name in ["sulam-control", "sulam-node"] {
+            sections.push((
+                name,
+                format!(
+                    "[{name}]\nversion = \"UNPINNED\"\nx86_64 = {{ url = \"\", sha256 = \"\" }}\n"
+                ),
             ));
-            third.push((name, data));
         }
-        Bench {
-            pins: Pins::parse(&text).unwrap(),
+        let mut b = Bench {
+            pins: Pins::parse("").unwrap(),
             t,
             builds,
-            third,
+            served,
+            sections,
+            third: Vec::new(),
+        };
+        for name in ["eravon", "xray", "hysteria"] {
+            let data = elf(Arch::X86_64, format!("pinned {name}").as_bytes());
+            b.repin(name, "9", &data, "");
+            b.third.push((name, data));
+        }
+        b
+    }
+
+    impl Bench {
+        /// Pins `name` at `version` to the file `data`, served from a file
+        /// of its own; `extra` is the rest of the pin (an archive).
+        /// Answers the served file.
+        fn repin(
+            &mut self,
+            name: &'static str,
+            version: &str,
+            data: &[u8],
+            extra: &str,
+        ) -> PathBuf {
+            let file = self.served.join(format!("{name}-{version}"));
+            fs::write(&file, data).unwrap();
+            self.set_pin(name, version, &file, &sha256(data), extra);
+            file
+        }
+
+        /// Pins `name` to whatever `file` will hold, with hash `sha`.
+        fn set_pin(
+            &mut self,
+            name: &'static str,
+            version: &str,
+            file: &Path,
+            sha: &str,
+            extra: &str,
+        ) {
+            let section = format!(
+                "[{name}]\nversion = \"{version}\"\nx86_64 = {{ url = \"file://{}\", sha256 = \"{sha}\"{extra} }}\n",
+                file.display()
+            );
+            match self.sections.iter_mut().find(|(n, _)| *n == name) {
+                Some(s) => s.1 = section,
+                None => self.sections.push((name, section)),
+            }
+            let text: String = self.sections.iter().map(|(_, s)| s.as_str()).collect();
+            self.pins = Pins::parse(&text).unwrap();
         }
     }
 
@@ -1309,6 +1437,11 @@ mod tests {
 
     fn step1(ctx: &mut Ctx, b: &Bench) -> Result<(), String> {
         run_with(ctx, &b.pins, Arch::X86_64, &fetch::agent(), &ZikaronRecord)
+    }
+
+    /// A run after step 1 is done: [`refresh`] with the bench's pins.
+    fn later(ctx: &mut Ctx, b: &Bench) -> Result<(), String> {
+        refresh_with(ctx, &b.pins, Arch::X86_64, &fetch::agent(), &ZikaronRecord)
     }
 
     #[test]
@@ -1422,7 +1555,7 @@ mod tests {
 
         let v2 = elf(Arch::X86_64, b"node v2");
         put(&b.builds, "sulam-node", &v2, 0o755);
-        local::refresh(&mut ctx, Arch::X86_64).unwrap();
+        later(&mut ctx, &b).unwrap();
         let bin = root.path(paths::BIN_DIR);
         assert_eq!(fs::read(bin.join("sulam-node")).unwrap(), v2);
         assert_eq!(ctx.state.components["sulam-node"].sha256, sha256(&v2));
@@ -1447,7 +1580,7 @@ mod tests {
         // Without --binaries a later run keeps them and installs nothing.
         ctx.binaries = None;
         let before = ctx.state.components.clone();
-        refresh_local(&mut ctx).unwrap();
+        later(&mut ctx, &b).unwrap();
         assert_eq!(ctx.state.components, before);
     }
 
@@ -1509,7 +1642,7 @@ mod tests {
             root,
             &mut r,
             (Some(b.builds.clone()), None),
-            |ctx| local::refresh(ctx, Arch::X86_64),
+            |ctx| later(ctx, b),
             |_| Ok(()),
             |s, _| panic!("{s} ran again"),
         )?;
@@ -1590,5 +1723,216 @@ mod tests {
         crate::system::restart::pending(&mut ctx).unwrap();
         drop(ctx);
         assert_eq!(r.calls, ["systemctl try-restart sulam-node.service"]);
+    }
+
+    // A later run (after step 1 is done) checks the pinned downloads again.
+
+    /// A finished install of role all on Sepolia, with Eravon 0.1.4 from
+    /// its pin, local builds from `--binaries` and a seller home made with
+    /// that Eravon. The runner answers every command with success.
+    fn finished_with_eravon_0_1_4<'a>(b: &mut Bench, root: &'a crate::paths::Root) -> Ctx<'a> {
+        b.repin("eravon", "0.1.4", &elf(Arch::X86_64, b"eravon 0.1.4"), "");
+        let runner = Box::leak(Box::new(crate::runner::Script::ok()));
+        let mut ctx = Ctx::for_test(root, State::new(Role::All, Network::Sepolia, None), runner);
+        ctx.binaries = Some(b.builds.clone());
+        step1(&mut ctx, b).unwrap();
+        for &s in crate::state::Step::for_role(Role::All) {
+            ctx.state.mark_done(s);
+        }
+        ctx.save().unwrap();
+        let data = root.path(paths::ERAVON_DATA);
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("vault.bin"), b"sealed").unwrap();
+        ctx
+    }
+
+    /// The Eravon backups next to the data root.
+    fn eravon_backups(root: &crate::paths::Root) -> Vec<String> {
+        let data = root.path(paths::ERAVON_DATA);
+        fs::read_dir(data.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| {
+                let n = e.unwrap().file_name().to_string_lossy().into_owned();
+                n.starts_with("eravon.0.1.4-backup-").then_some(n)
+            })
+            .collect()
+    }
+
+    /// The programs in /opt/sulam/bin, by name.
+    fn programs_on_disk(root: &crate::paths::Root) -> Vec<(String, Vec<u8>)> {
+        let mut v: Vec<_> = fs::read_dir(root.path(paths::BIN_DIR))
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                (
+                    e.file_name().to_string_lossy().into_owned(),
+                    fs::read(e.path()).unwrap(),
+                )
+            })
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn a_later_run_upgrades_eravon_to_a_new_pin_with_a_yes_and_a_backup() {
+        let mut b = bench("later-eravon-yes");
+        let root = b.t.root();
+        let mut ctx = finished_with_eravon_0_1_4(&mut b, &root);
+        let new = elf(Arch::X86_64, b"eravon 0.1.5");
+        b.repin("eravon", "0.1.5", &new, "");
+        ctx.config.eravon.upgrade = Some(true);
+
+        later(&mut ctx, &b).unwrap();
+        let bin = root.path(paths::BIN_DIR);
+        assert_eq!(fs::read(bin.join("eravon")).unwrap(), new);
+        assert_eq!(ctx.state.components["eravon"].version, "0.1.5");
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert_eq!(saved.components["eravon"].version, "0.1.5");
+        let backups = eravon_backups(&root);
+        assert_eq!(backups.len(), 1, "{backups:?}");
+        let copy = root
+            .path(paths::ERAVON_DATA)
+            .parent()
+            .unwrap()
+            .join(&backups[0]);
+        assert_eq!(fs::read(copy.join("vault.bin")).unwrap(), b"sealed");
+
+        // The next run finds it in place: nothing asked, copied or fetched.
+        ctx.config.eravon.upgrade = None;
+        fs::remove_dir_all(&b.served).unwrap();
+        later(&mut ctx, &b).unwrap();
+        assert_eq!(eravon_backups(&root).len(), 1);
+    }
+
+    #[test]
+    fn without_the_upgrade_yes_a_later_run_replaces_no_program() {
+        let mut b = bench("later-eravon-no");
+        let root = b.t.root();
+        let mut ctx = finished_with_eravon_0_1_4(&mut b, &root);
+        let eravon = elf(Arch::X86_64, b"eravon 0.1.5");
+        b.repin("eravon", "0.1.5", &eravon, "");
+        let xray = elf(Arch::X86_64, b"xray 10");
+        b.repin("xray", "10", &xray, "");
+        let node = elf(Arch::X86_64, b"node v2");
+        put(&b.builds, "sulam-node", &node, 0o755);
+        let before = programs_on_disk(&root);
+        let components = ctx.state.components.clone();
+
+        // No terminal (the test's), no eravon.upgrade.
+        let e = later(&mut ctx, &b).unwrap_err();
+        assert!(e.contains("eravon.upgrade = true"), "{e}");
+        assert_eq!(programs_on_disk(&root), before);
+        assert_eq!(ctx.state.components, components);
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert_eq!(saved.components, components);
+        assert!(saved.restarts.is_empty(), "{:?}", saved.restarts);
+        assert!(eravon_backups(&root).is_empty());
+
+        // Agreed: the downloads verified before are not fetched again, and
+        // everything is put in place.
+        fs::remove_dir_all(&b.served).unwrap();
+        ctx.config.eravon.upgrade = Some(true);
+        later(&mut ctx, &b).unwrap();
+        let bin = root.path(paths::BIN_DIR);
+        assert_eq!(fs::read(bin.join("eravon")).unwrap(), eravon);
+        assert_eq!(fs::read(bin.join("xray")).unwrap(), xray);
+        assert_eq!(fs::read(bin.join("sulam-node")).unwrap(), node);
+        assert_eq!(ctx.state.restarts, ["sulam-node.service"]);
+        assert_eq!(eravon_backups(&root).len(), 1);
+    }
+
+    #[test]
+    fn a_later_run_installs_a_new_xray_pin_with_its_geo_data_and_restarts_the_node_once() {
+        let mut b = bench("later-xray-geo");
+        let root = b.t.root();
+        let state = installed_node(&b, &root);
+        let bin = root.path(paths::BIN_DIR);
+        assert!(!bin.join("geoip.dat").exists());
+
+        let program = elf(Arch::X86_64, b"xray 10");
+        let (geoip, geosite) = (b"geoip 10".to_vec(), b"geosite 10".to_vec());
+        let zip = xray_zip(&program, &geoip, &geosite);
+        let extra = format!(
+            ", archive = \"zip\", member = \"xray\", member_sha256 = \"{}\", \
+             assets = {{ \"geoip.dat\" = \"{}\", \"geosite.dat\" = \"{}\" }}",
+            sha256(&program),
+            sha256(&geoip),
+            sha256(&geosite)
+        );
+        b.repin("xray", "10", &zip, &extra);
+        put(
+            &b.builds,
+            "sulam-node",
+            &elf(Arch::X86_64, b"node v2"),
+            0o755,
+        );
+
+        let calls = rerun(&b, &root, state, "").unwrap();
+        assert_eq!(fs::read(bin.join("xray")).unwrap(), program);
+        assert_eq!(fs::read(bin.join("geoip.dat")).unwrap(), geoip);
+        assert_eq!(fs::read(bin.join("geosite.dat")).unwrap(), geosite);
+        // Xray, its data and the node build: one restart of the node.
+        assert_eq!(calls, ["systemctl try-restart sulam-node.service"]);
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert_eq!(saved.components["xray"].version, "10");
+        assert!(saved.restarts.is_empty());
+
+        // Again: nothing to fetch or restart.
+        fs::remove_dir_all(&b.served).unwrap();
+        let calls = rerun(&b, &root, saved, "").unwrap();
+        assert!(calls.is_empty(), "{calls:?}");
+    }
+
+    #[test]
+    fn a_later_run_with_nothing_changed_fetches_and_restarts_nothing() {
+        let b = bench("later-nothing");
+        let root = b.t.root();
+        let state = installed_node(&b, &root);
+        let before = programs_on_disk(&root);
+        // Nothing could be fetched now.
+        fs::remove_dir_all(&b.served).unwrap();
+        let calls = rerun(&b, &root, state.clone(), "").unwrap();
+        assert!(calls.is_empty(), "{calls:?}");
+        assert_eq!(programs_on_disk(&root), before);
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert_eq!(saved.components, state.components);
+        assert!(saved.restarts.is_empty());
+    }
+
+    #[test]
+    fn a_failed_download_on_a_later_run_replaces_nothing_and_the_next_run_tries_again() {
+        let mut b = bench("later-fetch-fail");
+        let root = b.t.root();
+        let state = installed_node(&b, &root);
+        let before = programs_on_disk(&root);
+        // A new Xray is pinned, but cannot be fetched yet.
+        let xray = elf(Arch::X86_64, b"xray 10");
+        let file = b.served.join("xray-10");
+        b.set_pin("xray", "10", &file, &sha256(&xray), "");
+        let node = elf(Arch::X86_64, b"node v2");
+        put(&b.builds, "sulam-node", &node, 0o755);
+
+        let e = rerun(&b, &root, state.clone(), "").unwrap_err();
+        assert!(
+            e.starts_with(
+                "Step 1 (Download and verify) failed while checking its programs again: "
+            ),
+            "{e}"
+        );
+        assert!(e.contains("xray 10: the download failed"), "{e}");
+        assert!(e.contains("sulam install --resume"), "{e}");
+        assert_eq!(programs_on_disk(&root), before);
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert_eq!(saved.components, state.components);
+        assert!(saved.restarts.is_empty());
+
+        // It can be fetched now.
+        fs::write(&file, &xray).unwrap();
+        let calls = rerun(&b, &root, saved, "").unwrap();
+        let bin = root.path(paths::BIN_DIR);
+        assert_eq!(fs::read(bin.join("xray")).unwrap(), xray);
+        assert_eq!(fs::read(bin.join("sulam-node")).unwrap(), node);
+        assert_eq!(calls, ["systemctl try-restart sulam-node.service"]);
     }
 }
