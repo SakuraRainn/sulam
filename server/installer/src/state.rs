@@ -152,6 +152,10 @@ pub struct Seller {
     /// The split contract, the Eravon payout address (step 6).
     #[serde(default)]
     pub split: Option<String>,
+    /// The transaction that created the split, when the operator deployed
+    /// it (step 6, `split.tx`): what the creation check read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_tx: Option<String>,
     /// The payout key's address (step 6); the key itself is in
     /// `/etc/sulam/control/payout.key`, never here.
     #[serde(default)]

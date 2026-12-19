@@ -1,6 +1,8 @@
-//! Two chain reads for checking a split the operator deployed themselves
-//! (step 6, the Sepolia stopgap): the code at an address (`eth_getCode`) and
-//! a view call (`eth_call`), over plain JSON-RPC.
+//! The chain reads for checking a split the operator deployed themselves
+//! (step 6, the stopgap): the code at an address (`eth_getCode`), a view
+//! call (`eth_call`), and the transaction that created it with its receipt
+//! (`eth_getTransactionByHash`, `eth_getTransactionReceipt`), over plain
+//! JSON-RPC.
 //!
 //! Why not through Eravon: the `eravon` command line has no verb that reads
 //! an address's code or makes an arbitrary call (../eravon/CLI-SCHEMA.md,
@@ -34,6 +36,25 @@ pub trait ChainRead {
     fn code(&self, address: &str) -> Result<Vec<u8>, String>;
     /// The return data of a view call (`eth_call`, latest block).
     fn call(&self, to: &str, data: &[u8]) -> Result<Vec<u8>, String>;
+    /// Transaction `hash` with its receipt; `None` when the chain does not
+    /// know it.
+    fn creation(&self, hash: &str) -> Result<Option<Creation>, String>;
+}
+
+/// A transaction and its receipt: the parts that tell what it created.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Creation {
+    /// The sender, lowercase `0x…`.
+    pub from: String,
+    pub nonce: u64,
+    /// The recipient, lowercase; `None` for a contract creation.
+    pub to: Option<String>,
+    /// The transaction's input: for a creation, the creation code.
+    pub input: Vec<u8>,
+    /// The receipt says it succeeded (`status` 1).
+    pub succeeded: bool,
+    /// The receipt's `contractAddress`, lowercase.
+    pub contract: Option<String>,
 }
 
 /// JSON-RPC to every endpoint in `endpoints`.
@@ -91,8 +112,8 @@ impl Rpc {
             .ok_or_else(|| format!("{method}: no result"))
     }
 
-    /// `method` on one endpoint, after checking that it serves the chain.
-    fn ask_one(&self, url: &str, method: &str, params: &Value) -> Result<Vec<u8>, String> {
+    /// Checks that the endpoint serves the chain.
+    fn chain_ok(&self, url: &str) -> Result<(), String> {
         let id = self.post(url, "eth_chainId", &json!([]))?;
         let id = id
             .as_str()
@@ -102,25 +123,37 @@ impl Rpc {
         if id != self.chain_id {
             return Err(format!("serves chain {id}, not {}", self.chain_id));
         }
-        let r = self.post(url, method, params)?;
-        r.as_str()
-            .and_then(super::split::unhex)
-            .ok_or_else(|| format!("{method}: the result is not hex"))
+        Ok(())
     }
 
-    /// `method` on every endpoint; the answers that came must agree.
+    /// `method` on every endpoint, its hex result as bytes.
     fn ask(&self, method: &str, params: Value) -> Result<Vec<u8>, String> {
+        self.each(method, |url| {
+            let r = self.post(url, method, &params)?;
+            r.as_str()
+                .and_then(super::split::unhex)
+                .ok_or_else(|| format!("{method}: the result is not hex"))
+        })
+    }
+
+    /// `one` on every endpoint that serves the chain; the answers that came
+    /// must agree. `what` names the read in errors.
+    fn each<T: PartialEq>(
+        &self,
+        what: &str,
+        one: impl Fn(&str) -> Result<T, String>,
+    ) -> Result<T, String> {
         if self.endpoints.is_empty() {
-            return Err("no Sepolia node to ask".into());
+            return Err("no node to ask".into());
         }
-        let mut got: Option<Vec<u8>> = None;
+        let mut got: Option<T> = None;
         let mut failed = Vec::new();
         for (i, url) in self.endpoints.iter().enumerate() {
-            match self.ask_one(url, method, &params) {
+            match self.chain_ok(url).and_then(|()| one(url)) {
                 Ok(v) => match &got {
                     Some(g) if *g != v => {
                         return Err(format!(
-                            "the nodes disagree on {method}: node {} differs from an earlier one",
+                            "the nodes disagree on {what}: node {} differs from an earlier one",
                             i + 1
                         ));
                     }
@@ -129,7 +162,7 @@ impl Rpc {
                 Err(e) => failed.push(format!("node {}: {e}", i + 1)),
             }
         }
-        got.ok_or_else(|| format!("no node answered {method} ({})", failed.join("; ")))
+        got.ok_or_else(|| format!("no node answered {what} ({})", failed.join("; ")))
     }
 }
 
@@ -154,6 +187,50 @@ impl ChainRead for Rpc {
         let input = super::split::hex(data);
         self.ask("eth_call", json!([{"to": to, "data": input}, "latest"]))
     }
+
+    fn creation(&self, hash: &str) -> Result<Option<Creation>, String> {
+        self.each("transaction", |url| {
+            let tx = self.post(url, "eth_getTransactionByHash", &json!([hash]))?;
+            if tx.is_null() {
+                return Ok(None);
+            }
+            let receipt = self.post(url, "eth_getTransactionReceipt", &json!([hash]))?;
+            if receipt.is_null() {
+                return Err("the transaction is not in a block yet".into());
+            }
+            creation_of(&tx, &receipt).map(Some)
+        })
+    }
+}
+
+/// A [`Creation`] from a node's transaction and receipt objects.
+pub fn creation_of(tx: &Value, receipt: &Value) -> Result<Creation, String> {
+    let addr = |v: &Value, what: &str| -> Result<Option<String>, String> {
+        match v {
+            Value::Null => Ok(None),
+            Value::String(s) if sulam_core::eth::parse_address(s).is_some() => {
+                Ok(Some(s.to_ascii_lowercase()))
+            }
+            _ => Err(format!("{what}: not an address")),
+        }
+    };
+    let num = |v: &Value, what: &str| -> Result<u64, String> {
+        v.as_str()
+            .and_then(|s| s.strip_prefix("0x"))
+            .and_then(|s| u64::from_str_radix(s, 16).ok())
+            .ok_or_else(|| format!("{what}: not a number"))
+    };
+    Ok(Creation {
+        from: addr(&tx["from"], "from")?.ok_or("from: missing")?,
+        nonce: num(&tx["nonce"], "nonce")?,
+        to: addr(&tx["to"], "to")?,
+        input: tx["input"]
+            .as_str()
+            .and_then(super::split::unhex)
+            .ok_or("input: not hex")?,
+        succeeded: num(&receipt["status"], "status")? == 1,
+        contract: addr(&receipt["contractAddress"], "contractAddress")?,
+    })
 }
 
 #[cfg(test)]
@@ -163,7 +240,7 @@ mod tests {
     #[test]
     fn with_no_endpoint_nothing_is_asked() {
         let r = Rpc::new(vec![], 11_155_111);
-        assert_eq!(r.code("0x00").unwrap_err(), "no Sepolia node to ask");
+        assert_eq!(r.code("0x00").unwrap_err(), "no node to ask");
     }
 
     /// Opt-in, read-only: reads Circle's USDC on Sepolia through real nodes.
@@ -203,5 +280,63 @@ mod tests {
             "{e}"
         );
         assert!(!e.contains("secret-key") && !e.contains("127.0.0.1"), "{e}");
+    }
+
+    #[test]
+    fn a_creation_is_read_from_the_transaction_and_its_receipt() {
+        let tx = json!({
+            "from": "0x7777777777777777777777777777777777777777",
+            "nonce": "0x2",
+            "to": null,
+            "input": "0x6080fe",
+            "hash": "0xaa",
+            "yParity": "0x1"
+        });
+        let receipt = json!({
+            "status": "0x1",
+            "contractAddress": "0xAbCdEf0000000000000000000000000000000001",
+            "l1Fee": "0x5"
+        });
+        assert_eq!(
+            creation_of(&tx, &receipt).unwrap(),
+            Creation {
+                from: "0x7777777777777777777777777777777777777777".into(),
+                nonce: 2,
+                to: None,
+                input: vec![0x60, 0x80, 0xfe],
+                succeeded: true,
+                contract: Some("0xabcdef0000000000000000000000000000000001".into()),
+            }
+        );
+        // A call, and a failed creation.
+        let mut call = tx.clone();
+        call["to"] = json!("0x1111111111111111111111111111111111111111");
+        let failed = json!({"status": "0x0", "contractAddress": null});
+        let c = creation_of(&call, &failed).unwrap();
+        assert_eq!(
+            c.to.as_deref(),
+            Some("0x1111111111111111111111111111111111111111")
+        );
+        assert!(!c.succeeded && c.contract.is_none());
+        // Malformed members are refused, not guessed.
+        let mut bad = tx.clone();
+        bad["input"] = json!("0x6");
+        assert!(creation_of(&bad, &receipt).unwrap_err().contains("input"));
+        let mut bad = tx;
+        bad["from"] = json!("0x12");
+        assert!(creation_of(&bad, &receipt).unwrap_err().contains("from"));
+    }
+
+    #[test]
+    fn a_creation_read_from_an_unreachable_node_names_no_url() {
+        let url = "http://127.0.0.1:9/secret-key";
+        let e = Rpc::new(vec![url.into()], 8453)
+            .creation("0xaa")
+            .unwrap_err();
+        assert!(
+            e.starts_with("no node answered transaction (node 1:"),
+            "{e}"
+        );
+        assert!(!e.contains("secret-key"), "{e}");
     }
 }
