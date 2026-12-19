@@ -155,6 +155,11 @@ pub fn configure(
         .ok_or("node.toml is missing; this node has not joined yet (`sulam-node join`)")?;
     let before = s.clone();
     if !host.is_empty() {
+        if !sulam_core::protocol::is_host(host) {
+            return Err("--host is not a DNS name or an IP address".into());
+        }
+        // The control server keeps the host the node joined with: a new
+        // one is shown in its console and needs the node added again.
         s.host = host.to_owned();
     }
     s.listen = listen;
@@ -198,6 +203,10 @@ pub async fn join(root: &Root, token: &str, args: &JoinArgs) -> Result<Joined, S
         version: VERSION.to_owned(),
         endpoints: node.endpoints(&reality.public, &hy2_pin),
     };
+    // The control server refuses these too; saying it here names the field.
+    req.endpoints
+        .check()
+        .map_err(|e| format!("{e}: check --host and the Reality settings"))?;
     let tls = tlsconf::join_config(token.ca_fingerprint)?;
     let resp = control::join(&token.addr, tls, &req)
         .await
@@ -263,6 +272,11 @@ fn ensure_node_settings(root: &Root, a: &JoinArgs) -> Result<NodeSettings, Strin
     }
     if a.host.is_empty() {
         return Err("--host is needed: the node's public host name or address".into());
+    }
+    // Checked before anything is saved: the control server refuses
+    // endpoints that are not well formed (docs/design/protocol.md#messages).
+    if !sulam_core::protocol::is_host(&a.host) {
+        return Err("--host is not a DNS name or an IP address".into());
     }
     let s = NodeSettings {
         name: a.name.clone(),
@@ -438,6 +452,14 @@ mod tests {
         assert_eq!(settings::load_node(&root).unwrap().unwrap().listen, ip);
         assert!(configure(&root, "n1.example.org", None, site.clone()).unwrap());
         assert_eq!(settings::load_node(&root).unwrap().unwrap().listen, None);
+        // A host that would break a subscription link is refused, and nothing changes.
+        for bad in ["n1.example.org?x#y", "n1.example.org:443", "a b"] {
+            assert!(configure(&root, bad, None, site.clone()).is_err(), "{bad}");
+        }
+        assert_eq!(
+            settings::load_node(&root).unwrap().unwrap().host,
+            "n1.example.org"
+        );
         // Keys and the Reality short ID stay.
         assert_eq!(after.reality_short_id, before.reality_short_id);
         assert_eq!(after.vless_port, before.vless_port);

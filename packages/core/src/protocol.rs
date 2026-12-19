@@ -285,6 +285,156 @@ pub struct Hy2Endpoint {
     pub pin_sha256: String,
 }
 
+// ---------------------------------------------------------------------------
+// Checking endpoints
+// ---------------------------------------------------------------------------
+
+/// Which field of [`Endpoints`] is malformed. A node writes these values
+/// and they end up in buyers' subscription links, so the control server
+/// checks them at join and on every report
+/// (docs/design/protocol.md#messages).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndpointError {
+    /// A host is not a DNS name or an IP address.
+    Host,
+    /// A port is 0.
+    Port,
+    /// A server name is not a DNS name (or, for Hysteria, an address).
+    Sni,
+    /// The Reality public key is not 1 to 64 characters of base64url.
+    RealityKey,
+    /// The short ID is not 0 to 16 hex digits.
+    ShortId,
+    /// The flow is not 0 to 32 of `a-z`, `0-9` and `-`.
+    Flow,
+    /// The pin is not empty and not 64 hex digits (colons allowed).
+    Pin,
+}
+
+impl EndpointError {
+    /// The error code sent with `400`.
+    pub fn code(self) -> &'static str {
+        match self {
+            EndpointError::Host => "bad_endpoint_host",
+            EndpointError::Port => "bad_endpoint_port",
+            EndpointError::Sni => "bad_endpoint_sni",
+            EndpointError::RealityKey => "bad_endpoint_reality_key",
+            EndpointError::ShortId => "bad_endpoint_short_id",
+            EndpointError::Flow => "bad_endpoint_flow",
+            EndpointError::Pin => "bad_endpoint_pin",
+        }
+    }
+}
+
+impl fmt::Display for EndpointError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let what = match self {
+            EndpointError::Host => "an endpoint host is not a DNS name or an IP address",
+            EndpointError::Port => "an endpoint port is 0",
+            EndpointError::Sni => "an endpoint server name is not a DNS name",
+            EndpointError::RealityKey => "the Reality public key is not base64url",
+            EndpointError::ShortId => "the Reality short ID is not up to 16 hex digits",
+            EndpointError::Flow => "the VLESS flow is not a plain word",
+            EndpointError::Pin => "the Hysteria pin is not 64 hex digits",
+        };
+        f.write_str(what)
+    }
+}
+
+impl std::error::Error for EndpointError {}
+
+/// True for a DNS name: 1 to 253 characters, labels of 1 to 63 letters,
+/// digits and inner `-`, separated by `.`, and a last label that is not
+/// all digits (so `1.2.3.999` is neither a name nor an address).
+pub fn is_dns_name(s: &str) -> bool {
+    if s.is_empty() || s.len() > 253 {
+        return false;
+    }
+    let labels: Vec<&str> = s.split('.').collect();
+    let label_ok = |l: &&str| {
+        !l.is_empty()
+            && l.len() <= 63
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    };
+    labels.iter().all(label_ok)
+        && labels
+            .last()
+            .is_some_and(|l| !l.bytes().all(|c| c.is_ascii_digit()))
+}
+
+/// The address in `s` when it is an IP literal: IPv4, IPv6, or IPv6 in
+/// brackets.
+pub fn ip_literal(s: &str) -> Option<std::net::IpAddr> {
+    let inner = match s.strip_prefix('[') {
+        Some(rest) => rest.strip_suffix(']')?,
+        None => s,
+    };
+    let ip = inner.parse::<std::net::IpAddr>().ok()?;
+    // Brackets only around IPv6.
+    (inner.len() == s.len() || ip.is_ipv6()).then_some(ip)
+}
+
+/// True for a host a node may name: a DNS name or an IP literal.
+pub fn is_host(s: &str) -> bool {
+    ip_literal(s).is_some() || is_dns_name(s)
+}
+
+impl Endpoints {
+    /// Checks every field a node sets. Nothing that passes can break out of
+    /// a URI, a query value or a line of a subscription.
+    pub fn check(&self) -> Result<(), EndpointError> {
+        let v = &self.vless;
+        let h = &self.hy2;
+        if !is_host(&v.host) || !is_host(&h.host) {
+            return Err(EndpointError::Host);
+        }
+        if v.port == 0 || h.port == 0 {
+            return Err(EndpointError::Port);
+        }
+        // Reality's server name is a site's domain; Hysteria's may be
+        // empty (a node on an IP address) or an address.
+        if !is_dns_name(&v.sni) || !(h.sni.is_empty() || is_host(&h.sni)) {
+            return Err(EndpointError::Sni);
+        }
+        let key = &v.reality_public_key;
+        if key.is_empty()
+            || key.len() > 64
+            || !key
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+        {
+            return Err(EndpointError::RealityKey);
+        }
+        if v.short_id.len() > 16 || !v.short_id.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err(EndpointError::ShortId);
+        }
+        if v.flow.len() > 32
+            || !v
+                .flow
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        {
+            return Err(EndpointError::Flow);
+        }
+        if !h.pin_sha256.is_empty() {
+            let hex: Vec<u8> = h.pin_sha256.bytes().filter(|c| *c != b':').collect();
+            if h.pin_sha256.len() > 95 || hex.len() != 64 || !hex.iter().all(u8::is_ascii_hexdigit)
+            {
+                return Err(EndpointError::Pin);
+            }
+        }
+        Ok(())
+    }
+
+    /// The hosts, VLESS's first. They are the same on every node Sulam sets
+    /// up, but each is checked.
+    pub fn hosts(&self) -> [&str; 2] {
+        [&self.vless.host, &self.hy2.host]
+    }
+}
+
 /// `POST /v1/join`, without a client certificate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JoinRequest {
@@ -625,6 +775,33 @@ pub fn account_report(
         stored: new_stored,
         refused,
     }
+}
+
+/// The most a node is taken to carry, per direction: 10 Gbit/s, in bytes
+/// per second. A report that adds more than this over the time since the
+/// node's last counted report is not counted (see [`within_line_rate`]).
+pub const MAX_NODE_BYTES_PER_SEC: u64 = 10_000_000_000 / 8;
+
+/// Seconds added to the time between two reports: the node reads its
+/// counters every 5 s, and reports do not arrive exactly on time.
+pub const LINE_RATE_SLACK_SECS: u64 = 10;
+
+/// True when `increments`, summed over all credentials, add no more `up`
+/// and no more `down` than a line of `bytes_per_sec` carries in
+/// `elapsed_secs` (plus [`LINE_RATE_SLACK_SECS`]). This bounds what one
+/// node can add to any credential's use: a node that reports more than
+/// its line could carry is not believed
+/// (docs/design/protocol.md#messages, "Report").
+pub fn within_line_rate(increments: &[Increment], elapsed_secs: i64, bytes_per_sec: u64) -> bool {
+    let secs = u64::try_from(elapsed_secs.max(0))
+        .unwrap_or(0)
+        .saturating_add(LINE_RATE_SLACK_SECS);
+    let limit = bytes_per_sec.saturating_mul(secs);
+    let up = increments.iter().fold(0u64, |a, i| a.saturating_add(i.up));
+    let down = increments
+        .iter()
+        .fold(0u64, |a, i| a.saturating_add(i.down));
+    up <= limit && down <= limit
 }
 
 #[cfg(test)]

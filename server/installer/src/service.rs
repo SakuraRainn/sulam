@@ -65,7 +65,15 @@
 //!    step 6 has recorded the split and the payout key), and turns sending
 //!    on (`sulam-control send on`, kept in the store across restarts).
 //!
-//! Step 11 prints where everything is.
+//!
+//! An unattended install (docs/design/unattended.md#hand-back) ends closed:
+//! step 10 writes `not_open` into the control config, so the shop says it
+//! is not open yet and makes no checkout, and leaves sending off. Both
+//! stay so, on every rewrite of the config, until `sulam hand-back` opens
+//! the shop ([`open_shop`]).
+//!
+//! Step 11 prints where everything is; after an unattended install, also
+//! that root controls the shop and that the owner runs the hand-back.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -124,7 +132,7 @@ pub trait Probe {
     }
 }
 
-struct Net;
+pub(crate) struct Net;
 
 impl Probe for Net {
     fn status(&mut self, url: &str) -> Result<u16, String> {
@@ -199,7 +207,7 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
         .map(|t| t.domain.clone())
         .ok_or("no domain recorded; step 3 gets the certificate")?;
     let address = seller::seller_address(ctx)?;
-    if ctx.state.seller.plans.is_empty() {
+    if ctx.state.seller.plans.is_empty() && !ctx.state.seller.plans_wait {
         return Err("no plan published; step 9 publishes it".into());
     }
 
@@ -214,7 +222,7 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     write_config(ctx, &domain, &rpc_urls)?;
     // What the shop now sells, so a later run sees when sulam.toml's plans
     // change (install::reopen_plans).
-    ctx.state.seller.for_sale = Some(ctx.config.plans().into_iter().map(|p| p.id).collect());
+    ctx.state.seller.for_sale = Some(for_sale(ctx).into_iter().map(|p| p.id).collect());
     ctx.save()?;
     let ca = as_sulam(
         ctx,
@@ -282,11 +290,24 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     sulam_core::outln!("  order watcher: reads orders from the chain.");
 
     sulam_core::outln!("  The seller address is {address}.");
+    payout_timer(ctx)?;
+    if ctx.state.unattended {
+        sulam_core::outln!(
+            "  sending: off, and the shop says it is not open yet. Both change when the \
+             owner runs `sudo sulam hand-back`."
+        );
+        return Ok(());
+    }
+    send_on(ctx)
+}
+
+/// Turns sending on: from now on the control server signs and sends with
+/// the seller key.
+fn send_on(ctx: &mut Ctx) -> Result<(), String> {
     sulam_core::outln!(
         "  From now on this server signs and sends with this key: it delivers and \
          settles orders on its own."
     );
-    payout_timer(ctx)?;
     as_sulam(
         ctx,
         &control_bin(),
@@ -294,6 +315,26 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     )?;
     sulam_core::outln!("  sending: on.");
     Ok(())
+}
+
+/// The end of `sulam hand-back` (docs/design/unattended.md#hand-back, step
+/// 8): the control config written again from the state, now without
+/// `not_open` (the caller has cleared the unattended mark); the control
+/// server restarted, so it loads the config and the new vault passcode;
+/// then sending on, once its admin socket answers.
+pub fn open_shop(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
+    rewrite_control(ctx)?;
+    ctx.runner
+        .run_ok("systemctl", &["enable", "--now", unit::CONTROL])?;
+    wait(ctx, probe, "the control server's admin socket", |ctx, _| {
+        as_sulam(
+            ctx,
+            &control_bin(),
+            &["--config", paths::CONTROL_CONFIG, "send"],
+        )
+        .is_ok()
+    })?;
+    send_on(ctx)
 }
 
 /// Step 10's control config again, for `sulam plan add` and `retire`
@@ -310,7 +351,7 @@ pub fn rewrite_control(ctx: &mut Ctx) -> Result<(), String> {
         .ok_or("no domain recorded; step 3 gets the certificate")?;
     let rpc_urls = rpc_urls(ctx)?;
     write_config(ctx, &domain, &rpc_urls)?;
-    ctx.state.seller.for_sale = Some(ctx.config.plans().into_iter().map(|p| p.id).collect());
+    ctx.state.seller.for_sale = Some(for_sale(ctx).into_iter().map(|p| p.id).collect());
     ctx.save()?;
     ctx.runner
         .run_ok("systemctl", &["try-restart", unit::CONTROL])?;
@@ -871,6 +912,10 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
     if let Some(apps) = written_import_apps(ctx) {
         config["import_apps"] = apps;
     }
+    // Closed until the hand-back (docs/design/unattended.md#hand-back).
+    if ctx.state.unattended {
+        config["not_open"] = json!(true);
+    }
     let dir = ctx.root.path(paths::ETC_CONTROL);
     fsutil::ensure_dir(&dir, 0o755).map_err(|e| format!("{}: {e}", dir.display()))?;
     let path = ctx.root.path(paths::CONTROL_CONFIG);
@@ -904,7 +949,7 @@ fn written_import_apps(ctx: &Ctx) -> Option<Value> {
 fn control_plans(ctx: &Ctx) -> Result<Vec<Value>, String> {
     let seller = &ctx.state.seller;
     let symbol = ctx.state.token().symbol();
-    let file = ctx.config.plans();
+    let file = for_sale(ctx);
     let mut out = Vec::new();
     for p in &file {
         let done = seller
@@ -918,6 +963,16 @@ fn control_plans(ctx: &Ctx) -> Result<Vec<Value>, String> {
         }
     }
     Ok(out)
+}
+
+/// The plans of sulam.toml the control config sells: none while they wait
+/// for the hand-back (`Seller::plans_wait`).
+fn for_sale(ctx: &Ctx) -> Vec<crate::config::Plan> {
+    if ctx.state.seller.plans_wait {
+        Vec::new()
+    } else {
+        ctx.config.plans()
+    }
 }
 
 /// One plan of the control config, its price shown in `symbol`.
@@ -973,6 +1028,11 @@ pub fn done(ctx: &mut Ctx) -> Result<(), String> {
     for line in summary(&ctx.state, &ctx.config) {
         sulam_core::outln!("{line}");
     }
+    if ctx.state.unattended {
+        sulam_core::outln!();
+        sulam_core::outln!("{}", crate::unattended::root_controls());
+        crate::unattended::remind(ctx.root);
+    }
     Ok(())
 }
 
@@ -1010,11 +1070,22 @@ fn summary(state: &crate::state::State, config: &crate::config::Config) -> Vec<S
         out.push(format!("  Settings:      {}", c.display()));
     }
     out.push(format!("  Install state: {}", paths::STATE));
-    out.push(
-        "  The recovery words you wrote down are the only copy of the seller key outside \
-         this server."
-            .into(),
-    );
+    if state.seller.plans_wait {
+        out.push("  Plans:         published at hand-back, under the new key.".into());
+    }
+    if state.unattended {
+        out.push(
+            "  The shop is not open yet and sending is off: the owner runs `sudo sulam \
+             hand-back` in their own SSH session to open it."
+                .into(),
+        );
+    } else {
+        out.push(
+            "  The recovery words you wrote down are the only copy of the seller key \
+             outside this server."
+                .into(),
+        );
+    }
     out
 }
 
@@ -1379,6 +1450,64 @@ mod tests {
             control_config(&t)["rpc_urls"],
             serde_json::json!(["https://other.example/"])
         );
+    }
+
+    #[test]
+    fn unattended_the_shop_ends_closed_with_sending_off() {
+        let t = TestDir::new("start-unattended");
+        let (res, r, _) = run_in(
+            &t,
+            Role::All,
+            404,
+            r#"{"ok":true,"rows":[],"count":0}"#,
+            runner(),
+            |ctx| {
+                // Step 9 published nothing: the plans wait for the hand-back.
+                ctx.state.unattended = true;
+                ctx.state.seller.plans_wait = true;
+                ctx.state.seller.plans.clear();
+            },
+        );
+        res.unwrap();
+        let calls = r.calls.join("\n");
+        assert!(!calls.contains("send on"), "{calls}");
+        // The checks still ran.
+        assert!(calls.contains("ss -Hulnp"), "{calls}");
+        let cfg = control_config(&t);
+        assert_eq!(cfg["not_open"], true);
+        assert_eq!(cfg["eravon"]["send"], false);
+        // No plan for sale.
+        assert_eq!(cfg["plans"], json!([]), "{cfg}");
+
+        // Opened by the hand-back: the mark cleared, the config rewritten
+        // without not_open, the control server started, then sending on.
+        let root = t.root();
+        let mut r = runner();
+        let mut st = state(Role::All);
+        st.seller.for_sale = Some(vec!["p100".into()]);
+        let mut ctx = Ctx::for_test(&root, st, &mut r);
+        open_shop(&mut ctx, &mut Fixed::new(404)).unwrap();
+        let calls = r.calls.join("\n");
+        let pos = |s: &str| {
+            calls
+                .find(s)
+                .unwrap_or_else(|| panic!("{s} not in {calls}"))
+        };
+        assert!(pos("systemctl try-restart sulam-control.service") < pos("send on"));
+        assert!(calls.lines().last().unwrap().ends_with("send on"));
+        let cfg = control_config(&t);
+        assert!(cfg.get("not_open").is_none());
+        // The plans the hand-back published are for sale.
+        assert_eq!(cfg["plans"][0]["for_sale"], true, "{cfg}");
+    }
+
+    #[test]
+    fn unattended_step_11_says_the_shop_is_closed_until_the_hand_back() {
+        let mut st = state(Role::All);
+        st.unattended = true;
+        let lines = summary(&st, &crate::config::Config::default()).join("\n");
+        assert!(lines.contains("sudo sulam hand-back"), "{lines}");
+        assert!(!lines.contains("you wrote down"), "{lines}");
     }
 
     #[test]

@@ -8,7 +8,7 @@ Status: draft · 2026-12-02
 
 Sulam is open-source software for running a **transparent proxy subscription service** (in Chinese, 机场). It runs VLESS and Hysteria 2 nodes, sells subscriptions through Eravon escrow, handles disputes through Galeed judges, and splits revenue automatically and publicly among the people who run the service.
 
-Sulam is a tool, not a service. Its authors publish the code. They do not operate a service, sell subscriptions, or take a share of any revenue. Anyone who wants to run a service sets it up with Sulam, runs it under their own law, and keeps their share.
+Sulam is a tool, not a service. Its authors publish the code. They do not operate a service or sell subscriptions, and the split pays them nothing. An author may act as a Galeed judge like anyone else; a seller who names them pays that judge's quoted fees, outside the split ([Galeed: judges, guilds and verifiers](#galeed-judges-guilds-and-verifiers)). Anyone who wants to run a service sets it up with Sulam, runs it under their own law, and keeps their share.
 
 Every service built with Sulam ships with the same defaults: escrowed payment, a 3-day refund, no activity logs, public accounts, and a fixed donation to the upstream protocols. Each release is recorded in Zikaron, so there is a permanent public record of what the original program is. Anyone can check on chain whether a service has kept the defaults. Independent Galeed guilds test whether its servers run the program as published, and a judge decides whether any deviation breaks Sulam's principles.
 
@@ -28,7 +28,7 @@ Existing panel software for 机场 ([Prior art](#prior-art)) makes running a ser
 
 | Role | Who | What they do |
 |---|---|---|
-| **Authors** | Sulam's developers | Write and publish the software. Operate nothing and take no revenue. |
+| **Authors** | Sulam's developers | Write and publish the software. Operate no service and get nothing from the split. May act as a Galeed judge, paid only that judge's quoted fees. |
 | **Operator** | Whoever sets up a service | Publishes plans, runs the operator console, handles abuse and legal requests, and is responsible under their own law. |
 | **Contributors** | The operator plus anyone who runs nodes or support for the service | Receive a fixed share of released revenue through the split contract. |
 | **Buyer** | Anyone with a self-custody wallet | Pays, uses the subscription, and can ask for a refund or raise a dispute. |
@@ -64,7 +64,7 @@ These are the defaults every Sulam service ships with. An operator can change th
 - Each plan (for example "100 GB / 30 days") is published as an Eravon product with a payment link.
 - Each order deploys its own Eravon standard contract (an EIP-1167 proxy) that holds the buyer's payment (USDC or USDT) in escrow.
 - Each product sets a delivery window and a confirmation window, plus refund levels from 0% to 100%.
-- For each product, the operator chooses which judges and guilds to offer. When paying, the buyer picks one of them. If the buyer picks a guild, the guild draws one of its members to sit on the case. If only one candidate is offered, the buyer has no real choice.
+- For each product, the operator chooses which judges and guilds to offer. When paying, the buyer picks one of them. If the buyer picks a guild, the guild draws one of its members to sit on the case. If only one candidate is offered, the buyer has no real choice. Sulam suggests no judge or guild: the templates leave the choice to the operator.
 - In a dispute, that judge rules on which refund level applies.
 
 ### Galeed: judges, guilds and verifiers
@@ -140,14 +140,14 @@ Sulam is closest to **panel software plus Eravon escrow, Galeed judges and publi
 | Risk | Notes |
 |---|---|
 | **Buyer privacy** | G1 covers only the operator's side, and Sulam's tools never show buyer addresses. But every order contract is still readable on a block explorer, so a buyer whose wallet can be linked to their real identity (for example through a KYC exchange) can still be seen paying for a circumvention service. Buyers should pay from a fresh wallet. |
-| **Gas** | Each order deploys a contract, then needs an approval and a payment; a refund adds more. On Ethereum mainnet that's too expensive for cheap monthly plans. Base is the default for this reason (OP Mainnet costs about the same), and yearly plans are sold as monthly installments ([Plans, delivery and refunds (G5)](docs/proposal/mechanisms.md#plans-delivery-and-refunds-g5)) so that a longer term doesn't widen the G9 gap. |
+| **Gas** | Each order deploys a contract, then needs an approval and a payment; a refund adds more. On Ethereum mainnet that's too expensive for cheap monthly plans. Base is the default for this reason (OP Mainnet costs about the same). Yearly plans, after the MVP, are to be sold as monthly installments ([Plans, delivery and refunds (G5)](docs/proposal/mechanisms.md#plans-delivery-and-refunds-g5)) so that a longer term doesn't widen the G9 gap. |
 | **Refund abuse** | See [Plans, delivery and refunds (G5)](docs/proposal/mechanisms.md#plans-delivery-and-refunds-g5). |
 | **Hosting providers end the contract** | Providers can drop an operator over abuse complaints even when no law was broken. Likely more pressing than criminal exposure. |
 | **Node IPs blocklisted** | Spam or attacks from one buyer lead to captchas or blocks for everyone on that node. |
 | **Adverse selection** | A service that accepts customers others refuse attracts them. The network defaults ([Network defaults (in sulam-node)](docs/proposal/operator-duties.md#network-defaults-in-sulam-node)) are the main defence. |
 | **Non-conforming forks** | Anyone can change the code and still call their service "Sulam". The defence is the three conformance levels: checked, not claimed ([Transparency and conformance (G1)](docs/proposal/mechanisms.md#transparency-and-conformance-g1), [What Sulam can and cannot prevent](docs/proposal/operator-duties.md#what-sulam-can-and-cannot-prevent)). Level 1 alone can't catch a fork that strips only node safeguards. |
 | **Few guilds doing audits** | Levels 2 and 3 need guilds willing to audit operators. Without them, only level 1 exists. |
-| **Authors' legal exposure** | Writing and publishing code is generally protected, but developers have been prosecuted where they also operated, profited from each use, or marketed for misuse. The authors operate nothing, take no share, and describe the software only for lawful use. |
+| **Authors' legal exposure** | Writing and publishing code is generally protected, but developers have been prosecuted where they also operated, profited from each use, or marketed for misuse. The authors operate no service, get nothing from the split, and describe the software only for lawful use. |
 | **Upstream acceptance** | Maintainers may not want donations from commercial proxy services, or may have no address to receive them. |
 | **Dependence on Eravon and Galeed** | Both are at version 0.1.0. Sulam inherits their bugs and any contract changes. |
 
@@ -164,7 +164,7 @@ In scope:
 - The level-2 audit checklist for guilds.
 - Payment through the Eravon app (call and return): "Pay with Eravon" on the operator's site, and a return page that checks the receipt and the chain.
 - USDC or USDT on Base, OP Mainnet and Ethereum mainnet; one token per shop.
-- Monthly plans, and yearly plans as Eravon installments.
+- Monthly plans.
 - The 3-day refund window: unconditional refunds issued by the operator's server, a 10% traffic cap enforced by sulam-node, and "Keep and unlock" through Eravon's confirmation.
 - Templates: acceptable use policy, terms (3-day refund), and a guide for legal requests.
 
@@ -173,6 +173,7 @@ Out of scope for the MVP:
 - Shares by usage.
 - Automatically dispatching verifiers.
 - Renewing a subscription without a new order.
+- Yearly plans as Eravon installments.
 - G9 enforcement (waits on Eravon).
 - Level-3 conformance (hardware attestation). It is designed now and built after the MVP.
 - The Sulam checkout window (browser extension and WalletConnect, iPhone).
@@ -183,7 +184,7 @@ Out of scope for the MVP:
 1. The donation share is 3%. What is the confirmed address for each maintainer?
 2. The checkout window (later): where is it served from (each operator's domain, a shared address, or IPFS), and can Eravon's Rust checks be compiled to WebAssembly for it?
 3. Default plan prices on Base, OP Mainnet and Ethereum mainnet.
-4. Which judges and guilds should the templates suggest as candidates?
+4. A longer confirmation window (for example 30 days), so that quality disputes stay possible after the 3-day refund: after the MVP. Galeed puts no limit on it; Eravon's limits are being asked.
 5. G9: when will Eravon have a long-term escrow contract type, and how should it release funds (monthly stages, a daily stream)?
 6. Which settings may operators change without it counting as a deviation (ports, domain, plan sizes, …)?
 7. Which guilds will audit operators, and how is an audit paid for?

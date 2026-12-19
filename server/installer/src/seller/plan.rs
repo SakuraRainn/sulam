@@ -103,6 +103,31 @@ const LADDER: [(&str, &str); 5] = [
 ];
 
 pub fn run(ctx: &mut Ctx) -> Result<(), String> {
+    // Unattended (docs/design/unattended.md#hand-back): no offer that can
+    // take payment is signed by the key whoever ran the install had. The
+    // hand-back publishes the plans under the new key.
+    if ctx.state.unattended {
+        ctx.state.seller.plans_wait = true;
+        ctx.save()?;
+        sulam_core::outln!("  Plans are published at hand-back, under the new key.");
+        return Ok(());
+    }
+    publish_plans(ctx, false, INSTALL_AGAIN)
+}
+
+/// The plans of `sulam hand-back` (its step 7): those of sulam.toml not
+/// published yet, each after its own yes on the terminal, whatever
+/// `install.confirm_transactions` says. Each is recorded as soon as it is
+/// published, so a rerun does not publish it again.
+pub(crate) fn publish_at_hand_back(ctx: &mut Ctx, again: &str) -> Result<(), String> {
+    publish_plans(ctx, true, again)?;
+    ctx.state.seller.plans_wait = false;
+    ctx.save()
+}
+
+/// Step 9's work: `always_ask` asks on the terminal before each publish
+/// (the hand-back); else [`confirm_send`] decides.
+fn publish_plans(ctx: &mut Ctx, always_ask: bool, again: &str) -> Result<(), String> {
     let plans = ctx.config.plans();
     // A record migrated from a state before [[plans]] took its settings
     // from sulam.toml: compare them with Eravon's product first.
@@ -148,7 +173,19 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     }
     sulam_core::outln!("  Yearly plans (12 monthly installments) are not set up by the installer.");
     for p in new {
-        publish(ctx, &s, &mut windows, p, false, INSTALL_AGAIN)?;
+        if always_ask {
+            show(ctx, p, None);
+            if !ctx
+                .term
+                .yes(&format!("Publish plan {} on the chain?", p.id))
+            {
+                return Err(format!(
+                    "nothing sent: you said no to: Publish plan {}. {again} asks again.",
+                    p.id
+                ));
+            }
+        }
+        publish(ctx, &s, &mut windows, p, always_ask, again)?;
     }
     Ok(())
 }
@@ -873,6 +910,62 @@ price = "5"
         assert!(!open_root(&w).exists());
         assert_eq!(p.open_window_secs, Some(172_800));
         assert_eq!(saved(&w).seller.plans[0].open_window_secs, Some(172_800));
+    }
+
+    #[test]
+    fn unattended_step_9_publishes_nothing_and_leaves_the_plans_to_the_hand_back() {
+        let w = World::new("plan-unattended", true);
+        answers(&w);
+        let mut st = w.state(true);
+        st.unattended = true;
+        let (res, state, asked) = run_on(&w, st, TWO_PLANS, &[]);
+        res.unwrap();
+        assert!(asked.is_empty(), "{asked:?}");
+        assert!(w.fake.calls().is_empty(), "{:?}", w.fake.calls());
+        assert!(state.seller.plans.is_empty() && state.seller.drafts.is_empty());
+        assert!(state.seller.plans_wait);
+        assert!(saved(&w).seller.plans_wait);
+    }
+
+    #[test]
+    fn at_hand_back_each_plan_is_asked_on_the_terminal_and_published_once() {
+        let w = World::new("plan-hand-back", true);
+        answers(&w);
+        let mut st = w.state(true);
+        st.seller.plans_wait = true;
+        let root = w.t.root();
+        let mut r = runner();
+        let mut ctx = Ctx::for_test(&root, st, &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        ctx.config = Config::parse(TWO_PLANS).unwrap();
+        // Asked even with confirm_transactions = false.
+        ctx.config.install.confirm_transactions = false;
+        ctx.term = Box::new(Scripted::new(&["yes", "no"]));
+        let e = publish_at_hand_back(&mut ctx, "AGAIN").unwrap_err();
+        assert!(e.contains("you said no to: Publish plan p1"), "{e}");
+        assert!(ctx.state.seller.plans_wait);
+        assert_eq!(count(&w, "seller-product-publish"), 1);
+        // The rerun publishes only p1.
+        let term = Scripted::new(&["yes"]);
+        let seen: Rc<RefCell<Seen>> = term.seen.clone();
+        ctx.term = Box::new(term);
+        publish_at_hand_back(&mut ctx, "AGAIN").unwrap();
+        assert_eq!(count(&w, "seller-product-publish"), 2);
+        assert_eq!(seen.borrow().asked.len(), 1);
+        assert!(seen.borrow().asked[0].contains("Publish plan p1"));
+        let ids: Vec<_> = ctx
+            .state
+            .seller
+            .plans
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect();
+        assert_eq!(ids, ["p100", "p1"]);
+        assert!(!ctx.state.seller.plans_wait);
+        // Once more: nothing is asked or sent.
+        ctx.term = Box::new(Scripted::new(&[]));
+        publish_at_hand_back(&mut ctx, "AGAIN").unwrap();
+        assert_eq!(count(&w, "seller-product-publish"), 2);
     }
 
     /// Where `buyer-open`'s own data root is made.

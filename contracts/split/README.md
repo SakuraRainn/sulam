@@ -27,4 +27,4 @@ nix develop -c bash -c 'cd contracts/split && cast keccak $(forge inspect SulamS
 
 Result: `0xcd264560e0f828f81b48c1c589f31c5d1c5925ba132b3612b9a15d404caddaab` (2453 bytes). On chain, `cast codehash <split>` gives the same value.
 
-The code hash covers the runtime code only. A deployer could write other storage with different init code and still return this code. So a checker also reads `token()`, `donationRecipients()`, `contributors()` and `donationBps()` and checks the rules itself.
+The code hash covers the runtime code only. A deployer could write other storage with different init code and still return this code, for example amounts already owed (`test_codeHash_doesNotProveStorage`). The getters `token()`, `donationRecipients()`, `contributors()` and `donationBps()` would still look right. So a checker proves the creation transaction: its input is exactly this creation code followed by the ABI-encoded constructor arguments, and it created the split. The constructor writes nothing owed (`test_constructor_writesOnlyTheSharesAndToken`), so a split proved this way starts clean. See [Proving a split](../../docs/design/split.md#proving-a-split).

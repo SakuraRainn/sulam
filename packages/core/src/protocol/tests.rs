@@ -874,3 +874,141 @@ fn endpoints_without_flow_or_pin_still_parse() {
     assert_eq!(e.vless.flow, "");
     assert_eq!(e.hy2.pin_sha256, "");
 }
+
+#[test]
+fn endpoints_of_a_real_node_pass() {
+    assert_eq!(endpoints().check(), Ok(()));
+    let mut e = endpoints();
+    e.vless.host = "node-1.example.org".into();
+    e.hy2.host = "[2001:db8::7]".into();
+    e.hy2.sni = String::new();
+    e.hy2.pin_sha256 = "AB:".repeat(31) + "AB";
+    e.vless.short_id = String::new();
+    e.vless.flow = String::new();
+    assert_eq!(e.check(), Ok(()));
+}
+
+#[test]
+fn endpoint_hosts_that_break_a_uri_are_refused() {
+    let bad = [
+        "",
+        "evil.example:443?security=none&x=#n\nvless://x@evil.example#node1",
+        "evil.example:443",
+        "user@evil.example",
+        "evil.example/path",
+        "evil.example?x",
+        "evil.example#frag",
+        "evil.example\n",
+        "evil example",
+        "evil.example.",
+        ".evil.example",
+        "-evil.example",
+        "evil-.example",
+        "e%41.example",
+        "[203.0.113.7]",
+        "[2001:db8::7",
+        "1.2.3.999",
+        "夜.example",
+        &"a".repeat(64),
+        &format!("{}.example", ["a"; 127].join(".")),
+    ];
+    for host in bad {
+        let mut e = endpoints();
+        e.vless.host = host.to_owned();
+        assert_eq!(e.check(), Err(EndpointError::Host), "vless {host:?}");
+        let mut e = endpoints();
+        e.hy2.host = host.to_owned();
+        assert_eq!(e.check(), Err(EndpointError::Host), "hy2 {host:?}");
+    }
+}
+
+#[test]
+fn other_endpoint_fields_are_checked() {
+    type Change = fn(&mut Endpoints);
+    let cases: Vec<(EndpointError, Change)> = vec![
+        (EndpointError::Port, |e| e.vless.port = 0),
+        (EndpointError::Port, |e| e.hy2.port = 0),
+        (EndpointError::Sni, |e| e.vless.sni = String::new()),
+        (EndpointError::Sni, |e| {
+            e.vless.sni = "a.example&security=none".into()
+        }),
+        (EndpointError::Sni, |e| e.hy2.sni = "a.example#x".into()),
+        (EndpointError::RealityKey, |e| {
+            e.vless.reality_public_key = String::new()
+        }),
+        (EndpointError::RealityKey, |e| {
+            e.vless.reality_public_key = "k&pbk=x".into()
+        }),
+        (EndpointError::RealityKey, |e| {
+            e.vless.reality_public_key = "k".repeat(65)
+        }),
+        (EndpointError::ShortId, |e| {
+            e.vless.short_id = "0123456789abcdef0".into()
+        }),
+        (EndpointError::ShortId, |e| e.vless.short_id = "zz".into()),
+        (EndpointError::Flow, |e| {
+            e.vless.flow = "xtls&security=none".into()
+        }),
+        (EndpointError::Flow, |e| e.vless.flow = "f".repeat(33)),
+        (EndpointError::Pin, |e| e.hy2.pin_sha256 = "ab".repeat(31)),
+        (EndpointError::Pin, |e| e.hy2.pin_sha256 = "zz".repeat(32)),
+        (EndpointError::Pin, |e| {
+            e.hy2.pin_sha256 = ":".repeat(40) + &"ab".repeat(32)
+        }),
+    ];
+    for (want, change) in cases {
+        let mut e = endpoints();
+        change(&mut e);
+        assert_eq!(e.check(), Err(want), "{e:?}");
+        assert!(want.code().starts_with("bad_endpoint_"));
+    }
+}
+
+#[test]
+fn ip_literals_and_names() {
+    assert!(ip_literal("203.0.113.7").is_some());
+    assert!(ip_literal("2001:db8::7").is_some());
+    assert!(ip_literal("[2001:db8::7]").is_some());
+    assert!(ip_literal("[203.0.113.7]").is_none());
+    assert!(ip_literal("node.example").is_none());
+    assert!(is_dns_name("xn--n3h.example"));
+    assert!(is_dns_name("localhost"));
+    assert!(!is_dns_name("203.0.113.7"));
+    assert!(is_host("203.0.113.7"));
+}
+
+fn inc(up: u64, down: u64) -> Increment {
+    Increment {
+        id: "c".into(),
+        up,
+        down,
+    }
+}
+
+#[test]
+fn line_rate_bounds_what_a_report_adds() {
+    let r = MAX_NODE_BYTES_PER_SEC;
+    let slack = LINE_RATE_SLACK_SECS;
+    // 60 s since the last counted report: up to 70 s of a full line, per direction.
+    assert!(within_line_rate(
+        &[inc(r * (60 + slack), r * (60 + slack))],
+        60,
+        r
+    ));
+    assert!(!within_line_rate(&[inc(r * (60 + slack) + 1, 0)], 60, r));
+    assert!(!within_line_rate(&[inc(0, r * (60 + slack) + 1)], 60, r));
+    // Summed over credentials, so spreading it does not help.
+    let half = r * (60 + slack) / 2 + 1;
+    assert!(!within_line_rate(&[inc(0, half), inc(0, half)], 60, r));
+    // A clock that went back counts as no time, not as a negative one.
+    assert!(within_line_rate(&[inc(0, r * slack)], -100, r));
+    assert!(!within_line_rate(&[inc(0, r * slack + 1)], -100, r));
+    // Huge numbers do not wrap.
+    assert!(!within_line_rate(
+        &[inc(u64::MAX, 0), inc(u64::MAX, 0)],
+        60,
+        r
+    ));
+    assert!(within_line_rate(&[inc(1, 1)], i64::MAX, u64::MAX));
+    assert!(within_line_rate(&[], 0, r));
+}
