@@ -164,6 +164,12 @@ fn chain_label(chain_id: u64, lang: Lang) -> String {
 /// The order number as the Eravon app shows it: `<chain> · 0x<8 hex>…<4
 /// hex>` of the order contract (../eravon
 /// crates/eravon-literals/src/constants.rs `order_number`).
+/// What the order page says about its own address.
+pub const PAGE_KEY: (&str, &str) = (
+    "This page's address is a key: anyone who has it can see the subscription and refund the order. A refund pays only your own refund address. Keep it private.",
+    "本页地址就是一把钥匙：任何拿到它的人都能看到订阅，也能为这笔订单退款。退款只会付到你自己的退款地址。请勿外传。",
+);
+
 pub fn order_number(chain_id: u64, instance: &str) -> String {
     let hex = instance
         .trim()
@@ -282,6 +288,8 @@ impl Site<'_> {
         )
     }
 
+    /// The order page's address is a key (docs/design/control.md):
+    /// whoever has it sees the subscription and can refund the order.
     fn bookmark(&self) -> String {
         format!(
             "<p class=\"note\">{}</p>",
@@ -289,6 +297,9 @@ impl Site<'_> {
                 "<strong>Bookmark this page.</strong> Its address is the only way back to this order: the shop cannot send it again.",
                 "<strong>请收藏本页。</strong>它的地址是回到这笔订单的唯一途径，机场无法再发给你。"
             )
+        ) + &format!(
+            "<p class=\"note\">{}</p>",
+            self.t(PAGE_KEY.0, PAGE_KEY.1)
         )
     }
 
@@ -1316,6 +1327,40 @@ mod tests {
             nodes: Vec::new(),
             more_nodes: false,
         }
+    }
+
+    /// The order page says its address is a key, in both languages, on
+    /// every page that shows the order (and before payment).
+    #[test]
+    fn the_order_page_says_its_address_is_a_key() {
+        for lang in [Lang::En, Lang::Zh] {
+            let s = Site {
+                lang,
+                name: "shop.example",
+                chain_id: 11_155_111,
+                token: "USDC",
+                import_apps: crate::import::shown(Some(&[])),
+            };
+            let said = s.t(PAGE_KEY.0, PAGE_KEY.1);
+            for st in [
+                OrderStatus::AwaitingPayment,
+                OrderStatus::Flagged,
+                OrderStatus::Delivered,
+                OrderStatus::Unlocked,
+            ] {
+                let v = view(st, Some("https://shop.example/sub/x"));
+                let b = s.order("c", &Shown::Order(Box::new(v)), None, 0).body;
+                assert!(b.contains(said), "{st:?}: {b}");
+            }
+            let unpaid = Shown::Unpaid {
+                plan_id: "p".into(),
+                plan: None,
+                pay: None,
+            };
+            assert!(s.order("c", &unpaid, None, 0).body.contains(said));
+        }
+        assert!(PAGE_KEY.0.contains("refund the order") && PAGE_KEY.0.contains("Keep it private"));
+        assert!(PAGE_KEY.1.contains("退款") && PAGE_KEY.1.contains("请勿外传"));
     }
 
     #[test]

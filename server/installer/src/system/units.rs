@@ -401,10 +401,7 @@ mod tests {
     #[test]
     fn the_control_unit_raises_its_open_file_limit() {
         let unit = control();
-        assert!(
-            keys(&unit).contains(&"LimitNOFILE=65536"),
-            "{unit}"
-        );
+        assert!(keys(&unit).contains(&"LimitNOFILE=65536"), "{unit}");
     }
 
     #[test]
