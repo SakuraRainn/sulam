@@ -822,6 +822,27 @@ impl Data {
         self.orders.get(c.order_id.as_ref()?)
     }
 
+    /// Stored checkouts whose order still waits for payment: of plan
+    /// `plan`, and in all (the caps in checkout.rs).
+    pub fn unpaid_checkouts(&self, plan: &str) -> (usize, usize) {
+        let mut of_plan = 0;
+        let mut all = 0;
+        for c in self.checkouts.values() {
+            let unpaid = c
+                .order_id
+                .as_ref()
+                .and_then(|o| self.orders.get(o))
+                .is_some_and(|o| o.status == OrderStatus::AwaitingPayment);
+            if unpaid {
+                all += 1;
+                if c.plan_id == plan {
+                    of_plan += 1;
+                }
+            }
+        }
+        (of_plan, all)
+    }
+
     pub fn order_by_instance(&self, instance: &str) -> Option<&OrderRec> {
         self.orders
             .values()

@@ -4,6 +4,7 @@
 
 pub mod admin;
 pub mod app;
+pub mod checkout;
 pub mod config;
 pub mod eravon;
 pub mod http;

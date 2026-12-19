@@ -201,7 +201,7 @@ pub async fn run(app: &App, cmd: Cmd) -> Value {
 
 fn flow_err(e: FlowError) -> Value {
     let code = match e {
-        FlowError::BadRequest(c) | FlowError::Conflict(c) => c.to_string(),
+        FlowError::BadRequest(c) | FlowError::Conflict(c) | FlowError::Busy(c) => c.to_string(),
         FlowError::NotFound => "not_found".into(),
         FlowError::Unavailable(c) => c,
     };

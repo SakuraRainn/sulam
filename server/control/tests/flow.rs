@@ -922,7 +922,11 @@ async fn receipt_of_another_checkout_is_refused() {
         app.read(|d| d.orders[ORDER_ID].checkout.clone()).await,
         Some(h1)
     );
-    assert_eq!(app.read(|d| d.checkouts[&h2].order_id.clone()).await, None);
+    assert_eq!(
+        app.read(|d| d.checkouts.contains_key(&h2)).await,
+        false,
+        "unbound: not stored"
+    );
 
     // The second checkout sees no order and cannot refund it.
     let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c2}"), &Value::Null).await;
@@ -1044,7 +1048,11 @@ async fn order_page_form_refuses_a_bad_receipt() {
 
     assert!(app.read(|d| d.orders.is_empty()).await);
     let h = sulam_control::util::sha256_hex(c.as_bytes());
-    assert_eq!(app.read(|d| d.checkouts[&h].order_id.clone()).await, None);
+    assert_eq!(
+        app.read(|d| d.checkouts.contains_key(&h)).await,
+        false,
+        "unbound: not stored"
+    );
 
     // An unknown checkout gets no order page.
     let (s, _, page) = receipt_form(&app, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", &r).await;
@@ -1085,7 +1093,11 @@ async fn order_page_form_refuses_a_receipt_of_another_checkout() {
         app.read(|d| d.orders[ORDER_ID].checkout.clone()).await,
         Some(h1)
     );
-    assert_eq!(app.read(|d| d.checkouts[&h2].order_id.clone()).await, None);
+    assert_eq!(
+        app.read(|d| d.checkouts.contains_key(&h2)).await,
+        false,
+        "unbound: not stored"
+    );
 }
 
 /// "Payment not confirmed" says where Eravon gives the receipt and leads
@@ -1139,7 +1151,8 @@ async fn unbound_checkout_is_kept_for_the_open_window_plus_a_day() {
     let h = sulam_control::util::sha256_hex(c.as_bytes());
     env.clock.set(T0 + 3 * 86_400);
     orders::tick_all(&app).await;
-    assert!(app.read(|d| d.checkouts.contains_key(&h)).await, "kept");
+    let (s, _, _) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert_eq!(s, 200, "kept");
     let (s, location, page) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
     assert_eq!(
         (s, location.as_str()),
@@ -1166,16 +1179,20 @@ async fn unbound_checkout_is_deleted_after_the_open_window_plus_a_day() {
     // Past the old one day, still kept.
     env.clock.set(T0 + 2 * 86_400);
     orders::tick_all(&app).await;
-    assert!(app.read(|d| d.checkouts.contains_key(&h)).await, "kept");
+    let (s, _, _) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert_eq!(s, 200, "kept");
     env.clock.set(T0 + 3 * 86_400 + 1);
     let (s, _, page) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
     assert_eq!(s, 404, "{page}");
-    assert!(page.contains("This order page has expired."), "{page}");
+    assert!(page.contains("the page has expired."), "{page}");
     assert!(app.read(|d| d.orders.is_empty()).await);
     orders::tick_all(&app).await;
-    assert!(!app.read(|d| d.checkouts.contains_key(&h)).await, "deleted");
+    assert!(
+        !app.read(|d| d.checkouts.contains_key(&h)).await,
+        "never stored"
+    );
     let (s, _, _) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
-    assert_eq!(s, 404);
+    assert_eq!(s, 404, "expired");
 }
 
 /// A plan published with a longer open window (7 days, recorded by the
@@ -1193,12 +1210,13 @@ async fn unbound_checkout_is_kept_for_its_plans_own_open_window() {
     assert_eq!(s, 200);
     assert_eq!(v["expires_in_secs"], json!(8 * 86_400));
     let c = v["checkout"].as_str().unwrap().to_string();
-    let h = sulam_control::util::sha256_hex(c.as_bytes());
+    let _h = sulam_control::util::sha256_hex(c.as_bytes());
     let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
     assert!(page.contains("deleted after 8 days"), "{page}");
     env.clock.set(T0 + 7 * 86_400);
     orders::tick_all(&app).await;
-    assert!(app.read(|d| d.checkouts.contains_key(&h)).await, "kept");
+    let (s, _, _) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert_eq!(s, 200, "kept");
     let (s, location, page) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
     assert_eq!(
         (s, location.as_str()),
@@ -1211,7 +1229,12 @@ async fn unbound_checkout_is_kept_for_its_plans_own_open_window() {
     let h = sulam_control::util::sha256_hex(c.as_bytes());
     env.clock.set(T0 + 15 * 86_400 + 1);
     orders::tick_all(&app).await;
-    assert!(!app.read(|d| d.checkouts.contains_key(&h)).await, "deleted");
+    assert!(
+        !app.read(|d| d.checkouts.contains_key(&h)).await,
+        "never stored"
+    );
+    let (s, _, _) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert_eq!(s, 404, "expired");
 }
 
 /// A shorter window shortens the lifetime too: a checkout of a plan whose
@@ -1369,7 +1392,8 @@ async fn buy_button_opens_an_order_page_with_the_pay_link() {
         home.contains(r#"action="/buy""#) && home.contains(r#"value="p100""#),
         "{home}"
     );
-    let before = app.read(|d| d.checkouts.len()).await;
+    // Finding 3: Buy writes nothing; the secret carries the plan.
+    let before = std::fs::read(app.store_path()).unwrap();
     let r = web::handle(app.clone(), Req::new("POST", "/buy", b"plan=p100")).await;
     assert_eq!(r.status, 303);
     let loc = r
@@ -1379,7 +1403,7 @@ async fn buy_button_opens_an_order_page_with_the_pay_link() {
         .map(|(_, v)| v.clone())
         .unwrap();
     assert!(loc.starts_with("/order?c="), "{loc}");
-    assert_eq!(app.read(|d| d.checkouts.len()).await, before + 1);
+    assert_eq!(std::fs::read(app.store_path()).unwrap(), before);
     let (s, _, page) = call(&app, "GET", &loc, &Value::Null).await;
     assert_eq!(s, 200);
     assert!(page.contains("Pay in the Eravon app"), "{page}");
@@ -1390,7 +1414,7 @@ async fn buy_button_opens_an_order_page_with_the_pay_link() {
     );
     let r = web::handle(app.clone(), Req::new("POST", "/buy", b"plan=nope")).await;
     assert_eq!(r.status, 404);
-    assert_eq!(app.read(|d| d.checkouts.len()).await, before + 1);
+    assert_eq!(std::fs::read(app.store_path()).unwrap(), before);
 }
 
 /// docs/design/control.md#plans: a plan taken out of `sulam.toml` stays in
@@ -2598,4 +2622,55 @@ async fn a_refund_every_node_refused_is_sent_again_next_pass() {
             .count(),
         2
     );
+}
+
+/// Finding 3 of the 2026-12-18 review: a checkout is stored only when an
+/// order binds it, and bound checkouts still waiting for payment are
+/// capped per plan: past the cap a receipt for a new order is answered
+/// "busy" (429) and Eravon is not run; a forged secret is no checkout.
+#[tokio::test]
+async fn unpaid_bound_checkouts_are_capped_and_forged_secrets_refused() {
+    let env = Env::new("unpaid-cap", true);
+    env.order_ready(BUYER);
+    env.watch("awaiting", "");
+    let app = env.open();
+    let c = checkout(&app).await;
+    let (s, _, page) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 303, "{page}");
+    assert_eq!(status(&app).await, OrderStatus::AwaitingPayment);
+    // Fill the plan's cap with copies of that unpaid order.
+    app.write(|d| {
+        let o = d.orders[ORDER_ID].clone();
+        let co = d.checkouts.values().next().unwrap().clone();
+        for i in 1..sulam_control::checkout::MAX_UNPAID_PER_PLAN {
+            let id = format!("junk{i}");
+            let h = format!("{i:064x}");
+            let mut o = o.clone();
+            o.id = id.clone();
+            o.checkout = Some(h.clone());
+            d.orders.insert(id.clone(), o);
+            let mut co = co.clone();
+            co.order_id = Some(id);
+            d.checkouts.insert(h, co);
+        }
+    })
+    .await
+    .unwrap();
+    let pastes = |e: &Env| e.calls().matches("seller-receipt-paste").count();
+    let before = pastes(&env);
+    let c2 = checkout(&app).await;
+    let (s, _, page) = receipt_form(&app, &c2, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 429, "{page}");
+    assert!(page.contains("Try again in a few minutes"), "{page}");
+    assert_eq!(pastes(&env), before, "eravon not run");
+    // The bound checkout itself still takes its receipt again (a reload).
+    let (s, _, page) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 303, "{page}");
+
+    // A secret this server did not make is no checkout.
+    let mut raw = sulam_control::util::b64url_decode(&c2).unwrap();
+    raw[3] ^= 1;
+    let forged = sulam_control::util::b64url(&raw);
+    let (s, _, _) = call(&app, "GET", &format!("/order?c={forged}"), &Value::Null).await;
+    assert_eq!(s, 404);
 }

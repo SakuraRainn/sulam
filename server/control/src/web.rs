@@ -21,7 +21,7 @@ use crate::config::REFUND_WINDOW_SECS;
 use crate::http::{Req, Resp};
 use crate::orders::{self, FlowError};
 use crate::page::{self, Lang, Msg, NodeLine, OrderView, Shown, Site, Unopened};
-use crate::store::{CheckoutRec, Data, OrderRec, OrderStatus};
+use crate::store::{Data, OrderRec, OrderStatus};
 use crate::subscription::{self, Format};
 use crate::util;
 
@@ -81,6 +81,7 @@ fn flow_resp(e: FlowError) -> Resp {
         FlowError::BadRequest(c) => Resp::error(400, c),
         FlowError::NotFound => Resp::error(404, "not_found"),
         FlowError::Conflict(c) => Resp::error(409, c),
+        FlowError::Busy(c) => Resp::error(429, c),
         FlowError::Unavailable(_) => Resp::error(503, "try_again"),
     }
 }
@@ -190,9 +191,7 @@ async fn checkout(app: &App, body: &[u8]) -> Resp {
     let Some(plan) = app.cfg.plan_for_sale(&b.plan) else {
         return Resp::error(404, "unknown_plan");
     };
-    let Some(secret) = new_checkout(app, &plan.id).await else {
-        return Resp::error(503, "try_again");
-    };
+    let secret = new_checkout(app, &plan.id);
     let launch = launch_link(app, &plan.link, &secret);
     Resp::json(
         200,
@@ -204,24 +203,10 @@ async fn checkout(app: &App, body: &[u8]) -> Resp {
     )
 }
 
-/// Makes a checkout for a plan; answers its secret.
-async fn new_checkout(app: &App, plan_id: &str) -> Option<String> {
-    let secret = util::random_token();
-    let now = app.now();
-    let plan_id = plan_id.to_string();
-    app.write(|d| {
-        d.checkouts.insert(
-            util::sha256_hex(secret.as_bytes()),
-            CheckoutRec {
-                plan_id,
-                created_at: now,
-                order_id: None,
-            },
-        )
-    })
-    .await
-    .ok()?;
-    Some(secret)
+/// Makes a checkout for a plan; answers its secret. Nothing is written:
+/// the secret carries the plan and the time (checkout.rs).
+fn new_checkout(app: &App, plan_id: &str) -> String {
+    app.checkout_key.issue(plan_id, app.now())
 }
 
 /// "Buy" on the home page (a form, `plan=<id>`, and the page's `lang`):
@@ -233,21 +218,15 @@ async fn buy(app: &App, req: &Req) -> Resp {
     let Some(plan) = plan else {
         return Resp::error(404, "unknown_plan");
     };
-    match new_checkout(app, &plan.id).await {
-        Some(secret) => Resp::redirect(&keep_lang(
-            &format!("/order?c={secret}"),
-            util::query_get(&form, "lang"),
-        )),
-        None => Resp::error(503, "try_again"),
-    }
+    let secret = new_checkout(app, &plan.id);
+    Resp::redirect(&keep_lang(
+        &format!("/order?c={secret}"),
+        util::query_get(&form, "lang"),
+    ))
 }
 
 fn checkout_hash(c: &str) -> Option<String> {
-    (c.len() >= 20
-        && c.len() <= 64
-        && c.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
-    .then(|| util::sha256_hex(c.as_bytes()))
+    crate::checkout::hash_of(c)
 }
 
 /// The plain reason for a refused receipt, return or paste.
@@ -278,6 +257,10 @@ fn receipt_why(e: &FlowError) -> Msg {
             "这个订单页已经绑定了另一笔订单。",
         ),
         FlowError::NotFound => ("This order page has expired.", "这个订单页已过期。"),
+        FlowError::Busy(_) => (
+            "Too many receipts are being checked right now. Your payment is safe in its escrow. Try again in a few minutes.",
+            "现在要核对的回执太多。你的货款安全地存放在托管合约里。请几分钟后再试。",
+        ),
         FlowError::Unavailable(_) => (
             "The receipt could not be checked now. Try again in a few minutes.",
             "现在无法核对回执。请几分钟后再试。",
@@ -291,9 +274,9 @@ async fn paid(app: &App, req: &Req) -> Resp {
     let Some(c) = req.q("c") else {
         return Resp::error(400, "no_checkout");
     };
-    let Some(h) = checkout_hash(c) else {
+    if checkout_hash(c).is_none() {
         return Resp::error(400, "bad_checkout");
-    };
+    }
     let back = keep_lang(&format!("/order?c={c}"), req.q("lang"));
     // Without Eravon's return fields (a reload, or the plain back address
     // opened again) there is nothing to accept: go to the order page, which
@@ -303,7 +286,7 @@ async fn paid(app: &App, req: &Req) -> Resp {
     };
     match orders::accept_receipt(
         app,
-        Some(&h),
+        Some(c),
         receipt,
         req.q("eravon_chain"),
         req.q("eravon_order"),
@@ -345,8 +328,7 @@ async fn receipt(app: &App, body: &[u8]) -> Resp {
 /// A pasted receipt for checkout `c`, from the API or the order page's
 /// form: the same checks either way. Nothing here logs the receipt or `c`.
 async fn paste_receipt(app: &App, c: &str, receipt: &str) -> Result<(), FlowError> {
-    let h = checkout_hash(c).ok_or(FlowError::BadRequest("bad_checkout"))?;
-    orders::accept_receipt(app, Some(&h), receipt, None, None)
+    orders::accept_receipt(app, Some(c), receipt, None, None)
         .await
         .map(|_| ())
 }
@@ -498,8 +480,18 @@ pub const PROFILE_DISPOSITION: &str = "attachment; filename*=UTF-8''sulam; filen
 /// What checkout `c` shows, or `None` if there is no such checkout.
 async fn shown(app: &App, c: &str) -> Option<Shown> {
     let h = checkout_hash(c)?;
+    let now = app.now();
     app.read(|d| {
-        let co = d.checkouts.get(&h)?;
+        let Some(co) = d.checkouts.get(&h) else {
+            // Not stored: a checkout no order is bound to yet (checkout.rs).
+            let (plan_id, _) = crate::checkout::unbound(&app.cfg, &app.checkout_key, c, now)?;
+            let plan = app.cfg.plan(&plan_id);
+            return Some(Shown::Unpaid {
+                pay: plan.map(|p| launch_link(app, &p.link, c)),
+                plan: plan.cloned(),
+                plan_id,
+            });
+        };
         Some(match co.order_id.as_ref().and_then(|id| d.orders.get(id)) {
             Some(o) => Shown::Order(Box::new(view(app, d, o))),
             // No order yet: not paid, or paid and not seen yet. The page

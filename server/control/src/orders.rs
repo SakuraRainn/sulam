@@ -36,7 +36,7 @@ use crate::config::REFUND_WINDOW_SECS;
 use crate::eravon::{EravonError, OrderRow, ReceiptPeek, STOPPING, Watched};
 use crate::note::Note;
 use crate::screening;
-use crate::store::{OrderRec, OrderStatus, share_cap};
+use crate::store::{CheckoutRec, OrderRec, OrderStatus, share_cap};
 use crate::util;
 
 /// How long the dashboard link of an ended order (refunded, rejected…) still shows its outcome.
@@ -47,6 +47,8 @@ pub enum FlowError {
     BadRequest(&'static str),
     NotFound,
     Conflict(&'static str),
+    /// Too many requests of this kind now; try again later (HTTP 429).
+    Busy(&'static str),
     /// Eravon or the disk could not answer; try again.
     Unavailable(String),
 }
@@ -71,10 +73,11 @@ impl From<String> for FlowError {
 /// A receipt came back (return page) or was pasted. Checks it with
 /// `seller-receipt-paste`, compares the order address that came back, and
 /// runs the flow at once. A return can be forged; only these checks and the
-/// chain count (manual §5.13).
+/// chain count (manual §5.13). `checkout`: the checkout secret it came
+/// back to.
 pub async fn accept_receipt(
     app: &App,
-    checkout_hash: Option<&str>,
+    checkout: Option<&str>,
     receipt_text: &str,
     chain: Option<&str>,
     order_addr: Option<&str>,
@@ -86,19 +89,12 @@ pub async fn accept_receipt(
     }
     let peek = ReceiptPeek::parse(receipt_text).map_err(FlowError::BadRequest)?;
     let now = app.now();
-    if let Some(h) = checkout_hash {
-        let ok = app
-            .read(|d| {
-                d.checkouts.get(h).is_some_and(|c| {
-                    now - c.created_at <= app.cfg.checkout_ttl_secs(&c.plan_id)
-                        || c.order_id.is_some()
-                })
-            })
-            .await;
-        if !ok {
-            return Err(FlowError::NotFound);
-        }
-    }
+    let bound = match checkout {
+        Some(c) => Some(checkout_for_receipt(app, c, now).await?),
+        None => None,
+    };
+    let checkout_hash = bound.as_ref().map(|b| b.0.clone());
+    let checkout_hash = checkout_hash.as_deref();
     let Some(_flow) = app.flow_step().await else {
         return Err(stopping());
     };
@@ -121,6 +117,7 @@ pub async fn accept_receipt(
     let id = pasted.id.clone();
     let chain_id = app.cfg.chain_id;
     let checkout = checkout_hash.map(String::from);
+    let new_rec = bound.and_then(|(h, rec)| rec.map(|(plan, made)| (h, plan, made)));
     app.write(|d| {
         if let Some(h) = &checkout
             && let Some(c) = d.checkouts.get(h)
@@ -172,6 +169,14 @@ pub async fn accept_receipt(
         if o.case_id.is_empty() {
             o.case_id = pasted.case_id.clone();
         }
+        if let Some((h, plan, made)) = &new_rec {
+            // Stored only now that an order binds it (checkout.rs).
+            d.checkouts.entry(h.clone()).or_insert_with(|| CheckoutRec {
+                plan_id: plan.clone(),
+                created_at: *made,
+                order_id: None,
+            });
+        }
         if let Some(h) = &checkout {
             o.checkout = Some(h.clone());
             if let Some(c) = d.checkouts.get_mut(h) {
@@ -184,6 +189,50 @@ pub async fn accept_receipt(
     drop(_flow);
     tick_order(app, &id).await;
     Ok(id)
+}
+
+/// The checkout a receipt came back to: its hash, and for a checkout no
+/// order is bound to yet and not stored (checkout.rs) its plan and the time
+/// it was made, to store with the order. `NotFound` once its lifetime has
+/// passed; `Busy` when too many bound checkouts wait for payment
+/// (Finding 3 of the 2026-12-18 review).
+async fn checkout_for_receipt(
+    app: &App,
+    secret: &str,
+    now: i64,
+) -> Result<(String, Option<(String, i64)>), FlowError> {
+    let h = crate::checkout::hash_of(secret).ok_or(FlowError::BadRequest("bad_checkout"))?;
+    let stored = app
+        .read(|d| {
+            d.checkouts.get(&h).map(|c| {
+                (
+                    c.order_id.is_some(),
+                    now - c.created_at <= app.cfg.checkout_ttl_secs(&c.plan_id),
+                    c.plan_id.clone(),
+                )
+            })
+        })
+        .await;
+    let plan = match stored {
+        // Bound already: a reload, or the same order again.
+        Some((true, _, _)) => return Ok((h, None)),
+        Some((false, true, ref plan)) => plan.clone(),
+        Some((false, false, _)) => return Err(FlowError::NotFound),
+        None => {
+            crate::checkout::unbound(&app.cfg, &app.checkout_key, secret, now)
+                .ok_or(FlowError::NotFound)?
+                .0
+        }
+    };
+    let (of_plan, all) = app.read(|d| d.unpaid_checkouts(&plan)).await;
+    if of_plan >= crate::checkout::MAX_UNPAID_PER_PLAN || all >= crate::checkout::MAX_UNPAID {
+        return Err(FlowError::Busy("busy"));
+    }
+    let rec = match &stored {
+        Some(_) => None,
+        None => crate::checkout::unbound(&app.cfg, &app.checkout_key, secret, now),
+    };
+    Ok((h, rec))
 }
 
 /// The order watcher: a pass every `watch_interval_secs` until the server
@@ -323,7 +372,9 @@ pub async fn tick_order(app: &App, id: &str) {
             }
             let code = match &e {
                 FlowError::Unavailable(c) => c.clone(),
-                FlowError::BadRequest(c) | FlowError::Conflict(c) => (*c).to_string(),
+                FlowError::BadRequest(c) | FlowError::Conflict(c) | FlowError::Busy(c) => {
+                    (*c).to_string()
+                }
                 FlowError::NotFound => "not_found".into(),
             };
             let now = app.now();
