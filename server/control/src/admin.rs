@@ -216,6 +216,11 @@ fn order_row(o: &crate::store::OrderRec) -> Value {
     if o.status == OrderStatus::Flagged && o.buyer_payout.is_none() {
         v["payout_address"] = json!("not_known");
     }
+    // Screened again on later passes until the payers can be read.
+    if o.status == OrderStatus::Flagged && o.flag.as_deref() == Some(crate::screening::PAYER_UNREAD)
+    {
+        v["rescreen"] = json!(true);
+    }
     v
 }
 

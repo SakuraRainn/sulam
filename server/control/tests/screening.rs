@@ -219,3 +219,72 @@ async fn a_fresh_list_without_a_match_passes() {
     let q = sulam_control::admin::run(&app, sulam_control::admin::Cmd::Queue).await;
     assert!(q["sanctions_list"]["warning"].is_null(), "{q}");
 }
+
+/// An order flagged only because no endpoint answered is screened again on
+/// later passes, and shown in `queue` meanwhile; it opens once the payers
+/// can be read and are clean.
+#[tokio::test]
+async fn payer_unread_is_screened_again_until_it_clears() {
+    use sulam_control::admin::{self, Cmd};
+    let env = Env::new("payer-rescreen", true);
+    env.chain.state.lock().unwrap().down = true;
+    let app = paid(&env).await;
+    assert_eq!(
+        outcome(&app).await,
+        (OrderStatus::Flagged, Some("payer_unread".into()))
+    );
+    let q = admin::run(&app, Cmd::Queue).await;
+    let row = &q["orders"][0];
+    assert_eq!(row["flag"], "payer_unread");
+    assert_eq!(row["rescreen"], true);
+
+    // The endpoint is back, but too soon: not read again yet.
+    env.chain.state.lock().unwrap().down = false;
+    env.chain.pay(OTHER_PAYER);
+    orders::tick_all(&app).await;
+    assert_eq!(outcome(&app).await.0, OrderStatus::Flagged);
+
+    env.clock.set(T0 + orders::RESCREEN_SECS);
+    orders::tick_all(&app).await;
+    let (status, flag) = outcome(&app).await;
+    assert_eq!(flag, None);
+    assert_eq!(status, OrderStatus::Opened);
+}
+
+/// Screened again, a payer found on the list replaces `payer_unread`, and
+/// that flag waits for the operator.
+#[tokio::test]
+async fn a_real_flag_found_on_screening_again_stops_the_retries() {
+    let env = Env::new("payer-rescreen-bad", true);
+    env.chain.state.lock().unwrap().down = true;
+    let app = paid(&env).await;
+    env.chain.state.lock().unwrap().down = false;
+    env.chain.pay(BAD_PAYER);
+    env.clock.set(T0 + orders::RESCREEN_SECS);
+    orders::tick_all(&app).await;
+    assert_eq!(
+        outcome(&app).await,
+        (OrderStatus::Flagged, Some("sanctions_list_match".into()))
+    );
+    let asked = env.chain.asked().len();
+    env.clock.set(T0 + 3 * orders::RESCREEN_SECS);
+    orders::tick_all(&app).await;
+    assert_eq!(env.chain.asked().len(), asked, "not read again");
+    assert!(!env.calls().contains("--send true"), "never opened");
+}
+
+/// Other flags (here a payer on the list) are not screened again.
+#[tokio::test]
+async fn other_flags_are_not_screened_again() {
+    let env = Env::new("payer-rescreen-other", true);
+    env.chain.pay(BAD_PAYER);
+    let app = paid(&env).await;
+    let asked = env.chain.asked().len();
+    env.clock.set(T0 + 3 * orders::RESCREEN_SECS);
+    orders::tick_all(&app).await;
+    assert_eq!(
+        outcome(&app).await,
+        (OrderStatus::Flagged, Some("sanctions_list_match".into()))
+    );
+    assert_eq!(env.chain.asked().len(), asked);
+}

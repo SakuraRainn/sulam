@@ -492,6 +492,16 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 _ => Ok(()),
             }
         }
+        // Flagged only because the payers could not be read (no endpoint
+        // answered): screened again on a later pass, at most every
+        // [`RESCREEN_SECS`], until it clears or a real flag appears. Any
+        // other flag waits for the operator.
+        OrderStatus::Flagged
+            if o.flag.as_deref() == Some(screening::PAYER_UNREAD)
+                && app.now() - o.updated_at >= RESCREEN_SECS =>
+        {
+            screen(app, &o, None).await
+        }
         OrderStatus::Flagged => Ok(()),
         // Never opened, so only read (no `--send`). Watched until the chain
         // shows it can no longer open: `expired` (its opening window
@@ -829,7 +839,10 @@ async fn screen(app: &App, o: &OrderRec, opened_tx: Option<String>) -> Result<()
     };
     match flag {
         Some(reason) => {
-            crate::log::line(&format!("order flagged by screening: {reason}"));
+            // Logged once per flag, not on each screening again.
+            if o.flag.as_deref() != Some(reason.as_str()) {
+                crate::log::line(&format!("order flagged by screening: {reason}"));
+            }
             update(app, &o.id, |o| {
                 o.status = OrderStatus::Flagged;
                 o.flag = Some(reason);
@@ -850,6 +863,10 @@ async fn screen(app: &App, o: &OrderRec, opened_tx: Option<String>) -> Result<()
         }
     }
 }
+
+/// How long an order flagged `payer_unread` waits before it is screened
+/// again.
+pub const RESCREEN_SECS: i64 = 300;
 
 /// The flag of an order whose plan is not known, alone or before the
 /// screening flag (`plan_unknown+<flag>`).
