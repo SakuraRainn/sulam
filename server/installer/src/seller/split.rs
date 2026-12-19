@@ -39,6 +39,8 @@
 //! [`RUNTIME_HASH`], the hash docs/design/split.md records, and that the
 //! creation code carries that runtime code.
 
+use sulam_core::payout::{PAYOUT_SHOW, check_payout_is_split};
+
 use crate::config::{Share, check_address};
 use crate::install::Ctx;
 
@@ -168,6 +170,29 @@ pub fn run_on(ctx: &mut Ctx, reader: &MakeReader) -> Result<(), String> {
          (see above)."
             .into(),
     )
+}
+
+/// On every later run, once step 6 has recorded the split: Eravon's payout
+/// address in force must still be the split (review E2; docs/design/split.md,
+/// "Payout address"). Reads it with `seller-payout-show` and stops with the
+/// reason if it is not; changes nothing. The control server's daily run
+/// makes the same check (`sulam_core::payout`).
+pub fn recheck(ctx: &mut Ctx) -> Result<(), String> {
+    let Some(split) = ctx.state.seller.split.clone() else {
+        return Ok(());
+    };
+    if ctx.runner.is_dry() {
+        sulam_core::outln!("  payout address: not checked in a dry run.");
+        return Ok(());
+    }
+    let s = open(ctx)?;
+    let shown = s
+        .call(PAYOUT_SHOW, &[])
+        .map_err(|e| said(PAYOUT_SHOW, &e))?;
+    drop(s);
+    check_payout_is_split(&shown, &split)?;
+    sulam_core::outln!("  payout address: still the split {split}.");
+    Ok(())
 }
 
 /// Makes the split the seller's payout address, then makes the payout key
@@ -881,5 +906,73 @@ mod tests {
             saved.seller.payout_key_address.as_deref(),
             Some(seen[0].as_str())
         );
+    }
+
+    fn recheck_with(w: &World, split: Option<&str>) -> Result<(), String> {
+        let root = w.t.root();
+        let mut r = runner();
+        let mut ctx = Ctx::for_test(&root, w.state(true), &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        ctx.state.seller.split = split.map(str::to_string);
+        recheck(&mut ctx)
+    }
+
+    /// Review E2: a later run reads the payout address back and stops when
+    /// it is no longer the split; it never sets it.
+    #[test]
+    fn a_later_run_checks_that_the_payout_is_still_the_split() {
+        let w = World::new("split-recheck", true);
+        w.fake.answer(
+            "seller-payout-show",
+            &format!(
+                r#"{{"ok":true,"key":"{SELLER}","payout":"{}","payoutOwn":false}}"#,
+                C.to_ascii_uppercase().replace("0X", "0x")
+            ),
+            0,
+        );
+        recheck_with(&w, Some(C)).unwrap();
+        let calls = w.fake.calls();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(calls[0].starts_with("seller-payout-show"), "{calls:?}");
+
+        let w = World::new("split-recheck-moved", true);
+        w.fake.answer(
+            "seller-payout-show",
+            &format!(r#"{{"ok":true,"key":"{SELLER}","payout":"{A}","payoutOwn":false}}"#),
+            0,
+        );
+        let e = recheck_with(&w, Some(C)).unwrap_err();
+        assert!(e.contains(&format!("to {A}, not to the split {C}")), "{e}");
+        assert!(
+            w.fake
+                .calls()
+                .iter()
+                .all(|c| !c.starts_with("seller-payout-set"))
+        );
+
+        let w = World::new("split-recheck-own", true);
+        w.fake.answer(
+            "seller-payout-show",
+            &format!(r#"{{"ok":true,"key":"{SELLER}","payout":"{SELLER}","payoutOwn":true}}"#),
+            0,
+        );
+        let e = recheck_with(&w, Some(C)).unwrap_err();
+        assert!(e.contains("seller key itself"), "{e}");
+    }
+
+    #[test]
+    fn no_recorded_split_means_nothing_to_check() {
+        let w = World::new("split-recheck-none", true);
+        recheck_with(&w, None).unwrap();
+        assert!(w.fake.calls().is_empty());
+    }
+
+    #[test]
+    fn a_failed_read_stops_the_run() {
+        let w = World::new("split-recheck-fail", true);
+        w.fake
+            .answer("seller-payout-show", r#"{"ok":false,"reason":"E_X"}"#, 4);
+        let e = recheck_with(&w, Some(C)).unwrap_err();
+        assert!(e.contains("seller-payout-show"), "{e}");
     }
 }

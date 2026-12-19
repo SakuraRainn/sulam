@@ -9,6 +9,12 @@ Part of [DESIGN.md](../../DESIGN.md).
 - Payout: `distribute()` and `withdraw(recipient)` may be called by anyone. Once a day a short run of the control server (`sulam-control payout`, its own timer) reads `undistributed()` and `totalOwed()`. At 50 of the service's token (USDC or USDT) or more (`[split] payout_threshold`) it calls `distribute()` and then `withdraw` for each recipient owed something; a run that was cut off finishes its withdrawals on the next run. A withdrawal that would fail, such as for a frozen recipient, is skipped and shown to the operator. The transactions come from a separate payout key that the installer creates. It is stored root-only, and only the payout run receives it; the long-running server, which faces the internet, never holds it. The key only ever holds ETH for gas: the contract pays only its fixed recipients, so this key cannot move revenue anywhere else. If the key lacks gas, the operator is warned and nothing is sent.
 - Bytecode hash recorded in Zikaron.
 
+## Payout address
+
+- Step 6 makes the split the seller's Eravon payout address (`seller-payout-set`). Eravon uses the payout address for terms signed afterwards (Eravon v0.1.5 `CLI-SCHEMA.md`, `<seat>-payout-set`).
+- On every later run of the installer, before any later step, it reads the payout address back (`seller-payout-show`). If it is not the split, or Eravon pays the seller key itself, the run stops and says what it found. It changes nothing: a changed payout address may mean the server was compromised, and the operator decides.
+- The check is in `sulam_core::payout`, so the control server's daily run can make the same check. The control server does not call it yet.
+
 ## Proving a split
 
 - The code hash covers the runtime code only. Other creation code can write storage and then return the same runtime code, for example with amounts already marked as owed. Every getter would still read as expected. So the code hash and the getters do not prove a split.
