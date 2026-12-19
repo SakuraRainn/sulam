@@ -209,6 +209,14 @@ fn installed(ctx: &Ctx) -> Result<PathBuf, String> {
             "the install has not finished ({next} is next): run `sulam install --resume` first"
         ));
     }
+    // Before the hand-back the seller key is the one whoever ran the
+    // unattended install had: no offer is signed with it.
+    if ctx.state.unattended || ctx.state.seller.plans_wait {
+        return Err(
+            "the shop waits for `sudo sulam hand-back`, which publishes the plans of              sulam.toml under the new key: run it first"
+                .into(),
+        );
+    }
     Ok(path)
 }
 

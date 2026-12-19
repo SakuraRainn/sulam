@@ -357,8 +357,10 @@ const REOPENED: [Step; 3] = [Step::Plan, Step::Start, Step::Done];
 
 /// Why steps 9–11 run again on this run, if they do (see [`reopen_plans`]).
 fn reopen_why(state: &State, config: &Config) -> Option<&'static str> {
+    // Plans wait for the hand-back: nothing to publish or sell before it.
     if !Step::for_role(state.role()).contains(&Step::Plan)
         || !REOPENED.iter().any(|s| state.is_done(*s))
+        || state.seller.plans_wait
     {
         return None;
     }
@@ -623,6 +625,17 @@ mod tests {
             published(s, &["p100", "p1"]);
             s.seller.for_sale = Some(vec!["p100".into()]);
             s.seller.plans[1].open_window_secs = None;
+        });
+        assert!(ran.is_empty(), "{ran:?}");
+    }
+
+    /// Plans waiting for the hand-back are not published or for sale: that
+    /// is no change, and steps 9–11 are not run again.
+    #[test]
+    fn plans_waiting_for_the_hand_back_reopen_nothing() {
+        let ran = rerun_finished("reopen-wait", "", |s| {
+            s.seller.plans_wait = true;
+            s.seller.for_sale = Some(vec![]);
         });
         assert!(ran.is_empty(), "{ran:?}");
     }

@@ -207,7 +207,7 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
         .map(|t| t.domain.clone())
         .ok_or("no domain recorded; step 3 gets the certificate")?;
     let address = seller::seller_address(ctx)?;
-    if ctx.state.seller.plans.is_empty() {
+    if ctx.state.seller.plans.is_empty() && !ctx.state.seller.plans_wait {
         return Err("no plan published; step 9 publishes it".into());
     }
 
@@ -222,7 +222,7 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     write_config(ctx, &domain, &rpc_urls)?;
     // What the shop now sells, so a later run sees when sulam.toml's plans
     // change (install::reopen_plans).
-    ctx.state.seller.for_sale = Some(ctx.config.plans().into_iter().map(|p| p.id).collect());
+    ctx.state.seller.for_sale = Some(for_sale(ctx).into_iter().map(|p| p.id).collect());
     ctx.save()?;
     let ca = as_sulam(
         ctx,
@@ -351,7 +351,7 @@ pub fn rewrite_control(ctx: &mut Ctx) -> Result<(), String> {
         .ok_or("no domain recorded; step 3 gets the certificate")?;
     let rpc_urls = rpc_urls(ctx)?;
     write_config(ctx, &domain, &rpc_urls)?;
-    ctx.state.seller.for_sale = Some(ctx.config.plans().into_iter().map(|p| p.id).collect());
+    ctx.state.seller.for_sale = Some(for_sale(ctx).into_iter().map(|p| p.id).collect());
     ctx.save()?;
     ctx.runner
         .run_ok("systemctl", &["try-restart", unit::CONTROL])?;
@@ -949,7 +949,7 @@ fn written_import_apps(ctx: &Ctx) -> Option<Value> {
 fn control_plans(ctx: &Ctx) -> Result<Vec<Value>, String> {
     let seller = &ctx.state.seller;
     let symbol = ctx.state.token().symbol();
-    let file = ctx.config.plans();
+    let file = for_sale(ctx);
     let mut out = Vec::new();
     for p in &file {
         let done = seller
@@ -963,6 +963,16 @@ fn control_plans(ctx: &Ctx) -> Result<Vec<Value>, String> {
         }
     }
     Ok(out)
+}
+
+/// The plans of sulam.toml the control config sells: none while they wait
+/// for the hand-back (`Seller::plans_wait`).
+fn for_sale(ctx: &Ctx) -> Vec<crate::config::Plan> {
+    if ctx.state.seller.plans_wait {
+        Vec::new()
+    } else {
+        ctx.config.plans()
+    }
 }
 
 /// One plan of the control config, its price shown in `symbol`.
@@ -1060,6 +1070,9 @@ fn summary(state: &crate::state::State, config: &crate::config::Config) -> Vec<S
         out.push(format!("  Settings:      {}", c.display()));
     }
     out.push(format!("  Install state: {}", paths::STATE));
+    if state.seller.plans_wait {
+        out.push("  Plans:         published at hand-back, under the new key.".into());
+    }
     if state.unattended {
         out.push(
             "  The shop is not open yet and sending is off: the owner runs `sudo sulam \
@@ -1448,7 +1461,12 @@ mod tests {
             404,
             r#"{"ok":true,"rows":[],"count":0}"#,
             runner(),
-            |ctx| ctx.state.unattended = true,
+            |ctx| {
+                // Step 9 published nothing: the plans wait for the hand-back.
+                ctx.state.unattended = true;
+                ctx.state.seller.plans_wait = true;
+                ctx.state.seller.plans.clear();
+            },
         );
         res.unwrap();
         let calls = r.calls.join("\n");
@@ -1458,6 +1476,8 @@ mod tests {
         let cfg = control_config(&t);
         assert_eq!(cfg["not_open"], true);
         assert_eq!(cfg["eravon"]["send"], false);
+        // No plan for sale.
+        assert_eq!(cfg["plans"], json!([]), "{cfg}");
 
         // Opened by the hand-back: the mark cleared, the config rewritten
         // without not_open, the control server started, then sending on.
@@ -1475,7 +1495,10 @@ mod tests {
         };
         assert!(pos("systemctl try-restart sulam-control.service") < pos("send on"));
         assert!(calls.lines().last().unwrap().ends_with("send on"));
-        assert!(control_config(&t).get("not_open").is_none());
+        let cfg = control_config(&t);
+        assert!(cfg.get("not_open").is_none());
+        // The plans the hand-back published are for sale.
+        assert_eq!(cfg["plans"][0]["for_sale"], true, "{cfg}");
     }
 
     #[test]

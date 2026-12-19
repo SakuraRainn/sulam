@@ -72,10 +72,18 @@
 //!    wrong (`E_VAULT_PASSCODE`, one wrong try counted; change it again).
 //!    Then `/root/sulam-recovery-words.txt` is deleted: its words no
 //!    longer open anything.
-//! 7. **Open the shop.** The new seller address goes into the install
+//! 7. **Publish the plans.** An unattended install published none at step
+//!    9 (`Seller::plans_wait`): no offer that can take payment is signed by
+//!    the key whoever ran it had. Each plan of sulam.toml not published yet
+//!    is published now, under the new key, after its own yes on the
+//!    terminal, as step 9 does it (`seller::plan`), and recorded at once:
+//!    a rerun does not publish it again. After a terminal install every
+//!    plan is published already and nothing is sent.
+//! 8. **Open the shop.** The new seller address goes into the install
 //!    state, the unattended mark is cleared, the control config is written
-//!    again without `not_open`, the control server restarts with the new
-//!    passcode, and sending is turned on (`service::open_shop`). The
+//!    again without `not_open` and with the plans for sale, the control
+//!    server restarts with the new passcode, and sending is turned on
+//!    (`service::open_shop`). The
 //!    control config names no seller address: the control server signs
 //!    with the seat's current key, which the rotation made the new one.
 
@@ -112,21 +120,23 @@ fn title(s: HandStep) -> &'static str {
         HandStep::Move => "Hand-back 4 (Move what the old key holds)",
         HandStep::Payout => "Hand-back 5 (Set the payout again)",
         HandStep::Lock => "Hand-back 6 (New vault passcode)",
-        HandStep::Open => "Hand-back 7 (Open the shop)",
+        HandStep::Plans => "Hand-back 7 (Publish the plans)",
+        HandStep::Open => "Hand-back 8 (Open the shop)",
     }
 }
 
-const STEPS: [HandStep; 7] = [
+const STEPS: [HandStep; 8] = [
     HandStep::Root,
     HandStep::Rotate,
     HandStep::Confirm,
     HandStep::Move,
     HandStep::Payout,
     HandStep::Lock,
+    HandStep::Plans,
     HandStep::Open,
 ];
 
-/// What comes from outside the install state: the real probe of step 7
+/// What comes from outside the install state: the real probe of step 8
 /// and `SUDO_USER`. Tests give their own.
 pub struct Outside<'a> {
     pub probe: &'a mut dyn Probe,
@@ -220,6 +230,7 @@ pub fn run_on(ctx: &mut Ctx, out: &mut Outside) -> Result<(), String> {
             HandStep::Move => move_former(ctx),
             HandStep::Payout => payout(ctx),
             HandStep::Lock => passcode(ctx),
+            HandStep::Plans => plans(ctx),
             HandStep::Open => open(ctx, out.probe),
         };
         res.map_err(|e| failed(step, &e))?;
@@ -545,8 +556,8 @@ fn set_password(ctx: &mut Ctx) -> Result<(), String> {
 // ---------------------------------------------------------------------
 
 /// Stops the control server so nothing else uses the vault while its key
-/// and passcode change: before the first of steps 2–6 a run does, so a
-/// rerun after a reboot stops it again. Step 7 starts it.
+/// and passcode change: before the first of steps 2–7 a run does, so a
+/// rerun after a reboot stops it again. Step 8 starts it.
 fn stop_control(ctx: &mut Ctx) -> Result<(), String> {
     ctx.runner.run_ok("systemctl", &["stop", units::CONTROL])?;
     sulam_core::outln!("  control server: stopped until the hand-back finishes.");
@@ -959,8 +970,16 @@ fn change(ctx: &mut Ctx, side: &Path, live: &Path) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------
-// 7. Open the shop
+// 7. Publish the plans, 8. Open the shop
 // ---------------------------------------------------------------------
+
+fn plans(ctx: &mut Ctx) -> Result<(), String> {
+    // The seat signs with its current key, the new one; recorded first so
+    // all that follows names it.
+    ctx.state.seller.address = Some(recorded_new(ctx)?);
+    ctx.save()?;
+    seller::plan::publish_at_hand_back(ctx, AGAIN)
+}
 
 fn open(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     let new = recorded_new(ctx)?;

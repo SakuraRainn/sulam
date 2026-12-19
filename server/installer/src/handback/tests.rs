@@ -12,7 +12,7 @@ use crate::fsutil::mode_of;
 use crate::runner::{Output, Script};
 use crate::seller::testing::{SELLER, World, me_passwd};
 use crate::service::Reply;
-use crate::state::{PlanSettings, PublishedPlan, Step, Tls};
+use crate::state::{Step, Tls};
 use crate::term::{Scripted, Seen};
 
 const NEW: &str = "0x1111111111111111111111111111111111111111";
@@ -116,6 +116,36 @@ impl Shop {
             r#"{"ok":true,"changed":true,"wrongCount":0}"#,
             0,
         );
+        // Plan p100 (the default plan of sulam.toml), published under the
+        // new key.
+        f.answer(
+            "seller-candidate-list",
+            r#"{"ok":true,"candidates":[{"address":"0x4444444444444444444444444444444444444444"}]}"#,
+            0,
+        );
+        f.answer(
+            "seller-product-new",
+            r#"{"ok":true,"id":"pd1","missing":[],"fees":[]}"#,
+            0,
+        );
+        f.answer(
+            "seller-product-publish@send",
+            r#"{"ok":true,"sent":true,"link":"eravon://open?e=L1","termsHash":"0x01","postedTx":"0x34"}"#,
+            0,
+        );
+        f.answer(
+            "seller-chain-list",
+            r#"{"ok":true,"chains":[{"chainId":11155111,"nodes":["https://n1"]}]}"#,
+            0,
+        );
+        f.answer(
+            "buyer-open",
+            &json!({"ok": true, "chainId": 11155111, "openWindow": 172_800,
+                "termsHash": "0x01", "expiry": 4_000_000_000u64,
+                "stored": "", "storedWhy": "no buyer key"})
+            .to_string(),
+            0,
+        );
     }
 
     fn state(&self) -> State {
@@ -130,17 +160,9 @@ impl Shop {
             s.mark_done(st);
         }
         s.seller.split = Some(SPLIT.into());
-        s.seller.plans = vec![PublishedPlan {
-            id: "p100".into(),
-            product: "p1".into(),
-            link: "eravon://open?e=abc".into(),
-            terms_hash: "0x12".into(),
-            settings: PlanSettings::of(&crate::config::Plan::default()),
-            from_file: false,
-            open_window_secs: Some(172_800),
-            expiry: None,
-            revoked: false,
-        }];
+        // Step 9 published nothing: the plans wait for the hand-back.
+        s.seller.plans_wait = true;
+        s.seller.for_sale = Some(vec![]);
         s.unattended = true;
         s.install_user = Some("alice".into());
         s
@@ -212,6 +234,7 @@ const ALL_YES: &[&str] = &[
     "y", "", "", "<word>", "<word>", "<word>", // rotation and its words
     "y",      // former-move
     "y",      // payout-set
+    "y",      // publish plan p100
 ];
 
 fn saved_text(shop: &Shop) -> String {
@@ -248,6 +271,7 @@ fn a_hand_back_runs_every_step_in_order_and_opens_the_shop() {
         "Send the rotation (at most 5 transactions)?",
         "Move it to the new key?",
         "Set the split as the new key's payout address?",
+        "Publish plan p100 on the chain?",
     ] {
         assert!(asked.contains(q), "{q} not in {asked}");
     }
@@ -266,6 +290,11 @@ fn a_hand_back_runs_every_step_in_order_and_opens_the_shop() {
             "seller-wallet-former-move",
             "seller-payout-set",
             "seller-vault-passcode",
+            "seller-candidate-list",
+            "seller-product-new",
+            "seller-product-publish",
+            "seller-chain-list",
+            "buyer-open",
         ],
         "{calls:?}"
     );
@@ -318,12 +347,18 @@ fn a_hand_back_runs_every_step_in_order_and_opens_the_shop() {
     let hb = ran.state.hand_back.as_ref().unwrap();
     assert_eq!(hb.old.as_deref(), Some(SELLER));
     assert_eq!(hb.new.as_deref(), Some(NEW));
-    assert_eq!(hb.done.len(), 7);
+    assert_eq!(hb.done.len(), 8);
+    // Plan p100 published once, under the new key, and for sale.
+    assert!(!ran.state.seller.plans_wait);
+    assert_eq!(ran.state.seller.plans.len(), 1);
+    assert_eq!(ran.state.seller.plans[0].link, "eravon://open?e=L1");
     assert!(!hb.lock_sent);
     let control: Value =
         serde_json::from_str(&fs::read_to_string(shop.path(paths::CONTROL_CONFIG)).unwrap())
             .unwrap();
     assert!(control.get("not_open").is_none(), "{control}");
+    assert_eq!(control["plans"][0]["id"], "p100", "{control}");
+    assert_eq!(control["plans"][0]["for_sale"], true, "{control}");
     let sys = ran.calls.join("\n");
     let pos = |s: &str| sys.find(s).unwrap_or_else(|| panic!("{s} not in {sys}"));
     assert!(pos("systemctl stop sulam-control.service") < pos("systemctl enable --now"));
@@ -441,7 +476,7 @@ fn a_rotation_part_way_shows_the_words_once_and_a_rerun_finishes_it() {
     assert!(hb.is_done(HandStep::Confirm) && !hb.is_done(HandStep::Rotate));
 
     // The rerun asks again before sending; the words are not shown again.
-    let ran = hand_back(&shop, ran.state, &["y", "y", "y"], true);
+    let ran = hand_back(&shop, ran.state, &["y", "y", "y", "y"], true);
     ran.res.unwrap();
     assert!(ran.shown.is_empty());
     assert!(shop.calls_of("seller-vault-phrase").is_empty());
@@ -474,7 +509,7 @@ fn a_rotation_run_without_words_asks_eravon_for_them() {
         &shop,
         shop.state(),
         &[
-            "none", "skip", "y", "", "", "<word>", "<word>", "<word>", "y", "y",
+            "none", "skip", "y", "", "", "<word>", "<word>", "<word>", "y", "y", "y",
         ],
         true,
     );
@@ -519,7 +554,7 @@ fn words_not_confirmed_stop_and_a_rerun_shows_them_again() {
     let ran = hand_back(
         &shop,
         ran.state,
-        &["", "", "<word>", "<word>", "<word>", "y", "y"],
+        &["", "", "<word>", "<word>", "<word>", "y", "y", "y"],
         true,
     );
     ran.res.unwrap();
@@ -539,7 +574,7 @@ fn nothing_on_the_old_key_is_a_done_move() {
         &shop,
         shop.state(),
         &[
-            "none", "skip", "y", "", "", "<word>", "<word>", "<word>", "y",
+            "none", "skip", "y", "", "", "<word>", "<word>", "<word>", "y", "y",
         ],
         true,
     );
@@ -583,7 +618,7 @@ fn a_cut_after_the_passcode_changed_keeps_the_new_one() {
         r#"{"ok":true,"door":"open","open":true,"opened":true,"wrongCount":0}"#,
         0,
     );
-    let ran = hand_back(&shop, st, &[], true);
+    let ran = hand_back(&shop, st, &["y"], true);
     ran.res.unwrap();
     assert!(shop.calls_of("seller-vault-passcode").is_empty());
     assert_eq!(shop.calls_of("seller-vault-unlock").len(), 1);
@@ -604,7 +639,7 @@ fn a_cut_before_the_passcode_changed_changes_it_again() {
         r#"{"ok":false,"reason":"E_V_DOWN","downToken":"E_VAULT_PASSCODE","detail":"wrong"}"#,
         1,
     );
-    let ran = hand_back(&shop, st, &[], true);
+    let ran = hand_back(&shop, st, &["y"], true);
     ran.res.unwrap();
     assert_eq!(shop.calls_of("seller-vault-passcode").len(), 1);
     // The side file's passcode was the one given, and is kept.
@@ -657,4 +692,46 @@ fn a_key_line_is_listed_without_its_key() {
         describe("no-pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOwnerOwnerOwner owner@laptop"),
         "ssh-ed25519 …erOwnerOwner owner@laptop"
     );
+}
+
+#[test]
+fn the_shop_opens_only_after_the_plans_are_published() {
+    let shop = Shop::new("hb-plans");
+    let mut st = cut_at_lock(&shop);
+    let hb = st.hand_back.as_mut().unwrap();
+    hb.done.push(HandStep::Lock);
+    hb.lock_sent = false;
+    // A no to the plan: nothing published, the shop stays closed.
+    let ran = hand_back(&shop, st, &["n"], true);
+    let e = ran.res.unwrap_err();
+    assert!(e.contains("Publish plan p100"), "{e}");
+    assert!(shop.calls_of("seller-product-publish").is_empty());
+    assert!(ran.state.seller.plans_wait && ran.state.unattended);
+    let sys = ran.calls.join("\n");
+    assert!(
+        !sys.contains("enable --now") && !sys.contains("send on"),
+        "{sys}"
+    );
+
+    // A cut after the publish, before its open window was read: the rerun
+    // reads it and publishes nothing again, then opens the shop.
+    shop.w.fake.answer(
+        "buyer-open.1",
+        r#"{"ok":false,"reason":"E_NODE","detail":"down"}"#,
+        4,
+    );
+    let ran = hand_back(&shop, ran.state, &["y"], true);
+    assert!(ran.res.is_err());
+    assert_eq!(shop.calls_of("seller-product-publish").len(), 1);
+    assert!(!ran.calls.join("\n").contains("send on"));
+    let ran = hand_back(&shop, ran.state, &[], true);
+    ran.res.unwrap();
+    assert_eq!(shop.calls_of("seller-product-publish").len(), 1);
+    assert_eq!(shop.calls_of("buyer-open").len(), 2);
+    assert!(
+        ran.calls.last().unwrap().ends_with("send on"),
+        "{:?}",
+        ran.calls
+    );
+    assert!(!ran.state.seller.plans_wait);
 }

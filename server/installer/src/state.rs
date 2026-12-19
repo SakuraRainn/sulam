@@ -179,6 +179,13 @@ pub struct Seller {
     /// counts as every published plan.
     #[serde(default)]
     pub for_sale: Option<Vec<String>>,
+    /// An unattended install published no plan at step 9: the plans of
+    /// sulam.toml are published by `sulam hand-back`, under the new key, so
+    /// no offer that takes payment is signed by the key whoever ran the
+    /// install had (docs/design/unattended.md#hand-back). Until then step
+    /// 10 lists no plan for sale.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plans_wait: bool,
     /// The control server's management CA fingerprint (step 10).
     #[serde(default)]
     pub control_ca: Option<String>,
@@ -476,6 +483,8 @@ pub enum HandStep {
     Payout,
     /// The vault has a new passcode, in `/etc/sulam/control/eravon.pass`.
     Lock,
+    /// Every plan of sulam.toml published, under the new key.
+    Plans,
     /// The shop open, sending on, the control server restarted.
     Open,
 }
