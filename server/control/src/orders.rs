@@ -180,6 +180,7 @@ pub async fn accept_receipt(
             open_tx: None,
             claim_tx: None,
             refund_tx: None,
+            refund_at: None,
             confirm_tx: None,
             dispute_tx: None,
             checkout: None,
@@ -396,6 +397,7 @@ async fn enrol_unknown(app: &App, rows: Vec<crate::eravon::OrderRow>) {
                         open_tx: None,
                         claim_tx: None,
                         refund_tx: None,
+                        refund_at: None,
                         confirm_tx: None,
                         dispute_tx: None,
                         checkout: None,
@@ -568,7 +570,8 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 "completed" => completed(app, id, &row).await,
                 // A claim that landed before a crash, then a dispute.
                 "ruled" | "settled" => dispute_closed(app, id, &row).await,
-                "refunded" | "cancelled" | "expired" | "revoked" => {
+                "refunded" => refund_landed(app, id, "refunded").await,
+                "cancelled" | "expired" | "revoked" => {
                     end(app, id, OrderStatus::Refunded, &row.state).await
                 }
                 _ => Ok(()),
@@ -589,7 +592,7 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 "awaitConfirm" if row.overdue || (row.deadline > 0 && now > row.deadline) => {
                     advance(app, &o, &row, Note::ReleasePending).await
                 }
-                "refunded" => end(app, id, OrderStatus::Refunded, "refunded").await,
+                "refunded" => refund_landed(app, id, "refunded").await,
                 "ruled" | "settled" => dispute_closed(app, id, &row).await,
                 "disputed" | "lapsed" => {
                     let n = Note::OperatorCheck(row.state.clone());
@@ -603,7 +606,8 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
             let row = app.eravon.order_show(&o.instance).await?;
             note_state(app, id, &row.state).await?;
             match row.state.as_str() {
-                "refunded" | "cancelled" | "expired" | "revoked" => {
+                "refunded" => refund_landed(app, id, "refunded").await,
+                "cancelled" | "expired" | "revoked" => {
                     end(app, id, OrderStatus::Refunded, &row.state).await
                 }
                 "awaitDelivery" => advance(app, &o, &row, Note::T1Pending).await,
@@ -621,7 +625,7 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
             let row = app.eravon.order_show(&o.instance).await?;
             note_state(app, id, &row.state).await?;
             match row.state.as_str() {
-                "refunded" => return end(app, id, OrderStatus::Refunded, "refunded").await,
+                "refunded" => return refund_landed(app, id, "refunded").await,
                 s if seller_can_refund(s) => {}
                 // A ruling wins over a pending refund (docs/design/control.md#disputes).
                 "ruled" | "settled" => return ruled_after_refund_request(app, id, &row).await,
@@ -650,22 +654,126 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
             if !app.eravon.sends() {
                 return update(app, id, |o| o.note = Note::SendingOff).await;
             }
+            if refund_waits(app, &o).await? {
+                return Ok(());
+            }
             match app.eravon.refund(&o.instance).await {
-                Ok(s) if s.sent => {
-                    let tx = s.tx_hash.clone();
-                    update(app, id, |o| o.refund_tx = tx).await?;
-                    // Mined: the chain now reads `refunded`. Recorded here,
-                    // since a refunded order is not read again.
-                    if s.mined {
-                        note_state(app, id, "refunded").await?;
-                    }
-                    end(app, id, OrderStatus::Refunded, "refunded").await
-                }
+                Ok(s) if s.sent => refund_went_out(app, id, s.tx_hash, s.mined).await,
                 Ok(_) => update(app, id, |o| o.note = Note::RefundNotSent).await,
                 Err(e) => Err(e.into()),
             }
         }
+        // Refunded on chain, the money not yet seen leaving the order
+        // contract: read again, spaced by REFUND_RETRY_SECS.
+        OrderStatus::RefundOwed => {
+            if o.refund_at
+                .is_some_and(|t| app.now() - t < REFUND_RETRY_SECS)
+            {
+                return Ok(());
+            }
+            let why = if o.eravon_state.is_empty() {
+                "refunded".to_string()
+            } else {
+                o.eravon_state.clone()
+            };
+            refund_landed(app, id, &why).await
+        }
         OrderStatus::Refunded | OrderStatus::Expired | OrderStatus::Ended => Ok(()),
+    }
+}
+
+/// Spacing of refund retries: a refund sent but not on chain after this
+/// long is sent again; a refund owed in the order contract is read again
+/// after this long.
+pub const REFUND_RETRY_SECS: i64 = 600;
+
+/// Whether a refund sent earlier should still be given time. Past
+/// [`REFUND_RETRY_SECS`] it is stuck (E4 of the 2026-12-18 review): noted
+/// for the operator, logged once, and sent again by the caller.
+async fn refund_waits(app: &App, o: &OrderRec) -> Result<bool, FlowError> {
+    let Some(at) = o.refund_at else {
+        return Ok(false);
+    };
+    if app.now() - at < REFUND_RETRY_SECS {
+        return Ok(true);
+    }
+    if o.note != Note::RefundStuck {
+        crate::log::line("a refund sent earlier is not on chain yet; sending it again");
+    }
+    update(app, &o.id, |o| o.note = Note::RefundStuck).await?;
+    Ok(false)
+}
+
+/// A refund send went out. The order does not end here: it ends once the
+/// chain shows the refund and the money left the order contract
+/// ([`refund_landed`]), read now if the send was mined, else on a later pass.
+async fn refund_went_out(
+    app: &App,
+    id: &str,
+    tx: Option<String>,
+    mined: bool,
+) -> Result<(), FlowError> {
+    let now = app.now();
+    update(app, id, |o| {
+        if tx.is_some() {
+            o.refund_tx = tx;
+        }
+        o.refund_at = Some(now);
+        if o.note != Note::RefundStuck {
+            o.note = Note::RefundSent;
+        }
+    })
+    .await?;
+    if mined {
+        note_state(app, id, "refunded").await?;
+        return refund_landed(app, id, "refunded").await;
+    }
+    Ok(())
+}
+
+/// The chain shows the case refunded the buyer (`why`: the state it read).
+/// The credential goes at once. The order ends as `Refunded` only once
+/// nothing is owed to the buyer in the order contract (crate::refunds);
+/// else it waits as `RefundOwed` and is read again.
+async fn refund_landed(app: &App, id: &str, why: &str) -> Result<(), FlowError> {
+    let o = order(app, id).await?;
+    match crate::refunds::owed_to_buyer(&app.cfg, &o.instance, &o.case_id).await {
+        Ok(0) => {
+            if o.status == OrderStatus::RefundOwed {
+                crate::log::line("refund owed in the order contract has left it");
+            }
+            end(app, id, OrderStatus::Refunded, why).await
+        }
+        read => {
+            let note = match &read {
+                Ok(_) => Note::RefundOwed,
+                Err(_) => Note::RefundUnread,
+            };
+            if o.status != OrderStatus::RefundOwed || o.note != note {
+                crate::log::line(&match &read {
+                    Ok(_) => "refunded on chain, but the push to the buyer failed; the money waits in the order contract".to_string(),
+                    Err(why) => format!("refunded on chain; what the order contract still owes the buyer was not read ({why})"),
+                });
+            }
+            let now = app.now();
+            app.write(|d| {
+                let cred = d.orders.get(id).and_then(|o| o.credential_id.clone());
+                if let Some(c) = cred {
+                    d.revoke_credential(&c, now);
+                }
+                if let Some(o) = d.orders.get_mut(id) {
+                    o.status = OrderStatus::RefundOwed;
+                    o.note = note;
+                    o.refund_at = Some(now);
+                    o.buyer_key = None;
+                    o.buyer_payout = None;
+                    o.updated_at = now;
+                }
+            })
+            .await?;
+            forget_delivery(app, id);
+            Ok(())
+        }
     }
 }
 
@@ -797,17 +905,13 @@ async fn refund_not_accepted(app: &App, o: &OrderRec) -> Result<(), FlowError> {
     if !app.eravon.sends() {
         return update(app, id, |o| o.note = Note::JudgeNotAccepted(None)).await;
     }
+    if refund_waits(app, o).await? {
+        return Ok(());
+    }
     match app.eravon.refund(&o.instance).await {
         Ok(s) if s.sent => {
-            let tx = s.tx_hash.clone();
-            update(app, id, |o| o.refund_tx = tx).await?;
-            // Mined: the chain now reads `refunded`. Recorded here, since a
-            // refunded order is not read again.
-            if s.mined {
-                note_state(app, id, "refunded").await?;
-            }
             crate::log::line("refund sent: the judge did not accept the case");
-            end(app, id, OrderStatus::Refunded, "refunded").await
+            refund_went_out(app, id, s.tx_hash, s.mined).await
         }
         Ok(_) => update(app, id, |o| o.note = Note::JudgeNotAccepted(None)).await,
         Err(EravonError::Stopping) => Err(stopping()),
@@ -1124,18 +1228,9 @@ async fn apply_outcome(
 ) -> Result<(), FlowError> {
     let tx = row.event_tx("Ruled").or_else(|| row.event_tx("Closed"));
     if seller_bps == 0 {
-        let now = app.now();
-        let why = row.state.clone();
-        app.write(|d| {
-            close(d, id, OrderStatus::Refunded, &why, now);
-            if let Some(o) = d.orders.get_mut(id) {
-                o.dispute_tx = tx;
-            }
-        })
-        .await?;
-        forget_delivery(app, id);
+        update(app, id, |o| o.dispute_tx = tx).await?;
         crate::log::line("dispute closed; buyer refunded in full");
-        return Ok(());
+        return refund_landed(app, id, &row.state).await;
     }
     lift(app, id, Some(seller_bps), tx).await?;
     if seller_bps >= crate::rpc::FULL_BPS {
@@ -1298,7 +1393,9 @@ pub async fn request_refund(app: &App, checkout_hash: &str) -> Result<(), FlowEr
             return Err(FlowError::Conflict("in_dispute"));
         }
         match o.status {
-            OrderStatus::RefundRequested | OrderStatus::Refunded => return Ok(()),
+            OrderStatus::RefundRequested | OrderStatus::RefundOwed | OrderStatus::Refunded => {
+                return Ok(());
+            }
             OrderStatus::Opened => {}
             OrderStatus::Delivered
                 if o.delivered_at.is_some_and(|t| now < t + REFUND_WINDOW_SECS) => {}

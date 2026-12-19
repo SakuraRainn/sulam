@@ -750,6 +750,42 @@ impl Site<'_> {
                 b.push_str(&self.facts(v, false, None));
                 (true, b)
             }
+            // Refunded on chain, but the money did not reach the refund
+            // address: it waits in the order contract, and the buyer takes
+            // it back in the Eravon app (Take back: ../eravon v0.1.5
+            // crates/app/src/house/shown/bo.rs, `buyer-sweep`).
+            S::RefundOwed if v.refund_owed => {
+                let mut b = h("s-wait", "Refunded: take it back", "已退款，请取回");
+                b.push_str(&match self.lang {
+                    Lang::En => format!(
+                        "<p class=\"lead\">{price} was refunded, but could not be sent on to the refund address of your Eravon order. It waits for you in this order's escrow contract. The subscription has ended.</p>\n"
+                    ),
+                    Lang::Zh => format!(
+                        "<p class=\"lead\">{price} 已经退款，但没能转到你 Eravon 订单的退款地址。这笔钱在这笔订单的托管合约里等你取回。订阅已结束。</p>\n"
+                    ),
+                });
+                b.push_str(&format!("<p>{}</p>\n", self.t(
+                    "Open this order in the Eravon app and use <strong>Take back</strong>. Only your refund address can receive it.",
+                    "在 Eravon 应用中打开这笔订单，按<strong>取回</strong>。只有你的退款地址能收到这笔钱。"
+                )));
+                b.push_str(&order_h2);
+                b.push_str(&self.facts(v, false, None));
+                (true, b)
+            }
+            S::RefundOwed => {
+                let mut b = h("s-wait", "Refund on chain", "退款已上链");
+                b.push_str(&match self.lang {
+                    Lang::En => format!(
+                        "<p class=\"lead\">{price} was refunded on chain. This page checks that it reached the refund address of your Eravon order. The subscription has ended.</p>\n"
+                    ),
+                    Lang::Zh => format!(
+                        "<p class=\"lead\">{price} 的退款已经上链。本页正在核对它是否已到你 Eravon 订单的退款地址。订阅已结束。</p>\n"
+                    ),
+                });
+                b.push_str(&order_h2);
+                b.push_str(&self.facts(v, false, None));
+                (true, b)
+            }
             // G1: no refund transaction here; on an explorer it leads to
             // the buyer's address.
             S::Refunded => {
@@ -1213,6 +1249,10 @@ pub struct OrderView {
     pub eravon_state: String,
     /// Set for an `Ended` order that was never opened; `None` otherwise.
     pub unopened: Option<Unopened>,
+    /// A `RefundOwed` order whose refund is known to wait in the order
+    /// contract (the push to the refund address failed); false while that
+    /// is not read yet.
+    pub refund_owed: bool,
     pub chain_id: u64,
     /// The order contract, as Eravon gave it; empty if not known.
     pub instance: String,
@@ -1321,6 +1361,7 @@ mod tests {
             dispute_closed: false,
             suspended: false,
             eravon_state: String::new(),
+            refund_owed: false,
             unopened: None,
             chain_id: 11_155_111,
             instance: "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9f0e".into(),

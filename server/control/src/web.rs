@@ -399,6 +399,7 @@ fn view(app: &App, d: &Data, o: &OrderRec) -> OrderView {
         dispute_closed: o.dispute_tx.is_some(),
         suspended: cred.is_some_and(|c| c.suspended),
         eravon_state: o.eravon_state.clone(),
+        refund_owed: o.note == crate::note::Note::RefundOwed,
         unopened: unopened(o),
         chain_id: o.chain_id,
         instance: o.instance.clone(),

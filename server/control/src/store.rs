@@ -190,6 +190,12 @@ pub enum OrderStatus {
     Unlocked,
     /// The buyer asked for a refund; `seller-refund` to be sent.
     RefundRequested,
+    /// The case refunded the buyer (credential revoked), but the money has
+    /// not been seen leaving the order contract: the push to the buyer's
+    /// refund address failed (note `refund_owed`) or could not be read
+    /// (`refund_unread`). Read again until nothing is owed; then `Refunded`.
+    RefundOwed,
+    /// The refund is on chain and the money left the order contract.
     Refunded,
     /// The subscription expired.
     Expired,
@@ -209,6 +215,7 @@ impl OrderStatus {
             OrderStatus::Delivered => "delivered",
             OrderStatus::Unlocked => "unlocked",
             OrderStatus::RefundRequested => "refund_requested",
+            OrderStatus::RefundOwed => "refund_owed",
             OrderStatus::Refunded => "refunded",
             OrderStatus::Expired => "expired",
             OrderStatus::Ended => "ended",
@@ -252,6 +259,10 @@ pub struct OrderRec {
     pub claim_tx: Option<String>,
     #[serde(default)]
     pub refund_tx: Option<String>,
+    /// When this server last sent the refund (or, once refunded, last read
+    /// what the contract owes the buyer): retries are spaced from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refund_at: Option<i64>,
     #[serde(default)]
     pub confirm_tx: Option<String>,
     /// The transaction that closed a dispute (`Ruled`, else `Closed`). Set
@@ -1129,6 +1140,7 @@ mod tests {
                 open_tx: None,
                 claim_tx: None,
                 refund_tx: None,
+                refund_at: None,
                 confirm_tx: None,
                 dispute_tx: None,
                 checkout: None,

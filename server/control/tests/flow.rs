@@ -922,9 +922,8 @@ async fn receipt_of_another_checkout_is_refused() {
         app.read(|d| d.orders[ORDER_ID].checkout.clone()).await,
         Some(h1)
     );
-    assert_eq!(
-        app.read(|d| d.checkouts.contains_key(&h2)).await,
-        false,
+    assert!(
+        !app.read(|d| d.checkouts.contains_key(&h2)).await,
         "unbound: not stored"
     );
 
@@ -1048,9 +1047,8 @@ async fn order_page_form_refuses_a_bad_receipt() {
 
     assert!(app.read(|d| d.orders.is_empty()).await);
     let h = sulam_control::util::sha256_hex(c.as_bytes());
-    assert_eq!(
-        app.read(|d| d.checkouts.contains_key(&h)).await,
-        false,
+    assert!(
+        !app.read(|d| d.checkouts.contains_key(&h)).await,
         "unbound: not stored"
     );
 
@@ -1093,9 +1091,8 @@ async fn order_page_form_refuses_a_receipt_of_another_checkout() {
         app.read(|d| d.orders[ORDER_ID].checkout.clone()).await,
         Some(h1)
     );
-    assert_eq!(
-        app.read(|d| d.checkouts.contains_key(&h2)).await,
-        false,
+    assert!(
+        !app.read(|d| d.checkouts.contains_key(&h2)).await,
         "unbound: not stored"
     );
 }
@@ -1295,19 +1292,19 @@ async fn signin_is_a_stub() {
     assert_eq!(v["plans"][0]["trial_cap_bytes"], json!(PLAN_BYTES / 10));
 }
 
-/// A refund sent but not waited for (`receipt.waited` false) keeps the last
-/// state read: the chain has not been seen to say `refunded`.
-#[tokio::test]
-async fn unmined_refund_keeps_the_last_chain_state() {
-    let env = Env::new("refund-unmined", true);
+/// A delivered order whose buyer asked for a refund, with `seller-refund`
+/// answering `sent` (mined if `mined`).
+async fn refund_asked(env: &Env, mined: bool) -> (std::sync::Arc<sulam_control::app::App>, String) {
     env.order_ready(BUYER);
     let app = env.open();
-    let c = opened_order(&env, &app, (sent_answer("claimDelivery", "0xc1"), 0)).await;
+    let c = opened_order(env, &app, (sent_answer("claimDelivery", "0xc1"), 0)).await;
     env.show("awaitConfirm", T0 + 3 * 86400);
     orders::tick_all(&app).await;
     assert_eq!(status(&app).await, OrderStatus::Delivered);
     let mut sent = sent_answer("refund", "0xref");
-    sent["receipt"] = json!({"waited": false});
+    if !mined {
+        sent["receipt"] = json!({"waited": false});
+    }
     env.answer(&format!("seller-refund@{INSTANCE}"), &sent, 0);
     let (s, v, _) = call(
         &app,
@@ -1317,11 +1314,112 @@ async fn unmined_refund_keeps_the_last_chain_state() {
     )
     .await;
     assert_eq!(s, 200, "{v}");
-    assert_eq!(status(&app).await, OrderStatus::Refunded);
+    (app, c)
+}
+
+async fn queued(app: &sulam_control::app::App) -> Vec<Value> {
+    let q = sulam_control::admin::run(app, sulam_control::admin::Cmd::Queue).await;
+    q["orders"].as_array().unwrap().clone()
+}
+
+/// A refund sent but not waited for (`receipt.waited` false) does not end
+/// the order (E4 of the 2026-12-18 review): it keeps the last state read
+/// and ends once the chain says `refunded`.
+#[tokio::test]
+async fn unmined_refund_ends_only_once_on_chain() {
+    let env = Env::new("refund-unmined", true);
+    let (app, _) = refund_asked(&env, false).await;
+    assert_eq!(status(&app).await, OrderStatus::RefundRequested);
+    assert_eq!(note(&app).await, "refund_sent");
     assert_eq!(
         app.read(|d| d.orders[ORDER_ID].eravon_state.clone()).await,
         "awaitConfirm"
     );
+    assert!(queued(&app).await.is_empty(), "not for the operator yet");
+    // A pass soon after: the chain still reads awaitConfirm; not sent again.
+    orders::tick_all(&app).await;
+    assert_eq!(env.calls().matches("seller-refund").count(), 1);
+    env.show("refunded", 0);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+}
+
+/// A refund still not on chain after REFUND_RETRY_SECS is stuck: it shows
+/// in the queue and is sent again.
+#[tokio::test]
+async fn a_stuck_refund_is_queued_and_sent_again() {
+    let env = Env::new("refund-stuck", true);
+    let (app, _) = refund_asked(&env, false).await;
+    env.clock.set(env.clock.now() + orders::REFUND_RETRY_SECS);
+    orders::tick_all(&app).await;
+    assert_eq!(env.calls().matches("seller-refund").count(), 2);
+    assert_eq!(status(&app).await, OrderStatus::RefundRequested);
+    assert_eq!(note(&app).await, "refund_stuck");
+    let q = queued(&app).await;
+    assert_eq!(q.len(), 1);
+    assert_eq!(q[0]["note"], "refund_stuck");
+    env.show("refunded", 0);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+}
+
+/// The refund is on chain but the push to the buyer's refund address
+/// failed: the order waits as RefundOwed, in the queue, and the page tells
+/// the buyer to take the money back; once it has left the contract the
+/// order ends as Refunded.
+#[tokio::test]
+async fn a_refund_left_in_the_contract_is_shown_until_taken_back() {
+    let env = Env::new("refund-owed", true);
+    env.chain.state.lock().unwrap().owed = 5_000_000;
+    let (app, c) = refund_asked(&env, true).await;
+    assert_eq!(status(&app).await, OrderStatus::RefundOwed);
+    assert_eq!(note(&app).await, "refund_owed");
+    let q = queued(&app).await;
+    assert_eq!((q.len(), q[0]["status"].as_str()), (1, Some("refund_owed")));
+    let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert!(page.contains("Take back"), "{page}");
+    assert!(
+        page.contains("waits for you in this order's escrow contract"),
+        "{page}"
+    );
+    assert!(
+        !page.contains(&REFUND_TO[2..]),
+        "G1: no refund address on the page"
+    );
+    let file = std::fs::read_to_string(env.cfg.state_dir.join("state.json")).unwrap();
+    assert!(
+        !file.contains(&REFUND_TO[2..]),
+        "the refund address is not stored"
+    );
+
+    // Read again only after REFUND_RETRY_SECS; then nothing is owed.
+    env.chain.state.lock().unwrap().owed = 0;
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::RefundOwed);
+    env.clock.set(env.clock.now() + orders::REFUND_RETRY_SECS);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+    assert!(queued(&app).await.is_empty());
+}
+
+/// What the contract owes could not be read: the order does not end as
+/// Refunded; it waits as RefundOwed (note refund_unread) and is read again.
+#[tokio::test]
+async fn an_unread_refund_is_read_again() {
+    let env = Env::new("refund-unread", true);
+    let (app, c) = refund_asked(&env, false).await;
+    env.chain.state.lock().unwrap().down = true;
+    env.show("refunded", 0);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::RefundOwed);
+    assert_eq!(note(&app).await, "refund_unread");
+    let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert!(page.contains("Refund on chain"), "{page}");
+    assert!(!page.contains("Take back"), "{page}");
+    env.chain.state.lock().unwrap().down = false;
+    env.clock.set(env.clock.now() + orders::REFUND_RETRY_SECS);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
 }
 
 /// The buyer confirms in the Eravon app: the server sees `completed` with a
