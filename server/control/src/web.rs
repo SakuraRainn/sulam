@@ -528,7 +528,7 @@ async fn shown(app: &App, c: &str) -> Option<Shown> {
             let plan = app.cfg.plan(&plan_id);
             return Some(Shown::Unpaid {
                 pay: plan.map(|p| launch_link(app, &p.link, c)),
-                plan: plan.cloned(),
+                plan: plan.cloned().map(Box::new),
                 plan_id,
             });
         };
@@ -541,7 +541,7 @@ async fn shown(app: &App, c: &str) -> Option<Shown> {
                 Shown::Unpaid {
                     plan_id: co.plan_id.clone(),
                     pay: plan.map(|p| launch_link(app, &p.link, c)),
-                    plan: plan.cloned(),
+                    plan: plan.cloned().map(Box::new),
                 }
             }
         })

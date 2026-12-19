@@ -533,7 +533,7 @@ impl Site<'_> {
         let title = self.t("Order", "订单").to_string();
         let (refresh, body) = match shown {
             Shown::Unpaid { plan, pay, .. } => {
-                (false, self.unpaid(c, plan.as_ref(), pay.as_deref(), &err))
+                (false, self.unpaid(c, plan.as_deref(), pay.as_deref(), &err))
             }
             Shown::Order(v) => self.order_state(c, v, &err, now),
         };
@@ -1249,7 +1249,7 @@ pub enum Shown {
     Unpaid {
         /// The checkout's plan id, as stored.
         plan_id: String,
-        plan: Option<Plan>,
+        plan: Option<Box<Plan>>,
         pay: Option<String>,
     },
     Order(Box<OrderView>),
