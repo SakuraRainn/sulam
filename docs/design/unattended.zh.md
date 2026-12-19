@@ -2,7 +2,7 @@
 
 [English](unattended.md) | 中文
 
-[DESIGN.zh.md](../../DESIGN.zh.md) 的一部分。尚未实现。
+[DESIGN.zh.md](../../DESIGN.zh.md) 的一部分。
 
 `sulam install --unattended` 在没有终端的情况下运行安装，供脚本或通过 SSH 登录的代理使用。它不提任何问题，所有回答都来自 `sulam.toml`（`--config`）。
 

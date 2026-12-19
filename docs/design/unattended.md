@@ -2,7 +2,7 @@
 
 English | [中文](unattended.zh.md)
 
-Part of [DESIGN.md](../../DESIGN.md). Not built yet.
+Part of [DESIGN.md](../../DESIGN.md).
 
 `sulam install --unattended` runs the install without a terminal, for a script or an agent that logs in over SSH. It asks nothing. Every answer comes from `sulam.toml` (`--config`).
 
