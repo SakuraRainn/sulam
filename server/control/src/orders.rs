@@ -804,14 +804,17 @@ async fn note_state(app: &App, id: &str, state: &str) -> Result<(), FlowError> {
 
 /// Screening before opening. `opened_tx`: the case is open already.
 async fn screen(app: &App, o: &OrderRec, opened_tx: Option<String>) -> Result<(), FlowError> {
+    // Screened whether or not the plan is known (Finding 5 of the
+    // 2026-12-18 review): an order whose plan the operator sets later must
+    // not reach `approve` unscreened.
+    let screened = screen_addresses(app, o).await;
     let flag = if o.plan_id.as_ref().and_then(|p| app.cfg.plan(p)).is_none() {
-        Some("plan_unknown".to_string())
+        Some(match screened {
+            None => PLAN_UNKNOWN.to_string(),
+            Some(r) => format!("{PLAN_UNKNOWN}+{r}"),
+        })
     } else {
-        let addrs: Vec<&str> = [o.buyer_key.as_deref(), o.buyer_payout.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect();
-        screening::check(app, &addrs, &o.instance, o.created_at).await
+        screened
     };
     match flag {
         Some(reason) => {
@@ -835,6 +838,20 @@ async fn screen(app: &App, o: &OrderRec, opened_tx: Option<String>) -> Result<()
             Ok(())
         }
     }
+}
+
+/// The flag of an order whose plan is not known, alone or before the
+/// screening flag (`plan_unknown+<flag>`).
+pub const PLAN_UNKNOWN: &str = "plan_unknown";
+
+/// Screens the order's buyer key and refund address (as far as known) and
+/// the wallets that paid its budget address: the screening flag, if any.
+async fn screen_addresses(app: &App, o: &OrderRec) -> Option<String> {
+    let addrs: Vec<&str> = [o.buyer_key.as_deref(), o.buyer_payout.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect();
+    screening::check(app, &addrs, &o.instance, o.created_at).await
 }
 
 /// The operator's decision on a flagged order. `plan` sets the plan of an
@@ -861,6 +878,29 @@ pub async fn decide(
         let plan_id = plan.map(String::from).or(o.plan_id.clone());
         if approve && plan_id.is_none() {
             return Err(FlowError::BadRequest("plan_needed"));
+        }
+        // Approving an order flagged only for its plan is not an approval
+        // of its screening (Finding 5): it is screened again now, with the
+        // plan set. A new flag leaves it for the operator, who decides on
+        // that flag in turn.
+        if approve
+            && o.flag
+                .as_deref()
+                .is_some_and(|f| f.starts_with(PLAN_UNKNOWN))
+        {
+            let again = screen_addresses(app, &o).await;
+            if let Some(reason) = again {
+                let r = reason.clone();
+                update(app, id, |o| {
+                    o.plan_id = plan_id;
+                    o.flag = Some(r);
+                })
+                .await?;
+                crate::log::line(&format!(
+                    "plan set; the order stays flagged by screening: {reason}"
+                ));
+                return Err(FlowError::Conflict("flagged_by_screening"));
+            }
         }
         update(app, id, |o| {
             o.plan_id = plan_id;
@@ -891,7 +931,7 @@ async fn opened(app: &App, id: &str, tx: Option<String>) -> Result<(), FlowError
     let Some(plan) = o.plan_id.as_ref().and_then(|p| app.cfg.plan(p)).cloned() else {
         return update(app, id, |o| {
             o.status = OrderStatus::Flagged;
-            o.flag = Some("plan_unknown".into());
+            o.flag = Some(PLAN_UNKNOWN.into());
         })
         .await;
     };

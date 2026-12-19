@@ -2771,3 +2771,48 @@ async fn a_pass_reads_only_a_few_unpaid_orders() {
     orders::tick_all(&app).await;
     assert!(read(&env, "w25"), "{}", env.calls());
 }
+
+/// Finding 5 of the 2026-12-18 review: an order found on chain whose plan
+/// is not known is screened all the same. Its flag carries both reasons,
+/// the queue says its refund address is not known, and approving it with
+/// a plan does not approve its screening: it stays flagged until the
+/// operator approves again.
+#[tokio::test]
+async fn an_order_of_an_unknown_plan_is_still_screened() {
+    use sulam_control::admin::{Cmd, run};
+    let env = Env::new("unknown-screened", true);
+    env.order_ready(BAD_BUYER);
+    env.answer(
+        "seller-order-list",
+        &json!({"ok": true, "agreement": "single", "count": 1, "foreign": 0, "rows": [
+            {"record": ORDER_ID, "instance": INSTANCE, "caseId": CASE, "state": "awaitDeploy", "deadline": 0, "buyer": BAD_BUYER, "chainId": 11155111}]}),
+        0,
+    );
+    let app = env.open();
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Flagged);
+    let flag = || async { app.read(|d| d.orders[ORDER_ID].flag.clone()).await };
+    assert_eq!(
+        flag().await.as_deref(),
+        Some("plan_unknown+sanctions_list_match")
+    );
+    let q = run(&app, Cmd::Queue).await;
+    assert_eq!(q["orders"][0]["payout_address"], "not_known", "{q}");
+
+    assert_eq!(
+        orders::decide(&app, ORDER_ID, true, Some("p100")).await,
+        Err(orders::FlowError::Conflict("flagged_by_screening"))
+    );
+    assert_eq!(status(&app).await, OrderStatus::Flagged);
+    assert_eq!(flag().await.as_deref(), Some("sanctions_list_match"));
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].plan_id.clone())
+            .await
+            .as_deref(),
+        Some("p100")
+    );
+    assert!(!env.calls().contains("--send true"), "never opened");
+    // A second approval is the operator's decision on the match itself.
+    orders::decide(&app, ORDER_ID, true, None).await.unwrap();
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+}

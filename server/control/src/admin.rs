@@ -209,6 +209,16 @@ fn flow_err(e: FlowError) -> Value {
 }
 
 fn order_row(o: &crate::store::OrderRec) -> Value {
+    let mut v = order_json(o);
+    // A flagged order found on chain without a receipt: its refund address
+    // was never known, so screening could not check it (Finding 5).
+    if o.status == OrderStatus::Flagged && o.buyer_payout.is_none() {
+        v["payout_address"] = json!("not_known");
+    }
+    v
+}
+
+fn order_json(o: &crate::store::OrderRec) -> Value {
     json!({
         "id": o.id, "order": o.instance, "status": o.status.word(), "plan": o.plan_id,
         "flag": o.flag, "eravon_state": o.eravon_state, "note": o.note,
