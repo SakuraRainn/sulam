@@ -409,6 +409,20 @@ impl Site<'_> {
         b
     }
 
+    /// The home page while the shop is not open yet
+    /// ([`crate::config::Config::not_open`]): no plan, no Buy button.
+    pub fn not_open(&self) -> String {
+        format!(
+            "<div class=\"intro\">{}<h1>{}</h1>\n<p class=\"lead\">{}</p></div>\n",
+            include_str!("globe.svg"),
+            self.t("Not open yet", "尚未开张"),
+            self.t(
+                "This shop is not open yet. Nothing can be bought here for now. Please come back later.",
+                "这个机场还没有开张，现在不能购买。请稍后再来。"
+            )
+        )
+    }
+
     /// The shop's "Nodes" term: during the refund window only trial
     /// nodes, after it every node, with where they are.
     fn trial_term(&self, p: &NodePlaces) -> String {

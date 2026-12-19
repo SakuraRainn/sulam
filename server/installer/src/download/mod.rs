@@ -1644,8 +1644,9 @@ mod tests {
             (Some(b.builds.clone()), None),
             |ctx| later(ctx, b),
             |_| Ok(()),
-            |s, _| panic!("{s} ran again"),
-        )?;
+            |s, _| -> Result<(), String> { panic!("{s} ran again") },
+        )
+        .map_err(|e| e.to_string())?;
         Ok(r.calls)
     }
 

@@ -512,6 +512,7 @@ impl Env {
             watch_interval_secs: 30,
             payout: None,
             import_apps: None,
+            not_open: false,
         };
         let clock = Arc::new(Clock::default());
         clock.set(T0);

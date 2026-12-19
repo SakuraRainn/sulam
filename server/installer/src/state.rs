@@ -183,6 +183,13 @@ pub struct Seller {
     /// counts as every published plan.
     #[serde(default)]
     pub for_sale: Option<Vec<String>>,
+    /// An unattended install published no plan at step 9: the plans of
+    /// sulam.toml are published by `sulam hand-back`, under the new key, so
+    /// no offer that takes payment is signed by the key whoever ran the
+    /// install had (docs/design/unattended.md#hand-back). Until then step
+    /// 10 lists no plan for sale.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plans_wait: bool,
     /// The control server's management CA fingerprint (step 10).
     #[serde(default)]
     pub control_ca: Option<String>,
@@ -448,6 +455,74 @@ pub struct State {
     /// no step 3). Absent in a state written before this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_terms_agreed: Option<String>,
+    /// `sulam install --unattended` (docs/design/unattended.md): set by
+    /// the first unattended run and kept, with or without the flag, until
+    /// `sulam hand-back` finishes. Absent, and so false, otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unattended: bool,
+    /// The user who ran the unattended install through sudo (`SUDO_USER`),
+    /// whose `authorized_keys` the hand-back lists. Absent: not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_user: Option<String>,
+    /// `sulam hand-back` under way or done
+    /// (docs/design/unattended.md#hand-back).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand_back: Option<HandBack>,
+}
+
+/// A step of `sulam hand-back`, in order (docs/design/unattended.md#hand-back,
+/// as Eravon 0.1.5 lets it run: see `crate::handback`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HandStep {
+    /// SSH keys removed and root's password set, or skipped by the owner.
+    Root,
+    /// The rotation ran to its end (`seller-vault-rotate --send true`).
+    Rotate,
+    /// The new key's recovery words were shown and three typed back.
+    Confirm,
+    /// What the old key still held moved to the new key.
+    Move,
+    /// The split set again as the payout address, for the new key.
+    Payout,
+    /// The vault has a new passcode, in `/etc/sulam/control/eravon.pass`.
+    Lock,
+    /// Every plan of sulam.toml published, under the new key.
+    Plans,
+    /// The shop open, sending on, the control server restarted.
+    Open,
+}
+
+/// What `sulam hand-back` has done: public facts only, never a secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HandBack {
+    /// The steps done, in the order they finished.
+    #[serde(default)]
+    pub done: Vec<HandStep>,
+    /// The seller address before the rotation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old: Option<String>,
+    /// The seller address the rotation made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new: Option<String>,
+    /// The new vault passcode was handed to `seller-vault-passcode`. Until
+    /// it is known to be in force, a rerun finds which passcode opens the
+    /// vault before changing anything.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lock_sent: bool,
+}
+
+impl HandBack {
+    pub fn is_done(&self, s: HandStep) -> bool {
+        self.done.contains(&s)
+    }
+
+    pub fn mark_done(&mut self, s: HandStep) {
+        if !self.is_done(s) {
+            self.done.push(s);
+        }
+    }
 }
 
 fn usdc_name() -> String {
@@ -469,6 +544,9 @@ impl State {
             seller: Seller::default(),
             restarts: Vec::new(),
             node_terms_agreed: None,
+            unattended: false,
+            install_user: None,
+            hand_back: None,
         }
     }
 
@@ -687,6 +765,22 @@ mod tests {
     fn the_state_holds_no_secret_fields() {
         let mut s = State::new(Role::All, Network::Sepolia, None);
         s.seller.address = Some("0x00000000000000000000000000000000000000a1".into());
+        s.unattended = true;
+        s.install_user = Some("agent".into());
+        s.hand_back = Some(HandBack {
+            done: vec![
+                HandStep::Root,
+                HandStep::Rotate,
+                HandStep::Confirm,
+                HandStep::Move,
+                HandStep::Payout,
+                HandStep::Lock,
+                HandStep::Open,
+            ],
+            old: Some("0x00000000000000000000000000000000000000a1".into()),
+            new: Some("0x00000000000000000000000000000000000000b2".into()),
+            lock_sent: true,
+        });
         let json = serde_json::to_string(&s).unwrap();
         for word in ["pass", "phrase", "words", "token", "key\""] {
             assert!(!json.contains(word), "{word} in {json}");

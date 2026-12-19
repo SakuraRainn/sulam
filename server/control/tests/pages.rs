@@ -299,6 +299,66 @@ async fn a_usdt_shop_names_usdt() {
     assert!(!zh.contains("USDC"), "{zh}");
 }
 
+/// A shop not open yet (an unattended install before the owner's
+/// hand-back): the page says so in both languages and offers no plan, and
+/// no checkout can be made, by the form or the API. A checkout made before
+/// still shows its order page.
+#[tokio::test]
+async fn a_shop_not_open_yet_says_so_and_makes_no_checkout() {
+    let env = Env::new("pages-not-open", true);
+    let app = env.open();
+    let r = web::handle(app.clone(), Req::new("POST", "/buy", b"plan=p100&lang=en")).await;
+    assert_eq!(r.status, 303);
+    let earlier = r
+        .headers
+        .iter()
+        .find(|(k, _)| k == "location")
+        .unwrap()
+        .1
+        .clone();
+    drop(app);
+
+    let mut env = env;
+    env.cfg.not_open = true;
+    let app = env.open();
+    let en = page(&app, "/?lang=en").await;
+    assert_eq!(heading(&en), "Not open yet");
+    assert!(en.contains("This shop is not open yet."), "{en}");
+    let zh = page(&app, "/?lang=zh").await;
+    assert_eq!(heading(&zh), "尚未开张");
+    assert!(zh.contains("这个机场还没有开张"), "{zh}");
+    for shop in [&en, &zh] {
+        assert!(!shop.contains("action=\"/buy\""), "{shop}");
+        assert!(!shop.contains("100 GB"), "{shop}");
+    }
+
+    // Refused on the server, not only hidden.
+    let r = web::handle(app.clone(), Req::new("POST", "/buy", b"plan=p100")).await;
+    assert_eq!(r.status, 503);
+    assert!(r.body_str().contains("not_open"), "{}", r.body_str());
+    let r = web::handle(
+        app.clone(),
+        Req::new(
+            "POST",
+            "/api/checkout",
+            json!({"plan": "p100"}).to_string().as_bytes(),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, 503);
+    assert!(r.body_str().contains("not_open"), "{}", r.body_str());
+    let r = get(&app, "/api/plans", "").await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&r.body).unwrap()["plans"],
+        json!([])
+    );
+    assert_eq!(app.read(|d| d.checkouts.len()).await, 1);
+
+    // The checkout made while it was open keeps its page.
+    let p = page(&app, &earlier).await;
+    assert_eq!(heading(&p), "Not paid yet");
+}
+
 #[tokio::test]
 async fn the_unpaid_page_and_the_shop_in_both_languages() {
     let env = Env::new("pages-unpaid", true);
