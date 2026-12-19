@@ -20,6 +20,12 @@
 //!
 //! Nothing is sent. Ctrl-C stops the wait; the step is not recorded as done,
 //! so `sulam install --resume` waits again.
+//!
+//! An unattended install does not wait
+//! (docs/design/unattended.md#funding-is-a-clean-stop): it reads the
+//! balances once, and if they are short it says what to send where and
+//! stops with [`Stop::Waiting`] (exit code 3) for
+//! `sulam install --resume --unattended`.
 
 use std::time::Duration;
 
@@ -28,11 +34,11 @@ use sulam_core::{Network, Token};
 
 use crate::config::{TOKEN_DECIMALS, decimal};
 use crate::eravon::Fail;
-use crate::install::Ctx;
+use crate::install::{Ctx, Stop};
 
 use super::{Session, open, said, seller_address};
 
-pub fn run(ctx: &mut Ctx) -> Result<(), String> {
+pub fn run(ctx: &mut Ctx) -> Result<(), Stop> {
     let address = seller_address(ctx)?;
     let network = ctx.state.network();
     let need_wei = ctx.config.funding.min_wei(network)?;
@@ -71,6 +77,28 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
             ),
         }
     }
+    if ctx.state.unattended {
+        return match read(&s, network, token) {
+            Ok((wei, held)) if wei >= need_wei && held >= need_token => {
+                funded(wei, held, token);
+                Ok(())
+            }
+            Ok((wei, held)) => Err(Stop::Waiting(format!(
+                "the seller address {address} holds {} ETH and {} {} on {}; it needs at \
+                 least {} ETH and {} {} ({}). Send what is missing to {address}, then run \
+                 `sulam install --resume --unattended`.",
+                decimal(wei, 18),
+                decimal(held, TOKEN_DECIMALS),
+                token.symbol(),
+                network.name(),
+                decimal(need_wei, 18),
+                decimal(need_token, TOKEN_DECIMALS),
+                token.symbol(),
+                token.address(network)
+            ))),
+            Err(Retry(e) | Halt(e)) => Err(Stop::Failed(e)),
+        };
+    }
     sulam_core::outln!(
         "  Waiting for the funds. Ctrl-C stops; `sulam install --resume` waits again."
     );
@@ -80,12 +108,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         match read(&s, network, token) {
             Ok((wei, held)) => {
                 if wei >= need_wei && held >= need_token {
-                    sulam_core::outln!(
-                        "  funded: {} ETH, {} {}.",
-                        decimal(wei, 18),
-                        decimal(held, TOKEN_DECIMALS),
-                        token.symbol()
-                    );
+                    funded(wei, held, token);
                     return Ok(());
                 }
                 if last != Some((wei, held)) {
@@ -101,23 +124,32 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
             Err(Retry(e)) => {
                 sulam_core::outln!("  could not read the balances ({e}); trying again…")
             }
-            Err(Stop(e)) => return Err(e),
+            Err(Halt(e)) => return Err(e.into()),
         }
         std::thread::sleep(every);
     }
 }
 
+fn funded(wei: u128, held: u128, token: Token) {
+    sulam_core::outln!(
+        "  funded: {} ETH, {} {}.",
+        decimal(wei, 18),
+        decimal(held, TOKEN_DECIMALS),
+        token.symbol()
+    );
+}
+
 enum ReadError {
     Retry(String),
-    Stop(String),
+    Halt(String),
 }
-use ReadError::{Retry, Stop};
+use ReadError::{Halt, Retry};
 
 fn sort(verb: &str, e: Fail) -> ReadError {
     if matches!(e, Fail::Refused { exit: 4, .. }) {
         Retry(said(verb, &e))
     } else {
-        Stop(said(verb, &e))
+        Halt(said(verb, &e))
     }
 }
 
@@ -128,7 +160,7 @@ fn read(s: &Session, network: Network, token: Token) -> Result<(u128, u128), Rea
         .call("seller-wallet-balance", &[])
         .map_err(|e| sort("seller-wallet-balance", e))?;
     let wei = native_of(&w, chain).ok_or_else(|| {
-        Stop(format!(
+        Halt(format!(
             "seller-wallet-balance: no ETH balance for chain {chain} in its answer"
         ))
     })?;
@@ -136,7 +168,7 @@ fn read(s: &Session, network: Network, token: Token) -> Result<(u128, u128), Rea
         .call("seller-fund-check", &[("--token", token.address(network))])
         .map_err(|e| sort("seller-fund-check", e))?;
     let bal = amount(f.get("balance"))
-        .ok_or_else(|| Stop("seller-fund-check: no balance in its answer".into()))?;
+        .ok_or_else(|| Halt("seller-fund-check: no balance in its answer".into()))?;
     Ok((wei, bal))
 }
 
@@ -187,7 +219,74 @@ mod tests {
         let mut ctx = Ctx::for_test(&root, w.state(true).paid_in(token), &mut r);
         ctx.eravon_bin = Some(w.fake.seat.bin.clone());
         ctx.config.funding.poll_seconds = 0;
+        run(&mut ctx).map_err(|e| e.to_string())
+    }
+
+    fn run_unattended(w: &World) -> Result<(), Stop> {
+        let root = w.t.root();
+        let mut r = runner();
+        let mut st = w.state(true);
+        st.unattended = true;
+        let mut ctx = Ctx::for_test(&root, st, &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        // Unattended never waits: a poll would hang the test.
+        ctx.config.funding.poll_seconds = 3600;
         run(&mut ctx)
+    }
+
+    #[test]
+    fn unattended_short_funds_stop_once_waiting_for_the_owner() {
+        let w = World::new("funding-unattended", true);
+        w.fake.answer("seller-payways-set", r#"{"ok":true}"#, 0);
+        w.fake.answer(
+            "seller-wallet-balance",
+            r#"{"ok":true,"native":"10000000000000000"}"#,
+            0,
+        );
+        w.fake
+            .answer("seller-fund-check", r#"{"ok":true,"balance":"0"}"#, 0);
+        let e = run_unattended(&w).unwrap_err();
+        assert!(matches!(e, Stop::Waiting(_)), "{e:?}");
+        assert_eq!(e.exit_code(), 3);
+        let m = e.to_string();
+        assert!(m.contains(crate::seller::testing::SELLER), "{m}");
+        assert!(m.contains("holds 0.01 ETH and 0 USDC"), "{m}");
+        assert!(m.contains("sulam install --resume --unattended"), "{m}");
+        // Read once.
+        let reads = w
+            .fake
+            .calls()
+            .iter()
+            .filter(|c| c.starts_with("seller-fund-check"))
+            .count();
+        assert_eq!(reads, 1);
+
+        // Funded: the step is done.
+        w.fake.answer(
+            "seller-wallet-balance",
+            r#"{"ok":true,"native":"60000000000000000"}"#,
+            0,
+        );
+        w.fake.answer(
+            "seller-fund-check",
+            r#"{"ok":true,"balance":"25000000"}"#,
+            0,
+        );
+        run_unattended(&w).unwrap();
+    }
+
+    #[test]
+    fn unattended_a_failed_read_is_a_failure_not_a_wait() {
+        let w = World::new("funding-unattended-fail", true);
+        w.fake.answer("seller-payways-set", r#"{"ok":true}"#, 0);
+        w.fake.answer(
+            "seller-wallet-balance",
+            r#"{"ok":false,"reason":"E_UNREACHABLE","detail":""}"#,
+            4,
+        );
+        let e = run_unattended(&w).unwrap_err();
+        assert!(matches!(e, Stop::Failed(_)), "{e:?}");
+        assert_eq!(e.exit_code(), 1);
     }
 
     #[test]

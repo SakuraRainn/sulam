@@ -47,6 +47,10 @@ pub const VAR_CONTROL: &str = "/var/lib/sulam/control";
 /// The Eravon vault passcode (root:root, 0600), created by step 4 and handed
 /// to sulam-control with systemd's LoadCredential=.
 pub const ERAVON_PASS: &str = "/etc/sulam/control/eravon.pass";
+/// The new vault passcode while `sulam hand-back` changes it (root:root,
+/// 0600): written before `seller-vault-passcode`, renamed over
+/// [`ERAVON_PASS`] once the change is known to be in force.
+pub const ERAVON_PASS_NEW: &str = "/etc/sulam/control/eravon.pass.new";
 /// The payout key (root:root, 0600), created by step 6 and handed to the
 /// daily payout (`sulam-payout.service`) with systemd's LoadCredential=.
 pub const PAYOUT_KEY: &str = "/etc/sulam/control/payout.key";
@@ -71,6 +75,11 @@ pub const SANCTIONS_LIST: &str = "/var/lib/sulam/control/sanctions.txt";
 /// Short-lived secret files for `eravon` (passcode, recovery words): on
 /// /run, which is memory, and deleted as soon as each step is done.
 pub const SECRETS: &str = "/run/sulam-install";
+/// Where an unattended install's step 4 writes the seller key's recovery
+/// words (root:root 0600, created new), instead of showing them
+/// (docs/design/unattended.md#recovery-words-to-a-root-only-file).
+/// Deleted by `sulam hand-back` once its new words are in force.
+pub const RECOVERY_WORDS: &str = "/root/sulam-recovery-words.txt";
 /// The nftables script for Sulam's own table.
 pub const FIREWALL_SCRIPT: &str = "/etc/sulam/firewall.nft";
 /// The dashboard certificate, its key and the ACME account.

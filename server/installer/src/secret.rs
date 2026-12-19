@@ -136,6 +136,35 @@ impl std::fmt::Debug for Words {
     }
 }
 
+/// Recovery words as `eravon` answered them (`phrase`, words separated by
+/// spaces). Never printed by `Debug`, never serialized; zeroed when
+/// dropped.
+pub struct Phrase(String);
+
+impl Phrase {
+    pub fn new(words: String) -> Phrase {
+        Phrase(words)
+    }
+
+    pub fn list(&self) -> Vec<&str> {
+        self.0.split_whitespace().collect()
+    }
+}
+
+impl std::fmt::Debug for Phrase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Phrase(…)")
+    }
+}
+
+impl Drop for Phrase {
+    fn drop(&mut self) {
+        let mut b = std::mem::take(&mut self.0).into_bytes();
+        b.fill(0);
+        std::hint::black_box(&b);
+    }
+}
+
 /// A 0700 folder for secret files, owned by the user `eravon` runs as.
 /// Its files are overwritten and deleted when it is dropped.
 pub struct SecretDir {
@@ -248,7 +277,9 @@ impl Drop for SecretFile {
     }
 }
 
-fn wipe(path: &Path) {
+/// Overwrites the file at `path` with zeros and deletes it; nothing when
+/// it is not there.
+pub fn wipe(path: &Path) {
     if let Ok(meta) = fs::metadata(path) {
         // A length that does not fit in memory is not written over; the
         // file is still deleted.
@@ -320,6 +351,13 @@ mod tests {
         assert_eq!(a.list().len(), 12);
         assert_ne!(a.phrase(), b.phrase());
         assert_eq!(format!("{a:?}"), "Words(…)");
+    }
+
+    #[test]
+    fn a_phrase_lists_its_words_and_debug_hides_them() {
+        let p = Phrase::new("legal winner thank year".into());
+        assert_eq!(p.list(), ["legal", "winner", "thank", "year"]);
+        assert_eq!(format!("{p:?}"), "Phrase(…)");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 [English](unattended.md) | 中文
 
-[DESIGN.zh.md](../../DESIGN.zh.md) 的一部分。尚未实现。
+[DESIGN.zh.md](../../DESIGN.zh.md) 的一部分。
 
 `sulam install --unattended` 在没有终端的情况下运行安装，供脚本或通过 SSH 登录的代理使用。它不提任何问题，所有回答都来自 `sulam.toml`（`--config`）。
 
@@ -59,6 +59,14 @@ Eravon 0.1.5 能自己生成恢复词（`seller-vault-init --mnemonic-out`，`..
 
 每一步都记入安装状态，中断的运行会从停下的地方继续。终端安装之后也可以运行交还，供想换新密钥的所有者使用。
 
+### 套餐在交还时发布
+
+无人值守安装不发布任何套餐。第 9 步记下发布要等到交还，并说明：“套餐在交还时用新密钥发布。”第 10 步写入的控制服务器配置里没有在售套餐，商店显示尚未开业。交还完成之前，`sulam plan add` 和 `retire` 都会拒绝。
+
+交还在开业前的最后一步，用新密钥发布 `sulam.toml` 里的套餐：在轮换、转移代币和 ETH、设置收款地址和更换密码之后。每次发布都像交还的其他交易一样在终端上询问，并立即记入状态，所以再次运行不会重复发布。然后写入带有在售套餐的控制服务器配置，商店开业。
+
+因此，能收款的要约从不由代理拿到过的密钥签署。终端安装不变：第 9 步发布套餐。
+
 轮换是一场竞速：在完成之前，持有旧密钥的人都能把它轮换到自己的密钥（`../galeed` v0.1.4 `GaleedSuccessionBook.sol`，`declare` 和 `accede`），而且无法撤回。所以所有者应在安装结束后立即运行交还。如果代理先轮换，商店就丢了；安装程序无法阻止，只能说明。
 
 来源：`../eravon` v0.1.5 CLI-SCHEMA.md:1187（`vault-rotate`，其回答以 `phrase` 给出新恢复词）、:1172（`vault-passcode`）、:1188（`payout-set`）、:1250（`wallet-former-move`）；`crates/eravon-cli/src/vaultverbs/rotate.rs`（`held_gate`、`hand_on` REGISTER、`fund_new`，以及测试 `an_identity_made_by_rotating_without_keeping_takes_the_seller_key_as_payout`）；`seller-wallet-send` :1249。
@@ -77,7 +85,21 @@ Eravon 0.1.5 能自己生成恢复词（`seller-vault-init --mnemonic-out`，`..
 
 这项确认应在全新的 Sepolia 安装上进行，不要在测试商店上做：轮换无法撤回。
 
+## 实现与上文的不同
+
+上面的步骤写于实现之前。在 Eravon 0.1.5 需要的地方，安装程序有所不同（`server/installer/src/handback.rs`）：
+
+1. 交还时用 `seller-vault-rotate --continue true --leave-coins true --send true` 轮换。`--continue false` 加 `--send true` 会另建一个身份，什么都不交接；不加 `--send true` 则不生成新密钥。
+2. 新恢复词只在生成新密钥的那一次轮换回答里出现；否则交还用 `seller-vault-phrase --address <新地址>` 读取。
+3. 新密钥要轮换之后才知道，所以代币在轮换之后用 `seller-wallet-former-move` 转移（先代币，后 ETH）。上文第 3 步和第 5 步合为一步。
+4. 更换密码用文件形式 `--new-passcode-file` 和 `--again-file`。
+5. 无人值守安装从 `SUDO_USER` 记下安装用户；交还时列出该用户和 root 的 SSH 密钥。
+6. 交还执行 Eravon 各步期间控制服务器停止，最后重新启动。
+7. 控制服务器配置增加 `not_open` 键。配置里没有卖家地址：控制服务器用 Eravon 当前的密钥签名。
+8. 无人值守预检还要求 `split.donations`。`eravon.upgrade` 留给第 1 步。
+9. 提取密钥的 ETH 余额用 `eth_getBalance` 读取。
+
 ## 无人值守模式之外
 
-- `sulam plan add` 和 `retire` 仍会在每笔交易前询问，除非设置了 `confirm_transactions = false`（[管理套餐](plans.zh.md)）。
+- `sulam plan add` 和 `retire` 仍会在每笔交易前询问，除非设置了 `confirm_transactions = false`（[管理套餐](plans.zh.md)）。无人值守安装之后，交还完成之前它们会拒绝。
 - 无人值守模式不支持 `--adopt`。
