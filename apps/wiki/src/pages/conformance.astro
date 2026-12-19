@@ -1,6 +1,7 @@
 ---
 import WikiLayout from '../layouts/WikiLayout.astro';
 import { pageHref } from '../lib/wiki';
+import { withBase } from '../lib/paths';
 ---
 
 <WikiLayout
@@ -89,6 +90,12 @@ import { pageHref } from '../lib/wiki';
       </tbody>
     </table>
   </div>
+
+  <p>
+    Check a service at level 1 yourself with{' '}
+    <a href={withBase('check/')}><code>sulam-check</code></a>. It reads the
+    chain from your browser and asks for no wallet.
+  </p>
 
   <h2 id="nologs">Claimed vs. attested no-logs</h2>
   <p>

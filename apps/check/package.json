@@ -2,5 +2,17 @@
   "name": "@sulam/check",
   "private": true,
   "license": "MIT",
-  "description": "sulam-check: static page that reads the chain (github.io, docs/design/check.md)"
+  "type": "module",
+  "description": "sulam-check: static page that reads the chain (github.io, docs/design/check.md)",
+  "scripts": {
+    "dev": "astro dev --host 127.0.0.1",
+    "build": "astro build",
+    "preview": "astro preview --host 127.0.0.1",
+    "test": "node --test --test-concurrency=1 \"test/*.test.ts\"",
+    "cli": "node src/cli.ts"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.4.0",
+    "astro": "7.4.14"
+  }
 }

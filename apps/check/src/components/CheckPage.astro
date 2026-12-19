@@ -1,0 +1,104 @@
+---
+// The check page, in one language (docs/design/check.md). The form, the
+// notice of what each endpoint learns, and an empty place for the report,
+// which src/scripts/app.ts fills after the visitor presses Check (D4).
+import '../styles/check.css';
+import { CHAINS } from '../core/chains.ts';
+import { t, type Lang } from '../core/text.ts';
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const base = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+const other: Lang = lang === 'en' ? 'zh' : 'en';
+const hrefOf = (l: Lang) => (l === 'en' ? base : `${base}zh/`);
+const w = (k: Parameters<typeof t>[1]) => t(lang, k);
+const first = CHAINS[0]!;
+// Only https endpoints and this machine (rpc.ts, allowedUrl). No inline
+// script or style: everything comes from the site itself.
+const csp = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self'",
+  'connect-src https: http://127.0.0.1:* http://localhost:*',
+  "base-uri 'none'",
+  "form-action 'none'",
+].join('; ');
+---
+
+<!doctype html>
+<html lang={lang === 'en' ? 'en' : 'zh-Hans'}>
+  <head>
+    <meta charset="utf-8" />
+    {import.meta.env.PROD && <meta http-equiv="Content-Security-Policy" content={csp} />}
+    <meta name="referrer" content="no-referrer" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>sulam-check</title>
+    <link rel="icon" type="image/svg+xml" href={`${base}favicon.svg`} />
+  </head>
+  <body data-lang={lang}>
+    <header class="top">
+      <span class="brand">sulam-check</span>
+      <nav aria-label={lang === 'en' ? 'Language' : '语言'}>
+        <a href={hrefOf(other)} lang={other === 'en' ? 'en' : 'zh-Hans'}>{other === 'en' ? 'English' : '中文'}</a>
+      </nav>
+    </header>
+    <main id="main">
+      <h1>{w('title')}</h1>
+      <p class="lede">{w('lede')}</p>
+      <noscript><p class="callout">{w('noscript')}</p></noscript>
+
+      <form id="check-form" class="form" novalidate>
+        <fieldset>
+          <legend>{w('service')}</legend>
+          <label>{w('chain')}
+            <select name="chain" id="f-chain">
+              {CHAINS.map((c) => <option value={c.key} data-endpoints={c.endpoints.join('\n')}>{c.name[lang]}</option>)}
+            </select>
+          </label>
+          <label>{w('seller')}
+            <input name="seller" id="f-seller" autocomplete="off" spellcheck="false" placeholder="0x…" />
+          </label>
+          <label>{w('link')}
+            <input name="link" id="f-link" autocomplete="off" spellcheck="false" placeholder="eravon://open?e=…" />
+          </label>
+          <label>{w('fromBlock')}
+            <input name="from" id="f-from" inputmode="numeric" autocomplete="off" />
+          </label>
+          <label>{w('endpoints')}
+            <textarea name="endpoints" id="f-endpoints" rows="3" spellcheck="false">{first.endpoints.join('\n')}</textarea>
+          </label>
+        </fieldset>
+
+        <section class="notice" aria-labelledby="h-notice">
+          <h2 id="h-notice">{w('noticeTitle')}</h2>
+          <p>{w('noticeSends')}</p>
+          <ul id="notice-endpoints">{first.endpoints.map((e) => <li><code>{e}</code></li>)}</ul>
+          <h3>{w('learnTitle')}</h3>
+          <ul>
+            <li>{w('learn1')}</li>
+            <li>{w('learn2')}</li>
+            <li>{w('learn3')}</li>
+            <li>{w('learn4')}</li>
+          </ul>
+          <p>{w('cannotLearn')}</p>
+          <p>{w('host')}</p>
+        </section>
+
+        <p><button type="submit" id="f-check">{w('check')}</button></p>
+        <p id="status" role="status" aria-live="polite"></p>
+      </form>
+
+      <div id="report"></div>
+    </main>
+    <footer class="foot">
+      <p>{w('evidence')}</p>
+    </footer>
+    <script>
+      import '../scripts/app.ts';
+    </script>
+  </body>
+</html>
