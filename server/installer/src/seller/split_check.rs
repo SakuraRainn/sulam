@@ -153,7 +153,10 @@ pub fn instructions(token: &str, donations: &[Share], contributors: &[Share]) ->
          \x20        nix develop\n\
          \x20        cd contracts/split\n\
          \x20   2. Deploy (forge asks for the private key; it is not put on the command line). \
-         It uses about 5.5 million gas on Sepolia; the key needs about 0.01 Sepolia ETH. \
+         It uses about 5.5 million gas on Sepolia, which charges more for new code and \
+         storage since its Glamsterdam upgrade (EIP-8037); the key needs about 0.01 \
+         Sepolia ETH. (On Base, OP Mainnet and Ethereum mainnet, which have not made \
+         that upgrade, the installer deploys it itself: about 0.9 to 1.15 million gas.) \
          The gas price is given, since forge's own estimate can ask for more ETH than the \
          key holds (\"insufficient funds\"):\n\
          \x20        forge create src/SulamSplit.sol:SulamSplit --rpc-url <a Sepolia RPC URL> \\\n\
@@ -427,7 +430,9 @@ mod tests {
             t.contains("--gas-price \"$(cast gas-price --rpc-url"),
             "{t}"
         );
-        assert!(t.contains("5.5 million gas"), "{t}");
+        assert!(t.contains("5.5 million gas on Sepolia"), "{t}");
+        // That figure holds on Sepolia only (docs/design/chains.md#gas-per-order).
+        assert!(t.contains("0.9 to 1.15 million gas"), "{t}");
         assert!(t.contains(RUNTIME_HASH), "{t}");
     }
 }
