@@ -1,0 +1,20 @@
+{
+  "_about": "Fixture addresses, from the fixed test private keys 1001 to 1017 (cast wallet address --private-key <n>), in this order. Every role whose name starts with 'buyer' is a buyer's key or payout: test G1 checks that none of them appears in any output or request.",
+  "seller": "0x5935897A39AFABbedA5a599D38236E7Df151C8b8",
+  "judge": "0x8105660Af15a4eB54Fa0571BC84DFBEC0294A99A",
+  "guild": "0xa78Cac12f68179fd780Ae347F8D4F170FC615D0C",
+  "split": "0x6f64f6D0d58ACABD288774e993d9caCFa3FC88eE",
+  "token": "0x949e63296823174a1d244FfbC90EC87d75C40936",
+  "buyer": "0x4Eb7Cb5411D13014A69EDc089AA75a6E1fd0Aa68",
+  "buyerPayout": "0x5F51853276D59b6C99D2042B16B92861C52542d1",
+  "order": "0x19e119167095b4F035A906eAFBb66d733545E208",
+  "maintainer": "0xd762E1dF1a61F5b70b30Cd74d3127489Af15D974",
+  "other": "0xc3D8008aE66FeA0044187cc7cd0E3Fb202FD4041",
+  "buyer2": "0x657551717B4045e2A31bf4f0Db82f5A131510Aff",
+  "buyerPayout2": "0x0ED230aB86cB615FCC86eda28657EBf322B8c77D",
+  "buyer3": "0x34531c4fC59c3198d7D62d3038348334B879E789",
+  "buyerPayout3": "0x6E73980267421980Eb483aeE686789cb23667181",
+  "order2": "0x1E9E7b47766564a54Fc10A53a0839868A6b9f2fF",
+  "split2": "0x64f66C6a7D3D0e0931B0aAcE06B3ee08793adc25",
+  "stranger": "0x06F6Eb3ea45A3EC5D0BC8342e0dBE53773481F2c"
+}
