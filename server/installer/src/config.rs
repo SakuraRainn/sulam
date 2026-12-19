@@ -54,13 +54,16 @@
 //! guild = "galeed:guild:1:0x…" # a guild
 //! label = "…"
 //!
-//! [[plans]]                    # step 9: the plans, each published once;
-//! id = "p100"                  # a-z, 0-9 and -, at most 32; unique. A
-//! title = "100 GB / 30 days"   # published plan cannot change: give a
-//! gb = 100                     # changed plan a new id. One taken out stays
-//! days = 30                    # known to the control server, not for sale.
-//! price = "5"                  # in the token (--token): USDC or USDT
+//! [[plans]]                    # step 9: the plans, each published once.
+//! id = "p100"                  # No default: the install stops before step 9
+//! title = "100 GB / 30 days"   # until there is one. a-z, 0-9 and -, at most
+//! gb = 100                     # 32; unique. A published plan cannot change:
+//! days = 30                    # give a changed plan a new id. One taken out
+//! price = "5"                  # stays known to the control server, not for
+//!                              # sale. Price in the token (--token)
 //! delivery_hours = 1           # Eravon's delivery window; default 1
+//! order_limit = 50             # orders Eravon opens for the plan, then takes
+//!                              # it off sale; default 50; 0: no limit
 //!
 //! [[plans]]                    # id, title, gb, days and price are needed
 //! id = "p1"                    # in each [[plans]]
@@ -72,15 +75,14 @@
 //! # plans = []                 # at the top: no plan for sale (written by
 //!                              # `sulam plan retire --last`)
 //!
-//! # The older single plan, instead of [[plans]] (not both). Every key is
-//! # optional; these are the defaults, also used with no plan at all.
+//! # The older single plan, instead of [[plans]] (not both): the same keys,
+//! # and id may be left out (then "p100").
 //! # [plan]
 //! # id = "p100"
 //! # title = "100 GB / 30 days"
 //! # gb = 100
 //! # days = 30
 //! # price = "5"
-//! # delivery_hours = 1
 //!
 //! [control]                    # step 10
 //! rpc_urls = ["https://…"]     # the chain's JSON-RPC endpoints, for reading
@@ -206,14 +208,16 @@ impl Default for Install {
 
 /// Step 5: what the seller address must hold before the install goes on.
 ///
-/// The defaults are estimates, not measurements. Setup sends about 2
-/// million gas (the split deployment, about 1.1 million for its 4252 bytes
-/// of init code, 2453 bytes of runtime code and a few recipients; the vault
-/// allowance; posting the plan), and each order about half a million more
-/// (opening, delivery, release or refund). The ETH defaults cover setup and
-/// roughly the first ten orders: on Sepolia at a few gwei, 0.05 ETH; on Base
-/// and OP Mainnet, where gas costs a small fraction of that, 0.002 ETH; on
-/// Ethereum mainnet at 10–15 gwei, 0.1 ETH.
+/// The defaults are estimates. On Base, OP Mainnet and Ethereum mainnet,
+/// setup sends about 1.2 million gas (the split deployment, 0.9 to 1.15
+/// million; the vault allowance; posting a plan), and the seller sends
+/// about 1.06 million more for each order (opening, delivery, release or
+/// refund), measured 2026-12-19 (docs/design/chains.md#gas-per-order).
+/// Sepolia charges more since its Glamsterdam upgrade: the split alone
+/// takes about 5.5 million there. The ETH defaults: on Sepolia, 0.05 ETH;
+/// on Base and OP Mainnet, 0.002 ETH, setup and well over a hundred
+/// orders at today's prices; on Ethereum mainnet, 0.1 ETH, setup and about
+/// seven orders at 10 gwei.
 ///
 /// The service's token (USDC or USDT, `--token`) pays judge fees and
 /// deposits when cases open, drawn through the vault allowance of step 7;
@@ -413,10 +417,14 @@ impl Judge {
 pub const BYTES_PER_GB: u64 = 1024 * 1024 * 1024;
 
 /// Step 9: a plan. The confirmation window (3 days) and the refund levels
-/// are G5 and not settings.
+/// are G5 and not settings. Sulam has no default plan or price: the
+/// operator sets each one.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields, default)]
+#[serde(deny_unknown_fields)]
 pub struct Plan {
+    /// Only the older `[plan]` may leave it out: then `p100`, the id an
+    /// install state from before `[[plans]]` gives its one plan.
+    #[serde(default = "legacy_id")]
     pub id: String,
     pub title: String,
     /// Traffic, in GB of [`BYTES_PER_GB`] bytes.
@@ -426,11 +434,48 @@ pub struct Plan {
     pub price: String,
     /// Eravon's delivery window, in hours (docs/proposal/mechanisms.md:
     /// "Short (proposed: 1 hour), since provisioning is automatic").
+    #[serde(default = "default_delivery_hours")]
     pub delivery_hours: u32,
+    /// Eravon's order limit for the plan ("Limit orders for this item",
+    /// draft cells `limitOrders` and `maxOrders`): Eravon opens this many
+    /// orders for it, then takes it off sale on its chain (v0.1.5
+    /// docs/manual.en.md:214, crates/eravon-goods/src/draft.rs:87-90).
+    /// It bounds how much buyer money the plan can put in Eravon's
+    /// contracts. 0: no limit.
+    #[serde(default = "default_order_limit")]
+    pub order_limit: u64,
 }
 
-impl Default for Plan {
-    fn default() -> Plan {
+/// The order limit of a plan that does not set one.
+pub const ORDER_LIMIT_DEFAULT: u64 = 50;
+
+/// The highest order limit Eravon takes (v0.1.5
+/// crates/eravon-goods/src/draft.rs:90 `MAX_ORDERS_TOP`).
+pub const ORDER_LIMIT_MAX: u64 = i64::MAX as u64;
+
+fn legacy_id() -> String {
+    LEGACY_PLAN_ID.into()
+}
+
+/// The id of the one plan of an install state from before `[[plans]]`,
+/// unless `[plan].id` says otherwise.
+pub const LEGACY_PLAN_ID: &str = "p100";
+
+/// The delivery window of a plan that does not set one, in hours.
+pub const DELIVERY_HOURS_DEFAULT: u32 = 1;
+
+fn default_delivery_hours() -> u32 {
+    DELIVERY_HOURS_DEFAULT
+}
+
+fn default_order_limit() -> u64 {
+    ORDER_LIMIT_DEFAULT
+}
+
+#[cfg(test)]
+impl Plan {
+    /// A plan for tests: "100 GB / 30 days" for 5 tokens, id `p100`.
+    pub fn example() -> Plan {
         Plan {
             id: "p100".into(),
             title: "100 GB / 30 days".into(),
@@ -438,13 +483,12 @@ impl Default for Plan {
             days: 30,
             price: "5".into(),
             delivery_hours: 1,
+            order_limit: ORDER_LIMIT_DEFAULT,
         }
     }
 }
 
-/// One `[[plans]]` entry: like [`Plan`], but `id`, `title`, `gb`, `days`
-/// and `price` have no default, so a second plan cannot quietly take the
-/// first one's title or price.
+/// One `[[plans]]` entry: like [`Plan`], but the id has no default.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PlanEntry {
@@ -455,10 +499,8 @@ struct PlanEntry {
     price: String,
     #[serde(default = "default_delivery_hours")]
     delivery_hours: u32,
-}
-
-fn default_delivery_hours() -> u32 {
-    Plan::default().delivery_hours
+    #[serde(default = "default_order_limit")]
+    order_limit: u64,
 }
 
 fn plan_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<Plan>>, D::Error> {
@@ -472,6 +514,7 @@ fn plan_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<Plan>>
                 days: e.days,
                 price: e.price,
                 delivery_hours: e.delivery_hours,
+                order_limit: e.order_limit,
             })
             .collect(),
     ))
@@ -503,6 +546,11 @@ impl Plan {
         }
         if self.delivery_hours == 0 || self.delivery_hours > 24 * 7 {
             return Err(format!("{at}.delivery_hours: 1 to 168"));
+        }
+        if self.order_limit > ORDER_LIMIT_MAX {
+            return Err(format!(
+                "{at}.order_limit: 0 (no limit) to {ORDER_LIMIT_MAX}"
+            ));
         }
         Ok(())
     }
@@ -785,20 +833,31 @@ impl Config {
     }
 
     /// The plans of step 9, in file order: `[[plans]]`, or else the single
-    /// `[plan]`, or else the default plan. `plans = []` is no plan at all:
-    /// `sulam plan retire --last` writes it (docs/design/plans.md).
+    /// `[plan]`. None of them: no plan, and Sulam has no default one.
+    /// `plans = []` is no plan for sale: `sulam plan retire --last` writes
+    /// it (docs/design/plans.md).
     pub fn plans(&self) -> Vec<Plan> {
-        match &self.plans {
-            Some(list) => list.clone(),
-            None => vec![self.plan.clone().unwrap_or_default()],
+        match (&self.plans, &self.plan) {
+            (Some(list), _) => list.clone(),
+            (None, Some(p)) => vec![p.clone()],
+            (None, None) => Vec::new(),
         }
+    }
+
+    /// Whether the file says which plans to sell: `[[plans]]` (also
+    /// `plans = []`) or `[plan]`. Without either, step 9 stops: Sulam sets
+    /// no plan or price for the operator.
+    pub fn lists_plans(&self) -> bool {
+        self.plans.is_some() || self.plan.is_some()
     }
 
     /// The id an install state from before `[[plans]]` gives its one
     /// published plan: `[plan].id`, which is `p100` unless set (also when
     /// the file now has `[[plans]]` instead).
     pub fn legacy_plan_id(&self) -> String {
-        self.plan.clone().unwrap_or_default().id
+        self.plan
+            .as_ref()
+            .map_or_else(|| LEGACY_PLAN_ID.into(), |p| p.id.clone())
     }
 
     fn check_plans(&self) -> Result<(), String> {
@@ -907,7 +966,8 @@ mod tests {
     fn seller_sections_have_defaults() {
         let c = Config::parse("").unwrap();
         assert!(c.install.confirm_transactions);
-        assert_eq!(c.plans(), [Plan::default()]);
+        // No plan, and no default one (docs/design/installer.md, step 9).
+        assert!(c.plans().is_empty() && !c.lists_plans());
         assert_eq!(c.vault.allowance_units(), Ok(25_000_000));
         assert_eq!(c.funding.min_token_units(&c.vault), Ok(25_000_000));
         assert_eq!(
@@ -935,6 +995,9 @@ label = "J"
 guild = "galeed:guild:1:0x00000000000000000000000000000000000000A2"
 label = "G"
 [plan]
+title = "100 GB / 30 days"
+gb = 100
+days = 30
 price = "7.5"
 "#,
         )
@@ -970,6 +1033,8 @@ price = "7.5"
             "[split]\naddress = \"0x12\"\n",
             "[split]\nrpc_url = \"sepolia.example\"\n",
             "[plan]\nprice = \"0\"\n",
+            // No default plan: [plan] needs its title, gb, days and price.
+            "[plan]\nprice = \"7.5\"\n",
             // G5: the confirmation window is not a setting.
             "[plan]\nconfirmation_days = 1\n",
             "[vault]\nallowance = \"1.0000001\"\n",
@@ -1035,11 +1100,13 @@ price = "7.5"
 
     #[test]
     fn a_gb_is_1024_cubed_bytes() {
-        let c = Config::parse("[plan]\ngb = 100\n").unwrap();
+        let plan =
+            |gb: u64| format!("[plan]\ntitle = \"t\"\ngb = {gb}\ndays = 30\nprice = \"5\"\n");
+        let c = Config::parse(&plan(100)).unwrap();
         assert_eq!(c.plans()[0].bytes(), Some(107_374_182_400));
         let max = u64::MAX / BYTES_PER_GB;
-        assert!(Config::parse(&format!("[plan]\ngb = {max}\n")).is_ok());
-        let err = Config::parse(&format!("[plan]\ngb = {}\n", max + 1)).unwrap_err();
+        assert!(Config::parse(&plan(max)).is_ok());
+        let err = Config::parse(&plan(max + 1)).unwrap_err();
         assert!(err.contains("plan.gb"), "{err}");
     }
 
@@ -1065,7 +1132,7 @@ price = "5"
         let c = Config::parse(TWO_PLANS).unwrap();
         let plans = c.plans();
         assert_eq!(plans.len(), 2);
-        assert_eq!(plans[0], Plan::default());
+        assert_eq!(plans[0], Plan::example());
         assert_eq!(
             plans[1],
             Plan {
@@ -1075,6 +1142,7 @@ price = "5"
                 days: 30,
                 price: "5".into(),
                 delivery_hours: 1,
+                order_limit: ORDER_LIMIT_DEFAULT,
             }
         );
         // An install state from before [[plans]] names its plan p100.
@@ -1116,19 +1184,42 @@ price = "5"
         ] {
             assert!(Config::parse(&bad).is_err(), "{bad}");
         }
-        // `plans = []`: no plan for sale, not the default plan.
-        assert!(Config::parse("plans = []\n").unwrap().plans().is_empty());
+        // `plans = []`: no plan for sale, said on purpose.
+        let none = Config::parse("plans = []\n").unwrap();
+        assert!(none.plans().is_empty() && none.lists_plans());
+    }
+
+    /// The older single plan, every needed key set.
+    const SINGLE: &str =
+        "[plan]\ntitle = \"100 GB / 30 days\"\ngb = 100\ndays = 30\nprice = \"7\"\n";
+
+    #[test]
+    fn each_plan_has_an_order_limit_of_50_unless_set() {
+        let one = "[[plans]]\nid = \"p1\"\ntitle = \"t\"\ngb = 1\ndays = 30\nprice = \"1\"\n";
+        assert_eq!(Config::parse(one).unwrap().plans()[0].order_limit, 50);
+        let set = Config::parse(&format!("{one}order_limit = 7\n")).unwrap();
+        assert_eq!(set.plans()[0].order_limit, 7);
+        // 0: no limit.
+        let off = Config::parse(&format!("{one}order_limit = 0\n")).unwrap();
+        assert_eq!(off.plans()[0].order_limit, 0);
+        assert_eq!(Config::parse(SINGLE).unwrap().plans()[0].order_limit, 50);
+        assert!(Config::parse(&format!("{one}order_limit = {}\n", ORDER_LIMIT_MAX + 1)).is_err());
+        assert!(Config::parse(&format!("{one}order_limit = -1\n")).is_err());
+        // `sulam plan add --order-limit` is checked the same way.
+        let mut p = Plan::example();
+        p.order_limit = ORDER_LIMIT_MAX + 1;
+        assert!(p.check("plan").unwrap_err().contains("order_limit"));
     }
 
     #[test]
     fn plan_and_plans_together_are_refused() {
-        let e = Config::parse(&format!("[plan]\nprice = \"7\"\n{TWO_PLANS}")).unwrap_err();
+        let e = Config::parse(&format!("{SINGLE}{TWO_PLANS}")).unwrap_err();
         assert!(e.contains("[plan] and [[plans]] are both set"), "{e}");
     }
 
     #[test]
     fn the_single_plan_still_reads() {
-        let c = Config::parse("[plan]\nid = \"P100\"\nprice = \"7\"\n").unwrap();
+        let c = Config::parse(&format!("{SINGLE}id = \"P100\"\n")).unwrap();
         let plans = c.plans();
         assert_eq!(plans.len(), 1);
         assert_eq!(
@@ -1139,10 +1230,21 @@ price = "5"
         assert_eq!(c.legacy_plan_id(), "P100");
         assert_eq!(Config::parse("").unwrap().legacy_plan_id(), "p100");
         assert!(
-            Config::parse("[plan]\nid = \"p_1\"\n")
+            Config::parse(&format!("{SINGLE}id = \"p_1\"\n"))
                 .unwrap_err()
                 .starts_with("plan.id")
         );
+        // Without an id it is p100, the id of a state from before [[plans]].
+        assert_eq!(Config::parse(SINGLE).unwrap().plans()[0].id, "p100");
+        for key in ["title", "gb", "days", "price"] {
+            let text: String = SINGLE
+                .lines()
+                .filter(|l| !l.starts_with(&format!("{key} =")))
+                .map(|l| format!("{l}\n"))
+                .collect();
+            let e = Config::parse(&text).unwrap_err();
+            assert!(e.contains(&format!("`{key}`")), "{key}: {e}");
+        }
     }
 
     #[test]

@@ -391,15 +391,20 @@ mod tests {
         assert_eq!(ran.len(), 10);
         assert_eq!(ran.last(), Some(&Step::Done));
 
-        // Once everything is done, running again does nothing. (The
-        // stand-in steps published nothing: record the default plan as
-        // steps 9 and 10 would have.)
-        let mut state = prepare(&fresh(Role::All), &root).unwrap();
-        published(&mut state, &["p100"]);
+        // Once everything is done, running again does nothing but steps
+        // 9–11 while the install has no sulam.toml listing a plan: step 9
+        // says what to write (Sulam has no default plan).
+        let state = prepare(&fresh(Role::All), &root).unwrap();
+        let mut ran = Vec::new();
         run(state, &root, &mut DryRun, no_reapply, |s, _| {
-            panic!("{s} ran again")
+            ran.push(s);
+            Ok(())
         })
         .unwrap();
+        assert_eq!(ran, [Step::Plan, Step::Start, Step::Done]);
+        // With plans in the file and published, nothing runs again.
+        let ran = rerun_finished("install-resume-done", P100, |s| published(s, &["p100"]));
+        assert!(ran.is_empty(), "{ran:?}");
     }
 
     /// Records `ids` as published (with the default plan's settings, which
@@ -413,7 +418,7 @@ mod tests {
                 product: format!("x{id}"),
                 link: format!("eravon://open?e={id}"),
                 terms_hash: "0x01".into(),
-                settings: PlanSettings::of(&crate::config::Plan::default()),
+                settings: PlanSettings::of(&crate::config::Plan::example()),
                 from_file: false,
                 open_window_secs: Some(172_800),
                 expiry: None,
@@ -450,18 +455,17 @@ mod tests {
         ran
     }
 
+    const P100: &str = "[[plans]]\nid = \"p100\"\ntitle = \"100 GB / 30 days\"\ngb = 100\ndays = 30\nprice = \"5\"\n";
     const P1: &str = "[[plans]]\nid = \"p1\"\ntitle = \"t\"\ngb = 1\ndays = 30\nprice = \"5\"\n";
 
     #[test]
     fn plans_changed_in_the_file_reopen_steps_9_to_11_only() {
-        let both = format!(
-            "[[plans]]\nid = \"p100\"\ntitle = \"100 GB / 30 days\"\ngb = 100\ndays = 30\nprice = \"5\"\n{P1}"
-        );
+        let both = format!("{P100}{P1}");
         // A new plan.
         let ran = rerun_finished("reopen-new", &both, |s| published(s, &["p100"]));
         assert_eq!(ran, [Step::Plan, Step::Start, Step::Done]);
         // A plan taken out of the file.
-        let ran = rerun_finished("reopen-removed", "", |s| published(s, &["p100", "p1"]));
+        let ran = rerun_finished("reopen-removed", P100, |s| published(s, &["p100", "p1"]));
         assert_eq!(ran, [Step::Plan, Step::Start, Step::Done]);
         // The order changed: the shop lists plans in file order.
         let ran = rerun_finished("reopen-order", &both, |s| {
@@ -475,12 +479,12 @@ mod tests {
     /// taken out of the file.
     #[test]
     fn a_plan_for_sale_without_its_open_window_reopens_steps_9_to_11() {
-        let ran = rerun_finished("reopen-window", "", |s| {
+        let ran = rerun_finished("reopen-window", P100, |s| {
             published(s, &["p100"]);
             s.seller.plans[0].open_window_secs = None;
         });
         assert_eq!(ran, [Step::Plan, Step::Start, Step::Done]);
-        let ran = rerun_finished("reopen-window-retired", "", |s| {
+        let ran = rerun_finished("reopen-window-retired", P100, |s| {
             published(s, &["p100", "p1"]);
             s.seller.for_sale = Some(vec!["p100".into()]);
             s.seller.plans[1].open_window_secs = None;
@@ -490,17 +494,17 @@ mod tests {
 
     #[test]
     fn unchanged_plans_reopen_nothing() {
-        let ran = rerun_finished("reopen-none", "", |s| published(s, &["p100"]));
+        let ran = rerun_finished("reopen-none", P100, |s| published(s, &["p100"]));
         assert!(ran.is_empty(), "{ran:?}");
         // A plan taken out earlier, already written as not for sale.
-        let ran = rerun_finished("reopen-none-retired", "", |s| {
+        let ran = rerun_finished("reopen-none-retired", P100, |s| {
             published(s, &["p100", "p1"]);
             s.seller.for_sale = Some(vec!["p100".into()]);
         });
         assert!(ran.is_empty(), "{ran:?}");
         // An install from before step 10 recorded the list: its published
         // plans count as for sale.
-        let ran = rerun_finished("reopen-none-old", "", |s| {
+        let ran = rerun_finished("reopen-none-old", P100, |s| {
             published(s, &["p100"]);
             s.seller.for_sale = None;
         });
@@ -522,7 +526,17 @@ mod tests {
     fn a_state_from_before_plans_had_ids_is_migrated_and_saved() {
         let t = TestDir::new("install-migrate");
         let root = t.root();
-        let mut state = prepare(&fresh(Role::All), &root).unwrap();
+        // The plan it published is listed in the file: Sulam has no
+        // default plan to take it for.
+        let cfg = t.0.join("sulam.toml");
+        std::fs::write(&cfg, P100).unwrap();
+        let start = Start::Fresh {
+            role: Role::All,
+            network: Network::Sepolia,
+            token: Token::Usdc,
+            config: Some(cfg),
+        };
+        let mut state = prepare(&start, &root).unwrap();
         state.seller.plan = Some(crate::state::Published {
             product: "x".into(),
             link: "eravon://open?e=OLD".into(),

@@ -142,6 +142,7 @@ fn plan(id: &str) -> Plan {
         days: 30,
         price: price.into(),
         delivery_hours: 1,
+        order_limit: 50,
     }
 }
 
@@ -167,6 +168,7 @@ fn new_plan() -> Plan {
         days: 30,
         price: "20".into(),
         delivery_hours: 2,
+        order_limit: 50,
     }
 }
 
@@ -573,7 +575,7 @@ fn the_single_plan_form_and_no_plan_at_all_are_refused() {
     for (tag, text, said) in [
         (
             "plan-legacy",
-            "[plan]\nprice = \"5\"\n",
+            "[plan]\ntitle = \"100 GB / 30 days\"\ngb = 100\ndays = 30\nprice = \"5\"\n",
             "older single [plan]",
         ),
         (
@@ -991,6 +993,69 @@ fn only_a_finished_control_server_install_with_a_file() {
         |ctx| retire(ctx, "p9", false),
     );
     assert!(ran.res.unwrap_err().contains("never published"));
+    assert!(shop.w.fake.calls().is_empty());
+    assert_eq!(shop.text(), FILE);
+}
+
+/// During the install, a file with no plan stops step 9; `plan add` then
+/// publishes the first plan and adds its block, and leaves step 10 to
+/// `sulam install --resume`.
+#[test]
+fn add_during_the_install_publishes_the_first_plan_only() {
+    let text = "[server]\ndomain = \"vpn.example.org\"\n";
+    let shop = Shop::new("plan-add-installing", text);
+    publish_answers(&shop);
+    let mut st = shop.state(&[]);
+    for s in [Step::Plan, Step::Start, Step::Done] {
+        st.unmark_done(s);
+    }
+    let ran = run_on(&shop, st.clone(), &["yes"], Some(ORDERS), |ctx| {
+        add(ctx, &new_plan())
+    });
+    ran.res.unwrap();
+    assert!(ran.state.seller.published("p500").is_some());
+    assert_eq!(ran.state.seller.plan_op, None);
+    assert_eq!(shop.text(), format!("{text}\n{}", edit::block(&new_plan())));
+    // Step 10 has not run: no control config, no restart.
+    assert!(!shop.w.t.root().path(paths::CONTROL_CONFIG).exists());
+    assert!(!ran.calls.iter().any(|c| c.starts_with("systemctl")));
+    // With plans in the file already, step 9 publishes them: refused.
+    let shop = Shop::new("plan-add-installing-listed", FILE);
+    let ran = run_on(&shop, st, &["yes"], Some(ORDERS), |ctx| {
+        add(ctx, &new_plan())
+    });
+    let e = ran.res.unwrap_err();
+    assert!(e.contains("sulam install --resume"), "{e}");
+    assert!(shop.w.fake.calls().is_empty());
+}
+
+/// `plan add` warns about a price low for the chain and asks to keep it,
+/// as step 9 does.
+#[test]
+fn add_warns_about_a_low_price_for_the_chain() {
+    let shop = Shop::new("plan-add-low", FILE);
+    publish_answers(&shop);
+    let mut st = shop.state(&["p100", "p1"]);
+    st = {
+        let mut m = State::new(Role::All, Network::EthereumMainnet, None);
+        m.config = st.config.clone();
+        m.tls = st.tls.clone();
+        m.seller = st.seller.clone();
+        m.done = st.done.clone();
+        m
+    };
+    let ran = run_on(&shop, st, &["n"], Some(ORDERS), |ctx| add(ctx, &new_plan()));
+    let e = ran.res.unwrap_err();
+    assert!(
+        e.contains("nothing sent") && e.contains("sulam plan add --id p500"),
+        "{e}"
+    );
+    assert_eq!(ran.asked.len(), 1);
+    assert!(
+        ran.asked[0].starts_with("Keep this price for plan p500?"),
+        "{:?}",
+        ran.asked
+    );
     assert!(shop.w.fake.calls().is_empty());
     assert_eq!(shop.text(), FILE);
 }
