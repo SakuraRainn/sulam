@@ -13,9 +13,12 @@
 //!
 //! Order, so that no failure leaves a key whose words nobody saw:
 //! 1. `seller-vault-list` (no passcode): a vault there (`count` > 0) means
-//!    an earlier run made it. Then the address is read with
-//!    `seller-vault-accounts` (`current`), and the words are never shown or
-//!    made again.
+//!    an earlier run made it. It is reused only if its home is on the
+//!    install's chain and, off Sepolia, not in Eravon's test mode
+//!    (`seller-chain-list`: each chain's `home`, and `testMode`; Eravon
+//!    v0.1.5 crates/eravon-cli/src/deskops/chain.rs `list_out`). Then the
+//!    address is read with `seller-vault-accounts` (`current`), and the
+//!    words are never shown or made again.
 //! 2. The passcode file is written first (root:root 0600, atomically), or an
 //!    earlier one is kept.
 //! 3. The words are shown once, on the terminal only; the operator types
@@ -26,6 +29,10 @@
 //! The words are never written to the state, a log, or a file that outlives
 //! the call. If the operator loses them, `eravon seller-vault-phrase` shows
 //! them again after a passcode check (CLI-SCHEMA.md §5).
+
+use std::path::Path;
+
+use sulam_core::Network;
 
 use crate::eravon::str_of;
 use crate::fsutil;
@@ -67,6 +74,10 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
             ));
         }
         let session = open(ctx)?;
+        let listed = session
+            .call("seller-chain-list", &[])
+            .map_err(|e| said("seller-chain-list", &e))?;
+        check_home(&listed, ctx.state.network(), &s.data)?;
         let acc = session
             .call("seller-vault-accounts", &[])
             .map_err(|e| said("seller-vault-accounts", &e))?;
@@ -119,6 +130,48 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     }
     sulam_core::outln!("  seller key: {address}");
     ctx.state.seller.address = Some(address);
+    Ok(())
+}
+
+/// An existing vault's home must be on the install's chain, and off Sepolia
+/// not in Eravon's test mode (review E8). `listed` is `seller-chain-list`'s
+/// answer.
+fn check_home(listed: &serde_json::Value, network: Network, data: &Path) -> Result<(), String> {
+    let want = network.chain_id();
+    let home = listed["chains"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|c| c["home"].as_bool() == Some(true))
+        .and_then(|c| c["chainId"].as_u64());
+    let test_mode = listed["testMode"].as_bool();
+    let fix = format!(
+        "The installer does not reuse it. Use a fresh server, or move {} away (keep \
+         it: it holds that key), then run the installer again.",
+        data.display()
+    );
+    if home != Some(want) {
+        let found = home.map_or("no home chain".to_string(), |h| format!("chain {h}"));
+        return Err(format!(
+            "the Eravon vault already in {} has its home on {found}, but this install is \
+             on {} (chain {want}). {fix}",
+            data.display(),
+            network.name()
+        ));
+    }
+    if network != Network::Sepolia && test_mode != Some(false) {
+        return Err(format!(
+            "the Eravon vault already in {} is {} Eravon's test mode, and this install \
+             is on {}. {fix}",
+            data.display(),
+            if test_mode == Some(true) {
+                "in"
+            } else {
+                "not known to be out of"
+            },
+            network.name()
+        ));
+    }
     Ok(())
 }
 
@@ -222,6 +275,8 @@ mod tests {
         r#"{"count":0,"identities":[],"locked":false,"ok":true,"wrongCount":0}"#;
     const LIST_ONE: &str = r#"{"count":3,"locked":true,"ok":true,"wrongCount":0}"#;
     const INIT: &str = r#"{"address":"0x98e503f35d0a019cb0a251ad243a4ccfcf371f46","identities":2,"kdfLogN":18,"kdfMs":614,"ok":true,"seat":"seller"}"#;
+    const CHAINS_SEPOLIA: &str =
+        r#"{"ok":true,"testMode":false,"chains":[{"chainId":11155111,"home":true,"nodes":[]}]}"#;
     const ACCOUNTS: &str = r#"{"accounts":[],"current":"0x98e503f35d0a019cb0a251ad243a4ccfcf371f46","ok":true,"seat":"seller"}"#;
 
     /// Runs the step; answers the result, the state after it, and what the
@@ -385,6 +440,7 @@ mod tests {
     fn on_resume_an_existing_vault_is_read_not_made_again() {
         let w = World::new("key-resume", true);
         w.fake.answer("seller-vault-list", LIST_ONE, 0);
+        w.fake.answer("seller-chain-list", CHAINS_SEPOLIA, 0);
         w.fake.answer("seller-vault-accounts", ACCOUNTS, 0);
         let (res, state, _) = ctx_run(&w, Scripted::none());
         res.unwrap();
@@ -442,5 +498,72 @@ mod tests {
             assert_eq!(p.len(), 3);
             assert!(p[0] < p[1] && p[1] < p[2] && p[2] < 12);
         }
+    }
+
+    /// Step 4 on `network` with a vault already there whose
+    /// `seller-chain-list` answers `chains`.
+    fn reuse_on(tag: &str, network: Network, chains: &str) -> Result<(), String> {
+        let w = World::new(tag, true);
+        w.fake.answer("seller-vault-list", LIST_ONE, 0);
+        w.fake.answer("seller-chain-list", chains, 0);
+        w.fake.answer("seller-vault-accounts", ACCOUNTS, 0);
+        let root = w.t.root();
+        let mut r = runner();
+        let state = crate::state::State::new(crate::preflight::Role::All, network, None);
+        let mut ctx = Ctx::for_test(&root, state, &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        let res = run(&mut ctx);
+        if res.is_err() {
+            assert_eq!(ctx.state.seller.address, None);
+            assert!(
+                !w.fake
+                    .calls()
+                    .iter()
+                    .any(|c| c.starts_with("seller-vault-accounts"))
+            );
+        }
+        res
+    }
+
+    /// Review E8: a vault left from a Sepolia trial, or one in test mode,
+    /// is not reused by a Base install.
+    #[test]
+    fn an_existing_vault_must_match_the_network() {
+        let base = r#"{"ok":true,"testMode":false,"chains":[{"chainId":8453,"home":true}]}"#;
+        reuse_on("key-reuse-base", Network::Base, base).unwrap();
+
+        let e = reuse_on("key-reuse-sep", Network::Base, CHAINS_SEPOLIA).unwrap_err();
+        assert!(e.contains("home on chain 11155111"), "{e}");
+        assert!(e.contains("this install is on base (chain 8453)"), "{e}");
+        assert!(e.contains("does not reuse it"), "{e}");
+
+        let test = r#"{"ok":true,"testMode":true,"chains":[{"chainId":8453,"home":true}]}"#;
+        let e = reuse_on("key-reuse-test", Network::Base, test).unwrap_err();
+        assert!(e.contains("is in Eravon's test mode"), "{e}");
+        let unknown = r#"{"ok":true,"chains":[{"chainId":8453,"home":true}]}"#;
+        let e = reuse_on("key-reuse-unknown", Network::Base, unknown).unwrap_err();
+        assert!(e.contains("not known to be out of"), "{e}");
+
+        // No home chain at all, or the home on another mainnet.
+        let none = r#"{"ok":true,"testMode":false,"chains":[{"chainId":8453,"home":false}]}"#;
+        let e = reuse_on("key-reuse-nohome", Network::Base, none).unwrap_err();
+        assert!(e.contains("no home chain"), "{e}");
+        let e = reuse_on("key-reuse-op", Network::OpMainnet, base).unwrap_err();
+        assert!(e.contains("home on chain 8453"), "{e}");
+
+        // On Sepolia, Eravon's test mode is fine.
+        let sep_test = r#"{"ok":true,"testMode":true,"chains":[{"chainId":11155111,"home":true},{"chainId":11155420,"home":false}]}"#;
+        reuse_on("key-reuse-septest", Network::Sepolia, sep_test).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_chain_list_stops_the_reuse() {
+        let e = reuse_on(
+            "key-reuse-fail",
+            Network::Base,
+            r#"{"ok":false,"reason":"E_X"}"#,
+        )
+        .unwrap_err();
+        assert!(e.contains("seller-chain-list"), "{e}");
     }
 }
