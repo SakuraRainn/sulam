@@ -170,7 +170,7 @@ async fn sold_out(app: &App) -> Vec<String> {
     let limits: Vec<(String, u64)> = app
         .cfg
         .plans_for_sale(app.now())
-        .filter_map(|p| Some((p.id.clone(), p.order_limit?)))
+        .filter_map(|p| Some((p.id.clone(), p.limit()?)))
         .collect();
     if limits.is_empty() {
         return Vec::new();

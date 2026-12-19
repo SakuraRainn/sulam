@@ -199,10 +199,12 @@ pub struct Plan {
     /// Absent: not known, and the plan is offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expiry: Option<i64>,
-    /// How many orders of this plan may be opened, as the seller set it on
-    /// the Eravon product (written by the installer). Reached: the shop
-    /// shows the plan sold out and makes no checkout for it. Absent: no
-    /// limit.
+    /// How many orders of this plan may be opened in all, as the seller
+    /// set it on the Eravon product (written by the installer from step 9,
+    /// server/installer/src/service.rs `control_plan`; Eravon opens this
+    /// many, then takes the plan off sale). Reached: the shop shows the
+    /// plan sold out and makes no checkout for it. Absent or 0: no limit,
+    /// as in Eravon. Read with [`Plan::limit`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order_limit: Option<u64>,
 }
@@ -224,6 +226,11 @@ fn for_sale_default() -> bool {
 pub const OPEN_WINDOW_MAX_SECS: u64 = u32::MAX as u64;
 
 impl Plan {
+    /// The order limit, if any: `None` for an absent or 0 `order_limit`.
+    pub fn limit(&self) -> Option<u64> {
+        self.order_limit.filter(|&n| n > 0)
+    }
+
     /// For sale and its offer not about to expire ([`SALE_MARGIN_SECS`]).
     pub fn on_sale(&self, now: i64) -> bool {
         self.for_sale && self.expiry.is_none_or(|e| now < e - SALE_MARGIN_SECS)
@@ -490,6 +497,13 @@ mod tests {
         assert!(!p.on_sale(0));
         let v = serde_json::to_value(plan(None)).unwrap();
         assert!(v.get("expiry").is_none());
+        assert!(v.get("order_limit").is_none());
+        let mut p = plan(None);
+        assert_eq!(p.limit(), None);
+        p.order_limit = Some(0);
+        assert_eq!(p.limit(), None, "0: no limit, as in Eravon");
+        p.order_limit = Some(50);
+        assert_eq!(p.limit(), Some(50));
     }
 
     #[test]
