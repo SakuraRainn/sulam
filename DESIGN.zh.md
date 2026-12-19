@@ -103,7 +103,7 @@ sulam-check / 行会 ──► 读取链上数据 + Zikaron ──► 合规等�
 
 ## 待解决问题
 
-1. Base、OP Mainnet 与以太坊主网上每笔订单的 gas 成本，以及由此决定的最低套餐价格。
+1. Base、OP Mainnet 与以太坊主网上每笔订单的 gas 成本，以及由此决定的最低套餐价格。**已回答：** 每条链上每笔订单约 1.12 百万 gas（[每笔订单的 gas](docs/design/chains.zh.md#每笔订单的-gas)）。没有最低价格：价格由运营者设定，一笔订单的 gas 超过价格的 2% 时 Sulam 发出警告。
 2. 收银台弹窗（日后）：从哪里提供，以及将 Eravon 的核验编译为 WebAssembly（[待决问题](PROPOSAL.zh.md#待决问题) 问题 2）。
 3. `--adopt` 首先应支持哪些面板？（后期阶段）
 4. Eravon 何时推出 iPhone 版？
