@@ -166,6 +166,9 @@ mod tests {
         fn call(&self, _: &str, _: &[u8]) -> Result<Vec<u8>, String> {
             unreachable!()
         }
+        fn creation(&self, _: &str) -> Result<Option<crate::seller::chain::Creation>, String> {
+            unreachable!()
+        }
     }
 
     #[test]

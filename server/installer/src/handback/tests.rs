@@ -116,6 +116,11 @@ impl Shop {
             r#"{"ok":true,"changed":true,"wrongCount":0}"#,
             0,
         );
+        f.answer(
+            "seller-payout-show",
+            &json!({"ok": true, "key": NEW, "payout": SPLIT, "payoutOwn": false}).to_string(),
+            0,
+        );
         // Plan p100 (the default plan of sulam.toml), published under the
         // new key.
         f.answer(
@@ -290,6 +295,7 @@ fn a_hand_back_runs_every_step_in_order_and_opens_the_shop() {
             "seller-wallet-former-move",
             "seller-payout-set",
             "seller-vault-passcode",
+            "seller-payout-show",
             "seller-candidate-list",
             "seller-product-new",
             "seller-product-publish",
@@ -734,4 +740,30 @@ fn the_shop_opens_only_after_the_plans_are_published() {
         ran.calls
     );
     assert!(!ran.state.seller.plans_wait);
+}
+
+/// Review E2: before hand-back 7 publishes a plan, the payout address in
+/// force is read back; if it is not the split, nothing is published and
+/// the payout is not set by this step.
+#[test]
+fn plans_wait_when_the_payout_is_not_the_split() {
+    let shop = Shop::new("hb-plans-payout");
+    let mut st = cut_at_lock(&shop);
+    let hb = st.hand_back.as_mut().unwrap();
+    hb.done.push(HandStep::Lock);
+    hb.lock_sent = false;
+    shop.w.fake.answer(
+        "seller-payout-show",
+        &json!({"ok": true, "key": NEW, "payout": NEW, "payoutOwn": true}).to_string(),
+        0,
+    );
+    let before = shop.calls_of("seller-payout-set").len();
+    let ran = hand_back(&shop, st, &["y"], true);
+    let e = ran.res.unwrap_err();
+    assert!(e.contains("Hand-back 7"), "{e}");
+    assert!(e.contains("seller key itself"), "{e}");
+    assert!(shop.calls_of("seller-product-publish").is_empty());
+    assert!(shop.calls_of("seller-product-new").is_empty());
+    assert_eq!(shop.calls_of("seller-payout-set").len(), before);
+    assert!(ran.state.seller.plans_wait);
 }

@@ -315,6 +315,16 @@ pub fn run_with<E: Into<Stop>>(
     // Services whose program step 1 replaced, in this run or one that
     // stopped before restarting them, and that reapply did not restart.
     system::restart::pending(&mut ctx)?;
+    // Revenue still goes to the split (docs/design/split.md, "Payout
+    // address"), before any later step publishes a plan.
+    if Step::for_role(ctx.state.role()).contains(&Step::Split) && ctx.state.is_done(Step::Split) {
+        seller::split::recheck(&mut ctx).map_err(|e| {
+            format!(
+                "{} failed while checking the payout address again: {e}",
+                Step::Split
+            )
+        })?;
+    }
     for &step in Step::for_role(ctx.state.role()) {
         if ctx.state.is_done(step) {
             sulam_core::outln!("{step}: done earlier.");
@@ -933,5 +943,59 @@ mod tests {
         let state = prepare(&Start::Resume, &root).unwrap();
         let e = run(state, &root, &mut DryRun, no_reapply, |_, _| Ok(())).unwrap_err();
         assert!(e.contains("cannot read"), "{e}");
+    }
+
+    /// Review E2: once step 6 is done, every run reads Eravon's payout
+    /// address back before any later step, and stops if it is not the split.
+    #[test]
+    fn a_later_run_checks_the_payout_address_before_any_step() {
+        use crate::seller::testing::{World, runner};
+        const SPLIT: &str = "0x917eddf18e01de40732e06445f79e67cde15d28f";
+        for (tag, payout, ok) in [
+            ("install-payout-ok", SPLIT, true),
+            (
+                "install-payout-moved",
+                "0x1111111111111111111111111111111111111111",
+                false,
+            ),
+        ] {
+            let w = World::new(tag, true);
+            let root = w.t.root();
+            let bin = root.path(paths::BIN_DIR);
+            std::fs::create_dir_all(&bin).unwrap();
+            std::os::unix::fs::symlink(&w.fake.seat.bin, bin.join("eravon")).unwrap();
+            w.fake.answer(
+                "seller-payout-show",
+                &format!(r#"{{"ok":true,"key":"0x98","payout":"{payout}","payoutOwn":false}}"#),
+                0,
+            );
+            let mut state = w.state(true);
+            for s in [
+                Step::Download,
+                Step::System,
+                Step::Tls,
+                Step::SellerKey,
+                Step::Funding,
+                Step::Split,
+            ] {
+                state.mark_done(s);
+            }
+            state.seller.split = Some(SPLIT.into());
+            let mut r = runner();
+            let mut ran = Vec::new();
+            let res = run(state, &root, &mut r, no_reapply, |s, _| {
+                ran.push(s);
+                Ok(())
+            });
+            if ok {
+                res.unwrap();
+                assert_eq!(ran.first(), Some(&Step::Opening));
+            } else {
+                let e = res.unwrap_err();
+                assert!(e.contains("checking the payout address again"), "{e}");
+                assert!(e.contains("not to the split"), "{e}");
+                assert!(ran.is_empty(), "{ran:?}");
+            }
+        }
     }
 }
