@@ -121,6 +121,11 @@ const CONTROL_STOP_MARGIN_SECS: u64 = 15;
 /// server is still waiting for. The default 90 s is shorter than one run.
 pub const CONTROL_STOP_TIMEOUT_SECS: u64 = ERAVON_TIMEOUT_SECS + CONTROL_STOP_MARGIN_SECS + 15;
 
+/// The control unit's `LimitNOFILE`: well above the web and management
+/// listeners' connection caps together (server/control/src/http.rs), with
+/// room for the state file, the admin socket and `eravon`'s pipes.
+pub const CONTROL_NOFILE: u32 = 65_536;
+
 pub fn control() -> String {
     let bin = paths::BIN_DIR;
     let stop = CONTROL_STOP_TIMEOUT_SECS;
@@ -167,6 +172,9 @@ LoadCredential={ERAVON_PASS_CREDENTIAL}:{pass}
 # a 0600 file here, in memory, removed when the service stops.
 RuntimeDirectory=sulam-control
 RuntimeDirectoryMode=0700
+# Room for the server's own connection caps (web and management listeners)
+# and the `eravon` runs' pipes; systemd's default soft limit is 1024.
+LimitNOFILE={CONTROL_NOFILE}
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
@@ -384,6 +392,16 @@ mod tests {
                 "ReadWritePaths=-/var/lib/sulam/acme-challenge"
             ]
         );
+    }
+
+    /// Finding 4 of the 2026-12-18 review: the control server's soft limit
+    /// of open files is raised above its own connection caps, as the
+    /// node's is, so slow clients cannot take the descriptors `eravon` and
+    /// the state file need.
+    #[test]
+    fn the_control_unit_raises_its_open_file_limit() {
+        let unit = control();
+        assert!(keys(&unit).contains(&"LimitNOFILE=65536"), "{unit}");
     }
 
     #[test]

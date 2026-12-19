@@ -352,7 +352,9 @@ async fn a_shop_not_open_yet_says_so_and_makes_no_checkout() {
         serde_json::from_slice::<Value>(&r.body).unwrap()["plans"],
         json!([])
     );
-    assert_eq!(app.read(|d| d.checkouts.len()).await, 1);
+    // No checkout made (an unbound checkout is not stored at all; the one
+    // made while open lives in its sealed secret).
+    assert_eq!(app.read(|d| d.checkouts.len()).await, 0);
 
     // The checkout made while it was open keeps its page.
     let p = page(&app, &earlier).await;
@@ -683,4 +685,105 @@ async fn the_order_json_keeps_its_fields() {
         ]
     );
     assert_eq!(v["status"], "opened");
+}
+
+/// A plan whose offer expires leaves the shop a day before (E5 of the
+/// 2026-12-18 review): not listed, refused for a new checkout, and shown
+/// in `queue`. Orders already bound keep their plan.
+#[tokio::test]
+async fn a_plan_whose_offer_expires_leaves_the_shop() {
+    use sulam_control::admin::{self, Cmd};
+    use sulam_control::config::SALE_MARGIN_SECS;
+    let mut env = Env::new("pages-offer-expiry", true);
+    let expiry = T0 + SALE_MARGIN_SECS + 3_600;
+    env.cfg.plans[0].expiry = Some(expiry);
+    let app = env.open();
+    let shop = page(&app, "/?lang=en").await;
+    assert!(shop.contains("action=\"/buy\""), "{shop}");
+    let q = admin::run(&app, Cmd::Queue).await;
+    assert_eq!(q["offers_expiring"][0]["state"], "expires_soon");
+
+    env.clock.set(T0 + 3_600);
+    let shop = page(&app, "/?lang=en").await;
+    assert!(!shop.contains("action=\"/buy\""), "{shop}");
+    let r = web::handle(app.clone(), Req::new("POST", "/buy", b"plan=p100")).await;
+    assert_eq!(r.status, 404);
+    let r = web::handle(
+        app.clone(),
+        Req::new(
+            "POST",
+            "/api/checkout",
+            json!({"plan": "p100"}).to_string().as_bytes(),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, 404);
+    let r = get(&app, "/api/plans", "").await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&r.body).unwrap()["plans"],
+        json!([])
+    );
+    let q = admin::run(&app, Cmd::Queue).await;
+    assert_eq!(
+        q["offers_expiring"],
+        json!([{"plan": "p100", "expiry": expiry, "state": "off_sale"}])
+    );
+    assert!(
+        app.cfg.plan("p100").is_some(),
+        "orders still find their plan"
+    );
+}
+
+/// A plan whose order limit is reached shows "Sold out" instead of Buy,
+/// says so in /api/plans, and makes no checkout (E1 of the 2026-12-18
+/// review). Only orders opened or on their way to opening count.
+#[tokio::test]
+async fn a_plan_at_its_order_limit_is_sold_out() {
+    let mut env = Env::new("pages-sold-out", true);
+    env.cfg.plans[0].order_limit = Some(1);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let shop = page(&app, "/?lang=en").await;
+    assert!(shop.contains("action=\"/buy\""), "{shop}");
+    assert!(!shop.contains("Sold out"));
+
+    // A receipt pasted, not yet paid: does not count.
+    sulam_control::orders::accept_receipt(&app, None, &receipt(TERMS, BUYER), None, None)
+        .await
+        .unwrap();
+    app.write(|d| {
+        d.orders.get_mut(ORDER_ID).unwrap().status =
+            sulam_control::store::OrderStatus::AwaitingPayment
+    })
+    .await
+    .unwrap();
+    assert!(page(&app, "/?lang=en").await.contains("action=\"/buy\""));
+
+    // Opened: the limit is reached.
+    app.write(|d| {
+        d.orders.get_mut(ORDER_ID).unwrap().status = sulam_control::store::OrderStatus::Opened
+    })
+    .await
+    .unwrap();
+    for (lang, word) in [("en", "Sold out"), ("zh", "已售罄")] {
+        let shop = page(&app, &format!("/?lang={lang}")).await;
+        assert!(!shop.contains("action=\"/buy\""), "{shop}");
+        assert!(shop.contains(word), "{shop}");
+    }
+    let r = get(&app, "/api/plans", "").await;
+    let v: Value = serde_json::from_slice(&r.body).unwrap();
+    assert_eq!(v["plans"][0]["sold_out"], true);
+    let r = web::handle(app.clone(), Req::new("POST", "/buy", b"plan=p100")).await;
+    assert_eq!(r.status, 409);
+    assert!(r.body_str().contains("sold_out"));
+    let r = web::handle(
+        app.clone(),
+        Req::new(
+            "POST",
+            "/api/checkout",
+            json!({"plan": "p100"}).to_string().as_bytes(),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, 409);
 }

@@ -48,11 +48,11 @@ async fn start(app: &Arc<App>) -> (u16, u16) {
     tokio::spawn(http::serve(
         ml,
         Some(tls),
-        mgmt::BODY_LIMIT,
+        mgmt::LIMITS,
         move |peer, req| mgmt::handle(a.clone(), peer, req),
     ));
     let a = app.clone();
-    tokio::spawn(http::serve(wl, None, web::BODY_LIMIT, move |_, req| {
+    tokio::spawn(http::serve(wl, None, web::LIMITS, move |_, req| {
         web::handle(a.clone(), req)
     }));
     (mp, wp)
@@ -662,4 +662,55 @@ async fn mgmt_listener_refuses_a_certificate_from_another_ca() {
         }
     };
     assert!(refused);
+}
+
+/// Raw request text over TLS without a client certificate.
+async fn tls_raw(app: &App, port: u16, raw: &[u8]) -> (u16, Value) {
+    let ca = CertificateDer::from(app.pki.ca_cert_der.clone());
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(ca).unwrap();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let cfg = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let conn = tokio_rustls::TlsConnector::from(Arc::new(cfg));
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let mut s = conn
+        .connect(ServerName::try_from("127.0.0.1").unwrap(), tcp)
+        .await
+        .unwrap();
+    s.write_all(raw).await.unwrap();
+    let mut out = Vec::new();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), s.read_to_end(&mut out)).await;
+    parse(&out)
+}
+
+/// Finding 4 of the 2026-12-18 review: without a client certificate a
+/// node path is refused from its headers, before its 8 MiB body is read,
+/// and a join takes only a small body.
+#[tokio::test]
+async fn the_management_port_checks_the_certificate_before_the_body() {
+    let env = Env::new("mtls-gate", true);
+    env.clock.set(sulam_control::util::real_now());
+    let app = env.open();
+    let (port, _) = start(&app).await;
+    let t = std::time::Instant::now();
+    let (s, v) = tls_raw(
+        &app,
+        port,
+        b"POST /v1/report HTTP/1.1\r\nhost: x\r\ncontent-length: 8000000\r\n\r\n",
+    )
+    .await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (401, Some("client_certificate_required"))
+    );
+    assert!(t.elapsed() < std::time::Duration::from_secs(3));
+    let big = "x".repeat(mgmt::JOIN_BODY_LIMIT + 1);
+    let (s, v) = tls_raw(&app, port, request("POST", "/v1/join", &big).as_bytes()).await;
+    assert_eq!((s, v["error"].as_str()), (413, Some("body_too_large")));
 }

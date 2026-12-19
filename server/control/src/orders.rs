@@ -25,6 +25,9 @@
 //!                  share of the price (10000 − stage() buyerBps) 0 ──→ Refunded;
 //!                  whole ──→ Unlocked: full plan;
 //!                  between ──→ Unlocked: cap at that share of the plan
+//!   → every "──→ Refunded" above: only once the chain reads the refund and
+//!                  the order contract owes the buyer nothing; else
+//!                  RefundOwed (credential revoked), read again ──→ Refunded
 //!   → any live order ── credential expiry ──→ Expired (wallet link deleted)
 //! ```
 //!
@@ -36,8 +39,11 @@ use crate::config::REFUND_WINDOW_SECS;
 use crate::eravon::{EravonError, OrderRow, ReceiptPeek, STOPPING, Watched};
 use crate::note::Note;
 use crate::screening;
-use crate::store::{OrderRec, OrderStatus, share_cap};
+use crate::store::{CheckoutRec, OrderRec, OrderStatus, share_cap};
 use crate::util;
+
+/// Orders waiting for payment read in one pass of the watcher.
+pub const AWAITING_PER_PASS: usize = 20;
 
 /// How long the dashboard link of an ended order (refunded, rejected…) still shows its outcome.
 const ENDED_CHECKOUT_SECS: i64 = 7 * 86_400;
@@ -47,6 +53,8 @@ pub enum FlowError {
     BadRequest(&'static str),
     NotFound,
     Conflict(&'static str),
+    /// Too many requests of this kind now; try again later (HTTP 429).
+    Busy(&'static str),
     /// Eravon or the disk could not answer; try again.
     Unavailable(String),
 }
@@ -71,10 +79,11 @@ impl From<String> for FlowError {
 /// A receipt came back (return page) or was pasted. Checks it with
 /// `seller-receipt-paste`, compares the order address that came back, and
 /// runs the flow at once. A return can be forged; only these checks and the
-/// chain count (manual §5.13).
+/// chain count (manual §5.13). `checkout`: the checkout secret it came
+/// back to.
 pub async fn accept_receipt(
     app: &App,
-    checkout_hash: Option<&str>,
+    checkout: Option<&str>,
     receipt_text: &str,
     chain: Option<&str>,
     order_addr: Option<&str>,
@@ -86,28 +95,43 @@ pub async fn accept_receipt(
     }
     let peek = ReceiptPeek::parse(receipt_text).map_err(FlowError::BadRequest)?;
     let now = app.now();
-    if let Some(h) = checkout_hash {
-        let ok = app
-            .read(|d| {
-                d.checkouts.get(h).is_some_and(|c| {
-                    now - c.created_at <= app.cfg.checkout_ttl_secs(&c.plan_id)
-                        || c.order_id.is_some()
-                })
-            })
-            .await;
-        if !ok {
-            return Err(FlowError::NotFound);
-        }
-    }
-    let Some(_flow) = app.flow_step().await else {
-        return Err(stopping());
+    let bound = match checkout {
+        Some(c) => Some(checkout_for_receipt(app, c, now).await?),
+        None => None,
     };
+    let checkout_hash = bound.as_ref().map(|b| b.0.clone());
+    let checkout_hash = checkout_hash.as_deref();
+    if app.stopping() {
+        return Err(stopping());
+    }
+    // Finding 11: never while Eravon would open a paid order on the paste,
+    // before screening (opening.rs).
+    if app.open_check.blocks(&peek.terms_hash) {
+        return Err(FlowError::Unavailable("auto_open_on".into()));
+    }
+    // Finding 2 of the 2026-12-18 review: limits first (paste.rs); the
+    // paste gives way to the order flow and holds no order-flow lock.
+    let known_terms = app.cfg.plan_by_terms(&peek.terms_hash).is_some();
+    let ticket = app
+        .pastes
+        .admit(checkout_hash, known_terms, now)
+        .map_err(|_| FlowError::Busy("busy"))?;
     let pasted = match app.eravon.receipt_paste(&peek).await {
         Ok(p) => p,
         Err(EravonError::Refused { exit: 1, .. }) => {
             return Err(FlowError::BadRequest("receipt_refused"));
         }
+        Err(EravonError::Stopping) => return Err(stopping()),
         Err(e) => return Err(e.into()),
+    };
+    drop(ticket);
+    if pasted.opens && app.open_check.opened_on_paste(&peek.terms_hash) {
+        crate::log::line(crate::opening::WARNING_OPENED);
+    }
+    // Only to record it: a step of the watcher for this order (one found
+    // in Eravon's list meanwhile) does not run halfway across the write.
+    let Some(_flow) = app.flow_step().await else {
+        return Err(stopping());
     };
     if let Some(a) = order_addr
         && !a.eq_ignore_ascii_case(&pasted.instance)
@@ -121,6 +145,7 @@ pub async fn accept_receipt(
     let id = pasted.id.clone();
     let chain_id = app.cfg.chain_id;
     let checkout = checkout_hash.map(String::from);
+    let new_rec = bound.and_then(|(h, rec)| rec.map(|(plan, made)| (h, plan, made)));
     app.write(|d| {
         if let Some(h) = &checkout
             && let Some(c) = d.checkouts.get(h)
@@ -158,6 +183,7 @@ pub async fn accept_receipt(
             open_tx: None,
             claim_tx: None,
             refund_tx: None,
+            refund_at: None,
             confirm_tx: None,
             dispute_tx: None,
             checkout: None,
@@ -172,6 +198,27 @@ pub async fn accept_receipt(
         if o.case_id.is_empty() {
             o.case_id = pasted.case_id.clone();
         }
+        // Found in Eravon's list before the receipt reached here: the
+        // receipt's addresses are screened as for any other order.
+        if o.status == OrderStatus::AwaitingPayment {
+            if o.buyer_payout.is_none() {
+                o.buyer_payout = Some(peek.buyer_payout.clone());
+            }
+            if o.buyer_key.is_none() {
+                o.buyer_key = Some(peek.buyer_key.clone());
+            }
+            if o.note == Note::FoundWithoutReceipt {
+                o.note = Note::None;
+            }
+        }
+        if let Some((h, plan, made)) = &new_rec {
+            // Stored only now that an order binds it (checkout.rs).
+            d.checkouts.entry(h.clone()).or_insert_with(|| CheckoutRec {
+                plan_id: plan.clone(),
+                created_at: *made,
+                order_id: None,
+            });
+        }
         if let Some(h) = &checkout {
             o.checkout = Some(h.clone());
             if let Some(c) = d.checkouts.get_mut(h) {
@@ -184,6 +231,50 @@ pub async fn accept_receipt(
     drop(_flow);
     tick_order(app, &id).await;
     Ok(id)
+}
+
+/// The checkout a receipt came back to: its hash, and for a checkout no
+/// order is bound to yet and not stored (checkout.rs) its plan and the time
+/// it was made, to store with the order. `NotFound` once its lifetime has
+/// passed; `Busy` when too many bound checkouts wait for payment
+/// (Finding 3 of the 2026-12-18 review).
+async fn checkout_for_receipt(
+    app: &App,
+    secret: &str,
+    now: i64,
+) -> Result<(String, Option<(String, i64)>), FlowError> {
+    let h = crate::checkout::hash_of(secret).ok_or(FlowError::BadRequest("bad_checkout"))?;
+    let stored = app
+        .read(|d| {
+            d.checkouts.get(&h).map(|c| {
+                (
+                    c.order_id.is_some(),
+                    now - c.created_at <= app.cfg.checkout_ttl_secs(&c.plan_id),
+                    c.plan_id.clone(),
+                )
+            })
+        })
+        .await;
+    let plan = match stored {
+        // Bound already: a reload, or the same order again.
+        Some((true, _, _)) => return Ok((h, None)),
+        Some((false, true, ref plan)) => plan.clone(),
+        Some((false, false, _)) => return Err(FlowError::NotFound),
+        None => {
+            crate::checkout::unbound(&app.cfg, &app.checkout_key, secret, now)
+                .ok_or(FlowError::NotFound)?
+                .0
+        }
+    };
+    let (of_plan, all) = app.read(|d| d.unpaid_checkouts(&plan)).await;
+    if of_plan >= crate::checkout::MAX_UNPAID_PER_PLAN || all >= crate::checkout::MAX_UNPAID {
+        return Err(FlowError::Busy("busy"));
+    }
+    let rec = match &stored {
+        Some(_) => None,
+        None => crate::checkout::unbound(&app.cfg, &app.checkout_key, secret, now),
+    };
+    Ok((h, rec))
 }
 
 /// The order watcher: a pass every `watch_interval_secs` until the server
@@ -222,13 +313,30 @@ pub async fn tick_all(app: &App) {
             Err(e) => crate::log::line(&format!("order watcher: list: {}", e.code())),
         }
     }
+    // Orders that are paid or open first; then at most
+    // AWAITING_PER_PASS orders still waiting for payment, those read
+    // longest ago first, so unpaid orders (a paste needs no payment) cannot
+    // stretch a pass and delay deliveries (Finding 2 of the 2026-12-18
+    // review).
     let ids: Vec<String> = app
         .read(|d| {
-            d.orders
-                .values()
-                .filter(|o| !o.status.terminal())
+            let live = d.orders.values().filter(|o| !o.status.terminal());
+            let mut ids: Vec<String> = live
+                .clone()
+                .filter(|o| o.status != OrderStatus::AwaitingPayment)
                 .map(|o| o.id.clone())
-                .collect()
+                .collect();
+            let mut waiting: Vec<&OrderRec> = live
+                .filter(|o| o.status == OrderStatus::AwaitingPayment)
+                .collect();
+            waiting.sort_by_key(|o| (o.updated_at, o.id.clone()));
+            ids.extend(
+                waiting
+                    .into_iter()
+                    .take(AWAITING_PER_PASS)
+                    .map(|o| o.id.clone()),
+            );
+            ids
         })
         .await;
     for id in ids {
@@ -238,6 +346,9 @@ pub async fn tick_all(app: &App) {
         tick_order(app, &id).await;
     }
     expire(app).await;
+    if !app.stopping() {
+        crate::opening::check_if_due(app).await;
+    }
 }
 
 /// Orders Eravon knows that Sulam does not (a buyer who did not come back
@@ -289,6 +400,7 @@ async fn enrol_unknown(app: &App, rows: Vec<crate::eravon::OrderRow>) {
                         open_tx: None,
                         claim_tx: None,
                         refund_tx: None,
+                        refund_at: None,
                         confirm_tx: None,
                         dispute_tx: None,
                         checkout: None,
@@ -323,7 +435,9 @@ pub async fn tick_order(app: &App, id: &str) {
             }
             let code = match &e {
                 FlowError::Unavailable(c) => c.clone(),
-                FlowError::BadRequest(c) | FlowError::Conflict(c) => (*c).to_string(),
+                FlowError::BadRequest(c) | FlowError::Conflict(c) | FlowError::Busy(c) => {
+                    (*c).to_string()
+                }
                 FlowError::NotFound => "not_found".into(),
             };
             let now = app.now();
@@ -382,6 +496,16 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 }
                 _ => Ok(()),
             }
+        }
+        // Flagged only because the payers could not be read (no endpoint
+        // answered): screened again on a later pass, at most every
+        // [`RESCREEN_SECS`], until it clears or a real flag appears. Any
+        // other flag waits for the operator.
+        OrderStatus::Flagged
+            if o.flag.as_deref() == Some(screening::PAYER_UNREAD)
+                && app.now() - o.updated_at >= RESCREEN_SECS =>
+        {
+            screen(app, &o, None).await
         }
         OrderStatus::Flagged => Ok(()),
         // Never opened, so only read (no `--send`). Watched until the chain
@@ -449,7 +573,8 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 "completed" => completed(app, id, &row).await,
                 // A claim that landed before a crash, then a dispute.
                 "ruled" | "settled" => dispute_closed(app, id, &row).await,
-                "refunded" | "cancelled" | "expired" | "revoked" => {
+                "refunded" => refund_landed(app, id, "refunded").await,
+                "cancelled" | "expired" | "revoked" => {
                     end(app, id, OrderStatus::Refunded, &row.state).await
                 }
                 _ => Ok(()),
@@ -470,7 +595,7 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 "awaitConfirm" if row.overdue || (row.deadline > 0 && now > row.deadline) => {
                     advance(app, &o, &row, Note::ReleasePending).await
                 }
-                "refunded" => end(app, id, OrderStatus::Refunded, "refunded").await,
+                "refunded" => refund_landed(app, id, "refunded").await,
                 "ruled" | "settled" => dispute_closed(app, id, &row).await,
                 "disputed" | "lapsed" => {
                     let n = Note::OperatorCheck(row.state.clone());
@@ -484,7 +609,8 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
             let row = app.eravon.order_show(&o.instance).await?;
             note_state(app, id, &row.state).await?;
             match row.state.as_str() {
-                "refunded" | "cancelled" | "expired" | "revoked" => {
+                "refunded" => refund_landed(app, id, "refunded").await,
+                "cancelled" | "expired" | "revoked" => {
                     end(app, id, OrderStatus::Refunded, &row.state).await
                 }
                 "awaitDelivery" => advance(app, &o, &row, Note::T1Pending).await,
@@ -502,7 +628,7 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
             let row = app.eravon.order_show(&o.instance).await?;
             note_state(app, id, &row.state).await?;
             match row.state.as_str() {
-                "refunded" => return end(app, id, OrderStatus::Refunded, "refunded").await,
+                "refunded" => return refund_landed(app, id, "refunded").await,
                 s if seller_can_refund(s) => {}
                 // A ruling wins over a pending refund (docs/design/control.md#disputes).
                 "ruled" | "settled" => return ruled_after_refund_request(app, id, &row).await,
@@ -531,22 +657,126 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
             if !app.eravon.sends() {
                 return update(app, id, |o| o.note = Note::SendingOff).await;
             }
+            if refund_waits(app, &o).await? {
+                return Ok(());
+            }
             match app.eravon.refund(&o.instance).await {
-                Ok(s) if s.sent => {
-                    let tx = s.tx_hash.clone();
-                    update(app, id, |o| o.refund_tx = tx).await?;
-                    // Mined: the chain now reads `refunded`. Recorded here,
-                    // since a refunded order is not read again.
-                    if s.mined {
-                        note_state(app, id, "refunded").await?;
-                    }
-                    end(app, id, OrderStatus::Refunded, "refunded").await
-                }
+                Ok(s) if s.sent => refund_went_out(app, id, s.tx_hash, s.mined).await,
                 Ok(_) => update(app, id, |o| o.note = Note::RefundNotSent).await,
                 Err(e) => Err(e.into()),
             }
         }
+        // Refunded on chain, the money not yet seen leaving the order
+        // contract: read again, spaced by REFUND_RETRY_SECS.
+        OrderStatus::RefundOwed => {
+            if o.refund_at
+                .is_some_and(|t| app.now() - t < REFUND_RETRY_SECS)
+            {
+                return Ok(());
+            }
+            let why = if o.eravon_state.is_empty() {
+                "refunded".to_string()
+            } else {
+                o.eravon_state.clone()
+            };
+            refund_landed(app, id, &why).await
+        }
         OrderStatus::Refunded | OrderStatus::Expired | OrderStatus::Ended => Ok(()),
+    }
+}
+
+/// Spacing of refund retries: a refund sent but not on chain after this
+/// long is sent again; a refund owed in the order contract is read again
+/// after this long.
+pub const REFUND_RETRY_SECS: i64 = 600;
+
+/// Whether a refund sent earlier should still be given time. Past
+/// [`REFUND_RETRY_SECS`] it is stuck (E4 of the 2026-12-18 review): noted
+/// for the operator, logged once, and sent again by the caller.
+async fn refund_waits(app: &App, o: &OrderRec) -> Result<bool, FlowError> {
+    let Some(at) = o.refund_at else {
+        return Ok(false);
+    };
+    if app.now() - at < REFUND_RETRY_SECS {
+        return Ok(true);
+    }
+    if o.note != Note::RefundStuck {
+        crate::log::line("a refund sent earlier is not on chain yet; sending it again");
+    }
+    update(app, &o.id, |o| o.note = Note::RefundStuck).await?;
+    Ok(false)
+}
+
+/// A refund send went out. The order does not end here: it ends once the
+/// chain shows the refund and the money left the order contract
+/// ([`refund_landed`]), read now if the send was mined, else on a later pass.
+async fn refund_went_out(
+    app: &App,
+    id: &str,
+    tx: Option<String>,
+    mined: bool,
+) -> Result<(), FlowError> {
+    let now = app.now();
+    update(app, id, |o| {
+        if tx.is_some() {
+            o.refund_tx = tx;
+        }
+        o.refund_at = Some(now);
+        if o.note != Note::RefundStuck {
+            o.note = Note::RefundSent;
+        }
+    })
+    .await?;
+    if mined {
+        note_state(app, id, "refunded").await?;
+        return refund_landed(app, id, "refunded").await;
+    }
+    Ok(())
+}
+
+/// The chain shows the case refunded the buyer (`why`: the state it read).
+/// The credential goes at once. The order ends as `Refunded` only once
+/// nothing is owed to the buyer in the order contract (crate::refunds);
+/// else it waits as `RefundOwed` and is read again.
+async fn refund_landed(app: &App, id: &str, why: &str) -> Result<(), FlowError> {
+    let o = order(app, id).await?;
+    match crate::refunds::owed_to_buyer(&app.cfg, &o.instance, &o.case_id).await {
+        Ok(0) => {
+            if o.status == OrderStatus::RefundOwed {
+                crate::log::line("refund owed in the order contract has left it");
+            }
+            end(app, id, OrderStatus::Refunded, why).await
+        }
+        read => {
+            let note = match &read {
+                Ok(_) => Note::RefundOwed,
+                Err(_) => Note::RefundUnread,
+            };
+            if o.status != OrderStatus::RefundOwed || o.note != note {
+                crate::log::line(&match &read {
+                    Ok(_) => "refunded on chain, but the push to the buyer failed; the money waits in the order contract".to_string(),
+                    Err(why) => format!("refunded on chain; what the order contract still owes the buyer was not read ({why})"),
+                });
+            }
+            let now = app.now();
+            app.write(|d| {
+                let cred = d.orders.get(id).and_then(|o| o.credential_id.clone());
+                if let Some(c) = cred {
+                    d.revoke_credential(&c, now);
+                }
+                if let Some(o) = d.orders.get_mut(id) {
+                    o.status = OrderStatus::RefundOwed;
+                    o.note = note;
+                    o.refund_at = Some(now);
+                    o.buyer_key = None;
+                    o.buyer_payout = None;
+                    o.updated_at = now;
+                }
+            })
+            .await?;
+            forget_delivery(app, id);
+            Ok(())
+        }
     }
 }
 
@@ -678,17 +908,13 @@ async fn refund_not_accepted(app: &App, o: &OrderRec) -> Result<(), FlowError> {
     if !app.eravon.sends() {
         return update(app, id, |o| o.note = Note::JudgeNotAccepted(None)).await;
     }
+    if refund_waits(app, o).await? {
+        return Ok(());
+    }
     match app.eravon.refund(&o.instance).await {
         Ok(s) if s.sent => {
-            let tx = s.tx_hash.clone();
-            update(app, id, |o| o.refund_tx = tx).await?;
-            // Mined: the chain now reads `refunded`. Recorded here, since a
-            // refunded order is not read again.
-            if s.mined {
-                note_state(app, id, "refunded").await?;
-            }
             crate::log::line("refund sent: the judge did not accept the case");
-            end(app, id, OrderStatus::Refunded, "refunded").await
+            refund_went_out(app, id, s.tx_hash, s.mined).await
         }
         Ok(_) => update(app, id, |o| o.note = Note::JudgeNotAccepted(None)).await,
         Err(EravonError::Stopping) => Err(stopping()),
@@ -706,18 +932,24 @@ async fn note_state(app: &App, id: &str, state: &str) -> Result<(), FlowError> {
 
 /// Screening before opening. `opened_tx`: the case is open already.
 async fn screen(app: &App, o: &OrderRec, opened_tx: Option<String>) -> Result<(), FlowError> {
+    // Screened whether or not the plan is known (Finding 5 of the
+    // 2026-12-18 review): an order whose plan the operator sets later must
+    // not reach `approve` unscreened.
+    let screened = screen_addresses(app, o).await;
     let flag = if o.plan_id.as_ref().and_then(|p| app.cfg.plan(p)).is_none() {
-        Some("plan_unknown".to_string())
+        Some(match screened {
+            None => PLAN_UNKNOWN.to_string(),
+            Some(r) => format!("{PLAN_UNKNOWN}+{r}"),
+        })
     } else {
-        let addrs: Vec<&str> = [o.buyer_key.as_deref(), o.buyer_payout.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect();
-        screening::check(app, &addrs, &o.instance, o.created_at).await
+        screened
     };
     match flag {
         Some(reason) => {
-            crate::log::line(&format!("order flagged by screening: {reason}"));
+            // Logged once per flag, not on each screening again.
+            if o.flag.as_deref() != Some(reason.as_str()) {
+                crate::log::line(&format!("order flagged by screening: {reason}"));
+            }
             update(app, &o.id, |o| {
                 o.status = OrderStatus::Flagged;
                 o.flag = Some(reason);
@@ -737,6 +969,24 @@ async fn screen(app: &App, o: &OrderRec, opened_tx: Option<String>) -> Result<()
             Ok(())
         }
     }
+}
+
+/// How long an order flagged `payer_unread` waits before it is screened
+/// again.
+pub const RESCREEN_SECS: i64 = 300;
+
+/// The flag of an order whose plan is not known, alone or before the
+/// screening flag (`plan_unknown+<flag>`).
+pub const PLAN_UNKNOWN: &str = "plan_unknown";
+
+/// Screens the order's buyer key and refund address (as far as known) and
+/// the wallets that paid its budget address: the screening flag, if any.
+async fn screen_addresses(app: &App, o: &OrderRec) -> Option<String> {
+    let addrs: Vec<&str> = [o.buyer_key.as_deref(), o.buyer_payout.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect();
+    screening::check(app, &addrs, &o.instance, o.created_at).await
 }
 
 /// The operator's decision on a flagged order. `plan` sets the plan of an
@@ -763,6 +1013,29 @@ pub async fn decide(
         let plan_id = plan.map(String::from).or(o.plan_id.clone());
         if approve && plan_id.is_none() {
             return Err(FlowError::BadRequest("plan_needed"));
+        }
+        // Approving an order flagged only for its plan is not an approval
+        // of its screening (Finding 5): it is screened again now, with the
+        // plan set. A new flag leaves it for the operator, who decides on
+        // that flag in turn.
+        if approve
+            && o.flag
+                .as_deref()
+                .is_some_and(|f| f.starts_with(PLAN_UNKNOWN))
+        {
+            let again = screen_addresses(app, &o).await;
+            if let Some(reason) = again {
+                let r = reason.clone();
+                update(app, id, |o| {
+                    o.plan_id = plan_id;
+                    o.flag = Some(r);
+                })
+                .await?;
+                crate::log::line(&format!(
+                    "plan set; the order stays flagged by screening: {reason}"
+                ));
+                return Err(FlowError::Conflict("flagged_by_screening"));
+            }
         }
         update(app, id, |o| {
             o.plan_id = plan_id;
@@ -793,7 +1066,7 @@ async fn opened(app: &App, id: &str, tx: Option<String>) -> Result<(), FlowError
     let Some(plan) = o.plan_id.as_ref().and_then(|p| app.cfg.plan(p)).cloned() else {
         return update(app, id, |o| {
             o.status = OrderStatus::Flagged;
-            o.flag = Some("plan_unknown".into());
+            o.flag = Some(PLAN_UNKNOWN.into());
         })
         .await;
     };
@@ -958,18 +1231,9 @@ async fn apply_outcome(
 ) -> Result<(), FlowError> {
     let tx = row.event_tx("Ruled").or_else(|| row.event_tx("Closed"));
     if seller_bps == 0 {
-        let now = app.now();
-        let why = row.state.clone();
-        app.write(|d| {
-            close(d, id, OrderStatus::Refunded, &why, now);
-            if let Some(o) = d.orders.get_mut(id) {
-                o.dispute_tx = tx;
-            }
-        })
-        .await?;
-        forget_delivery(app, id);
+        update(app, id, |o| o.dispute_tx = tx).await?;
         crate::log::line("dispute closed; buyer refunded in full");
-        return Ok(());
+        return refund_landed(app, id, &row.state).await;
     }
     lift(app, id, Some(seller_bps), tx).await?;
     if seller_bps >= crate::rpc::FULL_BPS {
@@ -1132,7 +1396,9 @@ pub async fn request_refund(app: &App, checkout_hash: &str) -> Result<(), FlowEr
             return Err(FlowError::Conflict("in_dispute"));
         }
         match o.status {
-            OrderStatus::RefundRequested | OrderStatus::Refunded => return Ok(()),
+            OrderStatus::RefundRequested | OrderStatus::RefundOwed | OrderStatus::Refunded => {
+                return Ok(());
+            }
             OrderStatus::Opened => {}
             OrderStatus::Delivered
                 if o.delivered_at.is_some_and(|t| now < t + REFUND_WINDOW_SECS) => {}
@@ -1176,17 +1442,32 @@ pub async fn request_refund(app: &App, checkout_hash: &str) -> Result<(), FlowEr
     Ok(())
 }
 
+/// What "Keep and unlock" did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    /// The cap is lifted.
+    Unlocked,
+    /// No signature: the buyer confirms in the Eravon app.
+    ConfirmInEravon,
+    /// The signed confirmation was sent but is not seen on chain yet; the
+    /// cap lifts once the chain shows the order completed.
+    Pending,
+}
+
 /// "Keep and unlock". Without a signature the buyer confirms in the Eravon
 /// app and the watcher sees it on chain. With Eravon's signed confirmation
 /// (`buyer-confirm` signs a `confirmBySig`), the server relays it with
-/// `seller-confirm-bysig` so the buyer pays no gas.
-pub async fn keep(app: &App, checkout_hash: &str, sig: Option<&str>) -> Result<bool, FlowError> {
+/// `seller-confirm-bysig` so the buyer pays no gas. The cap lifts only once
+/// the confirmation is mined, or the chain reads the order `completed`
+/// (Finding 8 of the 2026-12-18 review): a send that is dropped or
+/// overtaken by a dispute leaves the cap where it was.
+pub async fn keep(app: &App, checkout_hash: &str, sig: Option<&str>) -> Result<Kept, FlowError> {
     let o = app
         .read(|d| d.order_by_checkout(checkout_hash).cloned())
         .await
         .ok_or(FlowError::NotFound)?;
     match o.status {
-        OrderStatus::Unlocked => return Ok(true),
+        OrderStatus::Unlocked => return Ok(Kept::Unlocked),
         OrderStatus::Delivered if in_dispute(&o) => {
             return Err(FlowError::Conflict("in_dispute"));
         }
@@ -1194,7 +1475,7 @@ pub async fn keep(app: &App, checkout_hash: &str, sig: Option<&str>) -> Result<b
         _ => return Err(FlowError::Conflict("not_delivered")),
     }
     let Some(sig) = sig else {
-        return Ok(false);
+        return Ok(Kept::ConfirmInEravon);
     };
     let s = sig.trim();
     let hex = s.strip_prefix("0x").unwrap_or("");
@@ -1218,9 +1499,25 @@ pub async fn keep(app: &App, checkout_hash: &str, sig: Option<&str>) -> Result<b
         return Err(FlowError::Unavailable("confirm_not_sent".into()));
     }
     let tx = sent.tx_hash.clone();
-    update(app, &o.id, |o| o.confirm_tx = tx).await?;
-    unlock(app, &o.id).await?;
-    Ok(true)
+    update(app, &o.id, |o| {
+        o.confirm_tx = tx;
+        o.note = Note::ConfirmSent;
+    })
+    .await?;
+    if sent.mined {
+        unlock(app, &o.id).await?;
+        return Ok(Kept::Unlocked);
+    }
+    // Not waited for: the chain as it is now decides; else the watcher's
+    // next read of the order (`completed`) lifts the cap.
+    if let Ok(row) = app.eravon.order_show(&o.instance).await {
+        note_state(app, &o.id, &row.state).await?;
+        if row.state == "completed" {
+            completed(app, &o.id, &row).await?;
+            return Ok(Kept::Unlocked);
+        }
+    }
+    Ok(Kept::Pending)
 }
 
 /// Expiry: a credential whose time is up is revoked; the order's wallet
@@ -1232,7 +1529,9 @@ pub async fn expire(app: &App) {
             let due: Vec<String> = d
                 .orders
                 .values()
-                .filter(|o| !o.status.terminal())
+                // A refund still owed is not an expired subscription: it
+                // stays shown until the money left the contract.
+                .filter(|o| !o.status.terminal() && o.status != OrderStatus::RefundOwed)
                 .filter(|o| {
                     o.credential_id
                         .as_ref()

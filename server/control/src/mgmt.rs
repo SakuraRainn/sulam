@@ -44,6 +44,31 @@ use crate::util;
 
 /// Largest management request body (a report with many credentials).
 pub const BODY_LIMIT: usize = 8 * 1024 * 1024;
+/// Largest `/v1/join` body: a CSR and the node's endpoints.
+pub const JOIN_BODY_LIMIT: usize = 16 * 1024;
+/// Connections the management listener serves at once: a long poll and a
+/// report for each node, and room to spare.
+pub const MAX_CONNS: usize = 512;
+
+/// Decides from the headers and the client certificate, before any body is
+/// read (Finding 4 of the 2026-12-18 review): `/v1/join` takes a small
+/// body; every other path needs a node certificate (rustls has checked it
+/// against the CA) first. The node table is checked after, in [`handle`].
+pub fn gate(_method: &str, path: &str, peer: Option<&[u8]>) -> Result<usize, Resp> {
+    if path == PATH_JOIN {
+        return Ok(JOIN_BODY_LIMIT);
+    }
+    let Some(der) = peer else {
+        return Err(Resp::error(401, "client_certificate_required"));
+    };
+    if pki::node_id_of_cert(der).is_none() {
+        return Err(Resp::error(401, "bad_certificate"));
+    }
+    Ok(BODY_LIMIT)
+}
+
+/// The management listener's limits.
+pub const LIMITS: crate::http::Limits = crate::http::Limits::new(MAX_CONNS, gate);
 
 pub async fn handle(app: Arc<App>, peer: Option<Vec<u8>>, req: Req) -> Resp {
     match (req.method.as_str(), req.path.as_str()) {

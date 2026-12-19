@@ -47,7 +47,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -171,6 +171,12 @@ pub struct Eravon {
     /// One `eravon` at a time: the data root has one writer
     /// (CLI-SCHEMA.md §4, `E_STORE_LOCKED`).
     lock: tokio::sync::Mutex<()>,
+    /// Runs of the order flow waiting for [`Eravon::lock`].
+    /// A receipt paste waits until there are none (Finding 2 of the
+    /// 2026-12-18 review).
+    flow_waiting: AtomicUsize,
+    /// One receipt paste at a time waits for its turn.
+    paste_turn: tokio::sync::Mutex<()>,
     /// Set when the server stops: runs already started finish, no new one
     /// starts.
     stopping: AtomicBool,
@@ -188,6 +194,9 @@ pub struct Pasted {
     pub case_id: String,
     pub buyer_key: String,
     pub open_by: u64,
+    /// The product opens on payment: this run may have opened the order
+    /// before screening (`opens`, CLI-SCHEMA.md:1287).
+    pub opens: bool,
 }
 
 /// What `seller-watch --id` answers (pre-opening state of one order).
@@ -313,6 +322,8 @@ impl Eravon {
             cfg,
             workdir,
             lock: tokio::sync::Mutex::new(()),
+            flow_waiting: AtomicUsize::new(0),
+            paste_turn: tokio::sync::Mutex::new(()),
             stopping: AtomicBool::new(false),
             clock,
         })
@@ -342,6 +353,16 @@ impl Eravon {
 
     /// Runs `eravon <verb> --data … --now … [--passcode-file …] <args>`.
     pub async fn run(&self, verb: &str, args: &[(String, String)]) -> Result<Value, EravonError> {
+        self.run_as(verb, args, false).await
+    }
+
+    /// [`Eravon::run`]; `low`: give way to the order flow's runs.
+    async fn run_as(
+        &self,
+        verb: &str,
+        args: &[(String, String)],
+        low: bool,
+    ) -> Result<Value, EravonError> {
         let mut all: Vec<String> = vec![
             "--data".into(),
             self.cfg.data.display().to_string(),
@@ -356,11 +377,49 @@ impl Eravon {
             all.push(k.clone());
             all.push(v.clone());
         }
-        self.exec(verb, &all).await
+        if low {
+            self.exec_low(verb, &all).await
+        } else {
+            self.exec(verb, &all).await
+        }
     }
 
     async fn exec(&self, verb: &str, args: &[String]) -> Result<Value, EravonError> {
-        let _one = self.lock.lock().await;
+        let waiting = Waiting::new(&self.flow_waiting);
+        let one = self.lock.lock().await;
+        drop(waiting);
+        self.exec_held(one, verb, args).await
+    }
+
+    /// A run that gives way: it starts only when no order-flow run waits,
+    /// so the flow waits at most for one such run between two of its own
+    /// steps. It waits at most one run's timeout for its turn.
+    async fn exec_low(&self, verb: &str, args: &[String]) -> Result<Value, EravonError> {
+        let _turn = self.paste_turn.lock().await;
+        let until = tokio::time::Instant::now() + Duration::from_secs(self.cfg.timeout_secs);
+        let one = loop {
+            if self.stopping.load(Ordering::SeqCst) {
+                return Err(EravonError::Stopping);
+            }
+            if self.flow_waiting.load(Ordering::SeqCst) == 0
+                && let Ok(g) = self.lock.try_lock()
+            {
+                break g;
+            }
+            if tokio::time::Instant::now() >= until {
+                return Err(EravonError::Timeout);
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        self.exec_held(one, verb, args).await
+    }
+
+    async fn exec_held(
+        &self,
+        _one: tokio::sync::MutexGuard<'_, ()>,
+        verb: &str,
+        args: &[String],
+    ) -> Result<Value, EravonError> {
         if self.stopping.load(Ordering::SeqCst) {
             return Err(EravonError::Stopping);
         }
@@ -437,8 +496,13 @@ impl Eravon {
     /// listing and terms and records the order (CLI-SCHEMA.md §5; manual §5.13 step ①②).
     /// The text must already have passed [`ReceiptPeek::parse`].
     pub async fn receipt_paste(&self, receipt: &ReceiptPeek) -> Result<Pasted, EravonError> {
+        // Anyone with a checkout can paste: it gives way to the order flow.
         let v = self
-            .run("seller-receipt-paste", &[arg("--receipt", &receipt.text)])
+            .run_as(
+                "seller-receipt-paste",
+                &[arg("--receipt", &receipt.text)],
+                true,
+            )
             .await?;
         Ok(Pasted {
             id: need_str(&v, "id")?,
@@ -446,7 +510,20 @@ impl Eravon {
             case_id: str_of(&v, "caseId"),
             buyer_key: str_of(&v, "buyerKey"),
             open_by: v.get("openBy").and_then(Value::as_u64).unwrap_or(0),
+            opens: v.get("opens").and_then(Value::as_bool) == Some(true),
         })
+    }
+
+    /// Eravon's "Open on payment" for the seller seat: `seller-payways-set`
+    /// with no setting given saves nothing new and answers the saved
+    /// settings (`saved.autoOpen`; v0.1.5 crates/eravon-cli/src/seller/desk.rs
+    /// `payways_set`). Local; sends nothing.
+    pub async fn auto_open(&self) -> Result<bool, EravonError> {
+        let v = self.run("seller-payways-set", &[]).await?;
+        v.get("saved")
+            .and_then(|s| s.get("autoOpen"))
+            .and_then(Value::as_bool)
+            .ok_or_else(|| EravonError::BadAnswer("seller-payways-set: no saved.autoOpen".into()))
     }
 
     /// `seller-watch --id <id>`: reads one order's budget address on chain.
@@ -762,6 +839,22 @@ pub fn passcode_path(
     match credentials_dir {
         Some(d) if !d.is_empty() => Some(PathBuf::from(d).join(PASSCODE_CREDENTIAL)),
         _ => configured.map(Path::to_path_buf),
+    }
+}
+
+/// Counts an order-flow run waiting for the lock, until dropped.
+struct Waiting<'a>(&'a AtomicUsize);
+
+impl<'a> Waiting<'a> {
+    fn new(n: &'a AtomicUsize) -> Waiting<'a> {
+        n.fetch_add(1, Ordering::SeqCst);
+        Waiting(n)
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 

@@ -922,7 +922,10 @@ async fn receipt_of_another_checkout_is_refused() {
         app.read(|d| d.orders[ORDER_ID].checkout.clone()).await,
         Some(h1)
     );
-    assert_eq!(app.read(|d| d.checkouts[&h2].order_id.clone()).await, None);
+    assert!(
+        !app.read(|d| d.checkouts.contains_key(&h2)).await,
+        "unbound: not stored"
+    );
 
     // The second checkout sees no order and cannot refund it.
     let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c2}"), &Value::Null).await;
@@ -1044,7 +1047,10 @@ async fn order_page_form_refuses_a_bad_receipt() {
 
     assert!(app.read(|d| d.orders.is_empty()).await);
     let h = sulam_control::util::sha256_hex(c.as_bytes());
-    assert_eq!(app.read(|d| d.checkouts[&h].order_id.clone()).await, None);
+    assert!(
+        !app.read(|d| d.checkouts.contains_key(&h)).await,
+        "unbound: not stored"
+    );
 
     // An unknown checkout gets no order page.
     let (s, _, page) = receipt_form(&app, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", &r).await;
@@ -1085,7 +1091,10 @@ async fn order_page_form_refuses_a_receipt_of_another_checkout() {
         app.read(|d| d.orders[ORDER_ID].checkout.clone()).await,
         Some(h1)
     );
-    assert_eq!(app.read(|d| d.checkouts[&h2].order_id.clone()).await, None);
+    assert!(
+        !app.read(|d| d.checkouts.contains_key(&h2)).await,
+        "unbound: not stored"
+    );
 }
 
 /// "Payment not confirmed" says where Eravon gives the receipt and leads
@@ -1139,7 +1148,8 @@ async fn unbound_checkout_is_kept_for_the_open_window_plus_a_day() {
     let h = sulam_control::util::sha256_hex(c.as_bytes());
     env.clock.set(T0 + 3 * 86_400);
     orders::tick_all(&app).await;
-    assert!(app.read(|d| d.checkouts.contains_key(&h)).await, "kept");
+    let (s, _, _) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert_eq!(s, 200, "kept");
     let (s, location, page) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
     assert_eq!(
         (s, location.as_str()),
@@ -1166,16 +1176,20 @@ async fn unbound_checkout_is_deleted_after_the_open_window_plus_a_day() {
     // Past the old one day, still kept.
     env.clock.set(T0 + 2 * 86_400);
     orders::tick_all(&app).await;
-    assert!(app.read(|d| d.checkouts.contains_key(&h)).await, "kept");
+    let (s, _, _) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert_eq!(s, 200, "kept");
     env.clock.set(T0 + 3 * 86_400 + 1);
     let (s, _, page) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
     assert_eq!(s, 404, "{page}");
-    assert!(page.contains("This order page has expired."), "{page}");
+    assert!(page.contains("the page has expired."), "{page}");
     assert!(app.read(|d| d.orders.is_empty()).await);
     orders::tick_all(&app).await;
-    assert!(!app.read(|d| d.checkouts.contains_key(&h)).await, "deleted");
+    assert!(
+        !app.read(|d| d.checkouts.contains_key(&h)).await,
+        "never stored"
+    );
     let (s, _, _) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
-    assert_eq!(s, 404);
+    assert_eq!(s, 404, "expired");
 }
 
 /// A plan published with a longer open window (7 days, recorded by the
@@ -1193,12 +1207,13 @@ async fn unbound_checkout_is_kept_for_its_plans_own_open_window() {
     assert_eq!(s, 200);
     assert_eq!(v["expires_in_secs"], json!(8 * 86_400));
     let c = v["checkout"].as_str().unwrap().to_string();
-    let h = sulam_control::util::sha256_hex(c.as_bytes());
+    let _h = sulam_control::util::sha256_hex(c.as_bytes());
     let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
     assert!(page.contains("deleted after 8 days"), "{page}");
     env.clock.set(T0 + 7 * 86_400);
     orders::tick_all(&app).await;
-    assert!(app.read(|d| d.checkouts.contains_key(&h)).await, "kept");
+    let (s, _, _) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert_eq!(s, 200, "kept");
     let (s, location, page) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
     assert_eq!(
         (s, location.as_str()),
@@ -1211,7 +1226,12 @@ async fn unbound_checkout_is_kept_for_its_plans_own_open_window() {
     let h = sulam_control::util::sha256_hex(c.as_bytes());
     env.clock.set(T0 + 15 * 86_400 + 1);
     orders::tick_all(&app).await;
-    assert!(!app.read(|d| d.checkouts.contains_key(&h)).await, "deleted");
+    assert!(
+        !app.read(|d| d.checkouts.contains_key(&h)).await,
+        "never stored"
+    );
+    let (s, _, _) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert_eq!(s, 404, "expired");
 }
 
 /// A shorter window shortens the lifetime too: a checkout of a plan whose
@@ -1272,19 +1292,19 @@ async fn signin_is_a_stub() {
     assert_eq!(v["plans"][0]["trial_cap_bytes"], json!(PLAN_BYTES / 10));
 }
 
-/// A refund sent but not waited for (`receipt.waited` false) keeps the last
-/// state read: the chain has not been seen to say `refunded`.
-#[tokio::test]
-async fn unmined_refund_keeps_the_last_chain_state() {
-    let env = Env::new("refund-unmined", true);
+/// A delivered order whose buyer asked for a refund, with `seller-refund`
+/// answering `sent` (mined if `mined`).
+async fn refund_asked(env: &Env, mined: bool) -> (std::sync::Arc<sulam_control::app::App>, String) {
     env.order_ready(BUYER);
     let app = env.open();
-    let c = opened_order(&env, &app, (sent_answer("claimDelivery", "0xc1"), 0)).await;
+    let c = opened_order(env, &app, (sent_answer("claimDelivery", "0xc1"), 0)).await;
     env.show("awaitConfirm", T0 + 3 * 86400);
     orders::tick_all(&app).await;
     assert_eq!(status(&app).await, OrderStatus::Delivered);
     let mut sent = sent_answer("refund", "0xref");
-    sent["receipt"] = json!({"waited": false});
+    if !mined {
+        sent["receipt"] = json!({"waited": false});
+    }
     env.answer(&format!("seller-refund@{INSTANCE}"), &sent, 0);
     let (s, v, _) = call(
         &app,
@@ -1294,11 +1314,119 @@ async fn unmined_refund_keeps_the_last_chain_state() {
     )
     .await;
     assert_eq!(s, 200, "{v}");
-    assert_eq!(status(&app).await, OrderStatus::Refunded);
+    (app, c)
+}
+
+async fn queued(app: &sulam_control::app::App) -> Vec<Value> {
+    let q = sulam_control::admin::run(app, sulam_control::admin::Cmd::Queue).await;
+    q["orders"].as_array().unwrap().clone()
+}
+
+/// A refund sent but not waited for (`receipt.waited` false) does not end
+/// the order (E4 of the 2026-12-18 review): it keeps the last state read
+/// and ends once the chain says `refunded`.
+#[tokio::test]
+async fn unmined_refund_ends_only_once_on_chain() {
+    let env = Env::new("refund-unmined", true);
+    let (app, _) = refund_asked(&env, false).await;
+    assert_eq!(status(&app).await, OrderStatus::RefundRequested);
+    assert_eq!(note(&app).await, "refund_sent");
     assert_eq!(
         app.read(|d| d.orders[ORDER_ID].eravon_state.clone()).await,
         "awaitConfirm"
     );
+    assert!(queued(&app).await.is_empty(), "not for the operator yet");
+    // A pass soon after: the chain still reads awaitConfirm; not sent again.
+    orders::tick_all(&app).await;
+    assert_eq!(env.calls().matches("seller-refund").count(), 1);
+    env.show("refunded", 0);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+}
+
+/// A refund still not on chain after REFUND_RETRY_SECS is stuck: it shows
+/// in the queue and is sent again.
+#[tokio::test]
+async fn a_stuck_refund_is_queued_and_sent_again() {
+    let env = Env::new("refund-stuck", true);
+    let (app, _) = refund_asked(&env, false).await;
+    env.clock.set(env.clock.now() + orders::REFUND_RETRY_SECS);
+    orders::tick_all(&app).await;
+    assert_eq!(env.calls().matches("seller-refund").count(), 2);
+    assert_eq!(status(&app).await, OrderStatus::RefundRequested);
+    assert_eq!(note(&app).await, "refund_stuck");
+    let q = queued(&app).await;
+    assert_eq!(q.len(), 1);
+    assert_eq!(q[0]["note"], "refund_stuck");
+    env.show("refunded", 0);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+}
+
+/// The refund is on chain but the push to the buyer's refund address
+/// failed: the order waits as RefundOwed, in the queue, and the page tells
+/// the buyer to take the money back; once it has left the contract the
+/// order ends as Refunded.
+#[tokio::test]
+async fn a_refund_left_in_the_contract_is_shown_until_taken_back() {
+    let env = Env::new("refund-owed", true);
+    env.chain.state.lock().unwrap().owed = 5_000_000;
+    let (app, c) = refund_asked(&env, true).await;
+    assert_eq!(status(&app).await, OrderStatus::RefundOwed);
+    assert_eq!(note(&app).await, "refund_owed");
+    let q = queued(&app).await;
+    assert_eq!((q.len(), q[0]["status"].as_str()), (1, Some("refund_owed")));
+    let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert!(page.contains("Take back"), "{page}");
+    assert!(
+        page.contains("waits for you in this order's escrow contract"),
+        "{page}"
+    );
+    assert!(
+        !page.contains(&REFUND_TO[2..]),
+        "G1: no refund address on the page"
+    );
+    let file = std::fs::read_to_string(env.cfg.state_dir.join("state.json")).unwrap();
+    assert!(
+        !file.contains(&REFUND_TO[2..]),
+        "the refund address is not stored"
+    );
+
+    // Not read again before REFUND_RETRY_SECS.
+    orders::tick_all(&app).await;
+    let asked = env.chain.asked().len();
+    orders::tick_all(&app).await;
+    assert_eq!(env.chain.asked().len(), asked);
+    assert_eq!(status(&app).await, OrderStatus::RefundOwed);
+    // The plan's end does not turn it into an expired subscription.
+    env.clock.set(env.clock.now() + 400 * 86_400);
+    orders::expire(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::RefundOwed);
+    // Read again: now nothing is owed.
+    env.chain.state.lock().unwrap().owed = 0;
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+    assert!(queued(&app).await.is_empty());
+}
+
+/// What the contract owes could not be read: the order does not end as
+/// Refunded; it waits as RefundOwed (note refund_unread) and is read again.
+#[tokio::test]
+async fn an_unread_refund_is_read_again() {
+    let env = Env::new("refund-unread", true);
+    let (app, c) = refund_asked(&env, false).await;
+    env.chain.state.lock().unwrap().down = true;
+    env.show("refunded", 0);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::RefundOwed);
+    assert_eq!(note(&app).await, "refund_unread");
+    let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert!(page.contains("Refund on chain"), "{page}");
+    assert!(!page.contains("Take back"), "{page}");
+    env.chain.state.lock().unwrap().down = false;
+    env.clock.set(env.clock.now() + orders::REFUND_RETRY_SECS);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
 }
 
 /// The buyer confirms in the Eravon app: the server sees `completed` with a
@@ -1369,7 +1497,8 @@ async fn buy_button_opens_an_order_page_with_the_pay_link() {
         home.contains(r#"action="/buy""#) && home.contains(r#"value="p100""#),
         "{home}"
     );
-    let before = app.read(|d| d.checkouts.len()).await;
+    // Finding 3: Buy writes nothing; the secret carries the plan.
+    let before = std::fs::read(app.store_path()).unwrap();
     let r = web::handle(app.clone(), Req::new("POST", "/buy", b"plan=p100")).await;
     assert_eq!(r.status, 303);
     let loc = r
@@ -1379,7 +1508,7 @@ async fn buy_button_opens_an_order_page_with_the_pay_link() {
         .map(|(_, v)| v.clone())
         .unwrap();
     assert!(loc.starts_with("/order?c="), "{loc}");
-    assert_eq!(app.read(|d| d.checkouts.len()).await, before + 1);
+    assert_eq!(std::fs::read(app.store_path()).unwrap(), before);
     let (s, _, page) = call(&app, "GET", &loc, &Value::Null).await;
     assert_eq!(s, 200);
     assert!(page.contains("Pay in the Eravon app"), "{page}");
@@ -1390,7 +1519,7 @@ async fn buy_button_opens_an_order_page_with_the_pay_link() {
     );
     let r = web::handle(app.clone(), Req::new("POST", "/buy", b"plan=nope")).await;
     assert_eq!(r.status, 404);
-    assert_eq!(app.read(|d| d.checkouts.len()).await, before + 1);
+    assert_eq!(std::fs::read(app.store_path()).unwrap(), before);
 }
 
 /// docs/design/control.md#plans: a plan taken out of `sulam.toml` stays in
@@ -1412,6 +1541,8 @@ async fn a_plan_no_longer_for_sale_is_not_sold_but_its_orders_are_served() {
         terms_hashes: vec![format!("0x{}", "bb".repeat(32))],
         for_sale: true,
         open_window_secs: None,
+        expiry: None,
+        order_limit: None,
     });
     env.cfg.plans.push(Plan {
         id: "p2".into(),
@@ -1423,6 +1554,8 @@ async fn a_plan_no_longer_for_sale_is_not_sold_but_its_orders_are_served() {
         terms_hashes: vec![format!("0x{}", "dd".repeat(32))],
         for_sale: true,
         open_window_secs: None,
+        expiry: None,
+        order_limit: None,
     });
     // A buyer pressed Buy while p100 was for sale ...
     let c = checkout(&env.open()).await;
@@ -2598,4 +2731,301 @@ async fn a_refund_every_node_refused_is_sent_again_next_pass() {
             .count(),
         2
     );
+}
+
+/// Finding 3 of the 2026-12-18 review: a checkout is stored only when an
+/// order binds it, and bound checkouts still waiting for payment are
+/// capped per plan: past the cap a receipt for a new order is answered
+/// "busy" (429) and Eravon is not run; a forged secret is no checkout.
+#[tokio::test]
+async fn unpaid_bound_checkouts_are_capped_and_forged_secrets_refused() {
+    let env = Env::new("unpaid-cap", true);
+    env.order_ready(BUYER);
+    env.watch("awaiting", "");
+    let app = env.open();
+    let c = checkout(&app).await;
+    let (s, _, page) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 303, "{page}");
+    assert_eq!(status(&app).await, OrderStatus::AwaitingPayment);
+    // Fill the plan's cap with copies of that unpaid order.
+    app.write(|d| {
+        let o = d.orders[ORDER_ID].clone();
+        let co = d.checkouts.values().next().unwrap().clone();
+        for i in 1..sulam_control::checkout::MAX_UNPAID_PER_PLAN {
+            let id = format!("junk{i}");
+            let h = format!("{i:064x}");
+            let mut o = o.clone();
+            o.id = id.clone();
+            o.checkout = Some(h.clone());
+            d.orders.insert(id.clone(), o);
+            let mut co = co.clone();
+            co.order_id = Some(id);
+            d.checkouts.insert(h, co);
+        }
+    })
+    .await
+    .unwrap();
+    let pastes = |e: &Env| e.calls().matches("seller-receipt-paste").count();
+    let before = pastes(&env);
+    let c2 = checkout(&app).await;
+    let (s, _, page) = receipt_form(&app, &c2, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 429, "{page}");
+    assert!(page.contains("Try again in a few minutes"), "{page}");
+    assert_eq!(pastes(&env), before, "eravon not run");
+    // The bound checkout itself still takes its receipt again (a reload).
+    let (s, _, page) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 303, "{page}");
+
+    // A secret this server did not make is no checkout.
+    let mut raw = sulam_control::util::b64url_decode(&c2).unwrap();
+    raw[3] ^= 1;
+    let forged = sulam_control::util::b64url(&raw);
+    let (s, _, _) = call(&app, "GET", &format!("/order?c={forged}"), &Value::Null).await;
+    assert_eq!(s, 404);
+}
+
+/// Finding 2 of the 2026-12-18 review: a paste holds no order-flow lock
+/// while Eravon checks it, a second paste for the same checkout is "busy"
+/// meanwhile, and a paste waiting for Eravon gives way to the watcher's
+/// next run.
+#[tokio::test]
+async fn pastes_give_way_to_the_order_flow() {
+    let env = Env::new("paste-way", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = checkout(&app).await;
+
+    // A paste held inside Eravon: the order-flow lock is free.
+    env.hold("seller-receipt-paste");
+    let (a, c1) = (app.clone(), c.clone());
+    let first = tokio::spawn(async move {
+        orders::accept_receipt(&a, Some(&c1), &receipt(TERMS, BUYER), None, None).await
+    });
+    env.started("seller-receipt-paste").await;
+    let free = tokio::time::timeout(std::time::Duration::from_millis(200), app.flow_step()).await;
+    assert!(matches!(free, Ok(Some(_))), "flow lock held by a paste");
+    drop(free);
+    let again = orders::accept_receipt(&app, Some(&c), &receipt(TERMS, BUYER), None, None).await;
+    assert_eq!(again, Err(orders::FlowError::Busy("busy")));
+    env.release("seller-receipt-paste");
+    first.await.unwrap().unwrap();
+
+    // The watcher's scan is held; a paste waits for Eravon; when the scan
+    // ends, the watcher's next run (the list) goes before the paste.
+    let _ = std::fs::remove_file(env.fake_dir().join("calls.log"));
+    env.hold("seller-watch");
+    let a = app.clone();
+    let pass = tokio::spawn(async move { orders::tick_all(&a).await });
+    env.started("seller-watch").await;
+    let (a, c2) = (app.clone(), checkout(&app).await);
+    let paste = tokio::spawn(async move {
+        orders::accept_receipt(&a, Some(&c2), &receipt(TERMS, BUYER), None, None).await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    env.release("seller-watch");
+    pass.await.unwrap();
+    let _ = paste.await.unwrap();
+    let calls = env.calls();
+    let at = |v: &str| {
+        calls
+            .find(v)
+            .unwrap_or_else(|| panic!("{v} not run: {calls}"))
+    };
+    assert!(
+        at("seller-order-list") < at("seller-receipt-paste"),
+        "{calls}"
+    );
+}
+
+/// Finding 2: unpaid orders are read a few per pass, oldest read first,
+/// after the orders that are paid or open.
+#[tokio::test]
+async fn a_pass_reads_only_a_few_unpaid_orders() {
+    let env = Env::new("few-unpaid", true);
+    env.order_ready(BUYER);
+    env.watch("awaiting", "");
+    let app = env.open();
+    let c = checkout(&app).await;
+    let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 303);
+    app.write(|d| {
+        let o = d.orders[ORDER_ID].clone();
+        for i in 0..30 {
+            let mut o = o.clone();
+            o.id = format!("w{i:02}");
+            o.checkout = None;
+            o.updated_at = T0 - 1_000 + i;
+            d.orders.insert(o.id.clone(), o);
+        }
+    })
+    .await
+    .unwrap();
+    let _ = std::fs::remove_file(env.fake_dir().join("calls.log"));
+    orders::tick_all(&app).await;
+    let reads = env
+        .calls()
+        .lines()
+        .filter(|l| l.starts_with("seller-watch") && l.contains("--id"))
+        .count();
+    assert_eq!(reads, orders::AWAITING_PER_PASS);
+    // The oldest read first: w00..w19 now, the rest next pass.
+    let read = |e: &Env, id: &str| {
+        e.calls()
+            .lines()
+            .any(|l| l.ends_with(&format!("--id {id}")))
+    };
+    assert!(read(&env, "w00") && read(&env, "w19"), "{}", env.calls());
+    assert!(!read(&env, "w25"));
+    let _ = std::fs::remove_file(env.fake_dir().join("calls.log"));
+    orders::tick_all(&app).await;
+    assert!(read(&env, "w25"), "{}", env.calls());
+}
+
+/// Finding 5 of the 2026-12-18 review: an order found on chain whose plan
+/// is not known is screened all the same. Its flag carries both reasons,
+/// the queue says its refund address is not known, and approving it with
+/// a plan does not approve its screening: it stays flagged until the
+/// operator approves again.
+#[tokio::test]
+async fn an_order_of_an_unknown_plan_is_still_screened() {
+    use sulam_control::admin::{Cmd, run};
+    let env = Env::new("unknown-screened", true);
+    env.order_ready(BAD_BUYER);
+    env.answer(
+        "seller-order-list",
+        &json!({"ok": true, "agreement": "single", "count": 1, "foreign": 0, "rows": [
+            {"record": ORDER_ID, "instance": INSTANCE, "caseId": CASE, "state": "awaitDeploy", "deadline": 0, "buyer": BAD_BUYER, "chainId": 11155111}]}),
+        0,
+    );
+    let app = env.open();
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Flagged);
+    let flag = || async { app.read(|d| d.orders[ORDER_ID].flag.clone()).await };
+    assert_eq!(
+        flag().await.as_deref(),
+        Some("plan_unknown+sanctions_list_match")
+    );
+    let q = run(&app, Cmd::Queue).await;
+    assert_eq!(q["orders"][0]["payout_address"], "not_known", "{q}");
+
+    assert_eq!(
+        orders::decide(&app, ORDER_ID, true, Some("p100")).await,
+        Err(orders::FlowError::Conflict("flagged_by_screening"))
+    );
+    assert_eq!(status(&app).await, OrderStatus::Flagged);
+    assert_eq!(flag().await.as_deref(), Some("sanctions_list_match"));
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].plan_id.clone())
+            .await
+            .as_deref(),
+        Some("p100")
+    );
+    assert!(!env.calls().contains("--send true"), "never opened");
+    // A second approval is the operator's decision on the match itself.
+    orders::decide(&app, ORDER_ID, true, None).await.unwrap();
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+}
+
+/// Finding 8 of the 2026-12-18 review: Keep and unlock lifts the cap only
+/// once the relayed confirmation is mined, or the chain reads the order
+/// completed; a send not waited for leaves the cap at the trial share.
+#[tokio::test]
+async fn keep_lifts_the_cap_only_once_the_confirm_is_on_chain() {
+    let env = Env::new("keep-mined", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = delivered_order(&env, &app).await;
+    let mut sent = sent_answer("confirmBySig", "0xc0f");
+    sent["receipt"] = json!({"waited": false});
+    env.answer(&format!("seller-confirm-bysig@{INSTANCE}"), &sent, 0);
+    let sig = format!("0x{}", "1b".repeat(65));
+    let (s, v, _) = call(
+        &app,
+        "POST",
+        &format!("/api/orders/{c}/keep"),
+        &json!({"sig": sig}),
+    )
+    .await;
+    assert_eq!(
+        (s, v["status"].as_str()),
+        (202, Some("confirm_pending")),
+        "{v}"
+    );
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    assert_eq!(
+        cap(&app).await,
+        Some(PLAN_BYTES / 10),
+        "still the trial cap"
+    );
+    assert_eq!(
+        app.read(|d| d.orders[ORDER_ID].confirm_tx.clone())
+            .await
+            .as_deref(),
+        Some("0xc0f")
+    );
+    // The chain reads it completed: the next pass lifts the cap.
+    env.show("completed", 0);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Unlocked);
+    assert_eq!(cap(&app).await, Some(PLAN_BYTES));
+}
+
+/// Finding 11 of the 2026-12-18 review: the watcher reads Eravon's "Open
+/// on payment" at start and daily; while it reads on, receipts are
+/// refused and the queue warns. A paste that answers `opens: true` stops
+/// further pastes for that plan's terms.
+#[tokio::test]
+async fn open_on_payment_is_checked_daily_and_stops_pastes() {
+    use sulam_control::admin::{Cmd, run};
+    let env = Env::new("auto-open", true);
+    env.order_ready(BUYER);
+    env.answer("seller-payways-set", &payways(true), 0);
+    let app = env.open();
+    orders::tick_all(&app).await;
+    assert!(env.calls().contains("seller-payways-set"));
+    let q = run(&app, Cmd::Queue).await;
+    assert_eq!(q["auto_open"]["on"], true, "{q}");
+    assert!(
+        q["auto_open"]["warning"]
+            .as_str()
+            .unwrap()
+            .contains("Open on payment is on")
+    );
+    let c = checkout(&app).await;
+    let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 503);
+    assert!(!env.calls().contains("seller-receipt-paste"));
+
+    // Turned off: read again a day later; pastes work again.
+    env.answer("seller-payways-set", &payways(false), 0);
+    orders::tick_all(&app).await;
+    assert_eq!(
+        env.calls().matches("seller-payways-set").count(),
+        1,
+        "once a day"
+    );
+    env.clock.set(T0 + 86_400);
+    orders::tick_all(&app).await;
+    assert_eq!(run(&app, Cmd::Queue).await["auto_open"]["on"], false);
+
+    // A product of its own opened on payment: noted, its terms stopped.
+    let mut pasted: Value = serde_json::from_str(
+        &std::fs::read_to_string(env.fake_dir().join("seller-receipt-paste.json")).unwrap(),
+    )
+    .unwrap();
+    pasted["opens"] = json!(true);
+    env.answer("seller-receipt-paste", &pasted, 0);
+    let c = checkout(&app).await;
+    let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 303);
+    let q = run(&app, Cmd::Queue).await;
+    assert!(
+        q["auto_open"]["warning"]
+            .as_str()
+            .unwrap()
+            .contains("opened an order on payment")
+    );
+    let c = checkout(&app).await;
+    let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 503);
 }

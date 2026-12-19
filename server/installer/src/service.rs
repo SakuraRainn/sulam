@@ -998,6 +998,11 @@ fn control_plan(done: &PublishedPlan, for_sale: bool, symbol: &str) -> Result<Va
     if let Some(w) = done.open_window_secs {
         plan["open_window_secs"] = json!(w);
     }
+    // The published offer's expiry (step 9): the control server stops
+    // offering the plan before it (E5 of the 2026-12-18 review).
+    if let Some(e) = done.expiry {
+        plan["expiry"] = json!(e);
+    }
     // The order limit set in Eravon (step 9): Eravon opens this many
     // orders for the plan, then takes it off sale. Left out when it has
     // none.
@@ -2294,7 +2299,80 @@ price = "5"
         // never read.
         ctx.state.seller.plans[2].open_window_secs = Some(7 * 86_400);
         ctx.state.seller.plans[0].open_window_secs = None;
+        ctx.state.seller.plans[1].expiry = Some(4_000_000_000);
         ctx.config = crate::config::Config::parse(TWO_PLANS).unwrap();
+    }
+
+    /// End to end: the control config this step writes, with an order
+    /// limit, loads in the control server with its own loader, and its shop
+    /// sells the plan out once that many orders were opened.
+    #[test]
+    fn an_order_limit_written_here_sells_out_in_the_control_server() {
+        use sulam_control::http::Req;
+        let t = TestDir::new("start-order-limit");
+        let (res, _, _) = run_in(
+            &t,
+            Role::All,
+            404,
+            r#"{"ok":true,"rows":[],"count":0}"#,
+            runner(),
+            |ctx| {
+                three_published(ctx);
+                ctx.state.seller.plans[2].settings.order_limit = Some(1);
+            },
+        );
+        res.unwrap();
+        let path = t.root().path(paths::CONTROL_CONFIG);
+        let mut cfg = sulam_control::config::Config::load(&path).unwrap();
+        let p100 = cfg.plan("p100").unwrap();
+        assert_eq!((p100.order_limit, p100.limit()), (Some(1), Some(1)));
+        assert_eq!(cfg.plan("p1").unwrap().limit(), None);
+
+        // Run it here: its state in the test folder, no Eravon call made.
+        let dir = t.0.join("control");
+        cfg.state_dir = dir.join("state");
+        cfg.pki_dir = dir.join("pki");
+        cfg.admin_socket = dir.join("admin.sock");
+        cfg.eravon.data = dir.join("eravon");
+        cfg.eravon.passcode_file = None;
+        let clock = std::sync::Arc::new(sulam_control::util::Clock::default());
+        clock.set(1_800_000_000);
+        let app = sulam_control::app::App::open(cfg, clock).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let shop = |app: &std::sync::Arc<sulam_control::app::App>| {
+            let r = rt.block_on(sulam_control::web::handle(
+                app.clone(),
+                Req::new("GET", "/?lang=en", b""),
+            ));
+            r.body_str().to_string()
+        };
+        let buy = |app: &std::sync::Arc<sulam_control::app::App>| {
+            rt.block_on(sulam_control::web::handle(
+                app.clone(),
+                Req::new("POST", "/buy", b"plan=p100"),
+            ))
+            .status
+        };
+        assert!(!shop(&app).contains("Sold out"));
+        assert_eq!(buy(&app), 303);
+
+        let order: sulam_control::store::OrderRec = serde_json::from_value(json!({
+            "id": "o1", "instance": "0x00000000000000000000000000000000000000c1",
+            "case_id": "", "chain_id": 11_155_111, "plan_id": "p100", "status": "opened",
+            "buyer_key": null, "buyer_payout": null, "credential_id": null,
+            "delivered_at": null, "created_at": 1_800_000_000, "updated_at": 1_800_000_000,
+        }))
+        .unwrap();
+        rt.block_on(app.write(|d| {
+            d.orders.insert("o1".into(), order);
+        }))
+        .unwrap();
+        let page = shop(&app);
+        assert!(page.contains("Sold out"), "{page}");
+        assert_eq!(buy(&app), 409);
     }
 
     #[test]
@@ -2337,6 +2415,9 @@ price = "5"
         assert_eq!(cfg["plans"][0]["open_window_secs"], 604_800);
         assert_eq!(cfg["plans"][1]["open_window_secs"], 172_800);
         assert!(cfg["plans"][2].get("open_window_secs").is_none());
+        // The offer's expiry, as step 9 read it; none when unread.
+        assert_eq!(cfg["plans"][1]["expiry"], 4_000_000_000u64);
+        assert!(cfg["plans"][0].get("expiry").is_none());
         // No order limit recorded (published before Sulam set limits): none
         // written.
         assert!(cfg["plans"][0].get("order_limit").is_none());

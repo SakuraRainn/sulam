@@ -15,6 +15,8 @@ pub const TERMS: &str = "0x00000000000000000000000000000000000000000000000000000
 pub const BUYER: &str = "0x00000000000000000000000000000000000000b1";
 pub const BAD_BUYER: &str = "0x00000000000000000000000000000000000000ee";
 pub const INSTANCE: &str = "0x00000000000000000000000000000000000000c1";
+/// The buyer's refund address as the order contract lists it (`seatOf`).
+pub const REFUND_TO: &str = "0x00000000000000000000000000000000000000b3";
 pub const CASE: &str = "0x00000000000000000000000000000000000000000000000000000000000000cc";
 pub const ORDER_ID: &str = "ord1";
 /// 100 GB of 1024³ bytes, as the installer writes it.
@@ -59,6 +61,9 @@ pub struct ChainState {
     pub stage: Option<(bool, u16)>,
     /// A SulamSplit and the payout key's account, for `sulam-control payout`.
     pub split: Option<SplitSim>,
+    /// What [`INSTANCE`]'s `owed(REFUND_TO, token)` answers: money a refund
+    /// left in the order contract. 0: it reached the buyer.
+    pub owed: u128,
 }
 
 /// The fake chain's model of a SulamSplit (contracts/split/src/SulamSplit.sol)
@@ -411,6 +416,40 @@ fn answer(s: &mut ChainState, req: &Value) -> (u16, String) {
         "eth_call" => {
             let c = &req["params"][0];
             let to = c["to"].as_str().unwrap_or("").to_ascii_lowercase();
+            let data = c["data"].as_str().unwrap_or("");
+            // `cast sig "seatOf(bytes32,uint64)"`: the parties, the buyer's
+            // refund address fourth.
+            if to == INSTANCE
+                && data.starts_with("0x091dc3e2")
+                && data[10..].starts_with(CASE.trim_start_matches("0x"))
+            {
+                let w = |x: u64| format!("{x:064x}");
+                let party = |a: &str| format!("{:0>64}", a.trim_start_matches("0x"));
+                let mut out = String::from("0x");
+                out.push_str(&w(32));
+                for i in 0..15 {
+                    out.push_str(&w(i));
+                }
+                out.push_str(&w(16 * 32));
+                out.push_str(&w(5));
+                for a in [BUYER, "0xa1", "0xa1", REFUND_TO, "0xa1"] {
+                    out.push_str(&party(a));
+                }
+                return (
+                    200,
+                    json!({"jsonrpc": "2.0", "id": 1, "result": out}).to_string(),
+                );
+            }
+            // `cast sig "owed(address,address)"`.
+            if to == INSTANCE && data.starts_with("0x28079e4a") && data.len() == 138 {
+                let who = format!("0x{}", &data[34..74]);
+                let owed = if who == REFUND_TO { s.owed } else { 0 };
+                let out = format!("0x{owed:064x}");
+                return (
+                    200,
+                    json!({"jsonrpc": "2.0", "id": 1, "result": out}).to_string(),
+                );
+            }
             // keccak256("stage()")[0..4], written out here on its own.
             let stage = match s.stage {
                 Some(st) if to == INSTANCE && c["data"] == "0xc040e6b8" => st,
@@ -496,6 +535,8 @@ impl Env {
                 terms_hashes: vec![TERMS.into()],
                 for_sale: true,
                 open_window_secs: None,
+                expiry: None,
+                order_limit: None,
             }],
             eravon: EravonConfig {
                 bin: fake_bin(),
@@ -516,6 +557,12 @@ impl Env {
         };
         let clock = Arc::new(Clock::default());
         clock.set(T0);
+        // Eravon's "Open on payment", off as installer step 7 leaves it.
+        std::fs::write(
+            cfg.eravon.data.join("fake/seller-payways-set.json"),
+            payways(false).to_string(),
+        )
+        .unwrap();
         Env {
             root,
             cfg,
@@ -666,4 +713,11 @@ pub fn receipt(terms: &str, buyer: &str) -> String {
         "eravon-receipt:{}",
         util::b64url(doc.to_string().as_bytes())
     )
+}
+
+/// `seller-payways-set`'s answer with "Open on payment" `on`.
+pub fn payways(on: bool) -> Value {
+    json!({"ok": true, "address": "0x00000000000000000000000000000000000000a1",
+           "saved": {"autoOpen": on, "buyerMayOpen": false, "crypto": "always",
+                     "fund": "", "fundOwn": true, "openWindow": 172800, "vault": ""}})
 }

@@ -147,6 +147,8 @@ pub async fn run(app: &App, cmd: Cmd) -> Value {
                 "send": app.eravon.sends(),
                 "sanctions_list": crate::sanctions::status(&app.cfg, now),
                 "payout": crate::payout::status(&app.cfg, now),
+                "auto_open": app.open_check.status(),
+                "offers_expiring": app.cfg.offers_expiring(now),
                 "orders": list,
                 "trial_nodes": app.read(|d| trial_status(d, now)).await,
             })
@@ -201,7 +203,7 @@ pub async fn run(app: &App, cmd: Cmd) -> Value {
 
 fn flow_err(e: FlowError) -> Value {
     let code = match e {
-        FlowError::BadRequest(c) | FlowError::Conflict(c) => c.to_string(),
+        FlowError::BadRequest(c) | FlowError::Conflict(c) | FlowError::Busy(c) => c.to_string(),
         FlowError::NotFound => "not_found".into(),
         FlowError::Unavailable(c) => c,
     };
@@ -209,6 +211,21 @@ fn flow_err(e: FlowError) -> Value {
 }
 
 fn order_row(o: &crate::store::OrderRec) -> Value {
+    let mut v = order_json(o);
+    // A flagged order found on chain without a receipt: its refund address
+    // was never known, so screening could not check it (Finding 5).
+    if o.status == OrderStatus::Flagged && o.buyer_payout.is_none() {
+        v["payout_address"] = json!("not_known");
+    }
+    // Screened again on later passes until the payers can be read.
+    if o.status == OrderStatus::Flagged && o.flag.as_deref() == Some(crate::screening::PAYER_UNREAD)
+    {
+        v["rescreen"] = json!(true);
+    }
+    v
+}
+
+fn order_json(o: &crate::store::OrderRec) -> Value {
     json!({
         "id": o.id, "order": o.instance, "status": o.status.word(), "plan": o.plan_id,
         "flag": o.flag, "eravon_state": o.eravon_state, "note": o.note,

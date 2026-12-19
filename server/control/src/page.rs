@@ -164,6 +164,12 @@ fn chain_label(chain_id: u64, lang: Lang) -> String {
 /// The order number as the Eravon app shows it: `<chain> · 0x<8 hex>…<4
 /// hex>` of the order contract (../eravon
 /// crates/eravon-literals/src/constants.rs `order_number`).
+/// What the order page says about its own address.
+pub const PAGE_KEY: (&str, &str) = (
+    "This page's address is a key: anyone who has it can see the subscription and refund the order. A refund pays only your own refund address. Keep it private.",
+    "本页地址就是一把钥匙：任何拿到它的人都能看到订阅，也能为这笔订单退款。退款只会付到你自己的退款地址。请勿外传。",
+);
+
 pub fn order_number(chain_id: u64, instance: &str) -> String {
     let hex = instance
         .trim()
@@ -282,6 +288,8 @@ impl Site<'_> {
         )
     }
 
+    /// The order page's address is a key (docs/design/control.md):
+    /// whoever has it sees the subscription and can refund the order.
     fn bookmark(&self) -> String {
         format!(
             "<p class=\"note\">{}</p>",
@@ -289,6 +297,9 @@ impl Site<'_> {
                 "<strong>Bookmark this page.</strong> Its address is the only way back to this order: the shop cannot send it again.",
                 "<strong>请收藏本页。</strong>它的地址是回到这笔订单的唯一途径，机场无法再发给你。"
             )
+        ) + &format!(
+            "<p class=\"note\">{}</p>",
+            self.t(PAGE_KEY.0, PAGE_KEY.1)
         )
     }
 
@@ -330,9 +341,11 @@ impl Site<'_> {
 
     /// The shop. `places`: where the trial nodes and all nodes are, when
     /// trial nodes are marked (docs/design/control.md#trial-nodes).
+    /// The shop: each plan for sale, with whether it is sold out (its
+    /// order limit reached).
     pub fn shop<'p>(
         &self,
-        plans: impl Iterator<Item = &'p Plan>,
+        plans: impl Iterator<Item = (&'p Plan, bool)>,
         places: Option<&NodePlaces>,
     ) -> String {
         let token = esc(self.token);
@@ -349,7 +362,17 @@ impl Site<'_> {
                 ),
             }
         );
-        for p in plans {
+        for (p, sold_out) in plans {
+            if sold_out {
+                b.push_str(&format!(
+                    "<li><span class=\"what\">{}</span><span class=\"price\">{}</span>\
+                     <span class=\"sold\">{}</span></li>\n",
+                    esc(&plan_name(self.lang, p.bytes, p.days)),
+                    esc(&p.price),
+                    self.t("Sold out", "已售罄")
+                ));
+                continue;
+            }
             b.push_str(&format!(
                 "<li><span class=\"what\">{}</span><span class=\"price\">{}</span>\
                  <form method=\"post\" action=\"/buy\"><input type=\"hidden\" name=\"plan\" value=\"{}\">\
@@ -510,7 +533,7 @@ impl Site<'_> {
         let title = self.t("Order", "订单").to_string();
         let (refresh, body) = match shown {
             Shown::Unpaid { plan, pay, .. } => {
-                (false, self.unpaid(c, plan.as_ref(), pay.as_deref(), &err))
+                (false, self.unpaid(c, plan.as_deref(), pay.as_deref(), &err))
             }
             Shown::Order(v) => self.order_state(c, v, &err, now),
         };
@@ -749,6 +772,42 @@ impl Site<'_> {
                         "这笔退款由运营者发出。如果没有到账，请在 Eravon 应用中对这笔订单发起争议。"
                     )
                 ));
+                b.push_str(&order_h2);
+                b.push_str(&self.facts(v, false, None));
+                (true, b)
+            }
+            // Refunded on chain, but the money did not reach the refund
+            // address: it waits in the order contract, and the buyer takes
+            // it back in the Eravon app (Take back: ../eravon v0.1.5
+            // crates/app/src/house/shown/bo.rs, `buyer-sweep`).
+            S::RefundOwed if v.refund_owed => {
+                let mut b = h("s-wait", "Refunded: take it back", "已退款，请取回");
+                b.push_str(&match self.lang {
+                    Lang::En => format!(
+                        "<p class=\"lead\">{price} was refunded, but could not be sent on to the refund address of your Eravon order. It waits for you in this order's escrow contract. The subscription has ended.</p>\n"
+                    ),
+                    Lang::Zh => format!(
+                        "<p class=\"lead\">{price} 已经退款，但没能转到你 Eravon 订单的退款地址。这笔钱在这笔订单的托管合约里等你取回。订阅已结束。</p>\n"
+                    ),
+                });
+                b.push_str(&format!("<p>{}</p>\n", self.t(
+                    "Open this order in the Eravon app and use <strong>Take back</strong>. Only your refund address can receive it.",
+                    "在 Eravon 应用中打开这笔订单，按<strong>取回</strong>。只有你的退款地址能收到这笔钱。"
+                )));
+                b.push_str(&order_h2);
+                b.push_str(&self.facts(v, false, None));
+                (true, b)
+            }
+            S::RefundOwed => {
+                let mut b = h("s-wait", "Refund on chain", "退款已上链");
+                b.push_str(&match self.lang {
+                    Lang::En => format!(
+                        "<p class=\"lead\">{price} was refunded on chain. This page checks that it reached the refund address of your Eravon order. The subscription has ended.</p>\n"
+                    ),
+                    Lang::Zh => format!(
+                        "<p class=\"lead\">{price} 的退款已经上链。本页正在核对它是否已到你 Eravon 订单的退款地址。订阅已结束。</p>\n"
+                    ),
+                });
                 b.push_str(&order_h2);
                 b.push_str(&self.facts(v, false, None));
                 (true, b)
@@ -1190,7 +1249,7 @@ pub enum Shown {
     Unpaid {
         /// The checkout's plan id, as stored.
         plan_id: String,
-        plan: Option<Plan>,
+        plan: Option<Box<Plan>>,
         pay: Option<String>,
     },
     Order(Box<OrderView>),
@@ -1216,6 +1275,10 @@ pub struct OrderView {
     pub eravon_state: String,
     /// Set for an `Ended` order that was never opened; `None` otherwise.
     pub unopened: Option<Unopened>,
+    /// A `RefundOwed` order whose refund is known to wait in the order
+    /// contract (the push to the refund address failed); false while that
+    /// is not read yet.
+    pub refund_owed: bool,
     pub chain_id: u64,
     /// The order contract, as Eravon gave it; empty if not known.
     pub instance: String,
@@ -1324,12 +1387,47 @@ mod tests {
             dispute_closed: false,
             suspended: false,
             eravon_state: String::new(),
+            refund_owed: false,
             unopened: None,
             chain_id: 11_155_111,
             instance: "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9f0e".into(),
             nodes: Vec::new(),
             more_nodes: false,
         }
+    }
+
+    /// The order page says its address is a key, in both languages, on
+    /// every page that shows the order (and before payment).
+    #[test]
+    fn the_order_page_says_its_address_is_a_key() {
+        for lang in [Lang::En, Lang::Zh] {
+            let s = Site {
+                lang,
+                name: "shop.example",
+                chain_id: 11_155_111,
+                token: "USDC",
+                import_apps: crate::import::shown(Some(&[])),
+            };
+            let said = s.t(PAGE_KEY.0, PAGE_KEY.1);
+            for st in [
+                OrderStatus::AwaitingPayment,
+                OrderStatus::Flagged,
+                OrderStatus::Delivered,
+                OrderStatus::Unlocked,
+            ] {
+                let v = view(st, Some("https://shop.example/sub/x"));
+                let b = s.order("c", &Shown::Order(Box::new(v)), None, 0).body;
+                assert!(b.contains(said), "{st:?}: {b}");
+            }
+            let unpaid = Shown::Unpaid {
+                plan_id: "p".into(),
+                plan: None,
+                pay: None,
+            };
+            assert!(s.order("c", &unpaid, None, 0).body.contains(said));
+        }
+        assert!(PAGE_KEY.0.contains("refund the order") && PAGE_KEY.0.contains("Keep it private"));
+        assert!(PAGE_KEY.1.contains("退款") && PAGE_KEY.1.contains("请勿外传"));
     }
 
     #[test]
@@ -1455,10 +1553,10 @@ mod tests {
         assert_eq!(zh.places(&p(&[], 2)), "（位于 2 个未注明的地点）");
         // No trial node, no sentence: the shop is as before.
         let plans: Vec<Plan> = Vec::new();
-        let none = en.shop(plans.iter(), None);
+        let none = en.shop(plans.iter().map(|p| (p, false)), None);
         assert!(!none.contains("<dt>Nodes</dt>"));
         let with = en.shop(
-            plans.iter(),
+            plans.iter().map(|p| (p, false)),
             Some(&NodePlaces {
                 trial: p(&["Tokyo"], 0),
                 all: p(&["Osaka", "Tokyo"], 0),

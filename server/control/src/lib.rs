@@ -4,6 +4,7 @@
 
 pub mod admin;
 pub mod app;
+pub mod checkout;
 pub mod config;
 pub mod eravon;
 pub mod http;
@@ -11,12 +12,15 @@ pub mod import;
 pub mod log;
 pub mod mgmt;
 pub mod note;
+pub mod opening;
 pub mod orders;
 pub mod page;
+pub mod paste;
 pub mod payers;
 pub mod payout;
 pub mod pki;
 pub mod qr;
+pub mod refunds;
 pub mod rpc;
 pub mod runas;
 pub mod sanctions;

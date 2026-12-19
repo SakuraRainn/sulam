@@ -58,6 +58,22 @@ pub enum Note {
     ClaimNotSent,
     /// `refund_not_sent`: the refund was not sent.
     RefundNotSent,
+    /// `confirm_sent`: the buyer's signed confirmation (Keep and unlock)
+    /// was relayed; the cap lifts once the chain shows it.
+    ConfirmSent,
+    /// `refund_sent`: the refund was sent; the order ends once the chain
+    /// shows it and the money left the order contract.
+    RefundSent,
+    /// `refund_stuck`: a refund sent earlier is not on chain yet; it is sent
+    /// again.
+    RefundStuck,
+    /// `refund_owed`: the case refunded the buyer, but the push to the
+    /// buyer's refund address failed; the money waits in the order contract
+    /// until it is swept.
+    RefundOwed,
+    /// `refund_unread`: the case refunded the buyer, but whether the money
+    /// left the order contract could not be read. Tried again.
+    RefundUnread,
     /// Any other text: a flow error code, or the state an order ended in.
     Other(String),
 }
@@ -77,6 +93,11 @@ const FOUND_WITHOUT_RECEIPT: &str = "found_without_receipt";
 const NO_CREDENTIAL: &str = "no_credential";
 const CLAIM_NOT_SENT: &str = "claim_not_sent";
 const REFUND_NOT_SENT: &str = "refund_not_sent";
+const CONFIRM_SENT: &str = "confirm_sent";
+const REFUND_SENT: &str = "refund_sent";
+const REFUND_STUCK: &str = "refund_stuck";
+const REFUND_OWED: &str = "refund_owed";
+const REFUND_UNREAD: &str = "refund_unread";
 
 impl Note {
     /// The order waits for the operator: it shows in the console's queue.
@@ -88,6 +109,9 @@ impl Note {
                 | Note::JudgeNotAccepted(_)
                 | Note::RulingAfterRefund
                 | Note::CompletedAfterRefund
+                | Note::RefundStuck
+                | Note::RefundOwed
+                | Note::RefundUnread
         )
     }
 }
@@ -112,6 +136,11 @@ impl From<&str> for Note {
             NO_CREDENTIAL => return Note::NoCredential,
             CLAIM_NOT_SENT => return Note::ClaimNotSent,
             REFUND_NOT_SENT => return Note::RefundNotSent,
+            CONFIRM_SENT => return Note::ConfirmSent,
+            REFUND_SENT => return Note::RefundSent,
+            REFUND_STUCK => return Note::RefundStuck,
+            REFUND_OWED => return Note::RefundOwed,
+            REFUND_UNREAD => return Note::RefundUnread,
             _ => {}
         }
         if let Some(e) = tagged(RELEASE_PENDING) {
@@ -169,6 +198,11 @@ impl fmt::Display for Note {
             Note::NoCredential => f.write_str(NO_CREDENTIAL),
             Note::ClaimNotSent => f.write_str(CLAIM_NOT_SENT),
             Note::RefundNotSent => f.write_str(REFUND_NOT_SENT),
+            Note::ConfirmSent => f.write_str(CONFIRM_SENT),
+            Note::RefundSent => f.write_str(REFUND_SENT),
+            Note::RefundStuck => f.write_str(REFUND_STUCK),
+            Note::RefundOwed => f.write_str(REFUND_OWED),
+            Note::RefundUnread => f.write_str(REFUND_UNREAD),
             Note::Other(s) => f.write_str(s),
         }
     }
@@ -218,6 +252,11 @@ mod tests {
             ("no_credential", Note::NoCredential),
             ("claim_not_sent", Note::ClaimNotSent),
             ("refund_not_sent", Note::RefundNotSent),
+            ("confirm_sent", Note::ConfirmSent),
+            ("refund_sent", Note::RefundSent),
+            ("refund_stuck", Note::RefundStuck),
+            ("refund_owed", Note::RefundOwed),
+            ("refund_unread", Note::RefundUnread),
             ("expired", Note::Other("expired".into())),
             ("eravon_misuse bad", Note::Other("eravon_misuse bad".into())),
             (
@@ -263,6 +302,9 @@ mod tests {
                 "judge_not_accepted:E_SEND_REFUSED",
                 "ruling_after_refund_request",
                 "completed_after_refund_request",
+                "refund_stuck",
+                "refund_owed",
+                "refund_unread",
                 "release_pending:",
             ]
         );

@@ -15,6 +15,12 @@ pub struct App {
     pub clock: Arc<Clock>,
     pub pki: Pki,
     pub eravon: Eravon,
+    /// Seals checkout secrets (`checkout.rs`).
+    pub checkout_key: crate::checkout::Key,
+    /// Limits on receipt pastes (`paste.rs`).
+    pub pastes: crate::paste::Gate,
+    /// Eravon's "Open on payment", read daily (`opening.rs`).
+    pub open_check: crate::opening::OpenCheck,
     store: Store,
     data: Mutex<Data>,
     rev_tx: watch::Sender<u64>,
@@ -31,6 +37,7 @@ impl App {
         util::private_dir(&cfg.state_dir)
             .map_err(|e| format!("cannot make {}: {e}", cfg.state_dir.display()))?;
         let pki = Pki::ensure(&cfg.pki_dir, &cfg.mgmt_addr, clock.now())?;
+        let checkout_key = crate::checkout::Key::load_or_make(&cfg.state_dir)?;
         let store = Store::new(&cfg.state_dir);
         let data = store.load()?;
         store.save(&data)?;
@@ -45,6 +52,9 @@ impl App {
             clock,
             pki,
             eravon,
+            checkout_key,
+            pastes: crate::paste::Gate::default(),
+            open_check: crate::opening::OpenCheck::default(),
             store,
             data: Mutex::new(data),
             rev_tx,

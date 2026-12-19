@@ -79,6 +79,10 @@ fn hit(set: &BTreeSet<String>, addresses: &[&str]) -> Option<String> {
         .then(|| "sanctions_list_match".to_string())
 }
 
+/// The flag when the payers could not be read: screened again later
+/// (`crate::orders::RESCREEN_SECS`).
+pub const PAYER_UNREAD: &str = "payer_unread";
+
 /// Screens an order: `known` are the buyer's key and payout address; the
 /// payers are read from the chain (the service's token sent to `budget` since
 /// [`crate::payers::LOOKBACK_SECS`] before `seen_at`, when Sulam first saw
@@ -94,7 +98,7 @@ pub async fn check(app: &App, known: &[&str], budget: &str, seen_at: i64) -> Opt
     }
     let payers = match crate::payers::senders(&app.cfg, budget, seen_at).await {
         Ok(p) => p,
-        Err(()) => return Some("payer_unread".into()),
+        Err(()) => return Some(PAYER_UNREAD.into()),
     };
     let refs: Vec<&str> = payers.iter().map(String::as_str).collect();
     hit(&set, &refs)

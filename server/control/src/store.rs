@@ -235,6 +235,12 @@ pub enum OrderStatus {
     Unlocked,
     /// The buyer asked for a refund; `seller-refund` to be sent.
     RefundRequested,
+    /// The case refunded the buyer (credential revoked), but the money has
+    /// not been seen leaving the order contract: the push to the buyer's
+    /// refund address failed (note `refund_owed`) or could not be read
+    /// (`refund_unread`). Read again until nothing is owed; then `Refunded`.
+    RefundOwed,
+    /// The refund is on chain and the money left the order contract.
     Refunded,
     /// The subscription expired.
     Expired,
@@ -254,6 +260,7 @@ impl OrderStatus {
             OrderStatus::Delivered => "delivered",
             OrderStatus::Unlocked => "unlocked",
             OrderStatus::RefundRequested => "refund_requested",
+            OrderStatus::RefundOwed => "refund_owed",
             OrderStatus::Refunded => "refunded",
             OrderStatus::Expired => "expired",
             OrderStatus::Ended => "ended",
@@ -297,6 +304,10 @@ pub struct OrderRec {
     pub claim_tx: Option<String>,
     #[serde(default)]
     pub refund_tx: Option<String>,
+    /// When this server last sent the refund (or, once refunded, last read
+    /// what the contract owes the buyer): retries are spaced from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refund_at: Option<i64>,
     #[serde(default)]
     pub confirm_tx: Option<String>,
     /// The transaction that closed a dispute (`Ruled`, else `Closed`). Set
@@ -953,6 +964,46 @@ impl Data {
         self.orders.get(c.order_id.as_ref()?)
     }
 
+    /// Stored checkouts whose order still waits for payment: of plan
+    /// `plan`, and in all (the caps in checkout.rs).
+    pub fn unpaid_checkouts(&self, plan: &str) -> (usize, usize) {
+        let mut of_plan = 0;
+        let mut all = 0;
+        for c in self.checkouts.values() {
+            let unpaid = c
+                .order_id
+                .as_ref()
+                .and_then(|o| self.orders.get(o))
+                .is_some_and(|o| o.status == OrderStatus::AwaitingPayment);
+            if unpaid {
+                all += 1;
+                if c.plan_id == plan {
+                    of_plan += 1;
+                }
+            }
+        }
+        (of_plan, all)
+    }
+
+    /// Orders of plan `plan` that count against its order limit: opened
+    /// (now or before, whatever came after), or paid and screened on their
+    /// way to opening (`Cleared`, `Flagged`). As Eravon counts, an order
+    /// opened once counts for good (../eravon v0.1.5
+    /// crates/eravon-watch/src/limit.rs `tally_of`). Unpaid and rejected
+    /// orders do not count.
+    pub fn orders_taken(&self, plan: &str) -> u64 {
+        use OrderStatus as S;
+        self.orders
+            .values()
+            .filter(|o| o.plan_id.as_deref() == Some(plan))
+            .filter(|o| match o.status {
+                S::AwaitingPayment | S::Rejected => false,
+                S::Ended => o.open_tx.is_some() || o.credential_id.is_some(),
+                _ => true,
+            })
+            .count() as u64
+    }
+
     pub fn order_by_instance(&self, instance: &str) -> Option<&OrderRec> {
         self.orders
             .values()
@@ -1395,6 +1446,7 @@ mod tests {
                 open_tx: None,
                 claim_tx: None,
                 refund_tx: None,
+                refund_at: None,
                 confirm_tx: None,
                 dispute_tx: None,
                 checkout: None,

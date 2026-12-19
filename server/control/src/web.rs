@@ -21,11 +21,32 @@ use crate::config::REFUND_WINDOW_SECS;
 use crate::http::{Req, Resp};
 use crate::orders::{self, FlowError};
 use crate::page::{self, Lang, Msg, NodeLine, OrderView, Shown, Site, Unopened};
-use crate::store::{CheckoutRec, Data, OrderRec, OrderStatus};
+use crate::store::{Data, OrderRec, OrderStatus};
 use crate::subscription::{self, Format};
 use crate::util;
 
-pub const BODY_LIMIT: usize = 64 * 1024;
+/// The largest body of a public request (Finding 4 of the 2026-12-18
+/// review): a checkout, a Refund or Keep form, a signature.
+pub const BODY_LIMIT: usize = 4 * 1024;
+/// The largest body of a receipt paste: the receipt
+/// ([`crate::eravon::RECEIPT_MAX`]), percent-encoded at worst, and the
+/// form's other fields.
+pub const RECEIPT_BODY_LIMIT: usize = 3 * crate::eravon::RECEIPT_MAX + 1024;
+/// Connections the web listener serves at once.
+pub const MAX_CONNS: usize = 1024;
+
+/// The body each route takes, decided before it is read: receipt pastes
+/// their own limit, other posts [`BODY_LIMIT`], everything else none.
+pub fn gate(method: &str, path: &str, _peer: Option<&[u8]>) -> Result<usize, Resp> {
+    Ok(match (method, path) {
+        ("POST", "/api/receipt" | "/order/receipt") => RECEIPT_BODY_LIMIT,
+        ("POST", _) => BODY_LIMIT,
+        _ => 0,
+    })
+}
+
+/// The web listener's limits.
+pub const LIMITS: crate::http::Limits = crate::http::Limits::new(MAX_CONNS, gate);
 
 pub async fn handle(app: Arc<App>, req: Req) -> Resp {
     let path = req.path.clone();
@@ -34,7 +55,7 @@ pub async fn handle(app: Arc<App>, req: Req) -> Resp {
         ("GET", [""]) => home(&app, &req).await,
         ("GET", ["style.css"]) => asset("text/css; charset=utf-8", page::STYLE),
         ("GET", ["copy.js"]) => asset("text/javascript; charset=utf-8", page::COPY_JS),
-        ("GET", ["api", "plans"]) => plans(&app),
+        ("GET", ["api", "plans"]) => plans(&app).await,
         ("POST", ["api", "checkout"]) => checkout(&app, &req.body).await,
         ("POST", ["buy"]) => buy(&app, &req).await,
         ("GET", ["paid"]) => paid(&app, &req).await,
@@ -60,6 +81,7 @@ fn flow_resp(e: FlowError) -> Resp {
         FlowError::BadRequest(c) => Resp::error(400, c),
         FlowError::NotFound => Resp::error(404, "not_found"),
         FlowError::Conflict(c) => Resp::error(409, c),
+        FlowError::Busy(c) => Resp::error(429, c),
         FlowError::Unavailable(_) => Resp::error(503, "try_again"),
     }
 }
@@ -131,27 +153,50 @@ async fn home(app: &App, req: &Req) -> Resp {
     }
     let title = s.lang.t("Plans", "套餐");
     let places = app.read(|d| d.node_places()).await;
+    let sold = sold_out(app).await;
+    let plans = app
+        .cfg
+        .plans_for_sale(app.now())
+        .map(|p| (p, sold.contains(&p.id)));
     html(
         200,
-        s.doc(
-            title,
-            "/",
-            false,
-            &s.shop(app.cfg.plans_for_sale(), places.as_ref()),
-        ),
+        s.doc(title, "/", false, &s.shop(plans, places.as_ref())),
     )
 }
 
-fn plans(app: &App) -> Resp {
+/// The plans for sale whose order limit is reached (E1 of the 2026-12-18
+/// review): shown sold out, and no checkout is made for them.
+async fn sold_out(app: &App) -> Vec<String> {
+    let limits: Vec<(String, u64)> = app
+        .cfg
+        .plans_for_sale(app.now())
+        .filter_map(|p| Some((p.id.clone(), p.limit()?)))
+        .collect();
+    if limits.is_empty() {
+        return Vec::new();
+    }
+    app.read(|d| {
+        limits
+            .into_iter()
+            .filter(|(id, limit)| d.orders_taken(id) >= *limit)
+            .map(|(id, _)| id)
+            .collect()
+    })
+    .await
+}
+
+async fn plans(app: &App) -> Resp {
+    let sold = sold_out(app).await;
     let list: Vec<_> = app
         .cfg
-        .plans_for_sale()
+        .plans_for_sale(app.now())
         .map(|p| {
             json!({
                 "id": p.id, "title": p.title, "bytes": p.bytes, "days": p.days,
                 "price": p.price, "link": p.link,
                 "trial_cap_bytes": crate::store::trial_cap(p.bytes),
                 "refund_window_secs": REFUND_WINDOW_SECS,
+                "sold_out": sold.contains(&p.id),
             })
         })
         .collect();
@@ -173,12 +218,13 @@ async fn checkout(app: &App, body: &[u8]) -> Resp {
     if app.cfg.not_open {
         return Resp::error(503, "not_open");
     }
-    let Some(plan) = app.cfg.plan_for_sale(&b.plan) else {
+    let Some(plan) = app.cfg.plan_for_sale(&b.plan, app.now()) else {
         return Resp::error(404, "unknown_plan");
     };
-    let Some(secret) = new_checkout(app, &plan.id).await else {
-        return Resp::error(503, "try_again");
-    };
+    if sold_out(app).await.contains(&plan.id) {
+        return Resp::error(409, "sold_out");
+    }
+    let secret = new_checkout(app, &plan.id);
     let launch = launch_link(app, &plan.link, &secret);
     Resp::json(
         200,
@@ -190,24 +236,10 @@ async fn checkout(app: &App, body: &[u8]) -> Resp {
     )
 }
 
-/// Makes a checkout for a plan; answers its secret.
-async fn new_checkout(app: &App, plan_id: &str) -> Option<String> {
-    let secret = util::random_token();
-    let now = app.now();
-    let plan_id = plan_id.to_string();
-    app.write(|d| {
-        d.checkouts.insert(
-            util::sha256_hex(secret.as_bytes()),
-            CheckoutRec {
-                plan_id,
-                created_at: now,
-                order_id: None,
-            },
-        )
-    })
-    .await
-    .ok()?;
-    Some(secret)
+/// Makes a checkout for a plan; answers its secret. Nothing is written:
+/// the secret carries the plan and the time (checkout.rs).
+fn new_checkout(app: &App, plan_id: &str) -> String {
+    app.checkout_key.issue(plan_id, app.now())
 }
 
 /// "Buy" on the home page (a form, `plan=<id>`, and the page's `lang`):
@@ -218,25 +250,22 @@ async fn buy(app: &App, req: &Req) -> Resp {
         return Resp::error(503, "not_open");
     }
     let form = util::parse_query(&String::from_utf8_lossy(&req.body));
-    let plan = util::query_get(&form, "plan").and_then(|id| app.cfg.plan_for_sale(id));
+    let plan = util::query_get(&form, "plan").and_then(|id| app.cfg.plan_for_sale(id, app.now()));
     let Some(plan) = plan else {
         return Resp::error(404, "unknown_plan");
     };
-    match new_checkout(app, &plan.id).await {
-        Some(secret) => Resp::redirect(&keep_lang(
-            &format!("/order?c={secret}"),
-            util::query_get(&form, "lang"),
-        )),
-        None => Resp::error(503, "try_again"),
+    if sold_out(app).await.contains(&plan.id) {
+        return Resp::error(409, "sold_out");
     }
+    let secret = new_checkout(app, &plan.id);
+    Resp::redirect(&keep_lang(
+        &format!("/order?c={secret}"),
+        util::query_get(&form, "lang"),
+    ))
 }
 
 fn checkout_hash(c: &str) -> Option<String> {
-    (c.len() >= 20
-        && c.len() <= 64
-        && c.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
-    .then(|| util::sha256_hex(c.as_bytes()))
+    crate::checkout::hash_of(c)
 }
 
 /// The plain reason for a refused receipt, return or paste.
@@ -267,6 +296,10 @@ fn receipt_why(e: &FlowError) -> Msg {
             "这个订单页已经绑定了另一笔订单。",
         ),
         FlowError::NotFound => ("This order page has expired.", "这个订单页已过期。"),
+        FlowError::Busy(_) => (
+            "Too many receipts are being checked right now. Your payment is safe in its escrow. Try again in a few minutes.",
+            "现在要核对的回执太多。你的货款安全地存放在托管合约里。请几分钟后再试。",
+        ),
         FlowError::Unavailable(_) => (
             "The receipt could not be checked now. Try again in a few minutes.",
             "现在无法核对回执。请几分钟后再试。",
@@ -280,9 +313,9 @@ async fn paid(app: &App, req: &Req) -> Resp {
     let Some(c) = req.q("c") else {
         return Resp::error(400, "no_checkout");
     };
-    let Some(h) = checkout_hash(c) else {
+    if checkout_hash(c).is_none() {
         return Resp::error(400, "bad_checkout");
-    };
+    }
     let back = keep_lang(&format!("/order?c={c}"), req.q("lang"));
     // Without Eravon's return fields (a reload, or the plain back address
     // opened again) there is nothing to accept: go to the order page, which
@@ -292,7 +325,7 @@ async fn paid(app: &App, req: &Req) -> Resp {
     };
     match orders::accept_receipt(
         app,
-        Some(&h),
+        Some(c),
         receipt,
         req.q("eravon_chain"),
         req.q("eravon_order"),
@@ -334,8 +367,7 @@ async fn receipt(app: &App, body: &[u8]) -> Resp {
 /// A pasted receipt for checkout `c`, from the API or the order page's
 /// form: the same checks either way. Nothing here logs the receipt or `c`.
 async fn paste_receipt(app: &App, c: &str, receipt: &str) -> Result<(), FlowError> {
-    let h = checkout_hash(c).ok_or(FlowError::BadRequest("bad_checkout"))?;
-    orders::accept_receipt(app, Some(&h), receipt, None, None)
+    orders::accept_receipt(app, Some(c), receipt, None, None)
         .await
         .map(|_| ())
 }
@@ -406,6 +438,7 @@ fn view(app: &App, d: &Data, o: &OrderRec) -> OrderView {
         dispute_closed: o.dispute_tx.is_some(),
         suspended: cred.is_some_and(|c| c.suspended),
         eravon_state: o.eravon_state.clone(),
+        refund_owed: o.note == crate::note::Note::RefundOwed,
         unopened: unopened(o),
         chain_id: o.chain_id,
         instance: o.instance.clone(),
@@ -487,8 +520,18 @@ pub const PROFILE_DISPOSITION: &str = "attachment; filename*=UTF-8''sulam; filen
 /// What checkout `c` shows, or `None` if there is no such checkout.
 async fn shown(app: &App, c: &str) -> Option<Shown> {
     let h = checkout_hash(c)?;
+    let now = app.now();
     app.read(|d| {
-        let co = d.checkouts.get(&h)?;
+        let Some(co) = d.checkouts.get(&h) else {
+            // Not stored: a checkout no order is bound to yet (checkout.rs).
+            let (plan_id, _) = crate::checkout::unbound(&app.cfg, &app.checkout_key, c, now)?;
+            let plan = app.cfg.plan(&plan_id);
+            return Some(Shown::Unpaid {
+                pay: plan.map(|p| launch_link(app, &p.link, c)),
+                plan: plan.cloned().map(Box::new),
+                plan_id,
+            });
+        };
         Some(match co.order_id.as_ref().and_then(|id| d.orders.get(id)) {
             Some(o) => Shown::Order(Box::new(view(app, d, o))),
             // No order yet: not paid, or paid and not seen yet. The page
@@ -498,7 +541,7 @@ async fn shown(app: &App, c: &str) -> Option<Shown> {
                 Shown::Unpaid {
                     plan_id: co.plan_id.clone(),
                     pay: plan.map(|p| launch_link(app, &p.link, c)),
-                    plan: plan.cloned(),
+                    plan: plan.cloned().map(Box::new),
                 }
             }
         })
@@ -648,8 +691,15 @@ async fn keep(app: &App, c: &str, body: &[u8]) -> Resp {
         }
     };
     match orders::keep(app, &h, b.sig.as_deref()).await {
-        Ok(true) => order_json(app, c).await,
-        Ok(false) => Resp::json(
+        Ok(orders::Kept::Unlocked) => order_json(app, c).await,
+        Ok(orders::Kept::Pending) => Resp::json(
+            202,
+            &json!({
+                "status": "confirm_pending",
+                "say": "The confirmation was sent. The cap lifts once it is on chain.",
+            }),
+        ),
+        Ok(orders::Kept::ConfirmInEravon) => Resp::json(
             202,
             &json!({
                 "status": "confirm_in_eravon",
@@ -694,5 +744,24 @@ async fn sub(app: &App, token: &str, req: &Req) -> Resp {
             .header("profile-update-interval", "12")
             .header("content-disposition", PROFILE_DISPOSITION),
         None => Resp::error(404, "not_found"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Finding 4 of the 2026-12-18 review: small bodies on public routes;
+    /// only a receipt paste takes a receipt's size.
+    #[test]
+    fn public_routes_take_small_bodies() {
+        assert_eq!(gate("GET", "/", None).unwrap(), 0);
+        assert_eq!(gate("GET", "/sub/x", None).unwrap(), 0);
+        assert_eq!(gate("POST", "/buy", None).unwrap(), BODY_LIMIT);
+        assert_eq!(gate("POST", "/api/checkout", None).unwrap(), BODY_LIMIT);
+        for p in ["/api/receipt", "/order/receipt"] {
+            let l = gate("POST", p, None).unwrap();
+            assert!(l > 3 * crate::eravon::RECEIPT_MAX && l < 64 * 1024, "{p}");
+        }
     }
 }
