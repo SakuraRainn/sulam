@@ -22,7 +22,7 @@ use super::{check_elf, sha256_file};
 use crate::fsutil;
 use crate::install::Ctx;
 use crate::paths;
-use crate::state::{Installed, State, Step};
+use crate::state::{Installed, State};
 use crate::system::restart;
 
 /// The version recorded for a local build.
@@ -86,19 +86,36 @@ fn read_build(dir: &Path, name: &str, arch: Arch) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
+/// The local builds of a run, read and checked, not yet installed.
+pub struct Builds(Vec<(&'static str, Vec<u8>)>);
+
+/// Reads and checks each of `names` from `dir`. Installs nothing.
+pub fn read_all(dir: &Path, names: &[&'static str], arch: Arch) -> Result<Builds, String> {
+    names
+        .iter()
+        .map(|&n| read_build(dir, n, arch).map(|d| (n, d)))
+        .collect::<Result<Vec<_>, _>>()
+        .map(Builds)
+}
+
 /// Installs each of `names` from `dir` into `/opt/sulam/bin` whose hash
 /// differs from the one installed. Every file is checked before any is
 /// installed. Answers the names installed anew in place of another build.
+#[cfg(test)]
 pub fn install(
     ctx: &mut Ctx,
     dir: &Path,
-    names: &[&str],
+    names: &[&'static str],
     arch: Arch,
 ) -> Result<Vec<String>, String> {
-    let builds = names
-        .iter()
-        .map(|&n| read_build(dir, n, arch).map(|d| (n, d)))
-        .collect::<Result<Vec<_>, _>>()?;
+    let builds = read_all(dir, names, arch)?;
+    place(ctx, builds)
+}
+
+/// Installs each build read by [`read_all`] whose hash differs from the
+/// one installed. Answers the names installed anew in place of another
+/// build.
+pub fn place(ctx: &mut Ctx, Builds(builds): Builds) -> Result<Vec<String>, String> {
     let bin = ctx.root.path(paths::BIN_DIR);
     fsutil::ensure_dir(&bin, 0o755).map_err(|e| format!("{}: {e}", bin.display()))?;
     let mut replaced = Vec::new();
@@ -132,18 +149,37 @@ pub fn install(
         ctx.save()?;
         match before {
             Some(old) if old.sha256 != hash || on_disk.as_deref() != Some(&hash) => {
-                sulam_core::outln!(
-                    "  {name}: the local build changed; installed the new one \
-                     (SHA-256 {hash}, was {} {}).",
-                    old.version,
-                    old.sha256
-                );
+                sulam_core::outln!("  {}", replaced_line(name, &hash, &old, on_disk.as_deref()));
                 replaced.push(name.to_string());
             }
             _ => sulam_core::outln!("  {name} (local build, SHA-256 {hash}): installed."),
         }
     }
     Ok(replaced)
+}
+
+/// What is said when the build `hash` from `--binaries` replaced `old`,
+/// with `on_disk` the hash of the file that was in its place, if any.
+fn replaced_line(name: &str, hash: &str, old: &Installed, on_disk: Option<&str>) -> String {
+    if old.sha256 != hash {
+        return format!(
+            "{name}: the local build changed; installed the new one \
+             (SHA-256 {hash}, was {} {}).",
+            old.version, old.sha256
+        );
+    }
+    // The recorded build is this one, but the file on disk is not it
+    // (put back or removed by hand).
+    match on_disk {
+        Some(was) => format!(
+            "{name}: the program on disk (SHA-256 {was}) was not the recorded build; \
+             installed the build from --binaries (SHA-256 {hash})."
+        ),
+        None => format!(
+            "{name}: the program was missing from disk; installed the build from \
+             --binaries (SHA-256 {hash})."
+        ),
+    }
 }
 
 /// Without `--binaries`: Sulam's own programs of `names` that an earlier
@@ -175,28 +211,44 @@ pub fn kept(ctx: &Ctx, names: &[&'static str]) -> Result<Vec<&'static str>, Stri
     Ok(kept)
 }
 
-/// On a run after step 1 is done: with `--binaries`, installs Sulam's own
-/// programs again where the files changed (the services that run them are
-/// restarted once step 2's files are in place: system/restart.rs);
-/// without, says that the local builds are kept. Step 1 itself does both
-/// when it runs.
-pub fn refresh(ctx: &mut Ctx, arch: Arch) -> Result<(), String> {
-    if !ctx.state.is_done(Step::Download) {
-        return Ok(());
-    }
-    let names = super::pins::own_programs(ctx.state.role());
-    let Some(dir) = ctx.binaries.clone() else {
-        let local = ctx.state.local_builds();
-        if !local.is_empty() {
-            sulam_core::outln!(
-                "Kept local builds of {}; pass --binaries <dir> to update.",
-                local.join(", ")
-            );
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn installed(sha256: &str) -> Installed {
+        Installed {
+            version: VERSION.into(),
+            download_sha256: sha256.into(),
+            sha256: sha256.into(),
+            local: true,
         }
-        return Ok(());
-    };
-    require_sepolia(ctx.state.network())?;
-    sulam_core::outln!("{}", notice(&dir));
-    install(ctx, &dir, &names, arch)?;
-    Ok(())
+    }
+
+    #[test]
+    fn the_replaced_line_names_what_was_on_disk() {
+        let (x, y) = ("x".repeat(64), "y".repeat(64));
+        // The record names the new build, but the file was another.
+        assert_eq!(
+            replaced_line("sulam-node", &x, &installed(&x), Some(&y)),
+            format!(
+                "sulam-node: the program on disk (SHA-256 {y}) was not the recorded build; \
+                 installed the build from --binaries (SHA-256 {x})."
+            )
+        );
+        assert_eq!(
+            replaced_line("sulam-node", &x, &installed(&x), None),
+            format!(
+                "sulam-node: the program was missing from disk; installed the build from \
+                 --binaries (SHA-256 {x})."
+            )
+        );
+        // A real change of build.
+        assert_eq!(
+            replaced_line("sulam-node", &x, &installed(&y), Some(&y)),
+            format!(
+                "sulam-node: the local build changed; installed the new one \
+                 (SHA-256 {x}, was local {y})."
+            )
+        );
+    }
 }

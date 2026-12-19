@@ -429,7 +429,7 @@ fn install(
         &root,
         runner,
         (binaries, join),
-        download::refresh_local,
+        download::refresh,
         system::reapply,
         install::step,
     )?;

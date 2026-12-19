@@ -189,7 +189,9 @@ fn absolute(p: &Path) -> Result<PathBuf, String> {
 /// Runs the role's steps that are not done yet. `reapply` applies step 2's
 /// files again when step 2 is done ([`system::reapply`]); `steps` runs one
 /// step. Both are parameters so tests can run the loop with stand-ins;
-/// `sulam install` itself calls [`run_with`].
+/// `sulam install` itself calls [`run_with`]. Step 1's check of the
+/// programs on a later run ([`download::refresh`]) is left out here: it
+/// has its own tests.
 #[cfg(test)]
 pub fn run(
     state: State,
@@ -203,16 +205,16 @@ pub fn run(
         root,
         runner,
         (None, None),
-        download::refresh_local,
+        |_| Ok(()),
         reapply,
         steps,
     )
 }
 
 /// [`run`] with `--binaries <dir>` and `--join <token>` (`binaries`,
-/// `join`), and with `refresh`, which installs Sulam's own local builds
-/// again on a run after step 1 is done ([`download::refresh_local`]), as a
-/// parameter for tests.
+/// `join`), and with `refresh`, which checks step 1's programs again on a
+/// run after step 1 is done ([`download::refresh`]: newly pinned downloads
+/// and changed local builds), as a parameter for tests.
 pub fn run_with(
     state: State,
     root: &Root,
@@ -248,8 +250,8 @@ pub fn run_with(
     // Before step 2's files: the units run these programs.
     refresh(&mut ctx).map_err(|e| {
         format!(
-            "{} failed while installing local builds again: {e}\nFix the cause, then run \
-             `sulam install --resume --binaries <dir>`.",
+            "{} failed while checking its programs again: {e}\nFix the cause, then run \
+             `sulam install --resume` (with --binaries <dir> for local builds).",
             Step::Download
         )
     })?;
