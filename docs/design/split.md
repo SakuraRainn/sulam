@@ -13,7 +13,7 @@ Part of [DESIGN.md](../../DESIGN.md).
 
 - Step 6 makes the split the seller's Eravon payout address (`seller-payout-set`). Eravon uses the payout address for terms signed afterwards (Eravon v0.1.5 `CLI-SCHEMA.md`, `<seat>-payout-set`).
 - On every later run of the installer, before any later step, it reads the payout address back (`seller-payout-show`). If it is not the split, or Eravon pays the seller key itself, the run stops and says what it found. It changes nothing: a changed payout address may mean the server was compromised, and the operator decides.
-- The check is in `sulam_core::payout`, so the control server's daily run can make the same check. The control server does not call it yet.
+- The check is in `sulam_core::payout`. The control server makes the same check at start and once a day. If the payout address is not the split, `sulam-control queue` shows a loud warning under `payout_address`, and the shop makes no new checkout and takes no receipt paste (`payout_not_split`) until a later check reads the split again. Orders already made go on. A read that fails changes nothing and is tried again on the next pass.
 
 ## Proving a split
 

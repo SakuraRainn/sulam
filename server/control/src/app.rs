@@ -23,6 +23,8 @@ pub struct App {
     pub open_check: crate::opening::OpenCheck,
     /// The named judges and guilds, checked daily (`judges.rs`).
     pub judge_check: crate::judges::JudgeCheck,
+    /// The payout address, read daily (`paycheck.rs`).
+    pub payout_check: crate::paycheck::PayoutCheck,
     store: Store,
     data: Mutex<Data>,
     rev_tx: watch::Sender<u64>,
@@ -58,6 +60,7 @@ impl App {
             pastes: crate::paste::Gate::default(),
             open_check: crate::opening::OpenCheck::default(),
             judge_check: crate::judges::JudgeCheck::default(),
+            payout_check: crate::paycheck::PayoutCheck::default(),
             store,
             data: Mutex::new(data),
             rev_tx,

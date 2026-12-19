@@ -109,6 +109,10 @@ pub async fn accept_receipt(
     if app.open_check.blocks(&peek.terms_hash) {
         return Err(FlowError::Unavailable("auto_open_on".into()));
     }
+    // E2: no new order while revenue would not go to the split (paycheck.rs).
+    if app.payout_check.blocks() {
+        return Err(FlowError::Unavailable(crate::paycheck::REFUSED.into()));
+    }
     // Finding 2 of the 2026-12-18 review: limits first (paste.rs); the
     // paste gives way to the order flow and holds no order-flow lock.
     let known_terms = app.cfg.plan_by_terms(&peek.terms_hash).is_some();
@@ -348,6 +352,9 @@ pub async fn tick_all(app: &App) {
     expire(app).await;
     if !app.stopping() {
         crate::opening::check_if_due(app).await;
+    }
+    if !app.stopping() {
+        crate::paycheck::check_if_due(app).await;
     }
     if !app.stopping() {
         crate::judges::check_if_due(app).await;

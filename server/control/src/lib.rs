@@ -17,6 +17,7 @@ pub mod opening;
 pub mod orders;
 pub mod page;
 pub mod paste;
+pub mod paycheck;
 pub mod payers;
 pub mod payout;
 pub mod pki;

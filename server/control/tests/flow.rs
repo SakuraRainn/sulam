@@ -3097,3 +3097,46 @@ async fn judges_are_checked_daily_and_shown_in_the_queue() {
             .contains("sulam plan retire")
     );
 }
+
+/// E2 of the 2026-12-18 review: the payout address is read at start and
+/// daily; while it is not the split the queue warns loudly and the shop
+/// makes no checkout and takes no receipt.
+#[tokio::test]
+async fn a_payout_address_that_is_not_the_split_stops_new_checkouts() {
+    use sulam_control::admin::{Cmd, run};
+    use sulam_control::config::PayoutConfig;
+    const SPLIT: &str = "0x917eddf18e01de40732e06445f79e67cde15d28f";
+    const OTHER: &str = "0x1111111111111111111111111111111111111111";
+    let mut env = Env::new("payout-address", true);
+    env.cfg.payout = Some(PayoutConfig {
+        split: SPLIT.into(),
+        key_address: "0x2222222222222222222222222222222222222222".into(),
+        key_file: None,
+        threshold: 50_000_000,
+    });
+    let show =
+        |payout: &str| json!({"ok": true, "key": "0x98", "payout": payout, "payoutOwn": false});
+    env.answer("seller-payout-show", &show(OTHER), 0);
+    let app = env.open();
+    let c = checkout(&app).await;
+    orders::tick_all(&app).await;
+    assert!(env.calls().contains("seller-payout-show"));
+    let q = run(&app, Cmd::Queue).await;
+    let w = q["payout_address"]["warning"].as_str().unwrap();
+    assert!(w.contains("NOT THE SPLIT") && w.contains(OTHER), "{q}");
+    let (s, v, _) = call(&app, "POST", "/api/checkout", &json!({"plan": "p100"})).await;
+    assert_eq!((s, v["error"].as_str()), (503, Some("payout_not_split")));
+    let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 503);
+    assert!(!env.calls().contains("seller-receipt-paste"));
+
+    // Put back: read again a day later, and checkouts work again.
+    env.answer("seller-payout-show", &show(SPLIT), 0);
+    orders::tick_all(&app).await;
+    assert_eq!(env.calls().matches("seller-payout-show").count(), 1);
+    env.clock.set(T0 + 86_400);
+    orders::tick_all(&app).await;
+    let q = run(&app, Cmd::Queue).await;
+    assert_eq!(q["payout_address"]["split"], true, "{q}");
+    checkout(&app).await;
+}

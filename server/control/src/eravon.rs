@@ -526,6 +526,13 @@ impl Eravon {
             .ok_or_else(|| EravonError::BadAnswer("seller-payways-set: no saved.autoOpen".into()))
     }
 
+    /// `seller-payout-show`: the payout address in force for the key in
+    /// office (sulam_core::payout). Reads only; gives way to the order flow.
+    pub async fn payout_show(&self) -> Result<Value, EravonError> {
+        self.run_as(sulam_core::payout::PAYOUT_SHOW, &[], true)
+            .await
+    }
+
     /// `seller-candidate-list`: the candidate table, each row read again on
     /// chain (CLI-SCHEMA.md:1309). Reads only; gives way to the order flow.
     pub async fn candidate_list(&self) -> Result<Value, EravonError> {
