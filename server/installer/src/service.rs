@@ -998,6 +998,13 @@ fn control_plan(done: &PublishedPlan, for_sale: bool, symbol: &str) -> Result<Va
     if let Some(w) = done.open_window_secs {
         plan["open_window_secs"] = json!(w);
     }
+    // The order limit set in Eravon (step 9): Eravon opens this many
+    // orders for the plan, then takes it off sale. Left out when it has
+    // none.
+    match done.settings.limit() {
+        0 => {}
+        n => plan["order_limit"] = json!(n),
+    }
     Ok(plan)
 }
 
@@ -1237,7 +1244,7 @@ mod tests {
             product: "p1".into(),
             link: "eravon://open?e=abc".into(),
             terms_hash: "0x12".into(),
-            settings: PlanSettings::of(&crate::config::Plan::default()),
+            settings: PlanSettings::of(&crate::config::Plan::example()),
             from_file: false,
             open_window_secs: Some(172_800),
             expiry: None,
@@ -1246,9 +1253,35 @@ mod tests {
         s
     }
 
+    /// Each plan's order limit in Eravon goes into the control config, so
+    /// the shop can say when a plan has sold out; none when it has none.
+    #[test]
+    fn the_order_limit_is_written_into_the_control_config() {
+        let mut rec = state(Role::All).seller.plans[0].clone();
+        let plan = control_plan(&rec, true, "USDC").unwrap();
+        assert_eq!(plan["order_limit"], 50);
+        rec.settings.order_limit = Some(0);
+        assert!(
+            control_plan(&rec, true, "USDC")
+                .unwrap()
+                .get("order_limit")
+                .is_none()
+        );
+        rec.settings.order_limit = None;
+        assert!(
+            control_plan(&rec, true, "USDC")
+                .unwrap()
+                .get("order_limit")
+                .is_none()
+        );
+    }
+
     #[test]
     fn summary_sends_buyers_to_the_shop() {
-        let lines = summary(&state(Role::All), &crate::config::Config::default());
+        let lines = summary(
+            &state(Role::All),
+            &crate::config::Config::parse(ONE_PLAN).unwrap(),
+        );
         let text = lines.join("\n");
         assert!(
             text.contains("Shop:          https://vpn.example.org:8443/"),
@@ -1486,6 +1519,7 @@ mod tests {
         let mut st = state(Role::All);
         st.seller.for_sale = Some(vec!["p100".into()]);
         let mut ctx = Ctx::for_test(&root, st, &mut r);
+        ctx.config = crate::config::Config::parse(ONE_PLAN).unwrap();
         open_shop(&mut ctx, &mut Fixed::new(404)).unwrap();
         let calls = r.calls.join("\n");
         let pos = |s: &str| {
@@ -2215,6 +2249,9 @@ mod tests {
         assert!(cfg.contains("\"0.0.0.0:9443\"") && cfg.contains("\"vpn.example.org:9443\""));
     }
 
+    /// p100 alone (Sulam has no default plan).
+    const ONE_PLAN: &str = "[[plans]]\nid = \"p100\"\ntitle = \"100 GB / 30 days\"\ngb = 100\ndays = 30\nprice = \"5\"\n";
+
     const TWO_PLANS: &str = r#"
 [[plans]]
 id = "p100"
@@ -2245,6 +2282,7 @@ price = "5"
                 days: 30,
                 price: "5".into(),
                 delivery_hours: 1,
+                order_limit: None,
             },
             from_file: false,
             open_window_secs: Some(172_800),
@@ -2299,6 +2337,9 @@ price = "5"
         assert_eq!(cfg["plans"][0]["open_window_secs"], 604_800);
         assert_eq!(cfg["plans"][1]["open_window_secs"], 172_800);
         assert!(cfg["plans"][2].get("open_window_secs").is_none());
+        // No order limit recorded (published before Sulam set limits): none
+        // written.
+        assert!(cfg["plans"][0].get("order_limit").is_none());
 
         // The summary shows the links of the plans for sale only.
         let lines = summary(&st, &crate::config::Config::parse(TWO_PLANS).unwrap());
@@ -2343,7 +2384,7 @@ price = "5"
         s.seller.plans = ids
             .iter()
             .map(|id| {
-                let mut p = crate::config::Plan::default();
+                let mut p = crate::config::Plan::example();
                 if *id != "p100" {
                     p.title = "1 GB / 30 days".into();
                     p.gb = 1;
@@ -2477,7 +2518,7 @@ price = "5"
     fn a_plan_without_its_open_window_gets_it_on_the_next_run() {
         use crate::state::Step;
         let t = TestDir::new("rerun-window");
-        let mut state = finished(&t, RPC, &["p100"]);
+        let mut state = finished(&t, &format!("{ONE_PLAN}{RPC}"), &["p100"]);
         state.seller.plans[0].open_window_secs = None;
         let fake = Fake::new(&t.0);
         fake.answer(
@@ -2506,7 +2547,7 @@ price = "5"
     fn a_finished_install_with_no_change_reruns_nothing() {
         let t = TestDir::new("rerun-none");
         // p1 was taken out earlier and is already written not for sale.
-        let mut state = finished(&t, RPC, &["p100", "p1"]);
+        let mut state = finished(&t, &format!("{ONE_PLAN}{RPC}"), &["p100", "p1"]);
         state.seller.for_sale = Some(vec!["p100".into()]);
         let (ran, calls, _) = rerun(&t, state);
         assert!(ran.is_empty() && calls.is_empty(), "{ran:?} {calls:?}");
@@ -2516,7 +2557,7 @@ price = "5"
     fn a_removed_plan_reruns_9_to_11_publishes_nothing_and_is_not_for_sale() {
         use crate::state::Step;
         let t = TestDir::new("rerun-removed");
-        let state = finished(&t, RPC, &["p100", "p1"]);
+        let state = finished(&t, &format!("{ONE_PLAN}{RPC}"), &["p100", "p1"]);
         let (ran, calls, saved) = rerun(&t, state);
         assert_eq!(ran, [Step::Plan, Step::Start, Step::Done]);
         assert_eq!(verbs(&calls, "seller-product-new"), 0);

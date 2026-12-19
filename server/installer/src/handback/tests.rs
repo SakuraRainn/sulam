@@ -121,7 +121,7 @@ impl Shop {
             &json!({"ok": true, "key": NEW, "payout": SPLIT, "payoutOwn": false}).to_string(),
             0,
         );
-        // Plan p100 (the default plan of sulam.toml), published under the
+        // Plan p100 of sulam.toml, published under the
         // new key.
         f.answer(
             "seller-candidate-list",
@@ -207,7 +207,11 @@ fn hand_back(shop: &Shop, state: State, answers: &[&str], term_on: bool) -> Ran 
     let mut term = Scripted::new(answers);
     term.interactive = term_on;
     let seen: Rc<RefCell<Seen>> = term.seen.clone();
-    let mut config = Config::default();
+    // Plan p100: Sulam has no default plan.
+    let mut config = Config::parse(
+        "[[plans]]\nid = \"p100\"\ntitle = \"100 GB / 30 days\"\ngb = 100\ndays = 30\nprice = \"5\"\n",
+    )
+    .unwrap();
     config.control.rpc_urls = vec!["https://rpc.example.org".into()];
     let (res, state) = {
         let mut ctx = Ctx::new(&root, &mut r, config, state, Box::new(term));

@@ -75,6 +75,30 @@
 //! (../eravon/crates/eravon-literals/src/constants.rs
 //! `REFUND_LADDER_TEMPLATE`).
 //!
+//! Sulam sets no plan or price: a sulam.toml that lists no plan at all
+//! (neither `[[plans]]` nor `[plan]`) stops the step before anything is
+//! read or sent, and the error says how to add one. `plans = []` is a shop
+//! with no plan for sale, said on purpose.
+//!
+//! A price that is low for the chain's gas (`super::gas`) is warned about
+//! before the plan's yes, with its own yes to keep it; never refused.
+//!
+//! Each plan's order limit (`order_limit`, default 50) goes into the draft
+//! as Eravon's `limitOrders` and `maxOrders` (v0.1.5
+//! crates/eravon-goods/src/draft.rs:87-90, 366-372: a bool and a whole
+//! number). Eravon opens that many orders for the product, on every chain
+//! and version, then takes it off sale (v0.1.5 docs/manual.en.md:214;
+//! `seller-watch --send true`, CLI-SCHEMA.md:1288 `takenDown`). The limit
+//! is kept on the seller's machine, not in the terms, so it is not part of
+//! a published plan's settings: when the file asks for another limit for
+//! a published plan, the step reads what is left (`seller-product-show
+//! --id`: `ordersLeft {n, state}`, state `left` on sale, `revoked` taken
+//! down; CLI-SCHEMA.md:1302) and sets the new one with
+//! `seller-product-left --id <product> --orders-left <limit - taken>`
+//! (CLI-SCHEMA.md:1303: at once, no new publish, no transaction). A plan
+//! published without a limit, or a limit turned off, is not changed: the
+//! step says so.
+//!
 //! Yearly plans as 12 installments (mechanisms.md, "Plans") are not set up
 //! here.
 
@@ -84,9 +108,9 @@ use crate::config::{Plan, TOKEN_DECIMALS, units};
 use crate::eravon::{Fail, str_of};
 use crate::install::Ctx;
 use crate::secret::SecretFile;
-use crate::state::{Draft, PlanSettings, PublishedPlan};
+use crate::state::{Draft, PlanSettings, PublishedPlan, limit_change};
 
-use super::{Session, chain, confirm_send, nodes_of, open, said};
+use super::{Session, chain, confirm_send, gas, nodes_of, open, said};
 
 /// The confirmation (refund) window: 3 days (G5).
 const CONFIRM_DAYS: u32 = 3;
@@ -110,6 +134,13 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         ctx.state.seller.plans_wait = true;
         ctx.save()?;
         sulam_core::outln!("  Plans are published at hand-back, under the new key.");
+        if !ctx.config.lists_plans() {
+            // Said now, never asked: the hand-back stops on it.
+            sulam_core::outln!(
+                "  sulam.toml lists no plan yet (Sulam has no default plan): add [[plans]] \
+                 before the hand-back."
+            );
+        }
         return Ok(());
     }
     publish_plans(ctx, false, INSTALL_AGAIN)
@@ -126,8 +157,12 @@ pub(crate) fn publish_at_hand_back(ctx: &mut Ctx, again: &str) -> Result<(), Str
 }
 
 /// Step 9's work: `always_ask` asks on the terminal before each publish
-/// (the hand-back); else [`confirm_send`] decides.
+/// (the hand-back); else [`confirm_send`] decides. A file that lists no
+/// plan stops it first: Sulam has no default plan.
 fn publish_plans(ctx: &mut Ctx, always_ask: bool, again: &str) -> Result<(), String> {
+    if !ctx.config.lists_plans() {
+        return Err(no_plans(ctx, again));
+    }
     let plans = ctx.config.plans();
     // A record migrated from a state before [[plans]] took its settings
     // from sulam.toml: compare them with Eravon's product first.
@@ -148,6 +183,32 @@ fn publish_plans(ctx: &mut Ctx, always_ask: bool, again: &str) -> Result<(), Str
             ));
         }
     }
+    // Order limits asked for a published plan: changed, or said why not.
+    let mut limits = None;
+    for p in &plans {
+        let Some(rec) = ctx.state.seller.published(&p.id).cloned() else {
+            continue;
+        };
+        if let Some(n) = limit_change(&rec, p) {
+            if limits.is_none() {
+                limits = Some(open(ctx)?);
+            }
+            if let Some(s) = &limits {
+                set_limit(ctx, s, &rec, n)?;
+            }
+        } else if !rec.revoked && rec.settings.limit() != p.order_limit {
+            sulam_core::outln!(
+                "  Plan {}: published {}; sulam.toml's order_limit = {} is not applied. A \
+                 limit is turned on or off only for a plan not published yet: give it a \
+                 new id for that.",
+                p.id,
+                limit_words(rec.settings.limit()),
+                p.order_limit
+            );
+        }
+    }
+    // Its secret folder is the one the next session makes.
+    drop(limits);
     let new: Vec<_> = plans
         .iter()
         .filter(|p| ctx.state.seller.published(&p.id).is_none())
@@ -175,6 +236,7 @@ fn publish_plans(ctx: &mut Ctx, always_ask: bool, again: &str) -> Result<(), Str
     for p in new {
         if always_ask {
             show(ctx, p, None);
+            warn_price(ctx, p, again)?;
             if !ctx
                 .term
                 .yes(&format!("Publish plan {} on the chain?", p.id))
@@ -192,6 +254,162 @@ fn publish_plans(ctx: &mut Ctx, always_ask: bool, again: &str) -> Result<(), Str
 
 /// What a step says to run again after a refusal it can recover from.
 const INSTALL_AGAIN: &str = "`sulam install --resume`";
+
+/// The step's error for a sulam.toml that lists no plan: Sulam has no
+/// default plan or price. A plan an earlier installer published (its
+/// default plan) is written out with the settings it was published with.
+fn no_plans(ctx: &Ctx, again: &str) -> String {
+    let file = ctx
+        .state
+        .config
+        .as_ref()
+        .map_or_else(|| "sulam.toml".into(), |p| p.display().to_string());
+    let symbol = ctx.state.token().symbol();
+    let mut m = format!(
+        "{file} lists no plan. Sulam sets no plan or price for you: add your own. Add a \
+         [[plans]] block to {file}, then run {again}:\n\n\
+         [[plans]]\n\
+         id = \"p1\"           # a-z, 0-9 and -, used once\n\
+         title = \"…\"         # what buyers see\n\
+         gb = …              # traffic, in GB\n\
+         days = …\n\
+         price = \"…\"         # in {symbol}\n\
+         order_limit = 50    # Eravon opens this many orders, then takes it off sale\n"
+    );
+    // `sulam plan add` works during the install, not before the hand-back.
+    if again == INSTALL_AGAIN {
+        m.push_str(
+            "\nOr run `sulam plan add --id <id> --title <text> --gb <n> --days <n> --price \
+             <amount>`, which publishes the plan and adds its block; then \
+             `sulam install --resume` goes on.",
+        );
+    }
+    m.push_str(&format!(
+        "\nTo sell nothing for now, write `plans = []` at the top of {file}."
+    ));
+    let earlier: Vec<_> = ctx
+        .state
+        .seller
+        .plans
+        .iter()
+        .filter(|r| !r.revoked)
+        .collect();
+    if !earlier.is_empty() {
+        m.push_str(
+            "\nAn earlier run published these plans. To keep selling them, write them out \
+             with the settings they were published with:\n",
+        );
+        for r in earlier {
+            m.push('\n');
+            m.push_str(&crate::plans::edit::block(&r.settings.plan(&r.id)));
+        }
+    }
+    m
+}
+
+/// "with no order limit", "with an order limit of 50".
+fn limit_words(n: u64) -> String {
+    match n {
+        0 => "with no order limit".into(),
+        n => format!("with an order limit of {n}"),
+    }
+}
+
+/// Sets the published plan `rec`'s order limit to `limit` orders in all,
+/// counting those it has taken: `seller-product-left` takes the orders
+/// left. A plan Eravon has taken off sale is recorded as revoked; a limit
+/// at or below the orders taken stops the step.
+fn set_limit(ctx: &mut Ctx, s: &Session, rec: &PublishedPlan, limit: u64) -> Result<(), String> {
+    let shown = s
+        .call("seller-product-show", &[("--id", &rec.product)])
+        .map_err(|e| said("seller-product-show", &e))?;
+    let left = &shown["ordersLeft"];
+    let (n, state) = (left["n"].as_u64(), left["state"].as_str());
+    let i = ctx
+        .state
+        .seller
+        .plans
+        .iter()
+        .position(|p| p.id == rec.id)
+        .ok_or_else(|| format!("plan {} is not published", rec.id))?;
+    match (state, n) {
+        (Some("revoked"), _) => {
+            sulam_core::outln!(
+                "  Plan {}: Eravon has taken it off sale (its order limit was reached, or \
+                 it was revoked), so its limit stays. To sell it again, add it under a new \
+                 id.",
+                rec.id
+            );
+            ctx.state.seller.plans[i].revoked = true;
+            ctx.save()
+        }
+        (Some("left"), Some(n)) => {
+            let taken = rec.settings.limit().saturating_sub(n);
+            if limit <= taken {
+                return Err(format!(
+                    "plan {} has taken {taken} orders of its limit of {}; order_limit = \
+                     {limit} would leave none. Set order_limit above {taken}, or retire the \
+                     plan with `sulam plan retire {}`.",
+                    rec.id,
+                    rec.settings.limit(),
+                    rec.id
+                ));
+            }
+            let orders_left = (limit - taken).to_string();
+            let out = s
+                .call(
+                    "seller-product-left",
+                    &[("--id", &rec.product), ("--orders-left", &orders_left)],
+                )
+                .map_err(|e| said("seller-product-left", &e))?;
+            let cap = out.get("maxOrders").and_then(Value::as_u64);
+            if cap != Some(limit) {
+                return Err(format!(
+                    "seller-product-left: plan {}'s limit reads {}, not {limit}",
+                    rec.id,
+                    cap.map_or_else(|| "nothing".into(), |c| c.to_string())
+                ));
+            }
+            ctx.state.seller.plans[i].settings.order_limit = Some(limit);
+            ctx.save()?;
+            sulam_core::outln!(
+                "  Plan {}: order limit {limit} ({taken} taken, {orders_left} left).",
+                rec.id
+            );
+            Ok(())
+        }
+        _ => Err(format!(
+            "seller-product-show: no orders left read for plan {} (product {}): {left}",
+            rec.id, rec.product
+        )),
+    }
+}
+
+/// Warns when plan `p`'s price is low for the chain's gas, and asks
+/// whether to keep it (`again`: the command to run after changing it).
+/// Without a terminal, or with `confirm_transactions = false`, it only
+/// warns: a price is never refused.
+pub(crate) fn warn_price(ctx: &mut Ctx, p: &Plan, again: &str) -> Result<(), String> {
+    let lines = gas::warning(ctx.state.network(), ctx.state.token().symbol(), p);
+    if lines.is_empty() {
+        return Ok(());
+    }
+    for l in &lines {
+        sulam_core::outln!("  {l}");
+    }
+    if !ctx.config.install.confirm_transactions || !ctx.term.interactive() {
+        return Ok(());
+    }
+    if ctx.term.yes(&format!("Keep this price for plan {}?", p.id)) {
+        Ok(())
+    } else {
+        Err(format!(
+            "nothing sent: you chose to change plan {}'s price. Set another price, then \
+             run {again}.",
+            p.id
+        ))
+    }
+}
 
 /// Reads the open window of each published plan that has none recorded,
 /// and records it at once. A read that fails stops the step for a plan in
@@ -498,7 +716,7 @@ pub(crate) fn publish(
         .seller
         .drafts
         .get(&p.id)
-        .filter(|d| d.settings.same_as(p))
+        .filter(|d| d.settings.same_draft_as(p))
         .map(|d| d.product.clone());
     let id = match saved {
         Some(id) => id,
@@ -518,6 +736,7 @@ pub(crate) fn publish(
 
     if !asked {
         show(ctx, p, Some(&id));
+        warn_price(ctx, p, again)?;
         confirm_send(ctx, &format!("Publish plan {} on the chain", p.id))?;
     }
 
@@ -608,6 +827,12 @@ pub(crate) fn show(ctx: &Ctx, p: &Plan, product: Option<&str>) {
         "    refund levels a judge can rule: {}",
         LADDER.map(|(_, pct)| format!("{pct}%")).join(", ")
     );
+    match p.order_limit {
+        0 => sulam_core::outln!("    no order limit"),
+        n => sulam_core::outln!(
+            "    order limit: Eravon opens {n} orders for it, then takes it off sale"
+        ),
+    }
 }
 
 /// Saves the plan's draft; answers the product id.
@@ -673,7 +898,7 @@ fn draft(p: &Plan, domain: Option<&str>, cands: &[String], token: &str) -> Value
          after delivery you can get a full refund, no questions asked.",
         p.delivery_hours
     );
-    json!({
+    let mut d = json!({
         "v": "eravon.goods.draft/1",
         "name": p.title,
         "description": description,
@@ -685,7 +910,12 @@ fn draft(p: &Plan, domain: Option<&str>, cands: &[String], token: &str) -> Value
         "deliveryNote": note,
         "ladder": LADDER.map(|(name, pct)| json!({"name": name, "pct": pct})),
         "cands": cands,
-    })
+    });
+    if p.order_limit > 0 {
+        d["limitOrders"] = json!(true);
+        d["maxOrders"] = json!(p.order_limit);
+    }
+    d
 }
 
 #[cfg(test)]
@@ -697,7 +927,7 @@ mod tests {
     #[test]
     fn the_draft_follows_eravons_form() {
         let d = draft(
-            &Plan::default(),
+            &Plan::example(),
             Some("vpn.example.org"),
             &["0xab".into()],
             USDC,
@@ -720,7 +950,7 @@ mod tests {
         );
         let p = Plan {
             delivery_hours: 30,
-            ..Plan::default()
+            ..Plan::example()
         };
         let d = draft(&p, None, &[], USDC);
         assert_eq!(
@@ -728,7 +958,7 @@ mod tests {
             (Some("1"), Some("6"))
         );
         // A USDT install prices the plan in USDT.
-        let d = draft(&Plan::default(), None, &[], USDT);
+        let d = draft(&Plan::example(), None, &[], USDT);
         assert_eq!(d["token"], USDT);
         assert_eq!(d["price"], "5");
     }
@@ -764,6 +994,16 @@ mod tests {
     use crate::term::Seen;
     use std::cell::RefCell;
     use std::rc::Rc;
+
+    /// One plan, p100 (Sulam has no default plan).
+    const ONE_PLAN: &str = r#"
+[[plans]]
+id = "p100"
+title = "100 GB / 30 days"
+gb = 100
+days = 30
+price = "5"
+"#;
 
     const TWO_PLANS: &str = r#"
 [[plans]]
@@ -866,7 +1106,7 @@ price = "5"
     fn saves_asks_and_publishes() {
         let w = World::new("plan", true);
         answers(&w);
-        let (res, state, asked) = run_on(&w, w.state(true), "", &["yes"]);
+        let (res, state, asked) = run_on(&w, w.state(true), ONE_PLAN, &["yes"]);
         res.unwrap();
         assert_eq!(asked.len(), 1);
         assert!(asked[0].contains("Publish plan p100"), "{asked:?}");
@@ -880,7 +1120,7 @@ price = "5"
             ),
             ("p100", "pd1", "eravon://open?e=L1", "0x01")
         );
-        assert!(p.settings.same_as(&Plan::default()));
+        assert!(p.settings.same_as(&Plan::example()));
         assert!(state.seller.drafts.is_empty());
         let calls = w.fake.calls();
         assert!(calls[1].contains("--draft-file"));
@@ -979,7 +1219,7 @@ price = "5"
             product: format!("pd{n}"),
             link: format!("eravon://open?e=L{n}"),
             terms_hash: format!("0x0{n}"),
-            settings: PlanSettings::of(&Plan::default()),
+            settings: PlanSettings::of(&Plan::example()),
             from_file: false,
             open_window_secs: None,
             expiry: None,
@@ -1060,7 +1300,7 @@ price = "5"
         window_answer(&w, 1, "0x01", 172_800);
         expired_answer(&w, 1, "0x01", 172_800);
         expired_answer(&w, 2, "0x02", 604_800);
-        let (res, state, asked) = run_on(&w, s, "", &[]);
+        let (res, state, asked) = run_on(&w, s, ONE_PLAN, &[]);
         res.unwrap();
         assert!(asked.is_empty());
         assert_eq!(count(&w, "buyer-open"), 2);
@@ -1075,7 +1315,7 @@ price = "5"
 
         // The next run reads nothing and runs no eravon at all.
         let before = w.fake.calls().len();
-        let (res, again, _) = run_on(&w, state.clone(), "", &[]);
+        let (res, again, _) = run_on(&w, state.clone(), ONE_PLAN, &[]);
         res.unwrap();
         assert_eq!(w.fake.calls().len(), before);
         assert_eq!(again.seller.plans, state.seller.plans);
@@ -1087,7 +1327,7 @@ price = "5"
         let w = World::new("plan-expired-new", true);
         answers(&w);
         expired_answer(&w, 1, "0x01", 172_800);
-        let (res, state, _) = run_on(&w, w.state(true), "", &["yes"]);
+        let (res, state, _) = run_on(&w, w.state(true), ONE_PLAN, &["yes"]);
         res.unwrap();
         assert_eq!(state.seller.plans[0].terms_hash, "0x01");
         assert_eq!(state.seller.plans[0].open_window_secs, Some(172_800));
@@ -1140,7 +1380,7 @@ price = "5"
             r#"{"ok":false,"reason":"E_V_STATE","detail":"要约已过期(1765000000),这一单的 openBy 落在签名之前,不签"}"#,
             1,
         );
-        let (res, state, _) = run_on(&w, s, "", &[]);
+        let (res, state, _) = run_on(&w, s, ONE_PLAN, &[]);
         let e = res.unwrap_err();
         assert!(e.contains("plan p100: cannot read the open window"), "{e}");
         assert!(e.contains("E_V_STATE"), "{e}");
@@ -1155,7 +1395,7 @@ price = "5"
         let w = World::new("plan-window", true);
         answers(&w);
         window_answer(&w, 1, "0x01", 7 * 86_400);
-        let (res, state, _) = run_on(&w, w.state(true), "", &["yes"]);
+        let (res, state, _) = run_on(&w, w.state(true), ONE_PLAN, &["yes"]);
         res.unwrap();
         assert_eq!(state.seller.plans[0].open_window_secs, Some(604_800));
     }
@@ -1172,7 +1412,7 @@ price = "5"
             r#"{"ok":false,"reason":"E_V_DOWN","downToken":"E_LINK_UNPOSTED"}"#,
             1,
         );
-        let (res, state, _) = run_on(&w, w.state(true), "", &["yes"]);
+        let (res, state, _) = run_on(&w, w.state(true), ONE_PLAN, &["yes"]);
         let e = res.unwrap_err();
         assert!(e.contains("plan p100 is published"), "{e}");
         assert!(e.contains("E_LINK_UNPOSTED"), "{e}");
@@ -1181,7 +1421,7 @@ price = "5"
         assert!(!open_root(&w).exists());
 
         window_answer(&w, 2, "0x01", 172_800);
-        let (res, state, asked) = run_on(&w, state, "", &[]);
+        let (res, state, asked) = run_on(&w, state, ONE_PLAN, &[]);
         res.unwrap();
         assert!(asked.is_empty());
         assert_eq!(count(&w, "seller-product-publish"), 1);
@@ -1226,7 +1466,7 @@ price = "5"
             1,
         );
         window_answer(&w, 2, "0x02", 5 * 86_400);
-        let (res, state, asked) = run_on(&w, s, "", &[]);
+        let (res, state, asked) = run_on(&w, s, ONE_PLAN, &[]);
         res.unwrap();
         assert!(asked.is_empty());
         assert_eq!(count(&w, "seller-product-publish"), 0);
@@ -1245,7 +1485,7 @@ price = "5"
         );
         let mut s = w.state(true);
         s.seller.plans = vec![rec("p100", 2)];
-        let (res, _, _) = run_on(&w, s, "", &[]);
+        let (res, _, _) = run_on(&w, s, ONE_PLAN, &[]);
         let e = res.unwrap_err();
         assert!(e.contains("plan p100: cannot read the open window"), "{e}");
     }
@@ -1368,7 +1608,7 @@ price = "5"
             r#"{"ok":false,"reason":"E_V_DOWN","layer":"S1","downToken":"E_GOODS_LINK_UNPOSTED","detail":"pd1 not posted, draft kept"}"#,
             1,
         );
-        let (res, state, _) = run_on(&w, w.state(true), "", &["yes"]);
+        let (res, state, _) = run_on(&w, w.state(true), ONE_PLAN, &["yes"]);
         let e = res.unwrap_err();
         assert!(e.contains("E_V_DOWN/E_GOODS_LINK_UNPOSTED"), "{e}");
         assert!(e.contains("pd1 not posted, draft kept"), "{e}");
@@ -1382,7 +1622,7 @@ price = "5"
             r#"{"ok":true,"sent":true,"link":"eravon://open?e=L2","termsHash":"0x02","postedTx":"0x34"}"#,
             0,
         );
-        let (res, state, _) = run_on(&w, saved(&w), "", &["yes"]);
+        let (res, state, _) = run_on(&w, saved(&w), ONE_PLAN, &["yes"]);
         res.unwrap();
         assert_eq!(count(&w, "seller-product-new"), 1);
         assert_eq!(count(&w, "seller-product-publish"), 2);
@@ -1402,11 +1642,11 @@ price = "5"
     fn a_no_keeps_the_draft_and_resume_does_not_make_another() {
         let w = World::new("plan-no", true);
         answers(&w);
-        let (res, state, _) = run_on(&w, w.state(true), "", &["n"]);
+        let (res, state, _) = run_on(&w, w.state(true), ONE_PLAN, &["n"]);
         assert!(res.unwrap_err().contains("nothing sent"));
         // The id is saved to the state file before the question.
         assert_eq!(saved(&w).seller.drafts["p100"].product, "pd1");
-        let (res, state, _) = run_on(&w, state, "", &["y"]);
+        let (res, state, _) = run_on(&w, state, ONE_PLAN, &["y"]);
         res.unwrap();
         assert_eq!(count(&w, "seller-product-new"), 1);
         assert_eq!(state.seller.plans[0].product, "pd1");
@@ -1416,9 +1656,14 @@ price = "5"
     fn a_draft_saved_with_other_settings_is_drafted_again() {
         let w = World::new("plan-redraft", true);
         answers(&w);
-        let (res, state, _) = run_on(&w, w.state(true), "", &["n"]);
+        let (res, state, _) = run_on(&w, w.state(true), ONE_PLAN, &["n"]);
         res.unwrap_err();
-        let (res, state, _) = run_on(&w, state, "[plan]\nprice = \"7\"\n", &["y"]);
+        let (res, state, _) = run_on(
+            &w,
+            state,
+            &ONE_PLAN.replace("price = \"5\"", "price = \"7\""),
+            &["y"],
+        );
         res.unwrap();
         assert_eq!(count(&w, "seller-product-new"), 2);
         assert_eq!(state.seller.plans[0].product, "pd2");
@@ -1604,7 +1849,9 @@ price = "5"
         assert!(e.contains("\"p100\""), "{e}");
         assert!(s.seller.plan.is_some() && s.seller.plans.is_empty());
         // A legacy [plan] with its own id names the record.
-        let c = Config::parse("[plan]\nid = \"basic\"\n").unwrap();
+        let c =
+            Config::parse(&ONE_PLAN.replace("[[plans]]\nid = \"p100\"", "[plan]\nid = \"basic\""))
+                .unwrap();
         assert!(s.seller.migrate_plans(&c).unwrap());
         assert_eq!(s.seller.plans[0].id, "basic");
     }
@@ -1618,8 +1865,272 @@ price = "5"
             r#"{"ok":true,"id":"p1","missing":[{"cell":"payout","reason":"E_GOODS_PAYOUT"}]}"#,
             0,
         );
-        let (res, _, asked) = run_on(&w, w.state(true), "", &[]);
+        let (res, _, asked) = run_on(&w, w.state(true), ONE_PLAN, &[]);
         assert!(res.unwrap_err().contains("E_GOODS_PAYOUT"));
         assert!(asked.is_empty());
+    }
+
+    /// Sulam has no default plan: a file listing none stops the step
+    /// before anything runs, and says how to add one.
+    #[test]
+    fn a_file_with_no_plan_stops_the_step_and_says_how_to_add_one() {
+        let w = World::new("plan-none", true);
+        answers(&w);
+        let (res, _, asked) = run_on(&w, w.state(true), "", &["yes"]);
+        let e = res.unwrap_err();
+        assert!(e.contains("lists no plan"), "{e}");
+        assert!(
+            e.contains("[[plans]]") && e.contains("sulam plan add --id"),
+            "{e}"
+        );
+        assert!(e.contains("plans = []"), "{e}");
+        // No price is suggested.
+        assert!(e.contains("price = \"…\""), "{e}");
+        assert!(!e.contains("earlier run"), "{e}");
+        assert!(asked.is_empty());
+        assert!(w.fake.calls().is_empty(), "{:?}", w.fake.calls());
+        // A plan an earlier installer published (its default plan) is
+        // written out with the settings it was published with.
+        let mut s = w.state(true);
+        s.seller.plans = vec![recorded("p100", 1)];
+        let e = run_on(&w, s, "", &[]).0.unwrap_err();
+        assert!(e.contains("earlier run published"), "{e}");
+        assert!(
+            e.contains("id = \"p100\"\ntitle = \"100 GB / 30 days\""),
+            "{e}"
+        );
+        assert!(w.fake.calls().is_empty());
+        // `plans = []`: nothing for sale, said on purpose; nothing to do.
+        run_on(&w, w.state(true), "plans = []\n", &[]).0.unwrap();
+        assert!(w.fake.calls().is_empty());
+    }
+
+    #[test]
+    fn the_draft_carries_the_order_limit() {
+        let d = draft(&Plan::example(), None, &[], USDC);
+        assert_eq!(d["limitOrders"], json!(true));
+        assert_eq!(d["maxOrders"], json!(50));
+        let p = Plan {
+            order_limit: 0,
+            ..Plan::example()
+        };
+        let d = draft(&p, None, &[], USDC);
+        assert!(d.get("limitOrders").is_none() && d.get("maxOrders").is_none());
+    }
+
+    /// Step 9 on Ethereum mainnet, its state.
+    fn mainnet(w: &World) -> State {
+        let mut s = State::new(
+            crate::preflight::Role::All,
+            sulam_core::Network::EthereumMainnet,
+            None,
+        );
+        s.seller.address = w.state(true).seller.address;
+        s
+    }
+
+    /// A price low for the chain is warned about with its own yes: a no
+    /// sends nothing, a yes goes on to the publish's yes. Never refused.
+    #[test]
+    fn a_low_price_for_the_chain_asks_whether_to_keep_it() {
+        let w = World::new("plan-low", true);
+        answers(&w);
+        let (res, _, asked) = run_on(&w, mainnet(&w), ONE_PLAN, &["n"]);
+        let e = res.unwrap_err();
+        assert!(
+            e.contains("nothing sent") && e.contains("plan p100's price"),
+            "{e}"
+        );
+        assert_eq!(asked.len(), 1);
+        assert!(
+            asked[0].starts_with("Keep this price for plan p100?"),
+            "{asked:?}"
+        );
+        assert_eq!(count(&w, "seller-product-publish"), 0);
+        let (res, state, asked) = run_on(&w, saved(&w), ONE_PLAN, &["y", "y"]);
+        res.unwrap();
+        assert_eq!(asked.len(), 2);
+        assert!(asked[1].contains("Publish plan p100"), "{asked:?}");
+        assert_eq!(state.seller.plans[0].id, "p100");
+        // 100 USDC on mainnet: no warning, one question.
+        let w = World::new("plan-high", true);
+        answers(&w);
+        let dear = ONE_PLAN.replace("price = \"5\"", "price = \"100\"");
+        let (res, _, asked) = run_on(&w, mainnet(&w), &dear, &["y"]);
+        res.unwrap();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        // Unattended: warned, not asked, not refused.
+        let w = World::new("plan-low-unasked", true);
+        answers(&w);
+        let unasked = format!("[install]\nconfirm_transactions = false\n{ONE_PLAN}");
+        let (res, _, asked) = run_on(&w, mainnet(&w), &unasked, &[]);
+        res.unwrap();
+        assert!(asked.is_empty());
+        // Sepolia: never warned.
+        let w = World::new("plan-low-sepolia", true);
+        answers(&w);
+        let cheap = ONE_PLAN.replace("price = \"5\"", "price = \"0.01\"");
+        let (res, _, asked) = run_on(&w, w.state(true), &cheap, &["y"]);
+        res.unwrap();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+    }
+
+    /// p100 published with a limit of 50, `n` orders left, `state`.
+    fn limited(w: &World, n: u64, state: &str) -> State {
+        w.fake.answer(
+            "seller-product-show",
+            &json!({"ok": true, "ordersLeft": {"n": n, "state": state}}).to_string(),
+            0,
+        );
+        let mut s = w.state(true);
+        let mut rec = recorded("p100", 1);
+        rec.open_window_secs = Some(172_800);
+        s.seller.plans = vec![rec];
+        s
+    }
+
+    #[test]
+    fn a_changed_order_limit_is_set_counting_the_orders_taken() {
+        let w = World::new("plan-limit", true);
+        let s = limited(&w, 40, "left");
+        w.fake.answer(
+            "seller-product-left",
+            r#"{"ok":true,"id":"pd1","maxOrders":80,"ordersLeft":{"n":70,"state":"left"}}"#,
+            0,
+        );
+        let file = format!("{ONE_PLAN}order_limit = 80\n");
+        let config = Config::parse(&file).unwrap();
+        assert!(s.plans_changed(&config));
+        let (res, state, asked) = run_on(&w, s, &file, &[]);
+        res.unwrap();
+        assert!(asked.is_empty());
+        let calls = w.fake.calls();
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.starts_with("seller-product-show ") && c.ends_with("--id pd1")),
+            "{calls:?}"
+        );
+        // 10 taken of 50: 70 more make 80.
+        assert!(
+            calls.iter().any(|c| c.starts_with("seller-product-left ")
+                && c.ends_with("--id pd1 --orders-left 70")),
+            "{calls:?}"
+        );
+        assert_eq!(state.seller.plans[0].settings.order_limit, Some(80));
+        assert!(!state.plans_changed(&config));
+        // The next run changes nothing.
+        let before = w.fake.calls().len();
+        run_on(&w, state, &file, &[]).0.unwrap();
+        assert_eq!(w.fake.calls().len(), before);
+    }
+
+    #[test]
+    fn a_limit_at_or_below_the_orders_taken_stops_the_step() {
+        let w = World::new("plan-limit-low", true);
+        let s = limited(&w, 5, "left");
+        let file = format!("{ONE_PLAN}order_limit = 45\n");
+        let (res, state, _) = run_on(&w, s, &file, &[]);
+        let e = res.unwrap_err();
+        assert!(
+            e.contains("has taken 45 orders") && e.contains("above 45"),
+            "{e}"
+        );
+        assert_eq!(count(&w, "seller-product-left"), 0);
+        assert_eq!(state.seller.plans[0].settings.order_limit, Some(50));
+    }
+
+    #[test]
+    fn a_plan_eravon_took_off_sale_keeps_its_limit_and_is_recorded_revoked() {
+        let w = World::new("plan-limit-full", true);
+        let s = limited(&w, 0, "revoked");
+        let file = format!("{ONE_PLAN}order_limit = 80\n");
+        let (res, state, _) = run_on(&w, s, &file, &[]);
+        res.unwrap();
+        assert_eq!(count(&w, "seller-product-left"), 0);
+        assert!(state.seller.plans[0].revoked);
+        assert_eq!(state.seller.plans[0].settings.order_limit, Some(50));
+        assert!(!state.plans_changed(&Config::parse(&file).unwrap()));
+    }
+
+    /// A limit is not turned on or off for a published plan: said, not done,
+    /// and it does not reopen the steps.
+    #[test]
+    fn a_limit_turned_on_or_off_for_a_published_plan_is_not_applied() {
+        let w = World::new("plan-limit-onoff", true);
+        let mut s = limited(&w, 40, "left");
+        let off = format!("{ONE_PLAN}order_limit = 0\n");
+        assert!(!s.plans_changed(&Config::parse(&off).unwrap()));
+        run_on(&w, s.clone(), &off, &[]).0.unwrap();
+        // Published before Sulam set limits.
+        s.seller.plans[0].settings.order_limit = None;
+        assert!(!s.plans_changed(&Config::parse(ONE_PLAN).unwrap()));
+        run_on(&w, s, ONE_PLAN, &[]).0.unwrap();
+        assert!(w.fake.calls().is_empty(), "{:?}", w.fake.calls());
+    }
+
+    /// Runs the hand-back's plans on `state` with `config`, answering
+    /// `answers`, on a terminal.
+    fn hand_back_on(
+        w: &World,
+        state: State,
+        config: &str,
+        answers: &[&str],
+    ) -> (Result<(), String>, State, Vec<String>) {
+        let root = w.t.root();
+        let mut r = runner();
+        let mut ctx = Ctx::for_test(&root, state, &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        ctx.config = Config::parse(config).unwrap();
+        let term = Scripted::new(answers);
+        let seen: Rc<RefCell<Seen>> = term.seen.clone();
+        ctx.term = Box::new(term);
+        let res = publish_at_hand_back(&mut ctx, "`sudo sulam hand-back`");
+        let asked = seen.borrow().asked.clone();
+        (res, ctx.state, asked)
+    }
+
+    /// Unattended, step 9 never asks: with no plan in the file it says so
+    /// in a line and leaves the plans to the hand-back, which stops on it.
+    #[test]
+    fn unattended_no_plan_is_said_not_asked_and_the_hand_back_stops_on_it() {
+        let w = World::new("plan-unattended-none", true);
+        let mut s = w.state(true);
+        s.unattended = true;
+        let (res, state, asked) = run_on(&w, s, "", &[]);
+        res.unwrap();
+        assert!(state.seller.plans_wait && asked.is_empty());
+        assert!(w.fake.calls().is_empty());
+        let (res, _, asked) = hand_back_on(&w, state, "", &[]);
+        let e = res.unwrap_err();
+        assert!(
+            e.contains("lists no plan") && e.contains("sudo sulam hand-back"),
+            "{e}"
+        );
+        // `sulam plan add` is refused before the hand-back: not offered.
+        assert!(!e.contains("sulam plan add"), "{e}");
+        assert!(asked.is_empty() && w.fake.calls().is_empty());
+    }
+
+    /// The hand-back warns about a low price too, and asks to keep it
+    /// before its own publish question.
+    #[test]
+    fn the_hand_back_warns_about_a_low_price() {
+        let w = World::new("plan-hand-back-low", true);
+        answers(&w);
+        let (res, _, asked) = hand_back_on(&w, mainnet(&w), ONE_PLAN, &["n"]);
+        assert!(res.unwrap_err().contains("plan p100's price"));
+        assert_eq!(asked.len(), 1);
+        assert!(
+            asked[0].starts_with("Keep this price for plan p100?"),
+            "{asked:?}"
+        );
+        let (res, state, asked) = hand_back_on(&w, mainnet(&w), ONE_PLAN, &["y", "y"]);
+        res.unwrap();
+        assert!(asked[1].contains("Publish plan p100"), "{asked:?}");
+        assert!(!state.seller.plans_wait);
+        // The draft carries the order limit there too.
+        let d = &w.fake.drafts()[0];
+        assert_eq!(d["maxOrders"], json!(50));
     }
 }

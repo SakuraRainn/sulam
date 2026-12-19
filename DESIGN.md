@@ -103,7 +103,7 @@ sulam-check / guilds ──► read chain + Zikaron ──► conformance level
 
 ## Open questions
 
-1. Gas cost per order on Base, OP Mainnet and Ethereum mainnet, and the minimum plan price it implies.
+1. Gas cost per order on Base, OP Mainnet and Ethereum mainnet, and the minimum plan price it implies. **Answered:** about 1.12 million gas per order on each chain ([Gas per order](docs/design/chains.md#gas-per-order)). There is no minimum price: the operator sets prices, and Sulam warns when one order's gas is more than 2% of a price.
 2. Checkout popup (later): where it's served from, and Eravon's checks in WebAssembly ([Open questions](PROPOSAL.md#open-questions) Q2).
 3. Which panels should `--adopt` support first? (later phase)
 4. When will Eravon have an iPhone app?

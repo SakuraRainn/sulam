@@ -14,6 +14,7 @@
 
 pub mod chain;
 pub mod funding;
+pub mod gas;
 pub mod judges;
 pub mod key;
 pub mod opening;

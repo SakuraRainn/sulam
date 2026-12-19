@@ -43,7 +43,7 @@ Usage:
   sulam ip-check [--ip <addr>] [--databases] [--config sulam.toml]
   sulam plan list
   sulam plan add --id <id> --title <text> --gb <n> --days <n> --price <amount>
-                 [--delivery-hours <n>]
+                 [--delivery-hours <n>] [--order-limit <n>]
   sulam plan retire <id> [--last]
 
 preflight  Checks that this server can run Sulam. Changes nothing.
@@ -78,7 +78,11 @@ plan       Adds or retires a plan on the control server, as root
            list shows each plan, whether it is for sale, its offer's
              expiry and its running orders. Changes nothing.
            add publishes a new plan (an id is used once) and lists it
-             last in the shop; --delivery-hours defaults to 1.
+             last in the shop; --delivery-hours defaults to 1;
+             --order-limit (orders Eravon opens, then it takes the plan
+             off sale) to 50, 0 for none. A price low for the chain's
+             gas is warned about. During the install it adds the first
+             plan when sulam.toml lists none.
            retire takes a plan off the shop and revokes its offer; orders
              already paid keep working. --last: it is the last plan.";
 
@@ -768,6 +772,7 @@ mod tests {
                 days: 30,
                 price: "20".into(),
                 delivery_hours: 1,
+                order_limit: 50,
             })))
         );
         assert_eq!(
@@ -779,8 +784,14 @@ mod tests {
                 days: 7,
                 price: "1.5".into(),
                 delivery_hours: 3,
+                order_limit: 50,
             })))
         );
+        match p("plan add --id p5 --title T --gb 5 --days 7 --price 1 --order-limit 0") {
+            Ok(Cmd::Plan(plans::PlanCmd::Add(plan))) => assert_eq!(plan.order_limit, 0),
+            other => panic!("{other:?}"),
+        }
+        assert!(p("plan add --id p5 --title T --gb 5 --days 7 --price 1 --order-limit x").is_err());
         assert_eq!(
             p("plan retire p100"),
             Ok(Cmd::Plan(plans::PlanCmd::Retire {

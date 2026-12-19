@@ -183,7 +183,7 @@ Out of scope for the MVP:
 
 1. The donation share is 3%. What is the confirmed address for each maintainer?
 2. The checkout window (later): where is it served from (each operator's domain, a shared address, or IPFS), and can Eravon's Rust checks be compiled to WebAssembly for it?
-3. Default plan prices on Base, OP Mainnet and Ethereum mainnet.
+3. Default plan prices on Base, OP Mainnet and Ethereum mainnet. **Answered:** there are none. Each operator sets their own plans and prices. Sulam warns when a price is low for the chain's gas ([Gas per order](docs/design/chains.md#gas-per-order)).
 4. A longer confirmation window (for example 30 days), so that quality disputes stay possible after the 3-day refund: after the MVP. Galeed puts no limit on it; Eravon's limits are being asked.
 5. G9: when will Eravon have a long-term escrow contract type, and how should it release funds (monthly stages, a daily stream)?
 6. Which settings may operators change without it counting as a deviation (ports, domain, plan sizes, …)?
