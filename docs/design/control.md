@@ -36,11 +36,12 @@ One per service.
 
 - State is one JSON file, `/var/lib/sulam/control/state.json` (0600), rewritten atomically after each change. It holds only what [Data retention](../proposal/operator-duties.md#data-retention) allows.
 - The buyer's order key is kept until the subscription expires. The refund address is deleted once screening is done.
-- The delivered subscription link is kept in a file until the subscription expires, for a later quality dispute, then deleted. It is also deleted on a refund.
+- The delivered subscription link is kept in a file until the subscription expires, for a quality dispute, then deleted. It is also deleted on a refund.
 - Screening uses a local sanctions list file ([Sanctions list](#sanctions-list)). There is no blocking by region: it would need buyers' IP addresses, which G6 forbids keeping.
 - Eravon is called as `eravon <verb> --data … --now … --passcode-file …` ([How Sulam uses Eravon](eravon.md)). The passcode arrives through systemd `LoadCredential=` and never appears on a command line. `HOME` is set to `/var/lib/sulam/control`, where Eravon keeps its per-machine mark.
 - Sending (`--send true`) is off until installer step 10 turns it on ([Setup flow](installer.md#setup-flow)). The operator can turn it off again; orders that need a transaction then wait in the console.
-- A buyer reaches their order with a checkout secret carried in the return address; only its SHA-256 is stored. Wallet sign-in is not built yet.
+- A buyer reaches their order with a checkout secret carried in the return address; only its SHA-256 is stored. Wallet sign-in is not built yet. It cannot be a plain "sign this message" login: Eravon's terms standard lets a party's key sign nothing outside the Eravon client (../eravon base/docs/eravon-terms-v1.md, the signing rules).
+- The order page says that its link is a key: anyone who has it can see the subscription and refund the order. A refund pays only the buyer's own address. The page asks the buyer to keep the link private.
 - A buyer whom Eravon does not bring back can paste the receipt on the order page (in the Eravon app: Orders, the order, **Copy receipt** on its Overview). The form posts to `/order/receipt` and runs the same checks as the return page and `POST /api/receipt`; a receipt whose order belongs to another checkout is refused. The form is shown only while no paid order is bound to the checkout.
 - An unbound checkout is kept for its plan's open window plus 1 day, then deleted. The window is the one in the plan's published offer, which the installer records (3 days for a plan with the 2 days step 7 sets). For a plan whose window is not recorded, it is kept for 3 days. Until then a receipt pasted for it is still accepted. It holds only the secret's SHA-256, the plan and the time.
 
@@ -87,7 +88,7 @@ Buyers' apps send traffic for Chinese sites and addresses direct, not through a 
 ## Disputes
 
 - A buyer can open a dispute in the Eravon app while the order waits for confirmation. While it is open (`disputed`), the subscription keeps working under its cap. The order page says a dispute is open and offers neither Refund nor Keep and unlock; the server refuses both.
-- Evidence is optional: a Galeed judge can rule without any (../galeed crates/app/src/verdict.rs, the pre-signing checks). The seller's delivery already commits the delivered file's manifest on chain. Sending more evidence from the server is not built.
+- Evidence is optional: a Galeed judge can rule without any (../galeed crates/app/src/verdict.rs, the pre-signing checks). The seller's delivery already commits the delivered file's manifest on chain. The server sends no other evidence in the MVP.
 - A ruling closes the case and pays out in the same transaction. Once the case is closed (a `Closed` event in `seller-order-show`), the control server reads the outcome from the order contract itself: `stage()` returns `buyerBps`, the buyer's share of the price in basis points, for every ending (../eravon base/eravon-standard/src/Eravon.sol, `stage()`). It reads it through the RPC endpoints in its own config ([Sanctions list](#sanctions-list)); Eravon's command line does not report it, and `detail.fee.split` mixes the seller's share with its own deposit coming back. The seller's share is 10000 − `buyerBps`, and the credential follows it:
   - 0: the credential is revoked and the order ends as refunded, as after a seller refund.
   - The whole price: the cap lifts to the full plan, as after Keep and unlock.

@@ -53,7 +53,7 @@ A PayPal-style popup for buyers who can't or won't install Eravon (for example o
 **Plans**
 
 - **Monthly** (default): each month is its own Eravon order with its own refund window.
-- **Yearly as 12 installments**: one Eravon installment per month. The buyer can pay all of them at once, but each month's money stays in escrow until that month starts, and comes back if an earlier month is refunded. If the operator disappears in month 4, months 5–12 are not lost.
+- **Yearly as 12 installments** (after the MVP): one Eravon installment per month. The buyer can pay all of them at once, but each month's money stays in escrow until that month starts, and comes back if an earlier month is refunded. If the operator disappears in month 4, months 5–12 are not lost.
 
 **The refund window**
 
@@ -63,8 +63,8 @@ A PayPal-style popup for buyers who can't or won't install Eravon (for example o
 - The cap lifts to the full plan when either:
   - the 3 days pass with no refund (the payment is released to the split), or
   - the buyer presses **Keep and unlock**. The dashboard opens the order in the Eravon app, where the buyer confirms it. Eravon can also hand out a signed confirmation, which the operator's server submits so the buyer pays no gas. Either way, the payment is released to the operator at once and the refund window ends; the control server sees this on chain and lifts the cap. The dashboard says plainly that unlocking gives up the refund.
-- For yearly plans sold as installments, each month has its own window and its own cap of 10% of that month's traffic.
-- After the window, the buyer can still raise a dispute about quality ([Disputes about quality](#disputes-about-quality)).
+- After the MVP, for yearly plans sold as installments, each month has its own window and its own cap of 10% of that month's traffic.
+- Within the window, the buyer can also open a dispute about quality instead of asking for a refund ([Disputes about quality](#disputes-about-quality)). After the window the order is closed and its money released, so a judge has nothing left to rule on.
 
 **How a refund works**
 
@@ -140,11 +140,13 @@ The authors write the software and the audit checklist. They do not decide who i
 
 ## Disputes about quality
 
-Beyond the 3-day refund, a buyer who believes the service doesn't match the plan can raise it with the judge:
+Within the 3-day window, a buyer who believes the service doesn't match the plan can open a dispute in the Eravon app instead of asking for a refund:
 
 1. The judge sends a Galeed verifier to test the nodes listed in the subscription.
 2. The verifier signs a report covering reachability, handshakes and speed.
 3. The judge rules on a refund level based on that report.
+
+After the window, Eravon allows no dispute. A longer window that keeps quality disputes open is an open question ([Open questions](../../PROPOSAL.md#open-questions)).
 
 ## Termination after the refund window (G9)
 

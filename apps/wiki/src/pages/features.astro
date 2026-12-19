@@ -6,7 +6,7 @@ import { pageHref } from '../lib/wiki';
 <WikiLayout
   lang="en"
   slug="features"
-  description="Sulam's defaults: Eravon escrow per order, 3-day refund window, monthly and installment plans, public operator accounts, ownerless split contract, Galeed judges, self-custody USDC or USDT payment, and honest no-logs labels."
+  description="Sulam's defaults: Eravon escrow per order, 3-day refund window, monthly plans, public operator accounts, ownerless split contract, Galeed judges, self-custody USDC or USDT payment, and honest no-logs labels."
   toc={[
     { id: 'escrow', label: 'Escrow and refunds' },
     { id: 'accounts', label: 'Accounts and revenue split' },
@@ -50,15 +50,11 @@ import { pageHref } from '../lib/wiki';
     </div>
 
     <div>
-      <dt>Monthly plans and yearly installments</dt>
+      <dt>Monthly plans</dt>
       <dd>
         <strong>Monthly</strong> is the default: each month is its own{' '}
         <b class="zk">Eravon</b> order with its own 3-day window.{' '}
-        <strong>Yearly</strong> plans are sold as{' '}
-        <strong>12 monthly installments</strong>: buyers can fund all of them up
-        front, while each later month stays in escrow until that month starts.
-        If an operator disappears in month 4, months 5–12 are not lost; each
-        month has its own 3-day window and 10% cap.
+        Yearly plans, sold as 12 monthly installments, come after the MVP.
       </dd>
     </div>
   </dl>
@@ -128,10 +124,11 @@ import { pageHref } from '../lib/wiki';
         Operators choose which <b class="zk">Galeed</b> judges and guilds to
         offer per plan, and the buyer picks one at checkout. If an operator does
         not honor a 3-day refund request, the <b class="zk">Eravon</b> terms
-        direct the judge to rule 100%. Beyond the 3-day refund, for quality
-        disputes the judge can send a <b class="zk">Galeed</b> verifier to test
+        direct the judge to rule 100%. Within the 3-day window, a buyer can
+        also open a quality dispute instead: the judge can send a <b class="zk">Galeed</b> verifier to test
         node reachability, handshakes, and speed and sign a report before
-        ruling.
+        ruling. After the window the order is closed, and there is nothing
+        left for a judge to rule on.
       </dd>
     </div>
 
