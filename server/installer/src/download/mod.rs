@@ -1935,4 +1935,24 @@ mod tests {
         assert_eq!(fs::read(bin.join("sulam-node")).unwrap(), node);
         assert_eq!(calls, ["systemctl try-restart sulam-node.service"]);
     }
+
+    #[test]
+    fn a_program_put_back_by_hand_is_replaced_by_the_recorded_build() {
+        let b = bench("local-put-back");
+        let root = b.t.root();
+        let mut ctx = ctx_all(&root, Network::Sepolia);
+        ctx.binaries = Some(b.builds.clone());
+        step1(&mut ctx, &b).unwrap();
+        // An older node put back by hand: the record still names the build.
+        let dest = root.path(paths::BIN_DIR).join("sulam-node");
+        fs::write(&dest, elf(Arch::X86_64, b"node v0")).unwrap();
+        let names = pins::own_programs(Role::All);
+        let replaced = local::install(&mut ctx, &b.builds, &names, Arch::X86_64).unwrap();
+        assert_eq!(replaced, ["sulam-node"]);
+        assert_eq!(
+            fs::read(&dest).unwrap(),
+            fs::read(b.builds.join("sulam-node")).unwrap()
+        );
+        assert_eq!(ctx.state.restarts, ["sulam-node.service"]);
+    }
 }

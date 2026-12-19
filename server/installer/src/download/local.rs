@@ -149,18 +149,37 @@ pub fn place(ctx: &mut Ctx, Builds(builds): Builds) -> Result<Vec<String>, Strin
         ctx.save()?;
         match before {
             Some(old) if old.sha256 != hash || on_disk.as_deref() != Some(&hash) => {
-                sulam_core::outln!(
-                    "  {name}: the local build changed; installed the new one \
-                     (SHA-256 {hash}, was {} {}).",
-                    old.version,
-                    old.sha256
-                );
+                sulam_core::outln!("  {}", replaced_line(name, &hash, &old, on_disk.as_deref()));
                 replaced.push(name.to_string());
             }
             _ => sulam_core::outln!("  {name} (local build, SHA-256 {hash}): installed."),
         }
     }
     Ok(replaced)
+}
+
+/// What is said when the build `hash` from `--binaries` replaced `old`,
+/// with `on_disk` the hash of the file that was in its place, if any.
+fn replaced_line(name: &str, hash: &str, old: &Installed, on_disk: Option<&str>) -> String {
+    if old.sha256 != hash {
+        return format!(
+            "{name}: the local build changed; installed the new one \
+             (SHA-256 {hash}, was {} {}).",
+            old.version, old.sha256
+        );
+    }
+    // The recorded build is this one, but the file on disk is not it
+    // (put back or removed by hand).
+    match on_disk {
+        Some(was) => format!(
+            "{name}: the program on disk (SHA-256 {was}) was not the recorded build; \
+             installed the build from --binaries (SHA-256 {hash})."
+        ),
+        None => format!(
+            "{name}: the program was missing from disk; installed the build from \
+             --binaries (SHA-256 {hash})."
+        ),
+    }
 }
 
 /// Without `--binaries`: Sulam's own programs of `names` that an earlier
@@ -190,4 +209,46 @@ pub fn kept(ctx: &Ctx, names: &[&'static str]) -> Result<Vec<&'static str>, Stri
         );
     }
     Ok(kept)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn installed(sha256: &str) -> Installed {
+        Installed {
+            version: VERSION.into(),
+            download_sha256: sha256.into(),
+            sha256: sha256.into(),
+            local: true,
+        }
+    }
+
+    #[test]
+    fn the_replaced_line_names_what_was_on_disk() {
+        let (x, y) = ("x".repeat(64), "y".repeat(64));
+        // The record names the new build, but the file was another.
+        assert_eq!(
+            replaced_line("sulam-node", &x, &installed(&x), Some(&y)),
+            format!(
+                "sulam-node: the program on disk (SHA-256 {y}) was not the recorded build; \
+                 installed the build from --binaries (SHA-256 {x})."
+            )
+        );
+        assert_eq!(
+            replaced_line("sulam-node", &x, &installed(&x), None),
+            format!(
+                "sulam-node: the program was missing from disk; installed the build from \
+                 --binaries (SHA-256 {x})."
+            )
+        );
+        // A real change of build.
+        assert_eq!(
+            replaced_line("sulam-node", &x, &installed(&y), Some(&y)),
+            format!(
+                "sulam-node: the local build changed; installed the new one \
+                 (SHA-256 {x}, was local {y})."
+            )
+        );
+    }
 }
