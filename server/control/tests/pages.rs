@@ -352,7 +352,9 @@ async fn a_shop_not_open_yet_says_so_and_makes_no_checkout() {
         serde_json::from_slice::<Value>(&r.body).unwrap()["plans"],
         json!([])
     );
-    assert_eq!(app.read(|d| d.checkouts.len()).await, 1);
+    // No checkout made (an unbound checkout is not stored at all; the one
+    // made while open lives in its sealed secret).
+    assert_eq!(app.read(|d| d.checkouts.len()).await, 0);
 
     // The checkout made while it was open keeps its page.
     let p = page(&app, &earlier).await;
