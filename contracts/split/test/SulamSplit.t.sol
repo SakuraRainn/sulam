@@ -563,6 +563,106 @@ contract SulamSplitTest is Test {
         assertEq(address(split).codehash, keccak256(vm.getDeployedCode("SulamSplit.sol:SulamSplit")));
     }
 
+    /// The code hash does not prove the storage. Other creation code can
+    /// write storage and then return this same runtime code. Here it presets
+    /// `totalOwed` (slot 9) and `owed[operator]` (slot 8): every revenue up
+    /// to that amount reads as already owed, and goes to the operator. So a
+    /// checker must prove the creation code and arguments, not only the hash
+    /// (docs/design/split.md, "Proving a split").
+    function test_codeHash_doesNotProveStorage() public {
+        uint256 forged = 1000e6;
+        bytes memory runtime = address(split).code;
+        bytes32 owedSlot = keccak256(abi.encode(operator, uint256(8)));
+        bytes memory prefix = abi.encodePacked(
+            bytes1(0x7f),
+            bytes32(forged),
+            bytes2(0x6009),
+            bytes1(0x55), // SSTORE(9, forged)
+            bytes1(0x7f),
+            bytes32(forged),
+            bytes1(0x7f),
+            owedSlot,
+            bytes1(0x55), // SSTORE(owed[operator], forged)
+            bytes1(0x7f),
+            bytes32(uint256(uint160(address(usdc)))),
+            bytes2(0x6000),
+            bytes1(0x55) // SSTORE(0, token)
+        );
+        uint256 offset = prefix.length + 15;
+        bytes memory initcode = abi.encodePacked(
+            prefix,
+            bytes1(0x61),
+            uint16(runtime.length),
+            bytes1(0x61),
+            uint16(offset),
+            bytes2(0x6000),
+            bytes1(0x39), // CODECOPY
+            bytes1(0x61),
+            uint16(runtime.length),
+            bytes2(0x6000),
+            bytes1(0xf3), // RETURN
+            runtime
+        );
+        SulamSplit fake;
+        assembly {
+            fake := create(0, add(initcode, 32), mload(initcode))
+        }
+        assertTrue(address(fake) != address(0));
+        assertEq(address(fake).codehash, address(split).codehash);
+        assertEq(fake.totalOwed(), forged);
+        // The first 1000 USDC of revenue: nothing to distribute, all to the operator.
+        usdc.mint(address(fake), forged);
+        assertEq(fake.undistributed(), 0);
+        fake.withdraw(operator);
+        assertEq(usdc.balanceOf(operator), forged);
+        assertEq(fake.owed(xtls), 0);
+    }
+
+    /// The constructor writes only the token, the shares and the recipient
+    /// lists: no slot of `owed`, `totalOwed`, `totalCredited` or
+    /// `totalWithdrawn`, for any address. So a split created by this exact
+    /// creation code starts with nothing owed.
+    function test_constructor_writesOnlyTheSharesAndToken() public {
+        (address[] memory d, uint256[] memory ds, address[] memory c, uint256[] memory cs) = _defaultShares();
+        vm.record();
+        SulamSplit s = new SulamSplit(address(usdc), d, ds, c, cs);
+        (, bytes32[] memory writes) = vm.accesses(address(s));
+        assertGt(writes.length, 0);
+        for (uint256 i; i < writes.length; ++i) {
+            assertTrue(_constructorSlot(writes[i], d, c), "unexpected storage write");
+        }
+        assertEq(s.totalOwed(), 0);
+        for (uint256 i; i < d.length; ++i) {
+            assertEq(s.owed(d[i]), 0);
+            assertEq(s.totalCredited(d[i]), 0);
+        }
+        for (uint256 i; i < c.length; ++i) {
+            assertEq(s.owed(c[i]), 0);
+            assertEq(s.totalCredited(c[i]), 0);
+        }
+    }
+
+    /// Slots 0-5 (token, donationBps, the four array lengths), the four
+    /// arrays' items, and `shareOf` (6) and `isDonationRecipient` (7) of a
+    /// recipient.
+    function _constructorSlot(bytes32 slot, address[] memory d, address[] memory c) internal pure returns (bool) {
+        if (uint256(slot) <= 5) return true;
+        for (uint256 a = 2; a <= 5; ++a) {
+            uint256 base = uint256(keccak256(abi.encode(a)));
+            uint256 n = a <= 3 ? d.length : c.length;
+            if (uint256(slot) >= base && uint256(slot) < base + n) return true;
+        }
+        for (uint256 m = 6; m <= 7; ++m) {
+            for (uint256 i; i < d.length; ++i) {
+                if (slot == keccak256(abi.encode(d[i], m))) return true;
+            }
+            for (uint256 i; i < c.length; ++i) {
+                if (slot == keccak256(abi.encode(c[i], m))) return true;
+            }
+        }
+        return false;
+    }
+
     // ---------------------------------------------------------------- fuzz
 
     /// Several payments, each followed by a distribution: every recipient is
