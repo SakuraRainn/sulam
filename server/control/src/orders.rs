@@ -39,6 +39,9 @@ use crate::screening;
 use crate::store::{CheckoutRec, OrderRec, OrderStatus, share_cap};
 use crate::util;
 
+/// Orders waiting for payment read in one pass of the watcher.
+pub const AWAITING_PER_PASS: usize = 20;
+
 /// How long the dashboard link of an ended order (refunded, rejected…) still shows its outcome.
 const ENDED_CHECKOUT_SECS: i64 = 7 * 86_400;
 
@@ -95,15 +98,29 @@ pub async fn accept_receipt(
     };
     let checkout_hash = bound.as_ref().map(|b| b.0.clone());
     let checkout_hash = checkout_hash.as_deref();
-    let Some(_flow) = app.flow_step().await else {
+    if app.stopping() {
         return Err(stopping());
-    };
+    }
+    // Finding 2 of the 2026-12-18 review: limits first (paste.rs); the
+    // paste gives way to the order flow and holds no order-flow lock.
+    let known_terms = app.cfg.plan_by_terms(&peek.terms_hash).is_some();
+    let ticket = app
+        .pastes
+        .admit(checkout_hash, known_terms, now)
+        .map_err(|_| FlowError::Busy("busy"))?;
     let pasted = match app.eravon.receipt_paste(&peek).await {
         Ok(p) => p,
         Err(EravonError::Refused { exit: 1, .. }) => {
             return Err(FlowError::BadRequest("receipt_refused"));
         }
+        Err(EravonError::Stopping) => return Err(stopping()),
         Err(e) => return Err(e.into()),
+    };
+    drop(ticket);
+    // Only to record it: a step of the watcher for this order (one found
+    // in Eravon's list meanwhile) does not run halfway across the write.
+    let Some(_flow) = app.flow_step().await else {
+        return Err(stopping());
     };
     if let Some(a) = order_addr
         && !a.eq_ignore_ascii_case(&pasted.instance)
@@ -168,6 +185,19 @@ pub async fn accept_receipt(
         }
         if o.case_id.is_empty() {
             o.case_id = pasted.case_id.clone();
+        }
+        // Found in Eravon's list before the receipt reached here: the
+        // receipt's addresses are screened as for any other order.
+        if o.status == OrderStatus::AwaitingPayment {
+            if o.buyer_payout.is_none() {
+                o.buyer_payout = Some(peek.buyer_payout.clone());
+            }
+            if o.buyer_key.is_none() {
+                o.buyer_key = Some(peek.buyer_key.clone());
+            }
+            if o.note == Note::FoundWithoutReceipt {
+                o.note = Note::None;
+            }
         }
         if let Some((h, plan, made)) = &new_rec {
             // Stored only now that an order binds it (checkout.rs).
@@ -271,13 +301,30 @@ pub async fn tick_all(app: &App) {
             Err(e) => crate::log::line(&format!("order watcher: list: {}", e.code())),
         }
     }
+    // Orders that are paid or open first; then at most
+    // AWAITING_PER_PASS orders still waiting for payment, those read
+    // longest ago first, so unpaid orders (a paste needs no payment) cannot
+    // stretch a pass and delay deliveries (Finding 2 of the 2026-12-18
+    // review).
     let ids: Vec<String> = app
         .read(|d| {
-            d.orders
-                .values()
-                .filter(|o| !o.status.terminal())
+            let live = d.orders.values().filter(|o| !o.status.terminal());
+            let mut ids: Vec<String> = live
+                .clone()
+                .filter(|o| o.status != OrderStatus::AwaitingPayment)
                 .map(|o| o.id.clone())
-                .collect()
+                .collect();
+            let mut waiting: Vec<&OrderRec> = live
+                .filter(|o| o.status == OrderStatus::AwaitingPayment)
+                .collect();
+            waiting.sort_by_key(|o| (o.updated_at, o.id.clone()));
+            ids.extend(
+                waiting
+                    .into_iter()
+                    .take(AWAITING_PER_PASS)
+                    .map(|o| o.id.clone()),
+            );
+            ids
         })
         .await;
     for id in ids {

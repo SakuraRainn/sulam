@@ -2674,3 +2674,100 @@ async fn unpaid_bound_checkouts_are_capped_and_forged_secrets_refused() {
     let (s, _, _) = call(&app, "GET", &format!("/order?c={forged}"), &Value::Null).await;
     assert_eq!(s, 404);
 }
+
+/// Finding 2 of the 2026-12-18 review: a paste holds no order-flow lock
+/// while Eravon checks it, a second paste for the same checkout is "busy"
+/// meanwhile, and a paste waiting for Eravon gives way to the watcher's
+/// next run.
+#[tokio::test]
+async fn pastes_give_way_to_the_order_flow() {
+    let env = Env::new("paste-way", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = checkout(&app).await;
+
+    // A paste held inside Eravon: the order-flow lock is free.
+    env.hold("seller-receipt-paste");
+    let (a, c1) = (app.clone(), c.clone());
+    let first = tokio::spawn(async move {
+        orders::accept_receipt(&a, Some(&c1), &receipt(TERMS, BUYER), None, None).await
+    });
+    env.started("seller-receipt-paste").await;
+    let free = tokio::time::timeout(std::time::Duration::from_millis(200), app.flow_step()).await;
+    assert!(matches!(free, Ok(Some(_))), "flow lock held by a paste");
+    drop(free);
+    let again = orders::accept_receipt(&app, Some(&c), &receipt(TERMS, BUYER), None, None).await;
+    assert_eq!(again, Err(orders::FlowError::Busy("busy")));
+    env.release("seller-receipt-paste");
+    first.await.unwrap().unwrap();
+
+    // The watcher's scan is held; a paste waits for Eravon; when the scan
+    // ends, the watcher's next run (the list) goes before the paste.
+    let _ = std::fs::remove_file(env.fake_dir().join("calls.log"));
+    env.hold("seller-watch");
+    let a = app.clone();
+    let pass = tokio::spawn(async move { orders::tick_all(&a).await });
+    env.started("seller-watch").await;
+    let (a, c2) = (app.clone(), checkout(&app).await);
+    let paste = tokio::spawn(async move {
+        orders::accept_receipt(&a, Some(&c2), &receipt(TERMS, BUYER), None, None).await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    env.release("seller-watch");
+    pass.await.unwrap();
+    let _ = paste.await.unwrap();
+    let calls = env.calls();
+    let at = |v: &str| {
+        calls
+            .find(v)
+            .unwrap_or_else(|| panic!("{v} not run: {calls}"))
+    };
+    assert!(
+        at("seller-order-list") < at("seller-receipt-paste"),
+        "{calls}"
+    );
+}
+
+/// Finding 2: unpaid orders are read a few per pass, oldest read first,
+/// after the orders that are paid or open.
+#[tokio::test]
+async fn a_pass_reads_only_a_few_unpaid_orders() {
+    let env = Env::new("few-unpaid", true);
+    env.order_ready(BUYER);
+    env.watch("awaiting", "");
+    let app = env.open();
+    let c = checkout(&app).await;
+    let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 303);
+    app.write(|d| {
+        let o = d.orders[ORDER_ID].clone();
+        for i in 0..30 {
+            let mut o = o.clone();
+            o.id = format!("w{i:02}");
+            o.checkout = None;
+            o.updated_at = T0 - 1_000 + i;
+            d.orders.insert(o.id.clone(), o);
+        }
+    })
+    .await
+    .unwrap();
+    let _ = std::fs::remove_file(env.fake_dir().join("calls.log"));
+    orders::tick_all(&app).await;
+    let reads = env
+        .calls()
+        .lines()
+        .filter(|l| l.starts_with("seller-watch") && l.contains("--id"))
+        .count();
+    assert_eq!(reads, orders::AWAITING_PER_PASS);
+    // The oldest read first: w00..w19 now, the rest next pass.
+    let read = |e: &Env, id: &str| {
+        e.calls()
+            .lines()
+            .any(|l| l.ends_with(&format!("--id {id}")))
+    };
+    assert!(read(&env, "w00") && read(&env, "w19"), "{}", env.calls());
+    assert!(!read(&env, "w25"));
+    let _ = std::fs::remove_file(env.fake_dir().join("calls.log"));
+    orders::tick_all(&app).await;
+    assert!(read(&env, "w25"), "{}", env.calls());
+}

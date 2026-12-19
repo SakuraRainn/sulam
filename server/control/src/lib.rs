@@ -14,6 +14,7 @@ pub mod mgmt;
 pub mod note;
 pub mod orders;
 pub mod page;
+pub mod paste;
 pub mod payers;
 pub mod payout;
 pub mod pki;

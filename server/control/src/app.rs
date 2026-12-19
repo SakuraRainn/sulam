@@ -17,6 +17,8 @@ pub struct App {
     pub eravon: Eravon,
     /// Seals checkout secrets (`checkout.rs`).
     pub checkout_key: crate::checkout::Key,
+    /// Limits on receipt pastes (`paste.rs`).
+    pub pastes: crate::paste::Gate,
     store: Store,
     data: Mutex<Data>,
     rev_tx: watch::Sender<u64>,
@@ -49,6 +51,7 @@ impl App {
             pki,
             eravon,
             checkout_key,
+            pastes: crate::paste::Gate::default(),
             store,
             data: Mutex::new(data),
             rev_tx,
