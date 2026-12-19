@@ -125,6 +125,10 @@ fn keep_lang(path: &str, named: Option<&str>) -> String {
 
 async fn home(app: &App, req: &Req) -> Resp {
     let s = site(app, req_lang(req));
+    if app.cfg.not_open {
+        let title = s.lang.t("Not open yet", "尚未开张");
+        return html(200, s.doc(title, "/", false, &s.not_open()));
+    }
     let title = s.lang.t("Plans", "套餐");
     let places = app.read(|d| d.node_places()).await;
     html(
@@ -166,6 +170,9 @@ async fn checkout(app: &App, body: &[u8]) -> Resp {
     let Ok(b) = serde_json::from_slice::<CheckoutBody>(body) else {
         return Resp::error(400, "bad_request");
     };
+    if app.cfg.not_open {
+        return Resp::error(503, "not_open");
+    }
     let Some(plan) = app.cfg.plan_for_sale(&b.plan) else {
         return Resp::error(404, "unknown_plan");
     };
@@ -207,6 +214,9 @@ async fn new_checkout(app: &App, plan_id: &str) -> Option<String> {
 /// makes a checkout and opens its order page, which offers the pay link.
 /// A form and not a link, so following links makes no checkouts.
 async fn buy(app: &App, req: &Req) -> Resp {
+    if app.cfg.not_open {
+        return Resp::error(503, "not_open");
+    }
     let form = util::parse_query(&String::from_utf8_lossy(&req.body));
     let plan = util::query_get(&form, "plan").and_then(|id| app.cfg.plan_for_sale(id));
     let Some(plan) = plan else {

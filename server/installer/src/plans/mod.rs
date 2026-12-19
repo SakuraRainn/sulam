@@ -157,6 +157,7 @@ pub fn run(cmd: &PlanCmd) -> Result<(), String> {
             paths::STATE
         )
     })?;
+    crate::unattended::remind(&root);
     let mut system = runner::System;
     let mut dry = runner::DryRun;
     let runner: &mut dyn runner::Runner = if root.is_system() {
@@ -207,6 +208,14 @@ fn installed(ctx: &Ctx) -> Result<PathBuf, String> {
         return Err(format!(
             "the install has not finished ({next} is next): run `sulam install --resume` first"
         ));
+    }
+    // Before the hand-back the seller key is the one whoever ran the
+    // unattended install had: no offer is signed with it.
+    if ctx.state.unattended || ctx.state.seller.plans_wait {
+        return Err(
+            "the shop waits for `sudo sulam hand-back`, which publishes the plans of              sulam.toml under the new key: run it first"
+                .into(),
+        );
     }
     Ok(path)
 }

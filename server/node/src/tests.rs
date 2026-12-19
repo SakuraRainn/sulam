@@ -44,6 +44,31 @@ async fn join_refuses_a_server_whose_ca_does_not_match() {
 }
 
 #[tokio::test]
+async fn join_refuses_a_host_that_is_not_a_name_or_an_address() {
+    let ctl = TestControl::start().await;
+    let root = temp_root("join-bad-host");
+    for host in [
+        "node.test:443?security=none#x",
+        "node.test/x",
+        "a b.test",
+        "node.test\n",
+    ] {
+        let mut args = loopback_args();
+        args.host = host.into();
+        let e = join::join(&root, &ctl.token(), &args).await.unwrap_err();
+        assert!(e.contains("--host"), "{host:?}: {e}");
+        assert!(!root.path(paths::NODE_TOML).exists(), "{host:?}");
+        assert!(!root.path(paths::NODE_CRT).exists(), "{host:?}");
+    }
+    // A bad Reality server name is caught by the full check.
+    let mut args = loopback_args();
+    args.reality_server_name = "reality.test&security=none".into();
+    let e = join::join(&root, &ctl.token(), &args).await.unwrap_err();
+    assert!(e.contains("server name"), "{e}");
+    assert!(!root.path(paths::NODE_CRT).exists());
+}
+
+#[tokio::test]
 async fn join_stores_private_files_and_runs_once() {
     let ctl = TestControl::start().await;
     let root = temp_root("join-files");

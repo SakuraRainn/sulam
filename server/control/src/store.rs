@@ -12,8 +12,10 @@
 //!   `up`, `down` and that node's share of the use
 //!   (docs/design/protocol.md#what-crosses-and-what-is-stored-g6);
 //! - per node: `node_id`, label, certificate fingerprint and expiry, the last
-//!   report's `epoch` and `seq`, last health, last report time, and the
-//!   operator's trial mark and region text;
+//!   report's `epoch` and `seq`, last health, last report time, the time
+//!   of the last report whose traffic was counted, the operator's trial
+//!   mark and region text, and the node's own host when it reported a new
+//!   one (refused, kept for the console);
 //! - per join token: the SHA-256 of its secret, label, expiry, and the
 //!   trial mark and region its node gets;
 //! - per order: Eravon's order ID, the order's contract address and case id,
@@ -29,7 +31,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sulam_core::protocol::{
-    Credential, Endpoints, Health, NodeCursor, Report, Secret, StateResponse, StoredTotal,
+    Credential, EndpointError, Endpoints, Health, MAX_NODE_BYTES_PER_SEC, NodeCursor, Report,
+    Secret, StateResponse, StoredTotal,
 };
 
 use crate::config::{
@@ -127,7 +130,49 @@ pub struct NodeRec {
     /// ([`clean_region`]). Never sent to the node.
     #[serde(default)]
     pub region: Option<String>,
+    /// When the last report whose traffic was counted came. The next one
+    /// may add at most a full line's worth of traffic since then
+    /// ([`sulam_core::protocol::within_line_rate`]). Unset in a record
+    /// from before it: the last report time, else the join, stand in.
+    #[serde(default)]
+    pub accounted_at: Option<i64>,
+    /// Reports whose traffic was not counted because it was more than the
+    /// node's line could carry; shown in the console.
+    #[serde(default)]
+    pub over_rate_reports: u64,
+    /// The host is fixed at join. A report naming another host is taken
+    /// with the old endpoints, and the new host is kept here for the
+    /// console: changing it needs the operator (remove the node, add it
+    /// again). Only the node's own host, never a buyer's.
+    #[serde(default)]
+    pub refused_host: Option<String>,
+    /// Mainnet: the node's host resolved to one of the shop's addresses at
+    /// its last report. Such a node is left out of subscriptions
+    /// (docs/design/node.md, "Shop and nodes on separate IPs").
+    #[serde(default)]
+    pub shares_shop_address: bool,
 }
+
+/// What became of a report ([`Data::apply_report`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReportOutcome {
+    /// Its traffic was counted.
+    Counted,
+    /// A repeat, or from an unknown node: nothing changed.
+    Ignored,
+    /// It would add more than the node's line could carry since its last
+    /// counted report. Its health was taken, its traffic was not; the
+    /// totals are counted later, once the time allows them.
+    OverRate,
+    /// Its endpoints are malformed: nothing was taken.
+    BadEndpoints(EndpointError),
+}
+
+/// A node whose counted traffic is more than this many times the median
+/// of the other nodes' is flagged in the console.
+pub const TRAFFIC_OUTLIER_FACTOR: u64 = 10;
+/// ... and at least this much (10 GiB), so small numbers do not warn.
+pub const TRAFFIC_OUTLIER_MIN_BYTES: u64 = 10 << 30;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TokenRec {
@@ -595,12 +640,54 @@ impl Data {
         !n.removed && now - last <= REPORT_INTERVAL_SECS * MISSED_REPORTS
     }
 
-    /// Nodes that go into subscriptions.
+    /// Nodes that go into subscriptions: up, with well-formed endpoints,
+    /// and (mainnet) not on the shop's address.
     pub fn serving_nodes(&self, now: i64) -> Vec<&NodeRec> {
         self.nodes
             .values()
             .filter(|n| Data::node_up(n, now))
+            .filter(|n| n.endpoints.check().is_ok() && !n.shares_shop_address)
             .collect()
+    }
+
+    /// Records whether a node's host resolves to one of the shop's
+    /// addresses (mainnet). Returns whether that changed.
+    pub fn set_shares_shop_address(&mut self, node_id: &str, shares: bool) -> bool {
+        match self.nodes.get_mut(node_id) {
+            Some(n) if n.shares_shop_address != shares => {
+                n.shares_shop_address = shares;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The traffic node `node_id` has added to all credentials' use.
+    pub fn node_traffic(&self, node_id: &str) -> u64 {
+        self.credentials
+            .values()
+            .filter_map(|c| c.per_node.get(node_id))
+            .fold(0u64, |a, t| a.saturating_add(t.added))
+    }
+
+    /// The node has counted far more traffic than the others: more than
+    /// [`TRAFFIC_OUTLIER_FACTOR`] times their median, and at least
+    /// [`TRAFFIC_OUTLIER_MIN_BYTES`]. A warning for the console: node
+    /// hosts are trusted with quota accounting, and this is how one that
+    /// overstates shows (docs/design/protocol.md#messages, "Report").
+    pub fn traffic_far_above_others(&self, node_id: &str) -> bool {
+        let mut others: Vec<u64> = self
+            .active_nodes()
+            .filter(|n| n.node_id != node_id)
+            .map(|n| self.node_traffic(&n.node_id))
+            .collect();
+        if others.is_empty() {
+            return false;
+        }
+        others.sort_unstable();
+        let median = others[others.len() / 2];
+        let mine = self.node_traffic(node_id);
+        mine >= TRAFFIC_OUTLIER_MIN_BYTES && mine > median.saturating_mul(TRAFFIC_OUTLIER_FACTOR)
     }
 
     /// Changes a node's trial mark and region. `region`: `Some(None)`
@@ -675,11 +762,23 @@ impl Data {
     }
 
     /// Applies a report from `node_id` (docs/design/protocol.md#messages, "Report").
-    /// Returns whether the report was taken (not a repeat).
-    pub fn apply_report(&mut self, node_id: &str, report: &Report, now: i64) -> bool {
+    ///
+    /// Malformed endpoints refuse the whole report. A host other than the
+    /// one the node joined with is not taken ([`NodeRec::refused_host`]).
+    /// A report that adds more than the node's line could carry since its
+    /// last counted report has its traffic left uncounted
+    /// ([`ReportOutcome::OverRate`]).
+    pub fn apply_report(&mut self, node_id: &str, report: &Report, now: i64) -> ReportOutcome {
+        if let Err(e) = report.health.endpoints.check() {
+            return ReportOutcome::BadEndpoints(e);
+        }
         let Some(node) = self.nodes.get(node_id) else {
-            return false;
+            return ReportOutcome::Ignored;
         };
+        let since = node
+            .accounted_at
+            .or(node.last_report_at)
+            .unwrap_or(node.joined_at);
         let cursor = node.cursor_epoch.as_ref().map(|e| NodeCursor {
             epoch: e.clone(),
             seq: node.cursor_seq,
@@ -708,8 +807,18 @@ impl Data {
             refused,
         } = acc
         else {
-            return false;
+            return ReportOutcome::Ignored;
         };
+        if !sulam_core::protocol::within_line_rate(
+            &increments,
+            now.saturating_sub(since),
+            MAX_NODE_BYTES_PER_SEC,
+        ) {
+            let node = self.nodes.get_mut(node_id).expect("checked above");
+            node.over_rate_reports += 1;
+            Data::take_health(node, report, now);
+            return ReportOutcome::OverRate;
+        }
         let several_nodes = self.active_nodes().count() > 1;
         let mut changed_ids = Vec::new();
         for (id, t) in new_stored {
@@ -749,13 +858,35 @@ impl Data {
         let node = self.nodes.get_mut(node_id).expect("checked above");
         node.cursor_epoch = Some(cursor.epoch);
         node.cursor_seq = cursor.seq;
-        node.applied_rev = node.applied_rev.max(report.applied_rev);
-        node.version = report.version.clone();
-        node.endpoints = report.health.endpoints.clone();
-        node.health = Some(report.health.clone());
-        node.last_report_at = Some(now);
+        node.accounted_at = Some(now);
         node.refused_totals += refused.len() as u64;
-        true
+        Data::take_health(node, report, now);
+        ReportOutcome::Counted
+    }
+
+    /// The part of a report that is not traffic: version, applied
+    /// revision, health and endpoints (checked already). The host stays
+    /// the one the node joined with: a report naming another keeps all the
+    /// old endpoints and records the new host for the console.
+    fn take_health(node: &mut NodeRec, report: &Report, now: i64) {
+        node.applied_rev = node.applied_rev.max(report.applied_rev);
+        node.version = report.version.chars().take(64).collect();
+        let reported = &report.health.endpoints;
+        if reported.hosts() == node.endpoints.hosts() {
+            node.endpoints = reported.clone();
+            node.refused_host = None;
+        } else {
+            let new = reported
+                .hosts()
+                .into_iter()
+                .find(|h| !node.endpoints.hosts().contains(h))
+                .unwrap_or(&reported.vless.host);
+            node.refused_host = Some(new.to_string());
+        }
+        let mut health = report.health.clone();
+        health.endpoints = node.endpoints.clone();
+        node.health = Some(health);
+        node.last_report_at = Some(now);
     }
 
     // -----------------------------------------------------------------------
@@ -875,6 +1006,10 @@ mod tests {
                 refused_totals: 0,
                 trial: false,
                 region: None,
+                accounted_at: None,
+                over_rate_reports: 0,
+                refused_host: None,
+                shares_shop_address: false,
             },
         );
     }
@@ -991,12 +1126,21 @@ mod tests {
         node(&mut d, "n1", 0);
         node(&mut d, "n2", 0);
         let a = d.create_credential(1000, 50);
-        assert!(d.apply_report("n1", &report("e1", 1, &[(&a, 10, 20)]), 5));
+        assert_eq!(
+            d.apply_report("n1", &report("e1", 1, &[(&a, 10, 20)]), 5),
+            ReportOutcome::Counted
+        );
         assert_eq!(d.credentials[&a].used, 30);
         // Repeat: nothing added.
-        assert!(!d.apply_report("n1", &report("e1", 1, &[(&a, 10, 20)]), 6));
+        assert_eq!(
+            d.apply_report("n1", &report("e1", 1, &[(&a, 10, 20)]), 6),
+            ReportOutcome::Ignored
+        );
         assert_eq!(d.credentials[&a].used, 30);
-        assert!(d.apply_report("n2", &report("x", 1, &[(&a, 5, 0)]), 6));
+        assert_eq!(
+            d.apply_report("n2", &report("x", 1, &[(&a, 5, 0)]), 6),
+            ReportOutcome::Counted
+        );
         assert_eq!(d.credentials[&a].used, 35);
         // n1 sees n2's use as other, and the other way round.
         let s1 = d.state_for("n1", 0, 0).unwrap();
@@ -1004,13 +1148,156 @@ mod tests {
         let s2 = d.state_for("n2", 0, 0).unwrap();
         assert_eq!(s2.upsert[0].used_other_bytes, 30);
         // New epoch on n1 (lost counters): totals added in full.
-        assert!(d.apply_report("n1", &report("e2", 1, &[(&a, 1, 1)]), 7));
+        assert_eq!(
+            d.apply_report("n1", &report("e2", 1, &[(&a, 1, 1)]), 7),
+            ReportOutcome::Counted
+        );
         assert_eq!(d.credentials[&a].used, 37);
         // Falling total under the same epoch: refused and counted.
-        assert!(d.apply_report("n1", &report("e2", 2, &[(&a, 0, 1)]), 8));
+        assert_eq!(
+            d.apply_report("n1", &report("e2", 2, &[(&a, 0, 1)]), 8),
+            ReportOutcome::Counted
+        );
         assert_eq!(d.credentials[&a].used, 37);
         assert_eq!(d.nodes["n1"].refused_totals, 1);
         assert_eq!(d.nodes["n1"].last_report_at, Some(8));
+    }
+
+    fn with_host(mut r: Report, host: &str) -> Report {
+        r.health.endpoints = endpoints(host);
+        r
+    }
+
+    #[test]
+    fn a_report_with_malformed_endpoints_is_refused_whole() {
+        let mut d = Data::default();
+        node(&mut d, "n1", 0);
+        let a = d.create_credential(1000, 50);
+        let evil = "evil.example:443?security=none&x=#n\nvless://x@evil.example#node1";
+        let r = with_host(report("e1", 1, &[(&a, 10, 20)]), evil);
+        assert_eq!(
+            d.apply_report("n1", &r, 5),
+            ReportOutcome::BadEndpoints(EndpointError::Host)
+        );
+        let n = &d.nodes["n1"];
+        assert_eq!(n.endpoints.vless.host, "n.example");
+        assert_eq!((n.last_report_at, n.cursor_epoch.clone()), (None, None));
+        assert_eq!(d.credentials[&a].used, 0);
+        let mut r = report("e1", 1, &[]);
+        r.health.endpoints.vless.short_id = "ab&sid=x".into();
+        assert_eq!(
+            d.apply_report("n1", &r, 5),
+            ReportOutcome::BadEndpoints(EndpointError::ShortId)
+        );
+    }
+
+    #[test]
+    fn the_host_is_fixed_at_join() {
+        let mut d = Data::default();
+        node(&mut d, "n1", 0);
+        let a = d.create_credential(1000, 50);
+        // Another host: traffic and health are taken, the endpoints are not.
+        let mut r = with_host(report("e1", 1, &[(&a, 10, 20)]), "203.0.113.7");
+        r.health.endpoints.vless.reality_public_key = "newkey".into();
+        assert_eq!(d.apply_report("n1", &r, 5), ReportOutcome::Counted);
+        let n = &d.nodes["n1"];
+        assert_eq!(n.endpoints, endpoints("n.example"));
+        assert_eq!(n.refused_host.as_deref(), Some("203.0.113.7"));
+        assert_eq!(n.health.as_ref().unwrap().endpoints, endpoints("n.example"));
+        assert_eq!(d.credentials[&a].used, 30);
+        assert_eq!(d.serving_nodes(5)[0].endpoints.vless.host, "n.example");
+        // Only the Hysteria host changed: refused too.
+        let mut r = report("e1", 2, &[]);
+        r.health.endpoints.hy2.host = "203.0.113.8".into();
+        d.apply_report("n1", &r, 6);
+        assert_eq!(d.nodes["n1"].refused_host.as_deref(), Some("203.0.113.8"));
+        assert_eq!(d.nodes["n1"].endpoints.hy2.host, "n.example");
+        // The same host again: other fields are taken and the flag clears.
+        let mut r = report("e1", 3, &[]);
+        r.health.endpoints.vless.reality_public_key = "newkey".into();
+        r.health.endpoints.vless.port = 8443;
+        d.apply_report("n1", &r, 7);
+        let n = &d.nodes["n1"];
+        assert_eq!(n.refused_host, None);
+        assert_eq!(n.endpoints.vless.reality_public_key, "newkey");
+        assert_eq!(n.endpoints.vless.port, 8443);
+    }
+
+    #[test]
+    fn a_node_on_the_shops_address_or_with_bad_endpoints_is_not_listed() {
+        let mut d = Data::default();
+        node(&mut d, "n1", 0);
+        assert_eq!(d.serving_nodes(0).len(), 1);
+        assert!(d.set_shares_shop_address("n1", true));
+        assert!(!d.set_shares_shop_address("n1", true));
+        assert!(d.serving_nodes(0).is_empty());
+        assert!(d.set_shares_shop_address("n1", false));
+        assert_eq!(d.serving_nodes(0).len(), 1);
+        // A record stored before endpoints were checked.
+        d.nodes.get_mut("n1").unwrap().endpoints.vless.host = "a.example#x".into();
+        assert!(d.serving_nodes(0).is_empty());
+    }
+
+    #[test]
+    fn a_report_beyond_the_line_rate_is_not_counted() {
+        let r = MAX_NODE_BYTES_PER_SEC;
+        let slack = sulam_core::protocol::LINE_RATE_SLACK_SECS;
+        let mut d = Data::default();
+        node(&mut d, "n1", 1000);
+        let a = d.create_credential(u64::MAX, i64::MAX);
+        let b = d.create_credential(u64::MAX, i64::MAX);
+        // 60 s after the join: 70 s of a full line per direction is the most.
+        let full = r * (60 + slack);
+        let ok = report("e1", 1, &[(&a, full / 2, full), (&b, full / 2, 0)]);
+        assert_eq!(d.apply_report("n1", &ok, 1060), ReportOutcome::Counted);
+        assert_eq!(d.credentials[&a].used, full / 2 + full);
+        assert_eq!(d.nodes["n1"].accounted_at, Some(1060));
+        // One byte more than 70 s, spread over two credentials: not counted.
+        let over = report(
+            "e1",
+            2,
+            &[
+                (&a, full / 2, full + full / 2 + 1),
+                (&b, full / 2, full / 2),
+            ],
+        );
+        assert_eq!(d.apply_report("n1", &over, 1120), ReportOutcome::OverRate);
+        let n = &d.nodes["n1"];
+        assert_eq!(n.over_rate_reports, 1);
+        assert_eq!(n.accounted_at, Some(1060));
+        assert_eq!(n.cursor_seq, 1);
+        // Its health was taken: the node stays up.
+        assert_eq!(n.last_report_at, Some(1120));
+        assert_eq!(d.credentials[&a].used, full / 2 + full);
+        // A new epoch adds in full, and is bounded the same way.
+        let fresh = report("e9", 3, &[(&a, 0, full + 1)]);
+        assert_eq!(d.apply_report("n1", &fresh, 1120), ReportOutcome::OverRate);
+        assert_eq!(d.nodes["n1"].over_rate_reports, 2);
+        // An honest burst is counted once the time covers it.
+        assert_eq!(d.apply_report("n1", &over, 1180), ReportOutcome::Counted);
+        assert_eq!(d.credentials[&a].used, full / 2 + full + full / 2 + 1);
+        assert_eq!(d.credentials[&b].used, full / 2 + full / 2);
+    }
+
+    #[test]
+    fn a_node_counting_far_more_than_the_others_is_flagged() {
+        let mut d = Data::default();
+        node(&mut d, "n1", 0);
+        let a = d.create_credential(u64::MAX, i64::MAX);
+        let gib = 1u64 << 30;
+        // Alone: nothing to compare with.
+        d.apply_report("n1", &report("e1", 1, &[(&a, 0, 20 * gib)]), 100);
+        assert!(!d.traffic_far_above_others("n1"));
+        node(&mut d, "n2", 0);
+        node(&mut d, "n3", 0);
+        d.apply_report("n2", &report("e2", 1, &[(&a, 0, gib)]), 100);
+        d.apply_report("n3", &report("e3", 1, &[(&a, 0, 3 * gib)]), 100);
+        assert_eq!(d.node_traffic("n1"), 20 * gib);
+        // 20 GiB against a median of 3 GiB: not ten times.
+        assert!(!d.traffic_far_above_others("n1"));
+        d.apply_report("n1", &report("e1", 2, &[(&a, 0, 40 * gib)]), 200);
+        assert!(d.traffic_far_above_others("n1"));
+        assert!(!d.traffic_far_above_others("n2"));
     }
 
     #[test]

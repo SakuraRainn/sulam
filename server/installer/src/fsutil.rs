@@ -32,6 +32,35 @@ pub fn write_atomic(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
     result
 }
 
+/// [`write_atomic`], with the new file owned by `owner` (uid, gid) before it
+/// takes `path`'s place: for a file whose owner must not change
+/// (`authorized_keys`).
+pub fn write_atomic_owned(
+    path: &Path,
+    data: &[u8],
+    mode: u32,
+    owner: (u32, u32),
+) -> io::Result<()> {
+    let tmp = temp_path(path)?;
+    let _ = fs::remove_file(&tmp);
+    let result = (|| {
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(&tmp)?;
+        std::os::unix::fs::fchown(&f, Some(owner.0), Some(owner.1))?;
+        f.set_permissions(Permissions::from_mode(mode))?;
+        f.write_all(data)?;
+        f.sync_all()?;
+        rename_durable(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// Renames `from` to `to` and flushes the directory, so the rename survives a
 /// power cut.
 pub fn rename_durable(from: &Path, to: &Path) -> io::Result<()> {

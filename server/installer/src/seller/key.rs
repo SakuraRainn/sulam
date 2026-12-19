@@ -13,9 +13,12 @@
 //!
 //! Order, so that no failure leaves a key whose words nobody saw:
 //! 1. `seller-vault-list` (no passcode): a vault there (`count` > 0) means
-//!    an earlier run made it. Then the address is read with
-//!    `seller-vault-accounts` (`current`), and the words are never shown or
-//!    made again.
+//!    an earlier run made it. It is reused only if its home is on the
+//!    install's chain and, off Sepolia, not in Eravon's test mode
+//!    (`seller-chain-list`: each chain's `home`, and `testMode`; Eravon
+//!    v0.1.5 crates/eravon-cli/src/deskops/chain.rs `list_out`). Then the
+//!    address is read with `seller-vault-accounts` (`current`), and the
+//!    words are never shown or made again.
 //! 2. The passcode file is written first (root:root 0600, atomically), or an
 //!    earlier one is kept.
 //! 3. The words are shown once, on the terminal only; the operator types
@@ -26,6 +29,20 @@
 //! The words are never written to the state, a log, or a file that outlives
 //! the call. If the operator loses them, `eravon seller-vault-phrase` shows
 //! them again after a passcode check (CLI-SCHEMA.md §5).
+//!
+//! An unattended install (docs/design/unattended.md#recovery-words-to-a-root-only-file)
+//! shows nothing and asks nothing back: nobody is there to see them. The
+//! words go to [`paths::RECOVERY_WORDS`] (root:root 0600, created new; a
+//! file already there stops the step) before `seller-vault-init`, so no
+//! key exists whose words are not saved; once the key is made the file is
+//! written again, atomically, with its seller address. A failed init
+//! deletes the file: those words belong to no key. Only the path is
+//! printed. A rerun that finds the vault makes no new words, as above, and
+//! adds the address to a file a cut-off run left without it.
+
+use std::path::Path;
+
+use sulam_core::Network;
 
 use crate::eravon::str_of;
 use crate::fsutil;
@@ -67,6 +84,10 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
             ));
         }
         let session = open(ctx)?;
+        let listed = session
+            .call("seller-chain-list", &[])
+            .map_err(|e| said("seller-chain-list", &e))?;
+        check_home(&listed, ctx.state.network(), &s.data)?;
         let acc = session
             .call("seller-vault-accounts", &[])
             .map_err(|e| said("seller-vault-accounts", &e))?;
@@ -77,10 +98,16 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         sulam_core::outln!(
             "  seller key: {address} (made earlier; its recovery words are not shown again)."
         );
+        if ctx.state.unattended {
+            add_address(ctx, &address)?;
+        }
         ctx.state.seller.address = Some(address);
         return Ok(());
     }
 
+    if ctx.state.unattended {
+        return unattended(ctx);
+    }
     if !ctx.term.interactive() {
         return Err(
             "the seller key's recovery words are shown once, on a terminal. \
@@ -122,6 +149,185 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     Ok(())
 }
 
+/// An existing vault's home must be on the install's chain, and off Sepolia
+/// not in Eravon's test mode (review E8). `listed` is `seller-chain-list`'s
+/// answer.
+fn check_home(listed: &serde_json::Value, network: Network, data: &Path) -> Result<(), String> {
+    let want = network.chain_id();
+    let home = listed["chains"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|c| c["home"].as_bool() == Some(true))
+        .and_then(|c| c["chainId"].as_u64());
+    let test_mode = listed["testMode"].as_bool();
+    let fix = format!(
+        "The installer does not reuse it. Use a fresh server, or move {} away (keep \
+         it: it holds that key), then run the installer again.",
+        data.display()
+    );
+    if home != Some(want) {
+        let found = home.map_or("no home chain".to_string(), |h| format!("chain {h}"));
+        return Err(format!(
+            "the Eravon vault already in {} has its home on {found}, but this install is \
+             on {} (chain {want}). {fix}",
+            data.display(),
+            network.name()
+        ));
+    }
+    if network != Network::Sepolia && test_mode != Some(false) {
+        return Err(format!(
+            "the Eravon vault already in {} is {} Eravon's test mode, and this install \
+             is on {}. {fix}",
+            data.display(),
+            if test_mode == Some(true) {
+                "in"
+            } else {
+                "not known to be out of"
+            },
+            network.name()
+        ));
+    }
+    Ok(())
+}
+
+/// Step 4 of an unattended install: the words to the root-only file, then
+/// the key.
+fn unattended(ctx: &mut Ctx) -> Result<(), String> {
+    let path = ctx.root.path(paths::RECOVERY_WORDS);
+    if std::fs::symlink_metadata(&path).is_ok() {
+        return Err(format!(
+            "{} is already there, and this server has no seller key yet; nothing was \
+             made. It may hold the words of an earlier run whose key was never made. \
+             Look at it in your own SSH session, move it away, then run `sulam install \
+             --resume --unattended`.",
+            paths::RECOVERY_WORDS
+        ));
+    }
+    ensure_passcode(ctx)?;
+    let words = secret::mnemonic()?;
+    write_new(ctx, &path, &words_text(&words, None))?;
+    let made = (|| {
+        let session = open(ctx)?;
+        let phrase = session.dir.write("phrase", &words.phrase())?;
+        let chain = chain(ctx);
+        let phrase_path = phrase.path().display().to_string();
+        let made = session.call(
+            "seller-vault-init",
+            &[
+                ("--chain", &chain),
+                ("--label", LABEL),
+                ("--phrase-file", &phrase_path),
+            ],
+        );
+        drop(phrase);
+        let made = made.map_err(|e| said("seller-vault-init", &e))?;
+        let address = str_of(&made, "address").to_string();
+        if address.is_empty() {
+            return Err("seller-vault-init answered no address".to_string());
+        }
+        Ok(address)
+    })();
+    let address = match made {
+        Ok(a) => a,
+        Err(e) => {
+            // No key has these words: they must not be taken for the key's.
+            secret::wipe(&path);
+            return Err(format!(
+                "{e}. No key was made; {} was deleted. `sulam install --resume \
+                 --unattended` makes new words.",
+                paths::RECOVERY_WORDS
+            ));
+        }
+    };
+    let text = words_text(&words, Some(&address));
+    drop(words);
+    fsutil::write_atomic(&path, text.as_bytes(), 0o600)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    own_by_root(ctx, &path)?;
+    sulam_core::outln!("  seller key: {address}");
+    sulam_core::outln!(
+        "  recovery words: written to {} (root only), not shown here.",
+        paths::RECOVERY_WORDS
+    );
+    ctx.state.seller.address = Some(address);
+    Ok(())
+}
+
+/// The line of the words file that names the seller address, before the
+/// key is made.
+const NO_ADDRESS_YET: &str = "Seller address: (not made yet)";
+
+/// The recovery-words file: the words, numbered, and what to do with them.
+fn words_text(words: &secret::Words, address: Option<&str>) -> String {
+    let mut t = String::from(
+        "Sulam: the seller key's 12 recovery words.\n\
+         Anyone who has them controls the seller key.\n\
+         Copy them to paper, in order, then delete this file (shred -u <this file>).\n\
+         Read this file in your own SSH session, not through an agent.\n",
+    );
+    match address {
+        Some(a) => t.push_str(&format!("Seller address: {a}\n\n")),
+        None => t.push_str(&format!("{NO_ADDRESS_YET}\n\n")),
+    }
+    for (i, w) in words.list().iter().enumerate() {
+        t.push_str(&format!("{:>2}. {w}\n", i + 1));
+    }
+    t
+}
+
+/// Writes `text` to a new file `path` (0600; refused if it exists), owned
+/// by root.
+fn write_new(ctx: &Ctx, path: &std::path::Path, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let written = f
+        .write_all(text.as_bytes())
+        .and_then(|()| f.sync_all())
+        .map_err(|e| format!("{}: {e}", path.display()));
+    if let Err(e) = written.and_then(|()| own_by_root(ctx, path)) {
+        secret::wipe(path);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// root:root on the server; under a test root the file stays the tester's.
+fn own_by_root(ctx: &Ctx, path: &std::path::Path) -> Result<(), String> {
+    if ctx.root.is_system() {
+        std::os::unix::fs::chown(path, Some(0), Some(0))
+            .map_err(|e| format!("chown {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// A rerun of an unattended step 4 that found the vault: a words file a
+/// cut-off run left without the address gets it. The words were written
+/// before the key was made and the file is deleted when making it fails,
+/// so a vault and the file together mean the file's words are the key's.
+fn add_address(ctx: &Ctx, address: &str) -> Result<(), String> {
+    let path = ctx.root.path(paths::RECOVERY_WORDS);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Ok(());
+    };
+    if !text.contains(NO_ADDRESS_YET) {
+        return Ok(());
+    }
+    let text = text.replace(NO_ADDRESS_YET, &format!("Seller address: {address}"));
+    fsutil::write_atomic(&path, text.as_bytes(), 0o600)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    own_by_root(ctx, &path)
+}
+
 /// Writes a new passcode unless one is there from an earlier run.
 fn ensure_passcode(ctx: &Ctx) -> Result<(), String> {
     let path = ctx.root.path(paths::ERAVON_PASS);
@@ -145,24 +351,49 @@ fn ensure_passcode(ctx: &Ctx) -> Result<(), String> {
 }
 
 fn show_and_confirm(ctx: &mut Ctx, words: &secret::Words) -> Result<(), String> {
-    let mut text = String::from(
+    confirm_words(
+        ctx,
+        words.list(),
         "\n  Your seller key's 12 recovery words. Write them on paper, in order.\n  \
          They are shown this once and are not stored anywhere. Anyone who has\n  \
          them controls the seller key.\n\n",
-    );
-    for (i, w) in words.list().iter().enumerate() {
+        "nothing was made",
+        "the recovery words were not confirmed; nothing was made. \
+         `sulam install --resume` shows new words.",
+    )
+}
+
+/// Shows `words` once on the terminal only, under `intro`, then asks three
+/// of them back from paper. `nothing`: what a missing answer leaves
+/// undone; `unconfirmed`: the error after three wrong tries. Neither the
+/// words nor an answer is ever in an error.
+pub fn confirm_words(
+    ctx: &mut Ctx,
+    words: &[&str],
+    intro: &str,
+    nothing: &str,
+    unconfirmed: &str,
+) -> Result<(), String> {
+    let mut text = String::from(intro);
+    for (i, w) in words.iter().enumerate() {
         text.push_str(&format!("  {:>2}. {w:<10}", i + 1));
         if i % 4 == 3 {
             text.push('\n');
         }
     }
     text.push('\n');
+    if words.len() != 12 {
+        return Err(format!(
+            "eravon answered {} recovery words, not 12; {nothing}",
+            words.len()
+        ));
+    }
     if ctx
         .term
         .ask("Make sure no one can see your screen, then press Enter to show them. ")
         .is_none()
     {
-        return Err("no answer; nothing was made".into());
+        return Err(format!("no answer; {nothing}"));
     }
     ctx.term.show_secret(&text)?;
     let picks = three_positions()?;
@@ -173,7 +404,7 @@ fn show_and_confirm(ctx: &mut Ctx, words: &secret::Words) -> Result<(), String> 
             .is_none()
         {
             ctx.term.clear();
-            return Err("no answer; nothing was made".into());
+            return Err(format!("no answer; {nothing}"));
         }
         // The words leave the screen before any is asked for: the operator
         // answers from paper.
@@ -181,7 +412,7 @@ fn show_and_confirm(ctx: &mut Ctx, words: &secret::Words) -> Result<(), String> 
         let ok = picks.iter().all(|&n| {
             ctx.term
                 .ask(&format!("Word {}: ", n + 1))
-                .is_some_and(|a| a.trim().eq_ignore_ascii_case(words.list()[n]))
+                .is_some_and(|a| a.trim().eq_ignore_ascii_case(words[n]))
         });
         if ok {
             ctx.term.clear();
@@ -191,9 +422,7 @@ fn show_and_confirm(ctx: &mut Ctx, words: &secret::Words) -> Result<(), String> 
         sulam_core::outln!("  That does not match. Check what you wrote, then try again.");
     }
     ctx.term.clear();
-    Err("the recovery words were not confirmed; nothing was made. \
-         `sulam install --resume` shows new words."
-        .into())
+    Err(unconfirmed.into())
 }
 
 /// Three different word positions, in order.
@@ -222,6 +451,8 @@ mod tests {
         r#"{"count":0,"identities":[],"locked":false,"ok":true,"wrongCount":0}"#;
     const LIST_ONE: &str = r#"{"count":3,"locked":true,"ok":true,"wrongCount":0}"#;
     const INIT: &str = r#"{"address":"0x98e503f35d0a019cb0a251ad243a4ccfcf371f46","identities":2,"kdfLogN":18,"kdfMs":614,"ok":true,"seat":"seller"}"#;
+    const CHAINS_SEPOLIA: &str =
+        r#"{"ok":true,"testMode":false,"chains":[{"chainId":11155111,"home":true,"nodes":[]}]}"#;
     const ACCOUNTS: &str = r#"{"accounts":[],"current":"0x98e503f35d0a019cb0a251ad243a4ccfcf371f46","ok":true,"seat":"seller"}"#;
 
     /// Runs the step; answers the result, the state after it, and what the
@@ -385,6 +616,7 @@ mod tests {
     fn on_resume_an_existing_vault_is_read_not_made_again() {
         let w = World::new("key-resume", true);
         w.fake.answer("seller-vault-list", LIST_ONE, 0);
+        w.fake.answer("seller-chain-list", CHAINS_SEPOLIA, 0);
         w.fake.answer("seller-vault-accounts", ACCOUNTS, 0);
         let (res, state, _) = ctx_run(&w, Scripted::none());
         res.unwrap();
@@ -435,6 +667,164 @@ mod tests {
         assert!(!w.t.root().path(paths::SECRETS).exists());
     }
 
+    /// The words of the recovery-words file, in order.
+    fn file_words(text: &str) -> Vec<String> {
+        (1..=12)
+            .map(|n| {
+                let line = text
+                    .lines()
+                    .find(|l| l.trim_start().starts_with(&format!("{n}. ")))
+                    .unwrap();
+                line.split_whitespace().nth(1).unwrap().to_string()
+            })
+            .collect()
+    }
+
+    fn unattended_run(w: &World, term: Scripted) -> (Result<(), String>, crate::state::State) {
+        let root = w.t.root();
+        let mut r = runner();
+        let mut st = w.state(false);
+        st.unattended = true;
+        let mut ctx = Ctx::for_test(&root, st, &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        ctx.term = Box::new(term);
+        let res = run(&mut ctx);
+        (res, ctx.state.clone())
+    }
+
+    #[test]
+    fn unattended_the_words_go_to_a_root_only_file_and_are_never_shown() {
+        let w = World::new("key-unattended", false);
+        w.fake.answer("seller-vault-list", LIST_EMPTY, 0);
+        w.fake.answer("seller-vault-init", INIT, 0);
+        // Even with someone at a terminal, nothing is asked or shown.
+        let term = Scripted::new(CONFIRM);
+        let seen = term.seen.clone();
+        let (res, state) = unattended_run(&w, term);
+        res.unwrap();
+        assert_eq!(state.seller.address.as_deref(), Some(SELLER));
+        assert!(seen.borrow().asked.is_empty(), "{:?}", seen.borrow().asked);
+        assert!(seen.borrow().shown.is_empty());
+
+        let path = w.t.root().path(paths::RECOVERY_WORDS);
+        assert_eq!(mode_of(&path).unwrap(), 0o600);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains(&format!("Seller address: {SELLER}")),
+            "{text}"
+        );
+        let words = file_words(&text);
+        let list: Vec<&str> = include_str!("bip39-english.txt").lines().collect();
+        assert!(
+            words.iter().all(|w| list.contains(&w.as_str())),
+            "{words:?}"
+        );
+        // Not in the state, eravon's log or its environment.
+        let phrase = words.join(" ");
+        let st = serde_json::to_string(&state).unwrap();
+        assert!(!st.contains(&phrase));
+        let log = w.fake.calls().join(" ");
+        assert!(!log.contains(&phrase));
+        for word in &words {
+            assert!(!log.split_whitespace().any(|t| t == word), "{word}");
+        }
+        assert!(!w.t.root().path(paths::SECRETS).exists());
+        // The key was made from a phrase file, after the words were saved.
+        let init = w
+            .fake
+            .calls()
+            .into_iter()
+            .find(|c| c.starts_with("seller-vault-init"))
+            .unwrap();
+        assert!(init.contains("--phrase-file <file>"), "{init}");
+    }
+
+    #[test]
+    fn unattended_a_words_file_already_there_stops_the_step() {
+        let w = World::new("key-unattended-there", false);
+        w.fake.answer("seller-vault-list", LIST_EMPTY, 0);
+        w.fake.answer("seller-vault-init", INIT, 0);
+        let path = w.t.root().path(paths::RECOVERY_WORDS);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "older words").unwrap();
+        let (res, state) = unattended_run(&w, Scripted::none());
+        assert!(res.unwrap_err().contains("is already there"));
+        assert_eq!(state.seller.address, None);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "older words");
+        assert!(
+            !w.fake
+                .calls()
+                .iter()
+                .any(|c| c.starts_with("seller-vault-init"))
+        );
+    }
+
+    #[test]
+    fn unattended_a_failed_init_deletes_the_words_file() {
+        let w = World::new("key-unattended-fail", false);
+        w.fake.answer("seller-vault-list", LIST_EMPTY, 0);
+        w.fake.answer(
+            "seller-vault-init",
+            r#"{"ok":false,"reason":"E_V_DOWN","downToken":"E_VAULT_RULE","detail":"x"}"#,
+            1,
+        );
+        let (res, state) = unattended_run(&w, Scripted::none());
+        let e = res.unwrap_err();
+        assert!(
+            e.contains("E_VAULT_RULE") && e.contains("was deleted"),
+            "{e}"
+        );
+        assert_eq!(state.seller.address, None);
+        assert!(!w.t.root().path(paths::RECOVERY_WORDS).exists());
+        assert!(!w.t.root().path(paths::SECRETS).exists());
+    }
+
+    #[test]
+    fn unattended_a_rerun_with_the_vault_makes_no_words_and_adds_the_address() {
+        let w = World::new("key-unattended-rerun", true);
+        w.fake.answer("seller-vault-list", LIST_ONE, 0);
+        w.fake.answer("seller-chain-list", CHAINS_SEPOLIA, 0);
+        w.fake.answer("seller-vault-accounts", ACCOUNTS, 0);
+        let path = w.t.root().path(paths::RECOVERY_WORDS);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let words = secret::mnemonic_of(&[0x7f; 16]);
+        std::fs::write(&path, words_text(&words, None)).unwrap();
+        let (res, state) = unattended_run(&w, Scripted::none());
+        res.unwrap();
+        assert_eq!(state.seller.address.as_deref(), Some(SELLER));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains(&format!("Seller address: {SELLER}")),
+            "{text}"
+        );
+        assert_eq!(file_words(&text).join(" "), words.phrase());
+        assert!(
+            !w.fake
+                .calls()
+                .iter()
+                .any(|c| c.starts_with("seller-vault-init"))
+        );
+    }
+
+    /// Review E8 in an unattended run: a vault on another chain stops the
+    /// step with the reason, asks nothing and touches no words file.
+    #[test]
+    fn unattended_a_vault_on_another_chain_stops_without_asking() {
+        let w = World::new("key-unattended-otherchain", true);
+        w.fake.answer("seller-vault-list", LIST_ONE, 0);
+        w.fake.answer(
+            "seller-chain-list",
+            r#"{"ok":true,"testMode":false,"chains":[{"chainId":8453,"home":true}]}"#,
+            0,
+        );
+        w.fake.answer("seller-vault-accounts", ACCOUNTS, 0);
+        let (res, state) = unattended_run(&w, Scripted::none());
+        let e = res.unwrap_err();
+        assert!(e.contains("home on chain 8453"), "{e}");
+        assert_eq!(state.seller.address, None);
+        assert!(!w.t.root().path(paths::RECOVERY_WORDS).exists());
+    }
+
     #[test]
     fn positions_are_three_different_words() {
         for _ in 0..50 {
@@ -442,5 +832,72 @@ mod tests {
             assert_eq!(p.len(), 3);
             assert!(p[0] < p[1] && p[1] < p[2] && p[2] < 12);
         }
+    }
+
+    /// Step 4 on `network` with a vault already there whose
+    /// `seller-chain-list` answers `chains`.
+    fn reuse_on(tag: &str, network: Network, chains: &str) -> Result<(), String> {
+        let w = World::new(tag, true);
+        w.fake.answer("seller-vault-list", LIST_ONE, 0);
+        w.fake.answer("seller-chain-list", chains, 0);
+        w.fake.answer("seller-vault-accounts", ACCOUNTS, 0);
+        let root = w.t.root();
+        let mut r = runner();
+        let state = crate::state::State::new(crate::preflight::Role::All, network, None);
+        let mut ctx = Ctx::for_test(&root, state, &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        let res = run(&mut ctx);
+        if res.is_err() {
+            assert_eq!(ctx.state.seller.address, None);
+            assert!(
+                !w.fake
+                    .calls()
+                    .iter()
+                    .any(|c| c.starts_with("seller-vault-accounts"))
+            );
+        }
+        res
+    }
+
+    /// Review E8: a vault left from a Sepolia trial, or one in test mode,
+    /// is not reused by a Base install.
+    #[test]
+    fn an_existing_vault_must_match_the_network() {
+        let base = r#"{"ok":true,"testMode":false,"chains":[{"chainId":8453,"home":true}]}"#;
+        reuse_on("key-reuse-base", Network::Base, base).unwrap();
+
+        let e = reuse_on("key-reuse-sep", Network::Base, CHAINS_SEPOLIA).unwrap_err();
+        assert!(e.contains("home on chain 11155111"), "{e}");
+        assert!(e.contains("this install is on base (chain 8453)"), "{e}");
+        assert!(e.contains("does not reuse it"), "{e}");
+
+        let test = r#"{"ok":true,"testMode":true,"chains":[{"chainId":8453,"home":true}]}"#;
+        let e = reuse_on("key-reuse-test", Network::Base, test).unwrap_err();
+        assert!(e.contains("is in Eravon's test mode"), "{e}");
+        let unknown = r#"{"ok":true,"chains":[{"chainId":8453,"home":true}]}"#;
+        let e = reuse_on("key-reuse-unknown", Network::Base, unknown).unwrap_err();
+        assert!(e.contains("not known to be out of"), "{e}");
+
+        // No home chain at all, or the home on another mainnet.
+        let none = r#"{"ok":true,"testMode":false,"chains":[{"chainId":8453,"home":false}]}"#;
+        let e = reuse_on("key-reuse-nohome", Network::Base, none).unwrap_err();
+        assert!(e.contains("no home chain"), "{e}");
+        let e = reuse_on("key-reuse-op", Network::OpMainnet, base).unwrap_err();
+        assert!(e.contains("home on chain 8453"), "{e}");
+
+        // On Sepolia, Eravon's test mode is fine.
+        let sep_test = r#"{"ok":true,"testMode":true,"chains":[{"chainId":11155111,"home":true},{"chainId":11155420,"home":false}]}"#;
+        reuse_on("key-reuse-septest", Network::Sepolia, sep_test).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_chain_list_stops_the_reuse() {
+        let e = reuse_on(
+            "key-reuse-fail",
+            Network::Base,
+            r#"{"ok":false,"reason":"E_X"}"#,
+        )
+        .unwrap_err();
+        assert!(e.contains("seller-chain-list"), "{e}");
     }
 }

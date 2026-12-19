@@ -2,7 +2,7 @@
 
 English | [中文](unattended.zh.md)
 
-Part of [DESIGN.md](../../DESIGN.md). Not built yet.
+Part of [DESIGN.md](../../DESIGN.md).
 
 `sulam install --unattended` runs the install without a terminal, for a script or an agent that logs in over SSH. It asks nothing. Every answer comes from `sulam.toml` (`--config`).
 
@@ -59,6 +59,14 @@ An unattended install ends closed: step 10 leaves sending off, and the shop says
 
 Each step is recorded in the install state, so a cut-off run continues where it stopped. Hand-back can also be run after a terminal install, for an owner who wants a fresh key.
 
+### Plans are published at hand-back
+
+An unattended install publishes no plan. Step 9 records that publishing waits for the hand-back and says so: "Plans are published at hand-back, under the new key." Step 10 writes the control config with no plan for sale, and the shop says it is not open yet. `sulam plan add` and `retire` refuse until the hand-back is done.
+
+The hand-back publishes the plans of `sulam.toml` under the new key, as its last step before the shop opens: after the rotation, the token and ETH move, the payout and the passcode. Before the first publish it reads the payout address back and stops, publishing nothing, if it is not the split ([Payout address](split.md#payout-address)). Each publish is asked for on the terminal, like every other hand-back transaction, and is recorded in the state at once, so a rerun does not publish it again. Then the control config is written with the plans for sale, and the shop opens.
+
+So no offer that can take payment is ever signed by the key the agent had. A terminal install is unchanged: step 9 publishes the plans.
+
 The rotation is a race: until it is done, whoever holds the old key can rotate it to a key of their own (`../galeed` v0.1.4 `GaleedSuccessionBook.sol`, `declare` and `accede`), and nothing can undo that. So the owner should run hand-back as soon as the install ends. If the agent rotates first, the shop is lost; the installer cannot prevent that, only say it.
 
 Sources: `../eravon` v0.1.5 CLI-SCHEMA.md:1187 (`vault-rotate`, which answers the new words as `phrase`), :1172 (`vault-passcode`), :1188 (`payout-set`), :1250 (`wallet-former-move`); `crates/eravon-cli/src/vaultverbs/rotate.rs` (`held_gate`, `hand_on` REGISTER, `fund_new`, and the test `an_identity_made_by_rotating_without_keeping_takes_the_seller_key_as_payout`); `seller-wallet-send` :1249.
@@ -77,7 +85,21 @@ Still open:
 
 The check should run on a fresh Sepolia install, not the test shop: a rotation cannot be undone.
 
+## Where the build differs
+
+The steps above were written before the build. The installer differs where Eravon 0.1.5 needs it (`server/installer/src/handback.rs`):
+
+1. Hand-back rotates with `seller-vault-rotate --continue true --leave-coins true --send true`. `--continue false` with `--send true` makes a separate identity and hands nothing on; without `--send true` it makes no key.
+2. The new words come in the rotation's answer only in the run that made the key; otherwise the hand-back reads them with `seller-vault-phrase --address <new>`.
+3. The new key is known only after the rotation, so the token moves after it with `seller-wallet-former-move` (token, then ETH). Steps 3 and 5 above become one step.
+4. The passcode change uses the file forms `--new-passcode-file` and `--again-file`.
+5. An unattended install records the install user from `SUDO_USER`; the hand-back lists that user's SSH keys and root's.
+6. The control server is stopped during the hand-back's Eravon steps and started again at the end.
+7. The control config gets a `not_open` key. It holds no seller address: the control server signs with Eravon's current key.
+8. The unattended precheck also asks for `split.donations`. `eravon.upgrade` is left to step 1.
+9. The payout key's ETH is read with `eth_getBalance`.
+
 ## Not in unattended mode
 
-- `sulam plan add` and `retire` still ask before each transaction, unless `confirm_transactions = false` ([Managing plans](plans.md)).
+- `sulam plan add` and `retire` still ask before each transaction, unless `confirm_transactions = false` ([Managing plans](plans.md)). After an unattended install they refuse until the hand-back is done.
 - `--adopt` is not supported unattended.

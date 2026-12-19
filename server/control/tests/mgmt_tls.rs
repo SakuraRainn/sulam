@@ -379,9 +379,170 @@ async fn join_state_report_renew_remove_over_mutual_tls() {
 /// A join request from a node that reports `host`.
 fn join_from(secret: &str, csr: &str, host: &str) -> String {
     json!({"secret": secret, "csr": csr, "name": "n", "version": "0.0.0",
-        "endpoints": {"vless": {"host": host, "port": 443, "sni": host, "reality_public_key": "PK", "short_id": "ab"},
+        "endpoints": {"vless": {"host": host, "port": 443, "sni": "www.example.com", "reality_public_key": "PK", "short_id": "ab"},
                       "hy2": {"host": host, "port": 443, "sni": host}}})
     .to_string()
+}
+
+/// A report from a node that names `host`.
+fn report_from(seq: u64, host: &str) -> String {
+    json!({"epoch": "e1", "seq": seq, "applied_rev": 0, "version": "0.0.0", "totals": [],
+        "health": {"xray": "ok", "hysteria": "ok", "clock": "ok", "load1": 0.1, "mem_pct": 10, "cert_expires_at": 0,
+            "endpoints": {"vless": {"host": host, "port": 443, "sni": "www.example.com", "reality_public_key": "PK", "short_id": "ab"},
+                          "hy2": {"host": host, "port": 443, "sni": host}}}})
+    .to_string()
+}
+
+/// Joins a node that reports `host`; returns it with its certificate and id.
+async fn joined(app: &Arc<App>, port: u16, host: &str) -> (Node, String) {
+    let token = mgmt::issue_token(app, "n").await.unwrap();
+    let t = JoinToken::decode(&token).unwrap();
+    let mut node = Node::new();
+    let body = join_from(t.secret.expose(), &node.csr(), host);
+    let (s, v) = mtls(app, port, None, "POST", "/v1/join", &body).await;
+    assert_eq!(s, 200, "{v}");
+    node.cert_pem = Some(v["cert"].as_str().unwrap().to_string());
+    (node, v["node_id"].as_str().unwrap().to_string())
+}
+
+const INJECTED: &str = "evil.example:443?security=none&x=#n\nvless://x@evil.example:1#node1";
+
+/// Finding 6: endpoints are checked at join and on every report, and the
+/// host is fixed at join.
+#[tokio::test]
+async fn endpoints_are_checked_and_the_host_is_fixed() {
+    let env = Env::new("endpoints", true);
+    env.clock.set(sulam_control::util::real_now());
+    let app = env.open();
+    let (port, _) = start(&app).await;
+
+    // A join naming a host that breaks a URI: refused, the token unused.
+    let token = mgmt::issue_token(&app, "n").await.unwrap();
+    let t = JoinToken::decode(&token).unwrap();
+    let node = Node::new();
+    for host in [INJECTED, "evil.example/x", "a b.example", ""] {
+        let body = join_from(t.secret.expose(), &node.csr(), host);
+        let (s, v) = mtls(&app, port, None, "POST", "/v1/join", &body).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (400, Some("bad_endpoint_host")),
+            "{host:?}"
+        );
+    }
+    let body = join_from(t.secret.expose(), &node.csr(), "node.example");
+    let (s, v) = mtls(&app, port, None, "POST", "/v1/join", &body).await;
+    assert_eq!(s, 200, "{v}");
+
+    let (node, id) = joined(&app, port, "198.51.100.4").await;
+    // A report with malformed endpoints: refused whole.
+    let (s, v) = mtls(
+        &app,
+        port,
+        Some(&node),
+        "POST",
+        "/v1/report",
+        &report_from(1, INJECTED),
+    )
+    .await;
+    assert_eq!((s, v["error"].as_str()), (400, Some("bad_endpoint_host")));
+    assert_eq!(app.read(|d| d.nodes[&id].last_report_at).await, None);
+    // Another well-formed host: the report is taken, the host is not.
+    let (s, _) = mtls(
+        &app,
+        port,
+        Some(&node),
+        "POST",
+        "/v1/report",
+        &report_from(2, "203.0.113.9"),
+    )
+    .await;
+    assert_eq!(s, 200);
+    let (host, refused) = app
+        .read(|d| {
+            (
+                d.nodes[&id].endpoints.vless.host.clone(),
+                d.nodes[&id].refused_host.clone(),
+            )
+        })
+        .await;
+    assert_eq!(host, "198.51.100.4");
+    assert_eq!(refused.as_deref(), Some("203.0.113.9"));
+    // The subscription still names the host it joined with.
+    let listed = app
+        .read(|d| {
+            d.serving_nodes(sulam_control::util::real_now())
+                .iter()
+                .find(|n| n.node_id == id)
+                .map(|n| n.endpoints.hy2.host.clone())
+        })
+        .await;
+    assert_eq!(listed.as_deref(), Some("198.51.100.4"));
+}
+
+/// Mainnet: every report checks the shop's address again (a name can come
+/// to resolve to it); a node that shares it is not listed until it does not.
+#[tokio::test]
+async fn on_mainnet_every_report_checks_the_shops_address() {
+    let mut env = Env::new("same-ip-report", true);
+    env.clock.set(sulam_control::util::real_now());
+    env.cfg.chain_id = 10;
+    env.cfg.web_listen = "0.0.0.0:0".into();
+    env.cfg.public_url = "https://203.0.113.7:8443".into();
+    let app = env.open();
+    let (port, _) = start(&app).await;
+    let (node, id) = joined(&app, port, "198.51.100.4").await;
+    let now = sulam_control::util::real_now();
+    let (s, _) = mtls(
+        &app,
+        port,
+        Some(&node),
+        "POST",
+        "/v1/report",
+        &report_from(1, "198.51.100.4"),
+    )
+    .await;
+    assert_eq!(s, 200);
+    assert!(!app.read(|d| d.nodes[&id].shares_shop_address).await);
+    // As if the node's name now resolved to the shop's address.
+    app.write(|d| {
+        let n = d.nodes.get_mut(&id).unwrap();
+        n.endpoints.vless.host = "203.0.113.7".into();
+        n.endpoints.hy2.host = "203.0.113.7".into();
+    })
+    .await
+    .unwrap();
+    let (s, _) = mtls(
+        &app,
+        port,
+        Some(&node),
+        "POST",
+        "/v1/report",
+        &report_from(2, "203.0.113.7"),
+    )
+    .await;
+    assert_eq!(s, 200);
+    assert!(app.read(|d| d.nodes[&id].shares_shop_address).await);
+    assert_eq!(app.read(|d| d.serving_nodes(now).len()).await, 0);
+    // And back.
+    app.write(|d| {
+        let n = d.nodes.get_mut(&id).unwrap();
+        n.endpoints.vless.host = "198.51.100.4".into();
+        n.endpoints.hy2.host = "198.51.100.4".into();
+    })
+    .await
+    .unwrap();
+    let (s, _) = mtls(
+        &app,
+        port,
+        Some(&node),
+        "POST",
+        "/v1/report",
+        &report_from(3, "198.51.100.4"),
+    )
+    .await;
+    assert_eq!(s, 200);
+    assert!(!app.read(|d| d.nodes[&id].shares_shop_address).await);
+    assert_eq!(app.read(|d| d.serving_nodes(now).len()).await, 1);
 }
 
 /// docs/design/node.md, "Shop and nodes on separate IPs".

@@ -994,3 +994,18 @@ fn only_a_finished_control_server_install_with_a_file() {
     assert!(shop.w.fake.calls().is_empty());
     assert_eq!(shop.text(), FILE);
 }
+
+#[test]
+fn before_the_hand_back_no_plan_is_added_or_retired() {
+    let shop = Shop::new("plan-unattended", FILE);
+    let mut st = shop.state(&["p100", "p1"]);
+    st.unattended = true;
+    let ran = run_on(&shop, st.clone(), &[], Some(ORDERS), |ctx| {
+        add(ctx, &new_plan())
+    });
+    assert!(ran.res.unwrap_err().contains("sudo sulam hand-back"));
+    let ran = run_on(&shop, st, &[], Some(ORDERS), |ctx| retire(ctx, "p1", false));
+    assert!(ran.res.unwrap_err().contains("sudo sulam hand-back"));
+    assert!(shop.w.fake.calls().is_empty());
+    assert_eq!(shop.text(), FILE);
+}

@@ -46,6 +46,12 @@ pub trait Runner {
         failed(program, args, out)
     }
 
+    /// Runs `program` on the operator's terminal: stdin, stdout and stderr
+    /// are inherited, so what the person types and what the program prints
+    /// never pass through the installer (`passwd`). Answers the exit code;
+    /// `None` if a signal killed it.
+    fn run_tty(&mut self, program: &str, args: &[&str]) -> Result<Option<i32>, String>;
+
     /// True if commands are only printed (see [`DryRun`]).
     fn is_dry(&self) -> bool {
         false
@@ -83,6 +89,14 @@ pub fn command_line(program: &str, args: &[&str]) -> String {
 pub struct System;
 
 impl Runner for System {
+    fn run_tty(&mut self, program: &str, args: &[&str]) -> Result<Option<i32>, String> {
+        let status = Command::new(program)
+            .args(args)
+            .status()
+            .map_err(|e| format!("cannot run {program}: {e}"))?;
+        Ok(status.code())
+    }
+
     fn run(&mut self, program: &str, args: &[&str]) -> Result<Output, String> {
         let out = Command::new(program)
             .args(args)
@@ -125,6 +139,14 @@ impl Runner for System {
 pub struct DryRun;
 
 impl Runner for DryRun {
+    fn run_tty(&mut self, program: &str, args: &[&str]) -> Result<Option<i32>, String> {
+        sulam_core::outln!(
+            "  would run on the terminal: {}",
+            command_line(program, args)
+        );
+        Ok(Some(0))
+    }
+
     fn run(&mut self, program: &str, args: &[&str]) -> Result<Output, String> {
         sulam_core::outln!("  would run: {}", command_line(program, args));
         Ok(Output {
@@ -179,6 +201,13 @@ impl Script {
 
 #[cfg(test)]
 impl Runner for Script {
+    /// Recorded as `tty:<command line>`.
+    fn run_tty(&mut self, program: &str, args: &[&str]) -> Result<Option<i32>, String> {
+        let line = command_line(program, args);
+        self.calls.push(format!("tty:{line}"));
+        Ok((self.answer)(&format!("tty:{line}")).code)
+    }
+
     fn run(&mut self, program: &str, args: &[&str]) -> Result<Output, String> {
         let line = command_line(program, args);
         self.calls.push(line.clone());
