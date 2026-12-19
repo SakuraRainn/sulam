@@ -7,6 +7,7 @@ pub mod app;
 pub mod checkout;
 pub mod config;
 pub mod eravon;
+pub mod helper;
 pub mod http;
 pub mod import;
 pub mod judges;

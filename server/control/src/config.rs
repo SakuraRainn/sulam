@@ -265,6 +265,12 @@ pub struct EravonConfig {
     /// Seconds one `eravon` run may take.
     #[serde(default = "default_eravon_timeout")]
     pub timeout_secs: u64,
+    /// The seller-key helper's socket (`helper.rs`). Set: `serve` runs no
+    /// `eravon` itself and holds no passcode; every run goes through the
+    /// helper, which allows only the verbs the server needs. The helper
+    /// listens here. Absent: `serve` runs `eravon` itself, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper_socket: Option<PathBuf>,
 }
 
 fn default_mgmt_listen() -> String {

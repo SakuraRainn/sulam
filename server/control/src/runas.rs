@@ -29,8 +29,13 @@ pub enum Kind {
     /// The daily payout: started by `sulam-payout.service` as `sulam`, which
     /// alone gets the payout key.
     Payout,
-    /// Everything else (admin commands, `init`, `sanctions-fetch`): runs as
-    /// `sulam`, switching to it when started as root.
+    /// The seller-key helper: started by `sulam-eravon.service` as its own
+    /// user, which alone owns the Eravon data root and gets the passcode.
+    Helper,
+    /// A request to the server's admin socket.
+    Admin,
+    /// `init`, `sanctions-fetch`: runs as `sulam`, switching to it when
+    /// started as root.
     AsSulam,
 }
 
@@ -69,8 +74,12 @@ pub fn decide(kind: Kind, euid: Option<u32>, sulam: Option<&Account>) -> Action 
             "The payout runs from its own service, which alone gets the payout key: \
              systemctl start sulam-payout.service",
         ),
-        Kind::Serve | Kind::Payout => Action::RunHere,
-        Kind::AsSulam => match sulam {
+        Kind::Helper if euid == 0 => Action::Refuse(
+            "The seller-key helper runs from its own service, as its own user: \
+             systemctl start sulam-eravon.service",
+        ),
+        Kind::Serve | Kind::Payout | Kind::Helper => Action::RunHere,
+        Kind::AsSulam | Kind::Admin => match sulam {
             // A uid of 0 would start this again as root, without end.
             Some(a) if a.uid == 0 => Action::Refuse("The sulam user has uid 0; it must not."),
             Some(a) if euid == 0 => Action::Switch(a.clone()),
@@ -184,10 +193,11 @@ mod tests {
     }
 
     #[test]
-    fn serve_and_payout_never_switch() {
+    fn serve_payout_and_the_helper_never_switch() {
         for (kind, unit) in [
             (Kind::Serve, "sulam-control.service"),
             (Kind::Payout, "sulam-payout.service"),
+            (Kind::Helper, "sulam-eravon.service"),
         ] {
             for sulam in [Some(sulam()), None] {
                 match decide(kind, Some(0), sulam.as_ref()) {

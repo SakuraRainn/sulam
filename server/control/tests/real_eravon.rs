@@ -32,6 +32,7 @@ async fn contract_lists_the_verbs_sulam_uses() {
             passcode_file: None,
             send: false,
             timeout_secs: 30,
+            helper_socket: None,
         },
         &root,
         std::sync::Arc::new(sulam_control::util::Clock::default()),

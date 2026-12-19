@@ -3140,3 +3140,131 @@ async fn a_payout_address_that_is_not_the_split_stops_new_checkouts() {
     assert_eq!(q["payout_address"]["split"], true, "{q}");
     checkout(&app).await;
 }
+
+/// Finding 12 of the 2026-12-18 review: with `eravon.helper_socket` set,
+/// the server runs no `eravon` itself and holds no passcode; the helper
+/// adds the data root and its own passcode, runs only allowed verbs, and
+/// writes the delivery file into a folder of its own.
+#[tokio::test]
+async fn through_the_helper_an_order_is_delivered_and_other_verbs_are_refused() {
+    use sulam_control::eravon::Eravon;
+    use sulam_control::helper::{self, Helper, Request};
+    let mut env = Env::new("helper", true);
+    env.order_ready(BUYER);
+    let helper_state = env.root.join("helper-state");
+    let sock = env.root.join("helper.sock");
+    let h = std::sync::Arc::new(Helper {
+        eravon: Eravon::with_credentials(
+            env.cfg.eravon.clone(),
+            &helper_state,
+            env.clock.clone(),
+            None,
+        )
+        .unwrap(),
+        deliveries: helper_state.join("deliveries"),
+        peers: vec![sulam_control::runas::euid().unwrap()],
+    });
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let served = tokio::spawn({
+        let (h, sock) = (h.clone(), sock.clone());
+        async move { helper::serve(h, &sock, stop_rx).await }
+    });
+    for _ in 0..100 {
+        if sock.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o660);
+    }
+    // The server: the helper's socket, and a passcode path it must not use.
+    let helper_pass = env.cfg.eravon.passcode_file.clone().unwrap();
+    let server_pass = env.root.join("server-passcode-never-used");
+    env.cfg.eravon.helper_socket = Some(sock.clone());
+    env.cfg.eravon.passcode_file = Some(server_pass.clone());
+    env.cfg.eravon.bin = "/nonexistent/eravon".into();
+    let app = env.open();
+    assert!(app.eravon.via_helper());
+    join_node(&app).await;
+    let c = checkout(&app).await;
+    let (s, _, _) = call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 303);
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+    env.show("awaitDelivery", T0 + 3600);
+    env.answer(
+        &format!("seller-claim@{INSTANCE}"),
+        &sent_answer("claimDelivery", "0xc1a1"),
+        0,
+    );
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+
+    let calls = env.calls();
+    let data = env.cfg.eravon.data.display().to_string();
+    for l in calls.lines().filter(|l| !l.is_empty()) {
+        assert!(l.contains(&format!("--data {data}")), "{l}");
+        assert!(
+            l.contains(&format!("--passcode-file {}", helper_pass.display())),
+            "{l}"
+        );
+        assert!(!l.contains(&server_pass.display().to_string()), "{l}");
+    }
+    let claim = calls
+        .lines()
+        .find(|l| l.starts_with("seller-claim"))
+        .unwrap();
+    let dir = helper_state
+        .join("deliveries")
+        .join(sulam_control::util::sha256_hex(ORDER_ID.as_bytes()));
+    assert!(
+        claim.contains(&format!("--manifest-dir {}", dir.display())),
+        "{claim}"
+    );
+    let sub = std::fs::read_to_string(dir.join("subscription.txt")).unwrap();
+    assert!(sub.starts_with("https://shop.example:8443/sub/"), "{sub}");
+
+    // A request outside the list never reaches eravon.
+    let before = env.calls().lines().count();
+    for (verb, args) in [
+        (
+            "seller-payout-set",
+            vec![("--address".to_string(), INSTANCE.to_string())],
+        ),
+        ("seller-wallet-send", vec![]),
+        ("seller-product-publish", vec![]),
+        (
+            "seller-order-list",
+            vec![("--data".to_string(), "/tmp".to_string())],
+        ),
+    ] {
+        let r = helper::call(&sock, verb, &args, &[], std::time::Duration::from_secs(5)).await;
+        match r {
+            Err(sulam_control::eravon::EravonError::Misuse(m)) => {
+                assert!(m.starts_with("E_HELPER_REFUSED"), "{m}")
+            }
+            other => panic!("{verb}: {other:?}"),
+        }
+    }
+    let r = h
+        .answer(Request {
+            verb: "seller-product-revoke".into(),
+            args: vec![],
+            files: vec![],
+        })
+        .await;
+    assert_eq!(r["error"], "refused");
+    assert_eq!(env.calls().lines().count(), before);
+
+    stop_tx.send_replace(true);
+    served.await.unwrap().unwrap();
+    assert!(!sock.exists(), "the socket is removed on stop");
+}

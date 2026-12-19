@@ -181,6 +181,9 @@ pub struct Eravon {
     /// starts.
     stopping: AtomicBool,
     clock: Arc<Clock>,
+    /// The seller-key helper's socket (`eravon.helper_socket`): every run
+    /// goes there, and this process has no passcode.
+    helper: Option<PathBuf>,
 }
 
 /// The code of a step or request refused because the server is stopping.
@@ -304,19 +307,26 @@ impl Eravon {
     ) -> std::io::Result<Eravon> {
         let workdir = state_dir.join("eravon-cwd");
         util::private_dir(&workdir)?;
-        if std::env::var_os("HOME").is_none_or(|h| h.is_empty()) {
-            crate::log::line("HOME is not set: eravon needs it for its machine mark");
-        }
-        let from_systemd = credentials_dir.as_ref().is_some_and(|d| !d.is_empty());
-        let mut passcode = passcode_path(credentials_dir, cfg.passcode_file.as_deref());
-        if from_systemd && let Some(src) = passcode.clone().filter(|p| p.exists()) {
-            let dir = std::env::var_os("RUNTIME_DIRECTORY")
-                .filter(|d| !d.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| workdir.clone());
-            passcode = Some(private_passcode(&src, &dir)?);
+        let helper = cfg.helper_socket.clone();
+        let mut passcode = None;
+        if helper.is_none() {
+            if std::env::var_os("HOME").is_none_or(|h| h.is_empty()) {
+                crate::log::line("HOME is not set: eravon needs it for its machine mark");
+            }
+            let from_systemd = credentials_dir.as_ref().is_some_and(|d| !d.is_empty());
+            passcode = passcode_path(credentials_dir, cfg.passcode_file.as_deref());
+            if from_systemd && let Some(src) = passcode.clone().filter(|p| p.exists()) {
+                // A folder of its own in the runtime directory, which the
+                // helper's unit shares with the `sulam` group for its socket.
+                let dir = std::env::var_os("RUNTIME_DIRECTORY")
+                    .filter(|d| !d.is_empty())
+                    .map(|d| PathBuf::from(d).join("private"))
+                    .unwrap_or_else(|| workdir.clone());
+                passcode = Some(private_passcode(&src, &dir)?);
+            }
         }
         Ok(Eravon {
+            helper,
             send: AtomicBool::new(cfg.send),
             passcode,
             cfg,
@@ -344,6 +354,11 @@ impl Eravon {
         self.stopping.store(true, Ordering::SeqCst);
     }
 
+    /// Waits, at most `wait`, until no run is going. `true` if none is.
+    pub async fn idle(&self, wait: Duration) -> bool {
+        tokio::time::timeout(wait, self.lock.lock()).await.is_ok()
+    }
+
     fn send_flag(&self) -> (String, String) {
         (
             "--send".into(),
@@ -351,7 +366,8 @@ impl Eravon {
         )
     }
 
-    /// Runs `eravon <verb> --data … --now … [--passcode-file …] <args>`.
+    /// Runs `eravon <verb> --data … --now … [--passcode-file …] <args>`;
+    /// through the helper when there is one ([`Eravon::via_helper`]).
     pub async fn run(&self, verb: &str, args: &[(String, String)]) -> Result<Value, EravonError> {
         self.run_as(verb, args, false).await
     }
@@ -363,38 +379,47 @@ impl Eravon {
         args: &[(String, String)],
         low: bool,
     ) -> Result<Value, EravonError> {
-        let mut all: Vec<String> = vec![
-            "--data".into(),
-            self.cfg.data.display().to_string(),
-            "--now".into(),
-            self.clock.now().to_string(),
-        ];
-        if let Some(p) = &self.passcode {
-            all.push("--passcode-file".into());
-            all.push(p.display().to_string());
-        }
-        for (k, v) in args {
-            all.push(k.clone());
-            all.push(v.clone());
-        }
-        if low {
-            self.exec_low(verb, &all).await
+        let job = Job {
+            verb,
+            args,
+            files: &[],
+        };
+        let raw = if low {
+            self.exec_low(&job).await?
         } else {
-            self.exec(verb, &all).await
-        }
+            self.exec(&job).await?
+        };
+        answer(verb, raw)
     }
 
-    async fn exec(&self, verb: &str, args: &[String]) -> Result<Value, EravonError> {
+    /// Whether every run goes through the seller-key helper
+    /// (`eravon.helper_socket`): then this process holds no passcode.
+    pub fn via_helper(&self) -> bool {
+        self.helper.is_some()
+    }
+
+    /// One run in this process, as the helper makes it for the server
+    /// (`helper.rs`): its exit code and output, unread. Waits for its turn.
+    pub async fn run_raw(&self, verb: &str, args: &[(String, String)]) -> Result<Raw, EravonError> {
+        self.exec(&Job {
+            verb,
+            args,
+            files: &[],
+        })
+        .await
+    }
+
+    async fn exec(&self, job: &Job<'_>) -> Result<Raw, EravonError> {
         let waiting = Waiting::new(&self.flow_waiting);
         let one = self.lock.lock().await;
         drop(waiting);
-        self.exec_held(one, verb, args).await
+        self.exec_held(one, job).await
     }
 
     /// A run that gives way: it starts only when no order-flow run waits,
     /// so the flow waits at most for one such run between two of its own
     /// steps. It waits at most one run's timeout for its turn.
-    async fn exec_low(&self, verb: &str, args: &[String]) -> Result<Value, EravonError> {
+    async fn exec_low(&self, job: &Job<'_>) -> Result<Raw, EravonError> {
         let _turn = self.paste_turn.lock().await;
         let until = tokio::time::Instant::now() + Duration::from_secs(self.cfg.timeout_secs);
         let one = loop {
@@ -411,21 +436,46 @@ impl Eravon {
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         };
-        self.exec_held(one, verb, args).await
+        self.exec_held(one, job).await
     }
 
     async fn exec_held(
         &self,
         _one: tokio::sync::MutexGuard<'_, ()>,
-        verb: &str,
-        args: &[String],
-    ) -> Result<Value, EravonError> {
+        job: &Job<'_>,
+    ) -> Result<Raw, EravonError> {
         if self.stopping.load(Ordering::SeqCst) {
             return Err(EravonError::Stopping);
         }
+        if let Some(sock) = &self.helper {
+            // The helper allows the run, adds `--data`, `--now` and the
+            // passcode, and answers its exit code and output.
+            let wait =
+                Duration::from_secs(self.cfg.timeout_secs + crate::helper::REPLY_MARGIN_SECS);
+            return crate::helper::call(sock, job.verb, job.args, job.files, wait).await;
+        }
+        let verb = job.verb;
+        let mut all: Vec<String> = Vec::new();
+        // `contract` is the one verb given no data root.
+        if verb != "contract" {
+            all.extend([
+                "--data".into(),
+                self.cfg.data.display().to_string(),
+                "--now".into(),
+                self.clock.now().to_string(),
+            ]);
+            if let Some(p) = &self.passcode {
+                all.push("--passcode-file".into());
+                all.push(p.display().to_string());
+            }
+        }
+        for (k, v) in job.args {
+            all.push(k.clone());
+            all.push(v.clone());
+        }
         let mut cmd = tokio::process::Command::new(&self.cfg.bin);
         cmd.arg(verb)
-            .args(args)
+            .args(&all)
             .current_dir(&self.workdir)
             .env_clear()
             .env("LC_ALL", "C")
@@ -460,36 +510,27 @@ impl Eravon {
                 return Err(EravonError::Timeout);
             }
         };
-        let code = out.status.code().unwrap_or(-1);
-        if code == 2 {
-            let first = String::from_utf8_lossy(&out.stderr)
+        Ok(Raw {
+            code: out.status.code().unwrap_or(-1),
+            stdout: out.stdout,
+            stderr: String::from_utf8_lossy(&out.stderr)
                 .lines()
                 .next()
                 .unwrap_or("")
-                .to_string();
-            return Err(EravonError::Misuse(first));
-        }
-        let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| {
-            EravonError::BadAnswer(format!("{verb}: stdout is not JSON (exit {code})"))
-        })?;
-        match (code, v.get("ok").and_then(Value::as_bool)) {
-            (0, Some(true)) => Ok(v),
-            (1 | 3 | 4, Some(false)) => Err(EravonError::Refused {
-                exit: code,
-                reason: str_of(&v, "reason"),
-                down_token: v.get("downToken").and_then(Value::as_str).map(String::from),
-                tx_hash: v.get("txHash").and_then(Value::as_str).map(String::from),
-                detail: said(&str_of(&v, "detail")),
-            }),
-            _ => Err(EravonError::BadAnswer(format!(
-                "{verb}: exit {code} with ok not matching"
-            ))),
-        }
+                .to_string(),
+        })
     }
 
     /// `eravon contract` (read-only): verbs, flags, exit codes, reasons.
     pub async fn contract(&self) -> Result<Value, EravonError> {
-        self.exec("contract", &[]).await
+        let raw = self
+            .exec(&Job {
+                verb: "contract",
+                args: &[],
+                files: &[],
+            })
+            .await?;
+        answer("contract", raw)
     }
 
     /// `seller-receipt-paste --receipt <text>`: binds the receipt to its
@@ -653,18 +694,29 @@ impl Eravon {
         id: &str,
         manifest_dir: &Path,
     ) -> Result<Sent, EravonError> {
-        let v = self
-            .run(
-                "seller-claim",
-                &[
-                    arg("--instance", instance),
-                    arg("--case", case_id),
-                    arg("--id", id),
-                    arg("--manifest-dir", &manifest_dir.display().to_string()),
-                    self.send_flag(),
-                ],
-            )
+        let mut args = vec![
+            arg("--instance", instance),
+            arg("--case", case_id),
+            arg("--id", id),
+        ];
+        let mut files = Vec::new();
+        if self.via_helper() {
+            // The helper cannot read this server's folders: it gets the
+            // files and writes them into a folder of its own.
+            files = manifest_files(manifest_dir)
+                .map_err(|e| EravonError::Spawn(format!("delivery files: {e}")))?;
+        } else {
+            args.push(arg("--manifest-dir", &manifest_dir.display().to_string()));
+        }
+        args.push(self.send_flag());
+        let raw = self
+            .exec(&Job {
+                verb: "seller-claim",
+                args: &args,
+                files: &files,
+            })
             .await?;
+        let v = answer("seller-claim", raw)?;
         let mut s = sent_of(&v);
         s.manifest = v.get("manifest").and_then(Value::as_str).map(String::from);
         Ok(s)
@@ -695,6 +747,49 @@ impl Eravon {
             )
             .await?;
         Ok(sent_of(&v))
+    }
+}
+
+/// One run: the verb, its own arguments (without `--data`, `--now` and
+/// the passcode), and for `seller-claim` through the helper the delivery
+/// files by name ([`Eravon::claim`]).
+struct Job<'a> {
+    verb: &'a str,
+    args: &'a [(String, String)],
+    files: &'a [(String, String)],
+}
+
+/// How one `eravon` run ended: its exit code, stdout, and the first line
+/// of stderr (all a misuse answer is read for).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Raw {
+    pub code: i32,
+    pub stdout: Vec<u8>,
+    pub stderr: String,
+}
+
+/// Reads a run's output as CLI-SCHEMA.md §1–§3 say: exit 2 is misuse (the
+/// first stderr line), otherwise stdout is one JSON value whose `ok`
+/// matches the exit code.
+fn answer(verb: &str, raw: Raw) -> Result<Value, EravonError> {
+    let code = raw.code;
+    if code == 2 {
+        return Err(EravonError::Misuse(raw.stderr));
+    }
+    let v: Value = serde_json::from_slice(&raw.stdout)
+        .map_err(|_| EravonError::BadAnswer(format!("{verb}: stdout is not JSON (exit {code})")))?;
+    match (code, v.get("ok").and_then(Value::as_bool)) {
+        (0, Some(true)) => Ok(v),
+        (1 | 3 | 4, Some(false)) => Err(EravonError::Refused {
+            exit: code,
+            reason: str_of(&v, "reason"),
+            down_token: v.get("downToken").and_then(Value::as_str).map(String::from),
+            tx_hash: v.get("txHash").and_then(Value::as_str).map(String::from),
+            detail: said(&str_of(&v, "detail")),
+        }),
+        _ => Err(EravonError::BadAnswer(format!(
+            "{verb}: exit {code} with ok not matching"
+        ))),
     }
 }
 
@@ -828,6 +923,23 @@ impl ReceiptPeek {
     }
 }
 
+/// The files of a delivery folder, by name (UTF-8 text, as
+/// `orders.rs` `deliver` writes them).
+fn manifest_files(dir: &Path) -> std::io::Result<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        if !e.file_type()?.is_file() {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().to_string();
+        let text = std::fs::read_to_string(e.path())?;
+        out.push((name, text));
+    }
+    out.sort();
+    Ok(out)
+}
+
 /// The only variables the `eravon` child gets from our environment (plus
 /// `LC_ALL=C`). HOME is required: Eravon keeps its per-machine mark under
 /// it and fails with E_STORE_MACHINE without one (../eravon
@@ -899,7 +1011,7 @@ impl Drop for Cut<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// An `eravon` stand-in that answers with its arguments and HOME. It is
@@ -917,6 +1029,7 @@ mod tests {
             passcode_file: passcode,
             send: false,
             timeout_secs: 10,
+            helper_socket: None,
         }
     }
 
