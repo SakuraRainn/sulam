@@ -1529,7 +1529,9 @@ pub async fn expire(app: &App) {
             let due: Vec<String> = d
                 .orders
                 .values()
-                .filter(|o| !o.status.terminal())
+                // A refund still owed is not an expired subscription: it
+                // stays shown until the money left the contract.
+                .filter(|o| !o.status.terminal() && o.status != OrderStatus::RefundOwed)
                 .filter(|o| {
                     o.credential_id
                         .as_ref()

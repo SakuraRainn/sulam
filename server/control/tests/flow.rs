@@ -1392,11 +1392,18 @@ async fn a_refund_left_in_the_contract_is_shown_until_taken_back() {
         "the refund address is not stored"
     );
 
-    // Read again only after REFUND_RETRY_SECS; then nothing is owed.
-    env.chain.state.lock().unwrap().owed = 0;
+    // Not read again before REFUND_RETRY_SECS.
     orders::tick_all(&app).await;
+    let asked = env.chain.asked().len();
+    orders::tick_all(&app).await;
+    assert_eq!(env.chain.asked().len(), asked);
     assert_eq!(status(&app).await, OrderStatus::RefundOwed);
-    env.clock.set(env.clock.now() + orders::REFUND_RETRY_SECS);
+    // The plan's end does not turn it into an expired subscription.
+    env.clock.set(env.clock.now() + 400 * 86_400);
+    orders::expire(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::RefundOwed);
+    // Read again: now nothing is owed.
+    env.chain.state.lock().unwrap().owed = 0;
     orders::tick_all(&app).await;
     assert_eq!(status(&app).await, OrderStatus::Refunded);
     assert!(queued(&app).await.is_empty());
