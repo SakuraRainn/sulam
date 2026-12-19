@@ -227,6 +227,9 @@ fn nodes(d: &Data, now: i64) -> Vec<Value> {
                 "last_report_at": n.last_report_at, "applied_rev": n.applied_rev, "rev": d.rev,
                 "cert_expires_at": n.cert_expires_at, "refused_totals": n.refused_totals,
                 "health": n.health, "trial": n.trial, "region": n.region,
+                "over_rate_reports": n.over_rate_reports, "refused_host": n.refused_host,
+                "shares_shop_address": n.shares_shop_address,
+                "traffic_far_above_others": d.traffic_far_above_others(&n.node_id),
             })
         })
         .collect()

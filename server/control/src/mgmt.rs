@@ -15,6 +15,15 @@
 //! cannot be resolved, the join is refused with `503
 //! {"error":"address_check_failed"}`, to be tried again. Sepolia allows a
 //! shared address.
+//!
+//! The endpoints a node names go into buyers' subscription links, so they
+//! are checked at join and on every report (`Endpoints::check`): malformed
+//! ones get `400 {"error":"bad_endpoint_<field>"}`. The host is fixed at
+//! join; a report naming another host keeps the old endpoints, and the
+//! console shows the new host (changing it needs the operator: remove the
+//! node and add it again). On mainnet every report checks the shop's
+//! address again, since a name can come to resolve elsewhere: a node that
+//! now shares it is left out of subscriptions until it does not.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -30,7 +39,7 @@ use crate::app::App;
 use crate::config::LONG_POLL_SECS;
 use crate::http::{Req, Resp};
 use crate::pki;
-use crate::store::NodeRec;
+use crate::store::{NodeRec, ReportOutcome};
 use crate::util;
 
 /// Largest management request body (a report with many credentials).
@@ -160,9 +169,17 @@ async fn join(app: &App, body: &[u8]) -> Resp {
         Ok(TokenCheck::Repeat(j)) => return Resp::json(200, &j),
         Ok(TokenCheck::Fresh) => {}
     }
+    if let Err(e) = r.endpoints.check() {
+        return Resp::error(400, e.code());
+    }
     // Only for a valid token: nobody else makes this server resolve names.
-    if let Err(r) = separate_address(app, &r.endpoints).await {
-        return r;
+    match shares_shop_address(app, &r.endpoints).await {
+        None => return Resp::error(503, "address_check_failed"),
+        Some(true) => {
+            crate::log::line("node join refused: it reports the shop's own address (mainnet)");
+            return Resp::error(403, "same_address_as_shop");
+        }
+        Some(false) => {}
     }
     let node_id = util::uuid_v4();
     let signed = match app.pki.sign_node_csr(&r.csr, &node_id, now) {
@@ -210,6 +227,10 @@ async fn join(app: &App, body: &[u8]) -> Resp {
                     refused_totals: 0,
                     trial: t.trial,
                     region: t.region.clone(),
+                    accounted_at: None,
+                    over_rate_reports: 0,
+                    refused_host: None,
+                    shares_shop_address: false,
                 },
             );
             Ok(JoinResponse {
@@ -229,11 +250,12 @@ async fn join(app: &App, body: &[u8]) -> Resp {
     }
 }
 
-/// On mainnet, refuses a node whose host is one of the shop's addresses
-/// (see the module docs). Sepolia: always fine.
-async fn separate_address(app: &App, e: &Endpoints) -> Result<(), Resp> {
+/// On mainnet, whether a node's host is one of the shop's addresses (see
+/// the module docs); `None` when either side cannot be resolved. Sepolia:
+/// always `Some(false)`.
+async fn shares_shop_address(app: &App, e: &Endpoints) -> Option<bool> {
     if app.cfg.chain_id == Network::Sepolia.chain_id() {
-        return Ok(());
+        return Some(false);
     }
     let mut shop: Vec<IpAddr> = own_listen_ip(&app.cfg.web_listen).into_iter().collect();
     let shop_host = url_host(&app.cfg.public_url);
@@ -243,20 +265,13 @@ async fn separate_address(app: &App, e: &Endpoints) -> Result<(), Resp> {
     };
     shop.extend(resolved.unwrap_or_default());
     let mut node = Vec::new();
-    for host in [&e.vless.host, &e.hy2.host] {
-        match resolve(host).await {
-            Some(a) => node.extend(a),
-            None => return Err(Resp::error(503, "address_check_failed")),
-        }
+    for host in e.hosts() {
+        node.extend(resolve(host).await?);
     }
     if shop.is_empty() {
-        return Err(Resp::error(503, "address_check_failed"));
+        return None;
     }
-    if shares_address(&shop, &node) {
-        crate::log::line("node join refused: it reports the shop's own address (mainnet)");
-        return Err(Resp::error(403, "same_address_as_shop"));
-    }
-    Ok(())
+    Some(shares_address(&shop, &node))
 }
 
 /// True if any of `node`'s addresses is one of `shop`'s.
@@ -384,10 +399,47 @@ async fn report(app: &App, node: &str, body: &[u8]) -> Resp {
         return Resp::error(400, "bad_request");
     };
     let now = app.now();
-    match app.write(|d| d.apply_report(node, &r, now)).await {
-        Ok(_) => Resp::json(200, &serde_json::json!({})),
-        Err(_) => Resp::error(503, "store_unavailable"),
+    let applied = app
+        .write(|d| {
+            let before = d.nodes.get(node).and_then(|n| n.refused_host.clone());
+            let out = d.apply_report(node, &r, now);
+            let after = d.nodes.get(node).and_then(|n| n.refused_host.clone());
+            let endpoints = d.nodes.get(node).map(|n| n.endpoints.clone());
+            (out, before.is_none() && after.is_some(), endpoints)
+        })
+        .await;
+    let Ok((out, new_host, endpoints)) = applied else {
+        return Resp::error(503, "store_unavailable");
+    };
+    // Only the node's id: never a host or a request body.
+    match out {
+        ReportOutcome::BadEndpoints(e) => {
+            crate::log::line(&format!("node {node}: report refused, {e}"));
+            return Resp::error(400, e.code());
+        }
+        ReportOutcome::OverRate => crate::log::line(&format!(
+            "node {node}: report adds more traffic than a node's line can carry; not counted"
+        )),
+        ReportOutcome::Counted | ReportOutcome::Ignored => {}
     }
+    if new_host {
+        crate::log::line(&format!(
+            "node {node} reports a new host; it is not taken (remove the node and add it again)"
+        ));
+    }
+    // The host is the one fixed at join, but a name can come to resolve
+    // to the shop. An answer that cannot be had changes nothing.
+    if let Some(e) = endpoints
+        && let Some(shares) = shares_shop_address(app, &e).await
+        && let Ok(true) = app.write(|d| d.set_shares_shop_address(node, shares)).await
+    {
+        crate::log::line(&if shares {
+            format!("node {node} now resolves to the shop's own address (mainnet); not listed")
+        } else {
+            format!("node {node} no longer resolves to the shop's address; listed again")
+        });
+    }
+    Resp::json(200, &serde_json::json!({}))
 }
 
 /// `sulam node remove <node_id>`.
