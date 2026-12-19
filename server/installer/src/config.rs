@@ -304,13 +304,19 @@ pub struct Split {
     /// The co-owners. Asked at a prompt when absent.
     #[serde(default)]
     pub contributors: Vec<Share>,
-    /// A split the operator deployed themselves. Sepolia only, until Eravon
-    /// can deploy from the vault (docs/design/installer.md, "Setup flow",
-    /// step 6); checked on chain before it is used.
+    /// A split the operator deployed themselves, until Eravon can deploy
+    /// from the vault (docs/design/installer.md, "Setup flow", step 6);
+    /// checked on chain before it is used.
     #[serde(default)]
     pub address: Option<String>,
-    /// A Sepolia JSON-RPC endpoint for that check, used only when Eravon's
-    /// own node list for Sepolia cannot be read. Never printed.
+    /// The hash of the transaction that created `address`. Needed with it:
+    /// the check proves the split was made by SulamSplit's creation code
+    /// and these arguments (docs/design/split.md, "Proving a split").
+    #[serde(default)]
+    pub tx: Option<String>,
+    /// A JSON-RPC endpoint of the install's chain for that check, used only
+    /// when Eravon's own node list for the chain cannot be read. Never
+    /// printed.
     #[serde(default)]
     pub rpc_url: Option<String>,
     /// The daily payout (docs/design/split.md, "Payout") calls the split's

@@ -120,6 +120,13 @@ pub struct Config {
     /// ([`crate::import::TRIED`]); `[]`: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub import_apps: Option<Vec<ImportApp>>,
+    /// The shop is not open yet (docs/design/unattended.md#hand-back): the
+    /// installer writes it after an unattended install, until the owner's
+    /// hand-back. The home page says so and lists no plan, and no checkout
+    /// can be made, through the page or the API. Orders made earlier are
+    /// served as usual. Absent: open.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_open: bool,
 }
 
 /// docs/design/split.md, "Payout": 50 of the service's token (USDC or
@@ -368,13 +375,15 @@ impl Config {
     }
 
     /// The plan `id` if it is for sale: what a new checkout may take.
+    /// None while the shop is not open ([`Config::not_open`]).
     pub fn plan_for_sale(&self, id: &str) -> Option<&Plan> {
-        self.plan(id).filter(|p| p.for_sale)
+        self.plan(id).filter(|p| p.for_sale && !self.not_open)
     }
 
     /// The plans for sale, in config order (the order of `sulam.toml`).
+    /// None while the shop is not open ([`Config::not_open`]).
     pub fn plans_for_sale(&self) -> impl Iterator<Item = &Plan> {
-        self.plans.iter().filter(|p| p.for_sale)
+        self.plans.iter().filter(|p| p.for_sale && !self.not_open)
     }
 
     /// The plan whose published versions include `terms_hash`, for sale or
@@ -418,6 +427,29 @@ mod tests {
         assert!(check_name("a\nb").is_err());
         assert!(check_name(&"x".repeat(NAME_MAX + 1)).is_err());
         assert!(check_name(&"夜".repeat(NAME_MAX)).is_ok());
+    }
+
+    #[test]
+    fn a_config_without_not_open_is_an_open_shop() {
+        let base = serde_json::json!({
+            "state_dir": "/s", "pki_dir": "/p", "web_listen": "127.0.0.1:0",
+            "public_url": "https://x", "admin_socket": "/a", "chain_id": 1,
+            "eravon": {"bin": "/e", "data": "/d"},
+            "plans": [{"id": "p1", "title": "t", "bytes": 1, "days": 1, "price": "1 USDC",
+                       "link": "eravon://open?e=A", "terms_hashes": [], "for_sale": true}],
+        });
+        let cfg: Config = serde_json::from_value(base.clone()).unwrap();
+        assert!(!cfg.not_open);
+        assert_eq!(cfg.plans_for_sale().count(), 1);
+        assert!(cfg.plan_for_sale("p1").is_some());
+        assert!(!serde_json::to_string(&cfg).unwrap().contains("not_open"));
+        let mut closed = base;
+        closed["not_open"] = serde_json::json!(true);
+        let cfg: Config = serde_json::from_value(closed).unwrap();
+        assert_eq!(cfg.plans_for_sale().count(), 0);
+        assert!(cfg.plan_for_sale("p1").is_none());
+        // Orders still find their plan.
+        assert!(cfg.plan("p1").is_some());
     }
 
     #[test]

@@ -1059,3 +1059,64 @@ fn add_warns_about_a_low_price_for_the_chain() {
     assert!(shop.w.fake.calls().is_empty());
     assert_eq!(shop.text(), FILE);
 }
+
+#[test]
+fn before_the_hand_back_no_plan_is_added_or_retired() {
+    let shop = Shop::new("plan-unattended", FILE);
+    let mut st = shop.state(&["p100", "p1"]);
+    st.unattended = true;
+    let ran = run_on(&shop, st.clone(), &[], Some(ORDERS), |ctx| {
+        add(ctx, &new_plan())
+    });
+    assert!(ran.res.unwrap_err().contains("sudo sulam hand-back"));
+    let ran = run_on(&shop, st, &[], Some(ORDERS), |ctx| retire(ctx, "p1", false));
+    assert!(ran.res.unwrap_err().contains("sudo sulam hand-back"));
+    assert!(shop.w.fake.calls().is_empty());
+    assert_eq!(shop.text(), FILE);
+}
+
+/// `plan add` reads the payout address back before it publishes: the new
+/// offer's revenue must go to the split (docs/design/split.md, "Payout
+/// address"). A payout moved elsewhere stops it before anything is asked.
+#[test]
+fn add_checks_that_the_payout_is_still_the_split_first() {
+    const SPLIT: &str = "0x00000000000000000000000000000000000000c5";
+    let payout = |shop: &Shop, to: &str| {
+        shop.w.fake.answer(
+            "seller-payout-show",
+            &json!({"ok": true, "key": crate::seller::testing::SELLER, "payout": to,
+                "payoutOwn": false})
+            .to_string(),
+            0,
+        );
+    };
+    let shop = Shop::new("plan-add-payout-moved", FILE);
+    publish_answers(&shop);
+    payout(&shop, "0x00000000000000000000000000000000000000d6");
+    let mut st = shop.state(&["p100", "p1"]);
+    st.seller.split = Some(SPLIT.into());
+    let ran = run_on(&shop, st.clone(), &["yes"], Some(ORDERS), |ctx| {
+        add(ctx, &new_plan())
+    });
+    let e = ran.res.unwrap_err();
+    assert!(e.contains(SPLIT), "{e}");
+    assert!(ran.asked.is_empty(), "{:?}", ran.asked);
+    assert_eq!(shop.count("seller-product-publish"), 0);
+    assert_eq!(shop.text(), FILE);
+
+    let shop = Shop::new("plan-add-payout-split", FILE);
+    publish_answers(&shop);
+    payout(&shop, SPLIT);
+    let ran = run_on(&shop, st, &["yes"], Some(ORDERS), |ctx| {
+        add(ctx, &new_plan())
+    });
+    ran.res.unwrap();
+    let calls = shop.w.fake.calls();
+    let show = calls
+        .iter()
+        .position(|c| c.starts_with("seller-payout-show "));
+    let publish = calls
+        .iter()
+        .position(|c| c.starts_with("seller-product-publish "));
+    assert!(show.is_some() && show < publish, "{calls:?}");
+}

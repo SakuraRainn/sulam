@@ -162,6 +162,7 @@ pub fn run(cmd: &PlanCmd) -> Result<(), String> {
             paths::STATE
         )
     })?;
+    crate::unattended::remind(&root);
     let mut system = runner::System;
     let mut dry = runner::DryRun;
     let runner: &mut dyn runner::Runner = if root.is_system() {
@@ -216,6 +217,15 @@ fn installed(ctx: &Ctx, at_plans: bool) -> Result<PathBuf, String> {
         return Err(format!(
             "the install has not finished ({next} is next): run `sulam install --resume` first"
         ));
+    }
+    // Before the hand-back the seller key is the one whoever ran the
+    // unattended install had: no offer is signed with it.
+    if ctx.state.unattended || ctx.state.seller.plans_wait {
+        return Err(
+            "the shop waits for `sudo sulam hand-back`, which publishes the plans of \
+             sulam.toml under the new key: run it first"
+                .into(),
+        );
     }
     Ok(path)
 }
@@ -347,6 +357,10 @@ pub fn add(ctx: &mut Ctx, p: &Plan) -> Result<(), String> {
 
     // 1. Publish, once.
     if ctx.state.seller.published(&p.id).is_none() {
+        // Revenue of the new offer goes to the split (docs/design/split.md,
+        // "Payout address"): read back first, never set here. Stops,
+        // before anything is asked or sent, if it is not.
+        seller::split::recheck(ctx)?;
         step9::show(ctx, p, None);
         step9::warn_price(ctx, p, &again)?;
         seller::confirm_send_again(ctx, &format!("Publish plan {} on the chain", p.id), &again)?;

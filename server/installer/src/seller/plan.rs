@@ -127,8 +127,41 @@ const LADDER: [(&str, &str); 5] = [
 ];
 
 pub fn run(ctx: &mut Ctx) -> Result<(), String> {
+    // Unattended (docs/design/unattended.md#hand-back): no offer that can
+    // take payment is signed by the key whoever ran the install had. The
+    // hand-back publishes the plans under the new key.
+    if ctx.state.unattended {
+        ctx.state.seller.plans_wait = true;
+        ctx.save()?;
+        sulam_core::outln!("  Plans are published at hand-back, under the new key.");
+        if !ctx.config.lists_plans() {
+            // Said now, never asked: the hand-back stops on it.
+            sulam_core::outln!(
+                "  sulam.toml lists no plan yet (Sulam has no default plan): add [[plans]] \
+                 before the hand-back."
+            );
+        }
+        return Ok(());
+    }
+    publish_plans(ctx, false, INSTALL_AGAIN)
+}
+
+/// The plans of `sulam hand-back` (its step 7): those of sulam.toml not
+/// published yet, each after its own yes on the terminal, whatever
+/// `install.confirm_transactions` says. Each is recorded as soon as it is
+/// published, so a rerun does not publish it again.
+pub(crate) fn publish_at_hand_back(ctx: &mut Ctx, again: &str) -> Result<(), String> {
+    publish_plans(ctx, true, again)?;
+    ctx.state.seller.plans_wait = false;
+    ctx.save()
+}
+
+/// Step 9's work: `always_ask` asks on the terminal before each publish
+/// (the hand-back); else [`confirm_send`] decides. A file that lists no
+/// plan stops it first: Sulam has no default plan.
+fn publish_plans(ctx: &mut Ctx, always_ask: bool, again: &str) -> Result<(), String> {
     if !ctx.config.lists_plans() {
-        return Err(no_plans(ctx));
+        return Err(no_plans(ctx, again));
     }
     let plans = ctx.config.plans();
     // A record migrated from a state before [[plans]] took its settings
@@ -201,7 +234,20 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     }
     sulam_core::outln!("  Yearly plans (12 monthly installments) are not set up by the installer.");
     for p in new {
-        publish(ctx, &s, &mut windows, p, false, INSTALL_AGAIN)?;
+        if always_ask {
+            show(ctx, p, None);
+            warn_price(ctx, p, again)?;
+            if !ctx
+                .term
+                .yes(&format!("Publish plan {} on the chain?", p.id))
+            {
+                return Err(format!(
+                    "nothing sent: you said no to: Publish plan {}. {again} asks again.",
+                    p.id
+                ));
+            }
+        }
+        publish(ctx, &s, &mut windows, p, always_ask, again)?;
     }
     Ok(())
 }
@@ -212,7 +258,7 @@ const INSTALL_AGAIN: &str = "`sulam install --resume`";
 /// The step's error for a sulam.toml that lists no plan: Sulam has no
 /// default plan or price. A plan an earlier installer published (its
 /// default plan) is written out with the settings it was published with.
-fn no_plans(ctx: &Ctx) -> String {
+fn no_plans(ctx: &Ctx, again: &str) -> String {
     let file = ctx
         .state
         .config
@@ -220,20 +266,27 @@ fn no_plans(ctx: &Ctx) -> String {
         .map_or_else(|| "sulam.toml".into(), |p| p.display().to_string());
     let symbol = ctx.state.token().symbol();
     let mut m = format!(
-        "{file} lists no plan. Sulam sets no plan or price for you: add your own. Either \
-         add a [[plans]] block to {file}, then run `sulam install --resume`:\n\n\
+        "{file} lists no plan. Sulam sets no plan or price for you: add your own. Add a \
+         [[plans]] block to {file}, then run {again}:\n\n\
          [[plans]]\n\
          id = \"p1\"           # a-z, 0-9 and -, used once\n\
          title = \"…\"         # what buyers see\n\
          gb = …              # traffic, in GB\n\
          days = …\n\
          price = \"…\"         # in {symbol}\n\
-         order_limit = 50    # Eravon opens this many orders, then takes it off sale\n\n\
-         or run `sulam plan add --id <id> --title <text> --gb <n> --days <n> --price \
-         <amount>`, which publishes the plan and adds its block; then \
-         `sulam install --resume` goes on. To sell nothing for now, write `plans = []` \
-         at the top of {file}."
+         order_limit = 50    # Eravon opens this many orders, then takes it off sale\n"
     );
+    // `sulam plan add` works during the install, not before the hand-back.
+    if again == INSTALL_AGAIN {
+        m.push_str(
+            "\nOr run `sulam plan add --id <id> --title <text> --gb <n> --days <n> --price \
+             <amount>`, which publishes the plan and adds its block; then \
+             `sulam install --resume` goes on.",
+        );
+    }
+    m.push_str(&format!(
+        "\nTo sell nothing for now, write `plans = []` at the top of {file}."
+    ));
     let earlier: Vec<_> = ctx
         .state
         .seller
@@ -1099,6 +1152,62 @@ price = "5"
         assert_eq!(saved(&w).seller.plans[0].open_window_secs, Some(172_800));
     }
 
+    #[test]
+    fn unattended_step_9_publishes_nothing_and_leaves_the_plans_to_the_hand_back() {
+        let w = World::new("plan-unattended", true);
+        answers(&w);
+        let mut st = w.state(true);
+        st.unattended = true;
+        let (res, state, asked) = run_on(&w, st, TWO_PLANS, &[]);
+        res.unwrap();
+        assert!(asked.is_empty(), "{asked:?}");
+        assert!(w.fake.calls().is_empty(), "{:?}", w.fake.calls());
+        assert!(state.seller.plans.is_empty() && state.seller.drafts.is_empty());
+        assert!(state.seller.plans_wait);
+        assert!(saved(&w).seller.plans_wait);
+    }
+
+    #[test]
+    fn at_hand_back_each_plan_is_asked_on_the_terminal_and_published_once() {
+        let w = World::new("plan-hand-back", true);
+        answers(&w);
+        let mut st = w.state(true);
+        st.seller.plans_wait = true;
+        let root = w.t.root();
+        let mut r = runner();
+        let mut ctx = Ctx::for_test(&root, st, &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        ctx.config = Config::parse(TWO_PLANS).unwrap();
+        // Asked even with confirm_transactions = false.
+        ctx.config.install.confirm_transactions = false;
+        ctx.term = Box::new(Scripted::new(&["yes", "no"]));
+        let e = publish_at_hand_back(&mut ctx, "AGAIN").unwrap_err();
+        assert!(e.contains("you said no to: Publish plan p1"), "{e}");
+        assert!(ctx.state.seller.plans_wait);
+        assert_eq!(count(&w, "seller-product-publish"), 1);
+        // The rerun publishes only p1.
+        let term = Scripted::new(&["yes"]);
+        let seen: Rc<RefCell<Seen>> = term.seen.clone();
+        ctx.term = Box::new(term);
+        publish_at_hand_back(&mut ctx, "AGAIN").unwrap();
+        assert_eq!(count(&w, "seller-product-publish"), 2);
+        assert_eq!(seen.borrow().asked.len(), 1);
+        assert!(seen.borrow().asked[0].contains("Publish plan p1"));
+        let ids: Vec<_> = ctx
+            .state
+            .seller
+            .plans
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect();
+        assert_eq!(ids, ["p100", "p1"]);
+        assert!(!ctx.state.seller.plans_wait);
+        // Once more: nothing is asked or sent.
+        ctx.term = Box::new(Scripted::new(&[]));
+        publish_at_hand_back(&mut ctx, "AGAIN").unwrap();
+        assert_eq!(count(&w, "seller-product-publish"), 2);
+    }
+
     /// Where `buyer-open`'s own data root is made.
     fn open_root(w: &World) -> std::path::PathBuf {
         w.t.root().path(crate::paths::SECRETS).join("open-root")
@@ -1958,5 +2067,70 @@ price = "5"
         assert!(!s.plans_changed(&Config::parse(ONE_PLAN).unwrap()));
         run_on(&w, s, ONE_PLAN, &[]).0.unwrap();
         assert!(w.fake.calls().is_empty(), "{:?}", w.fake.calls());
+    }
+
+    /// Runs the hand-back's plans on `state` with `config`, answering
+    /// `answers`, on a terminal.
+    fn hand_back_on(
+        w: &World,
+        state: State,
+        config: &str,
+        answers: &[&str],
+    ) -> (Result<(), String>, State, Vec<String>) {
+        let root = w.t.root();
+        let mut r = runner();
+        let mut ctx = Ctx::for_test(&root, state, &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        ctx.config = Config::parse(config).unwrap();
+        let term = Scripted::new(answers);
+        let seen: Rc<RefCell<Seen>> = term.seen.clone();
+        ctx.term = Box::new(term);
+        let res = publish_at_hand_back(&mut ctx, "`sudo sulam hand-back`");
+        let asked = seen.borrow().asked.clone();
+        (res, ctx.state, asked)
+    }
+
+    /// Unattended, step 9 never asks: with no plan in the file it says so
+    /// in a line and leaves the plans to the hand-back, which stops on it.
+    #[test]
+    fn unattended_no_plan_is_said_not_asked_and_the_hand_back_stops_on_it() {
+        let w = World::new("plan-unattended-none", true);
+        let mut s = w.state(true);
+        s.unattended = true;
+        let (res, state, asked) = run_on(&w, s, "", &[]);
+        res.unwrap();
+        assert!(state.seller.plans_wait && asked.is_empty());
+        assert!(w.fake.calls().is_empty());
+        let (res, _, asked) = hand_back_on(&w, state, "", &[]);
+        let e = res.unwrap_err();
+        assert!(
+            e.contains("lists no plan") && e.contains("sudo sulam hand-back"),
+            "{e}"
+        );
+        // `sulam plan add` is refused before the hand-back: not offered.
+        assert!(!e.contains("sulam plan add"), "{e}");
+        assert!(asked.is_empty() && w.fake.calls().is_empty());
+    }
+
+    /// The hand-back warns about a low price too, and asks to keep it
+    /// before its own publish question.
+    #[test]
+    fn the_hand_back_warns_about_a_low_price() {
+        let w = World::new("plan-hand-back-low", true);
+        answers(&w);
+        let (res, _, asked) = hand_back_on(&w, mainnet(&w), ONE_PLAN, &["n"]);
+        assert!(res.unwrap_err().contains("plan p100's price"));
+        assert_eq!(asked.len(), 1);
+        assert!(
+            asked[0].starts_with("Keep this price for plan p100?"),
+            "{asked:?}"
+        );
+        let (res, state, asked) = hand_back_on(&w, mainnet(&w), ONE_PLAN, &["y", "y"]);
+        res.unwrap();
+        assert!(asked[1].contains("Publish plan p100"), "{asked:?}");
+        assert!(!state.seller.plans_wait);
+        // The draft carries the order limit there too.
+        let d = &w.fake.drafts()[0];
+        assert_eq!(d["maxOrders"], json!(50));
     }
 }

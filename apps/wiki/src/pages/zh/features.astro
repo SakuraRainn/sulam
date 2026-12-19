@@ -6,7 +6,7 @@ import { pageHref } from '../../lib/wiki';
 <WikiLayout
   lang="zh"
   slug="features"
-  description="Sulam 的默认机制：逐单 Eravon 托管、3 天退款期限、月付与年付分期、运营方账目公开、无所有者分账合约、Galeed 判官、仅限自管钱包与 USDC 或 USDT，以及如实标示不记日志。"
+  description="Sulam 的默认机制：逐单 Eravon 托管、3 天退款期限、月付套餐、运营方账目公开、无所有者分账合约、Galeed 判官、仅限自管钱包与 USDC 或 USDT，以及如实标示不记日志。"
   toc={[
     { id: 'escrow', label: '托管与退款' },
     { id: 'accounts', label: '账目公开与分账' },
@@ -44,13 +44,11 @@ import { pageHref } from '../../lib/wiki';
     </div>
 
     <div>
-      <dt>月付为主，年付按月分期</dt>
+      <dt>月付套餐</dt>
       <dd>
         默认采用<strong>月付</strong>，每个月是一笔独立的{' '}
         <b class="zk">Eravon</b> 订单，各有自己的 3 天退款期限。
-        <strong>年付</strong>套餐按 <strong>12 期分期</strong>出售：买家可一次付清，但后续每个月的钱留在托管中，直到该月开始。即使运营者在第
-        4 个月跑路，第 5 至 12 个月的资金也不会损失；每个月同样各有 3
-        天期限与 10% 流量上限。
+        按 12 个月分期出售的年付套餐放到 MVP 之后。
       </dd>
     </div>
   </dl>
@@ -110,8 +108,8 @@ import { pageHref } from '../../lib/wiki';
         运营者为每件商品提供候选的 <b class="zk">Galeed</b>{' '}
         判官或行会，买家付款时自行选择。若运营者未按要求办理 3 天内退款，
         <b class="zk">Eravon</b> 条款要求判官裁定 100% 退款。在 3
-        天退款之外的服务质量争议中，判官可派 <b class="zk">Galeed</b>{' '}
-        验证人实测节点连通性、握手和速度并签署报告，再据此裁决退款档位。
+        天退款期限内，买家也可以改为提出服务质量争议：判官可派 <b class="zk">Galeed</b>{' '}
+        验证人实测节点连通性、握手和速度并签署报告，再据此裁决退款档位。退款期限过后订单已结束，判官也就没有可裁决的了。
       </dd>
     </div>
 

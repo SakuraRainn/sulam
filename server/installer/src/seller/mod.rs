@@ -111,6 +111,20 @@ pub fn open(ctx: &mut Ctx) -> Result<Session, String> {
     })
 }
 
+/// The seat opened with `passcode` instead of the one in
+/// `/etc/sulam/control/eravon.pass`: for the hand-back, which tells which
+/// of two passcodes opens the vault.
+pub fn open_with(ctx: &mut Ctx, passcode: &str) -> Result<Session, String> {
+    let seat = seat(ctx)?;
+    let dir = secret_dir(ctx, &seat)?;
+    let pass = dir.write("eravon.pass", passcode)?;
+    Ok(Session {
+        seat,
+        dir,
+        pass: Some(pass),
+    })
+}
+
 fn read_passcode(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| {
         format!(

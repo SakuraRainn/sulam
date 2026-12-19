@@ -4,6 +4,7 @@ mod config;
 mod download;
 mod eravon;
 mod fsutil;
+mod handback;
 mod install;
 mod ipcheck;
 mod nodesite;
@@ -19,12 +20,13 @@ mod state;
 mod system;
 mod term;
 mod tls;
+mod unattended;
 
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use install::Start;
+use install::{Start, Stop};
 use paths::Root;
 use preflight::Role;
 use sulam_core::{Network, Token};
@@ -35,7 +37,9 @@ Usage:
   sulam install --role all|control|node [--network sepolia|base|op-mainnet|mainnet]
                 [--token usdc|usdt] [--config sulam.toml] [--join <token>]
                 [--binaries <dir>]
-  sulam install --resume [--join <token>] [--binaries <dir>]
+                [--unattended]
+  sulam install --resume [--join <token>] [--binaries <dir>] [--unattended]
+  sudo sulam hand-back
   sulam ip-check [--ip <addr>] [--databases] [--config sulam.toml]
   sulam plan list
   sulam plan add --id <id> --title <text> --gb <n> --days <n> --price <amount>
@@ -55,6 +59,14 @@ install    Runs preflight, then sets up Sulam (docs/design/installer.md).
            --binaries takes Sulam's own programs (sulam-control,
              sulam-node) from a folder of builds made from source,
              instead of a pinned release. Sepolia only.
+           --unattended asks nothing, terminal or not: every answer comes
+             from --config (docs/design/unattended.md). The recovery words
+             go to /root/sulam-recovery-words.txt; the shop stays closed
+             until the owner runs `sudo sulam hand-back`. Exit 3: waiting
+             for funds; send them, then run --resume --unattended.
+hand-back  Run by the owner on a terminal after an unattended install:
+             takes root back, rotates the seller key to new recovery
+             words, sets a new vault passcode and opens the shop.
 ip-check   Shows how this server's public IP looks to DNS blacklists and,
              with --databases or a yes, to public IP databases; prints a
              link to test it from China. Stores nothing.
@@ -84,7 +96,10 @@ enum Cmd {
         start: Start,
         join: Option<String>,
         binaries: Option<PathBuf>,
+        /// `--unattended` (docs/design/unattended.md).
+        unattended: bool,
     },
+    HandBack,
     IpCheck {
         ip: Option<IpAddr>,
         databases: bool,
@@ -106,6 +121,16 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
         }
         return plans::parse(rest).map(Cmd::Plan);
     }
+    if cmd == "hand-back" {
+        return match rest.first().map(String::as_str) {
+            None => Ok(Cmd::HandBack),
+            Some("-h" | "--help") => Ok(Cmd::Help),
+            Some("--unattended") => {
+                Err("hand-back is for the owner, on a terminal: it refuses --unattended".into())
+            }
+            Some(other) => Err(format!("hand-back takes no options; got {other:?}")),
+        };
+    }
 
     let mut role = None;
     let mut network = None;
@@ -116,6 +141,8 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
     let mut binaries = None;
     let mut ip = None;
     let mut databases = false;
+    let mut unattended = false;
+    let mut adopt = false;
     let mut it = rest.iter();
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -156,13 +183,21 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                 ip = Some(a);
             }
             "--databases" => databases = true,
-            "--adopt" => {
-                return Err(format!("{flag} is not implemented yet"));
-            }
+            "--unattended" => unattended = true,
+            "--adopt" => adopt = true,
             other => return Err(format!("unknown option {other:?}")),
         }
     }
 
+    if adopt && unattended {
+        return Err("--adopt is not supported with --unattended".into());
+    }
+    if adopt {
+        return Err("--adopt is not implemented yet".into());
+    }
+    if cmd != "install" && unattended {
+        return Err("--unattended is only for install".into());
+    }
     if cmd != "ip-check" && (ip.is_some() || databases) {
         return Err("--ip and --databases are only for ip-check".into());
     }
@@ -208,6 +243,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                 start: Start::Resume,
                 join,
                 binaries,
+                unattended,
             })
         }
         "install" => {
@@ -233,6 +269,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                 },
                 join,
                 binaries,
+                unattended,
             })
         }
         other => Err(format!("unknown command {other:?}")),
@@ -273,18 +310,36 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Cmd::Install {
-            start,
-            join,
-            binaries,
-        } => match join_token(join).and_then(|join| install(&start, binaries.as_deref(), join)) {
+        Cmd::HandBack => match handback::run() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("sulam: {e}");
                 ExitCode::FAILURE
             }
         },
+        Cmd::Install {
+            start,
+            join,
+            binaries,
+            unattended,
+        } => match join_token(join)
+            .map_err(Stop::from)
+            .and_then(|join| install(&start, binaries.as_deref(), join, unattended))
+        {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("sulam: {e}");
+                ExitCode::from(e.exit_code())
+            }
+        },
     }
+}
+
+/// The user who ran this through sudo (`SUDO_USER`), unless it is root.
+fn sudo_user() -> Option<String> {
+    std::env::var("SUDO_USER")
+        .ok()
+        .filter(|u| !u.is_empty() && u != "root")
 }
 
 /// `--join -`: the token from the first line of stdin, so it is not in the
@@ -343,19 +398,22 @@ fn ip_check(ip: Option<IpAddr>, databases: bool, config: Option<&std::path::Path
 /// Step 0's IP check, after the other preflight checks, on a role that
 /// runs a node. Advice only: it never stops the install, and a rerun just
 /// checks again.
-fn install_ip_check(role: Role, config: &config::Config) {
+fn install_ip_check(role: Role, config: &config::Config, unattended: bool) {
     if !matches!(role, Role::All | Role::Node) {
         return;
     }
     let ip = ipcheck::node_ip(config, &preflight::public_addrs());
     let mut fetcher = ipcheck::databases::HttpsFetcher::new();
+    let mut tty = term::Tty;
+    let mut silent = unattended::Silent;
+    let term: &mut dyn term::Term = if unattended { &mut silent } else { &mut tty };
     let done = ipcheck::in_install(
         ip,
         config.node.ip_check,
         &mut ipcheck::Deps {
             lookup: &ipcheck::dnsbl::system_lookup,
             fetcher: &mut fetcher,
-            term: &mut term::Tty,
+            term,
         },
     );
     match done {
@@ -385,7 +443,8 @@ fn install(
     start: &Start,
     binaries: Option<&std::path::Path>,
     join: Option<String>,
-) -> Result<(), String> {
+    unattended: bool,
+) -> Result<(), Stop> {
     let root = Root::from_env();
     if !root.is_system() {
         sulam_core::outln!(
@@ -394,7 +453,19 @@ fn install(
             root.path("/")
         );
     }
-    let state = install::prepare(start, &root)?;
+    let mut state = install::prepare(start, &root)?;
+    // Recorded once preflight has passed, with the state; kept until the
+    // hand-back finishes (docs/design/unattended.md).
+    if unattended && !state.unattended {
+        state.unattended = true;
+        state.install_user = sudo_user();
+    } else if state.unattended && !unattended {
+        sulam_core::outln!(
+            "This install is unattended (recorded in {}): it asks nothing, as with              --unattended, until `sudo sulam hand-back` finishes.",
+            paths::STATE
+        );
+    }
+    unattended::remind(&root);
     // With --resume the network is the one recorded: checked here, before
     // preflight or any step.
     let binaries = binaries
@@ -408,6 +479,13 @@ fn install(
         sulam_core::outln!("Resuming the install (role {}) at {next}.", role.name());
     }
     let config = config::Config::load(state.config.as_deref())?;
+    if state.unattended {
+        let missing = unattended::missing(&state, &config, &root);
+        if !missing.is_empty() {
+            return Err(unattended::refusal(&missing, state.config.as_deref()).into());
+        }
+        sulam_core::outln!("{}", unattended::root_controls());
+    }
     // With `[node] site_target` the operator's web server holds port 80.
     let operator_serves_80 = config.node.site_target.is_some();
     let addresses = preflight::Addresses {
@@ -420,7 +498,7 @@ fn install(
     if !preflight_passes(role, operator_serves_80, &addresses) {
         return Err("preflight failed".into());
     }
-    install_ip_check(role, &config);
+    install_ip_check(role, &config, state.unattended);
     let mut system = runner::System;
     let mut dry = runner::DryRun;
     let runner: &mut dyn runner::Runner = if root.is_system() {
@@ -502,7 +580,8 @@ mod tests {
                     config: None
                 },
                 join: None,
-                binaries: None
+                binaries: None,
+                unattended: false
             })
         );
         assert_eq!(
@@ -515,7 +594,8 @@ mod tests {
                     config: Some("sulam.toml".into())
                 },
                 join: None,
-                binaries: None
+                binaries: None,
+                unattended: false
             })
         );
         assert_eq!(
@@ -528,7 +608,8 @@ mod tests {
                     config: None
                 },
                 join: None,
-                binaries: None
+                binaries: None,
+                unattended: false
             })
         );
         assert_eq!(
@@ -545,7 +626,8 @@ mod tests {
                     config: None
                 },
                 join: Some("abc".into()),
-                binaries: None
+                binaries: None,
+                unattended: false
             })
         );
         assert!(p("install").is_err());
@@ -575,7 +657,8 @@ mod tests {
                     config: None
                 },
                 join: None,
-                binaries: None
+                binaries: None,
+                unattended: false
             })
         );
         assert_eq!(
@@ -588,7 +671,8 @@ mod tests {
                     config: None
                 },
                 join: None,
-                binaries: None
+                binaries: None,
+                unattended: false
             })
         );
         for bad in ["dai", "USDT", "tether"] {
@@ -611,7 +695,8 @@ mod tests {
                     config: None
                 },
                 join: None,
-                binaries: Some("/root/builds".into())
+                binaries: Some("/root/builds".into()),
+                unattended: false
             })
         );
         assert_eq!(
@@ -619,7 +704,8 @@ mod tests {
             Ok(Cmd::Install {
                 start: Start::Resume,
                 join: None,
-                binaries: Some("b".into())
+                binaries: Some("b".into()),
+                unattended: false
             })
         );
         // Refused before anything runs, preflight included.
@@ -740,13 +826,66 @@ mod tests {
     }
 
     #[test]
+    fn unattended() {
+        assert_eq!(
+            p("install --role all --config s.toml --unattended"),
+            Ok(Cmd::Install {
+                start: Start::Fresh {
+                    role: Role::All,
+                    network: Network::Sepolia,
+                    token: Token::Usdc,
+                    config: Some("s.toml".into())
+                },
+                join: None,
+                binaries: None,
+                unattended: true
+            })
+        );
+        assert_eq!(
+            p("install --resume --unattended"),
+            Ok(Cmd::Install {
+                start: Start::Resume,
+                join: None,
+                binaries: None,
+                unattended: true
+            })
+        );
+        // --adopt is refused with --unattended, in either order.
+        for bad in [
+            "install --role all --unattended --adopt",
+            "install --role all --adopt --unattended",
+        ] {
+            assert_eq!(
+                p(bad),
+                Err("--adopt is not supported with --unattended".into()),
+                "{bad}"
+            );
+        }
+        assert!(p("preflight --unattended").is_err());
+        assert!(p("ip-check --unattended").is_err());
+    }
+
+    #[test]
+    fn hand_back() {
+        assert_eq!(p("hand-back"), Ok(Cmd::HandBack));
+        assert_eq!(p("hand-back --help"), Ok(Cmd::Help));
+        assert!(
+            p("hand-back --unattended")
+                .unwrap_err()
+                .contains("refuses --unattended")
+        );
+        assert!(p("hand-back --force").is_err());
+    }
+
+    #[test]
     fn resume() {
         assert_eq!(
             p("install --resume"),
             Ok(Cmd::Install {
                 start: Start::Resume,
                 join: None,
-                binaries: None
+                binaries: None,
+                unattended: false
             })
         );
         assert_eq!(
@@ -754,7 +893,8 @@ mod tests {
             Ok(Cmd::Install {
                 start: Start::Resume,
                 join: Some("abc".into()),
-                binaries: None
+                binaries: None,
+                unattended: false
             })
         );
     }

@@ -78,7 +78,9 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         .as_secs();
     let now = i64::try_from(secs).map_err(|_| format!("the clock reads {secs} s, out of range"))?;
     let accept_terms = ctx.config.acme.accept_terms;
-    let mut agree = || acme::agree(accept_terms, io::stdin().is_terminal(), ask_stdin);
+    // An unattended install asks nothing, even on a terminal.
+    let terminal = io::stdin().is_terminal() && !ctx.state.unattended;
+    let mut agree = || acme::agree(accept_terms, terminal, ask_stdin);
     ensure_cert(
         ctx,
         &domain,

@@ -2,6 +2,7 @@
 
 pub mod eth;
 pub mod out;
+pub mod payout;
 pub mod protocol;
 
 /// Eravon's open window, in seconds: how long after the buyer signs the
