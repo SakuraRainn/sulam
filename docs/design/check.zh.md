@@ -52,7 +52,7 @@ L1.3 读的是订单真实的条款，不是挂单。合约不检查报价与它
 
 **Sepolia 上的试行代。** 在 Sepolia 上，Eravon 还列出一个过去的版本（逻辑合约 `0x092d…1Bca`，`constants.rs` 中的 `TRIAL_SEPOLIA`）。它的 ABI 较旧（Eravon v0.1.5 `crates/eravon-standard/past/trial/src/Eravon.sol`）：`OrderTerms` 没有 `prev`，`status()` 返回 14 个值，也没有 `stage()`。页面按这个结构解码它的 `init`，买家所得份额则从订单自己的事件（`Refunded`、`Settled`、`Ruled`、`Lapsed`）和阶段得出。
 
-**结果。** 所读取的每笔订单、每个分账合约和每个套餐都通过全部检查项时，等级 1 为**达到**。任一项不通过时为**未达到**，页面写明是哪一项、哪笔订单或哪个套餐。读取失败、没有覆盖这条链的发布记录，或某笔订单的条款读不到时，为**无法检查**。页面从不把“无法检查”算成“达到”。
+**结果。** 所读取的每笔订单、每个分账合约和每个套餐都通过全部检查项时，等级 1 为**达到**。任一项不通过时为**未达到**，页面写明是哪一项、哪笔订单或哪个套餐。读取失败、没有覆盖这条链的发布记录、某笔订单的条款读不到，或者没有找到任何订单和套餐时，为**无法检查**。页面从不把“无法检查”算成“达到”。
 
 **等级 2 和 3** 在 MVP 中不读取。页面显示“等级 2：本页不读取”“等级 3：未经证明”，以及“不记日志：自称”。
 
@@ -64,10 +64,10 @@ L1.3 读的是订单真实的条款，不是挂单。合约不检查报价与它
 2. **真伪。** 对每个发出者调用 `eth_getCode`，代码哈希必须是 Eravon 的代理代码哈希。
 3. **条款。** 对每条 `Opened` 日志调用 `eth_getTransactionByHash`，按 `init` 解码。只保留报价中卖家一方的字段：`sellerPayout`、`token`、`amount`、`deliveryWindow`、`confirmWindow`、`ladder`、`termsHash`、`judge` 和 `guild`。`buyerKey`、`buyerPayout` 和 `openBy` 由解码器丢弃。
 4. **状态。** 通过 Multicall3（`0xcA11…CA11`，Eravon v0.1.5 `constants.rs`）在每个订单合约上读取：`status()`（阶段、`claimedAt`）和 `stage()`（是否结束、买家所得份额，以基点计）。`stage()` 也返回买家密钥，解码器将其丢弃。
-5. **订单的事件。** 以订单合约列表为地址调用 `eth_getLogs`：`Refunded(cause)`、`Closed(…)`、`Settled`、`Ruled`、`Lapsed`、`Disputed`、`DeliveryClaimed`。`Swept` 只在其 `who` topic 为分账合约时读取。
+5. **订单的事件。** 以订单合约列表为地址调用 `eth_getLogs`：`Refunded(cause)`、`Closed(…)`、`Settled`、`Ruled`、`Lapsed`、`Resigned`、`Disputed`、`DeliveryClaimed`。`Swept` 只在其 `who` topic 为分账合约时读取。
 6. **进入分账合约的钱。** 在代币合约上调用 `eth_getLogs`：第 2 个 topic = 分账合约的 `Transfer`。来自这个卖家真实订单的转账算收入。其他转入分账合约的钱单独显示为“不是来自本机场的订单”。
 7. **分账合约。** 视图：`donationBps`、`donationRecipients`、`contributors`、`token`、`totalCredited`、`totalWithdrawn`、`owed`、`totalOwed`、`undistributed`。事件：`Withdrawn`、`Distributed`。
-8. **在售套餐。** 在 Eravon 看板（`0x62D4…6420`，`CODEHASH.md`）上调用 `eth_getLogs`：第 1 个 topic = 卖家密钥的 `Posted`。再在逻辑合约上调用 `revoked(seller, termsHash)`。
+8. **在售套餐。** 先对 Eravon 看板（`0x62D4…6420`，`CODEHASH.md`）调用 `eth_getCode`：它的代码哈希必须是看板的代码哈希。再在看板上调用 `eth_getLogs`：第 1 个 topic = 卖家密钥的 `Posted`。再在逻辑合约上调用 `revoked(seller, termsHash)`。
 9. **时间。** 对 `Opened` 和 `Closed` 所在区块调用 `eth_getBlockByNumber`，每个区块一次。
 
 结果只在本次访问中保存在内存里（D7）。离开页面即忘掉。
@@ -125,7 +125,7 @@ L1.3 读的是订单真实的条款，不是挂单。合约不检查报价与它
 
 访问者可以换成自己的节点，包括自己电脑上的节点（`http://127.0.0.1:…`）。
 
-列表和逐笔订单的读取发往一个节点。等级 1 的各项（分账合约的代码和视图、挂单的数字）再从另一家运营的第二个节点读一次（D3）。两个答案不同时，该项为“无法检查”。这与 Eravon 和 Galeed 的规则一致：只有所问的节点答案一致时才采用（`eravon.link/1` §10）。
+列表和逐笔订单的读取发往一个节点。等级 1 的各项（分账合约的代码和视图、挂单的数字）再从另一家运营的第二个节点读一次（D3）。两个答案不同时，该项为“无法检查”。只有一个节点时无法交叉核对，等级 1 的各项也为“无法检查”。有自己节点的访问者把它列在第一位，再列一个公共节点。这与 Eravon 和 Galeed 的规则一致：只有所问的节点答案一致时才采用（`eravon.link/1` §10）。
 
 第一次读取之前，页面先显示将联系哪些节点、它们能得知什么。访问者按下**检查**之前，什么都不发送（D4）。带有机场信息的链接只填好表单，不会开始读取。
 

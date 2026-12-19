@@ -52,7 +52,7 @@ L1.3 reads the order's real terms, not the listing. The contract does not check 
 
 **The Sepolia trial generation.** On Sepolia, Eravon also lists a past generation (logic `0x092d…1Bca`, `constants.rs`, `TRIAL_SEPOLIA`). Its ABI is older (Eravon v0.1.5 `crates/eravon-standard/past/trial/src/Eravon.sol`): `OrderTerms` has no `prev`, `status()` returns 14 values, and there is no `stage()`. The page decodes its `init` with that shape and takes the buyer's share from the order's own events (`Refunded`, `Settled`, `Ruled`, `Lapsed`) and its phase.
 
-**Results.** Level 1 is **met** when every item passes for every order read, and for every split and plan. It is **not met** when any item fails. The page names the item and the order or plan. It is **could not check** when a read failed, when no release record covers the chain, or when an order's terms could not be read. The page never rounds "could not check" up to "met".
+**Results.** Level 1 is **met** when every item passes for every order read, and for every split and plan. It is **not met** when any item fails. The page names the item and the order or plan. It is **could not check** when a read failed, when no release record covers the chain, when an order's terms could not be read, or when no order and no plan was found. The page never rounds "could not check" up to "met".
 
 **Levels 2 and 3** are not read in the MVP. The page shows "Level 2: not read by this page" and "Level 3: not attested", and "No-logs: claimed".
 
@@ -64,10 +64,10 @@ All reads are JSON-RPC: `eth_blockNumber`, `eth_getLogs`, `eth_getCode`, `eth_ca
 2. **Genuine.** `eth_getCode` for each emitter. The code hash must be Eravon's proxy code hash.
 3. **Terms.** `eth_getTransactionByHash` of each `Opened` log, decoded as `init`. Only the offer's seller-side fields are kept: `sellerPayout`, `token`, `amount`, `deliveryWindow`, `confirmWindow`, `ladder`, `termsHash`, `judge` and `guild`. `buyerKey`, `buyerPayout` and `openBy` are dropped by the decoder.
 4. **State.** On each order contract, through Multicall3 (`0xcA11…CA11`, Eravon v0.1.5 `constants.rs`): `status()` (phase, `claimedAt`) and `stage()` (ended, buyer share in basis points). `stage()` also returns the buyer key; the decoder drops it.
-5. **Events of the order.** `eth_getLogs` with the order contracts as the address list: `Refunded(cause)`, `Closed(…)`, `Settled`, `Ruled`, `Lapsed`, `Disputed`, `DeliveryClaimed`. `Swept` is read only where its `who` topic is the split.
+5. **Events of the order.** `eth_getLogs` with the order contracts as the address list: `Refunded(cause)`, `Closed(…)`, `Settled`, `Ruled`, `Lapsed`, `Resigned`, `Disputed`, `DeliveryClaimed`. `Swept` is read only where its `who` topic is the split.
 6. **Money into the split.** `eth_getLogs` on the token contract: `Transfer` with topic 2 = the split. A transfer from a genuine order of this seller is revenue. Any other transfer into the split is shown apart, as "not from this shop's orders".
 7. **The split.** Views: `donationBps`, `donationRecipients`, `contributors`, `token`, `totalCredited`, `totalWithdrawn`, `owed`, `totalOwed`, `undistributed`. Events: `Withdrawn`, `Distributed`.
-8. **Plans on sale.** `eth_getLogs` on the Eravon board (`0x62D4…6420`, `CODEHASH.md`): `Posted` with topic 1 = the seller key. Then `revoked(seller, termsHash)` on the logic.
+8. **Plans on sale.** First `eth_getCode` of the Eravon board (`0x62D4…6420`, `CODEHASH.md`): its code hash must be the board's. Then `eth_getLogs` on the board: `Posted` with topic 1 = the seller key. Then `revoked(seller, termsHash)` on the logic.
 9. **Times.** `eth_getBlockByNumber` for the blocks of `Opened` and `Closed`, once per block.
 
 Results are kept in memory for the visit only (D7). Leaving the page forgets them.
@@ -125,7 +125,7 @@ The page talks only to the endpoints shown on it. By default these are the ones 
 
 The visitor can replace them with their own, including a node on their own machine (`http://127.0.0.1:…`).
 
-Lists and per-order reads go to one endpoint. The level-1 items (the split's code and views, and the listings' numbers) are read again from a second endpoint run by another operator (D3). If the two answers differ, the item is "could not check". This follows the rule Eravon and Galeed use: take a value only where the nodes asked agree (`eravon.link/1` §10).
+Lists and per-order reads go to one endpoint. The level-1 items (the split's code and views, and the listings' numbers) are read again from a second endpoint run by another operator (D3). If the two answers differ, the item is "could not check". With only one endpoint, nothing can be cross-checked, so the level-1 items are "could not check" too. A visitor with their own node lists it first and a public endpoint second. This follows the rule Eravon and Galeed use: take a value only where the nodes asked agree (`eravon.link/1` §10).
 
 Before the first read, the page shows which endpoints it will contact and what they learn. Nothing is sent until the visitor presses **Check** (D4). A link with the service in it fills in the form; it does not start the reads.
 
