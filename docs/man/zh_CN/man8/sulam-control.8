@@ -7,40 +7,64 @@ sulam\-control \- 管理节点和订单
 sulam\-control [\-\-config FILE] COMMAND [OPTIONS]
 .fi
 .SH "入门"
-先用以下命令查看节点、待审核队列和订单。运行 send，不带参数，查看是否已开启订单交易发送。
+先用以下命令查看节点、待审核队列和订单。
+.br
+运行 send，不带参数，查看是否已开启订单交易发送。
 .nf
 sudo sulam\-control node list
 sudo sulam\-control queue
 sudo sulam\-control orders
 sudo sulam\-control send
 .fi
-管理命令通过本地套接字连接运行中的服务。用 sudo 或以 sulam 用户身份运行。连接失败时，用 systemctl status sulam\-control 检查服务，并核对所选配置文件。
+管理命令通过本地套接字连接运行中的服务。
+.br
+用 sudo 或以 sulam 用户身份运行。
+.br
+连接失败时，用 systemctl status sulam\-control 检查服务，并核对所选配置文件。
 .SH "节点"
 .TP
 .B node list
-查看节点 ID 和状态。set 和 remove 使用这里的 ID。
+查看节点 ID 和状态。
+.br
+set 和 remove 使用这里的 ID。
 .TP
 .B node add [\-\-name LABEL] [\-\-trial] [\-\-region TEXT]
-签发接入令牌。在节点主机上运行 sudo sulam install \-\-role node \-\-join \-，从标准输入提供令牌。不要把令牌写入命令历史或日志。
+签发接入令牌。
+.br
+在节点主机上运行 sudo sulam install \-\-role node \-\-join \-，从标准输入提供令牌。
+.br
+不要把令牌写入命令历史或日志。
 .TP
 .B node tokens
 列出未使用且未到期的令牌句柄和到期时间。
 .TP
 .B node revoke\-token HANDLE
-用句柄撤销未使用的令牌。已接入节点不受影响。
+用句柄撤销未使用的令牌。
+.br
+已接入节点不受影响。
 .TP
 .B node set NODE_ID [\-\-trial on|off] [\-\-region TEXT]
-至少设置一项。用 \-\-region "" 清空地区。标记试用节点会限制试用期内订阅所列的节点。
+至少设置一项。
+.br
+用 \-\-region "" 清空地区。
+.br
+标记试用节点会限制试用期内订阅所列的节点。
 .TP
 .B node remove NODE_ID
-撤销已接入的节点。下线前请核对节点 ID。
+撤销已接入的节点。
+.br
+下线前请核对节点 ID。
 .SH "订单"
 .TP
 .B queue
 查看待审核订单、制裁名单和分账任务状态。
 .TP
 .B approve ORDER [\-\-plan ID]
-审核后批准被标记的订单。若未匹配到套餐，指定套餐 ID。批准后可能在链上开单。
+审核后批准被标记的订单。
+.br
+若未匹配到套餐，指定套餐 ID。
+.br
+批准后可能在链上开单。
 .TP
 .B reject ORDER
 拒绝为被标记的订单开单。
@@ -55,27 +79,41 @@ sudo sulam\-control send
 解除暂停。
 .TP
 .B send [on|off]
-不带参数时查看发送状态。指定 on 或 off 会保存订单交易发送设置。此设置不控制独立的分账任务。
+不带参数时查看发送状态。
+.br
+指定 on 或 off 会保存订单交易发送设置。
+.br
+此设置不控制独立的分账任务。
 .TP
 .B tick
-立即处理一轮订单。已开启发送时可能发出交易。
+立即处理一轮订单。
+.br
+已开启发送时可能发出交易。
 .SH "服务命令"
 .TP
 .B init
 初始化存储和证书，输出 CA 指纹。
 .TP
 .B serve
-运行控制服务器。通常由 sulam\-control.service 启动。
+运行控制服务器。
+.br
+通常由 sulam\-control.service 启动。
 .TP
 .B sanctions\-fetch
-获取制裁名单。通常每天执行一次。
+获取制裁名单。
+.br
+通常每天执行一次。
 .TP
 .B payout
-执行分账任务，可能发送交易。通常由 systemd 向 sulam\-payout.service 提供密钥。
+执行分账任务，可能发送交易。
+.br
+通常由 systemd 向 sulam\-payout.service 提供密钥。
 .SH "文件"
 .TP
 .B /etc/sulam/control/control.json
-默认配置。可用 \-\-config FILE 指定其他文件。
+默认配置。
+.br
+可用 \-\-config FILE 指定其他文件。
 .TP
 .B /var/lib/sulam/control/admin/control.sock
 本地管理套接字。

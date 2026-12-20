@@ -12,34 +12,70 @@ sulam ip\-check [\-\-ip ADDRESS] [\-\-databases] [\-\-config FILE]
 sulam plan list | add OPTIONS | retire ID [\-\-last]
 .fi
 .SH "入门"
-运行 sulam preflight \-\-role control 检查控制服务器。此命令不会修改系统。先在 Sepolia 上测试。安装中断后，运行 sudo sulam install \-\-resume，沿用已保存的设置继续安装。
+运行 sulam preflight \-\-role control 检查控制服务器。
+.br
+此命令不会修改系统。
+.br
+先在 Sepolia 上测试。
+.br
+安装中断后，运行 sudo sulam install \-\-resume，沿用已保存的设置继续安装。
 .PP
-如果安装程序不在 PATH 中，在下载目录用 ./sulam 运行。安装和管理套餐需要 root 权限。
+如果安装程序不在 PATH 中，在下载目录用 ./sulam 运行。
+.br
+安装和管理套餐需要 root 权限。
 .SH "安装"
 .TP
 .B \-\-role control|node|all
-control 部署商店，node 部署独立代理节点。all 同机部署两者，也是 preflight 的默认值。主网即使同机也需要两个不同的公网 IP。Sepolia 允许共用一个 IP。
+control 部署商店，node 部署独立代理节点。
+.br
+all 同机部署两者，也是 preflight 的默认值。
+.br
+主网即使同机也需要两个不同的公网 IP。
+.br
+Sepolia 允许共用一个 IP。
 .TP
 .B \-\-network sepolia|base|op\-mainnet|mainnet
-默认为 sepolia。其他网络使用真实资金。
+默认为 sepolia。
+.br
+其他网络使用真实资金。
 .TP
 .B \-\-token usdc|usdt
-每个商店只收一种代币，默认 usdc。安装后不能更改。
+每个商店只收一种代币，默认 usdc。
+.br
+安装后不能更改。
 .TP
 .B \-\-config FILE
-从 TOML 文件读取设置。含有秘密信息的文件权限应设为 0600。
+从 TOML 文件读取设置。
+.br
+含有秘密信息的文件权限应设为 0600。
 .TP
 .B \-\-join \-
-独立节点需要令牌。在控制服务器运行 sudo sulam\-control node add。节点从标准输入首行读取令牌。直接把令牌作为参数会在进程列表中暴露它。
+独立节点需要令牌。
+.br
+在控制服务器运行 sudo sulam\-control node add。
+.br
+节点从标准输入首行读取令牌。
+.br
+直接把令牌作为参数会在进程列表中暴露它。
 .TP
 .B \-\-binaries DIR
 仅在 Sepolia 上使用本地构建的服务器程序。
 .TP
 .B \-\-resume
-沿用已记录的角色、网络、收款代币和配置。无需再传这些选项。已完成的安装也可借此更新系统文件。
+沿用已记录的角色、网络、收款代币和配置。
+.br
+无需再传这些选项。
+.br
+已完成的安装也可借此更新系统文件。
 .TP
 .B \-\-unattended
-从配置文件读取答案。退出码 3 表示需要补充资金。补足后用 \-\-resume \-\-unattended 继续。请保管好 /root/sulam\-recovery\-words.txt。
+从配置文件读取答案。
+.br
+退出码 3 表示需要补充资金。
+.br
+补足后用 \-\-resume \-\-unattended 继续。
+.br
+请保管好 /root/sulam\-recovery\-words.txt。
 .TP
 .B hand\-back
 无人值守安装后，所有者在终端运行 sudo sulam hand\-back，收回 root 权限，更换卖家密钥，设置密钥库口令并开店。
@@ -49,14 +85,28 @@ control 部署商店，node 部署独立代理节点。all 同机部署两者，
 查看套餐价格、销售状态、报价到期时间和执行中的订单，不做更改。
 .TP
 .B plan add \-\-id ID \-\-title TEXT \-\-gb N \-\-days N \-\-price AMOUNT
-使用未用过的 ID 发布新套餐。交付期限默认一小时（\-\-delivery\-hours N）。订单上限默认 50（\-\-order\-limit N，0 表示不限）。确认前请核对每笔交易。
+使用未用过的 ID 发布新套餐。
+.br
+交付期限默认一小时（\-\-delivery\-hours N）。
+.br
+订单上限默认 50（\-\-order\-limit N，0 表示不限）。
+.br
+确认前请核对每笔交易。
 .TP
 .B plan retire ID [\-\-last]
-下架套餐并撤销报价。已付款订单继续有效。下架最后一个套餐时加 \-\-last 确认。
+下架套餐并撤销报价。
+.br
+已付款订单继续有效。
+.br
+下架最后一个套餐时加 \-\-last 确认。
 .SH "诊断"
 .TP
 .B ip\-check
-查询 DNS 黑名单。依次选用 \-\-ip ADDRESS、配置中的节点 IP 或首个公网地址。\-\-databases 还会查询外部 IP 数据库。
+查询 DNS 黑名单。
+.br
+依次选用 \-\-ip ADDRESS、配置中的节点 IP 或首个公网地址。
+.br
+\-\-databases 还会查询外部 IP 数据库。
 .SH "示例"
 先检查主机，再在 Sepolia 上安装控制服务器。
 .nf
@@ -71,6 +121,8 @@ sudo sulam install \-\-role node \-\-join \-
 .SH "文件"
 .TP
 .B /var/lib/sulam/install\-state.json
-保存安装进度。请保留此文件，以便用 \-\-resume 继续。
+保存安装进度。
+.br
+请保留此文件，以便用 \-\-resume 继续。
 .SH "另见"
 sulam\-control(8), sulam\-node(8)

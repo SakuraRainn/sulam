@@ -33,7 +33,7 @@
       devShells = forAll (system: pkgs: {
         default = pkgs.mkShell {
           shellHook = ''
-            export MANPATH="${self}/docs/man:$MANPATH"
+            export MANPATH="${./docs/man}:$MANPATH"
           '';
           nativeBuildInputs = [
             (rustDevFor pkgs)
