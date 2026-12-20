@@ -42,8 +42,9 @@
 //! contributors = [             # co-owners; asked at a prompt when absent
 //!   { address = "0x…", bps = 9700, label = "operator" },
 //! ]
-//! address = "0x…"              # Sepolia only: a split you deployed yourself
-//! rpc_url = "https://…"        # Sepolia node for checking it, if Eravon has none
+//! address = "0x…"              # a split you deployed yourself (any network)
+//! tx = "0x…"                   # the transaction that created it; needed with address
+//! rpc_url = "https://…"        # a node for checking it, if Eravon has none
 //! payout_threshold = "50"      # in the token: the daily payout runs from this much
 //!
 //! [vault]
