@@ -32,6 +32,9 @@
       # The Rust of the dev shell comes before a rustup of the system in `PATH`.
       devShells = forAll (system: pkgs: {
         default = pkgs.mkShell {
+          shellHook = ''
+            export MANPATH="${./docs/man}:$MANPATH"
+          '';
           nativeBuildInputs = [
             (rustDevFor pkgs)
             pkgs.nodejs_24

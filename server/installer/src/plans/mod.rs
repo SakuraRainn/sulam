@@ -62,11 +62,34 @@ pub enum PlanCmd {
     Retire { id: String, last: bool },
 }
 
+/// The commands after `sulam plan`. The manuals name each one, and each
+/// option below (main.rs, `tests::the_manuals_name_every_word`).
+pub const COMMANDS: &[&str] = &["list", "add", "retire"];
+
+/// `plan add`'s options, each with a value; no other is accepted.
+pub const ADD_OPTIONS: &[&str] = &[
+    "--id",
+    "--title",
+    "--gb",
+    "--days",
+    "--price",
+    "--delivery-hours",
+    "--order-limit",
+];
+
+/// `plan retire`'s options; no other is accepted.
+pub const RETIRE_OPTIONS: &[&str] = &["--last"];
+
 /// Parses the words after `sulam plan`.
 pub fn parse(args: &[String]) -> Result<PlanCmd, String> {
     let Some((sub, rest)) = args.split_first() else {
         return Err("plan needs list, add or retire".into());
     };
+    if !COMMANDS.contains(&sub.as_str()) {
+        return Err(format!(
+            "unknown plan command {sub:?}; use list, add or retire"
+        ));
+    }
     match sub.as_str() {
         "list" if rest.is_empty() => Ok(PlanCmd::List),
         "list" => Err("plan list takes no options".into()),
@@ -76,7 +99,7 @@ pub fn parse(args: &[String]) -> Result<PlanCmd, String> {
             let mut last = false;
             for a in rest {
                 match a.as_str() {
-                    "--last" => last = true,
+                    f if RETIRE_OPTIONS.contains(&f) => last = true,
                     f if f.starts_with('-') => return Err(format!("unknown option {f:?}")),
                     v if id.is_none() => id = Some(v.to_string()),
                     _ => return Err("plan retire takes one plan id".into()),
@@ -96,8 +119,7 @@ fn parse_add(rest: &[String]) -> Result<Plan, String> {
     let mut it = rest.iter();
     while let Some(flag) = it.next() {
         let key = match flag.as_str() {
-            "--id" | "--title" | "--gb" | "--days" | "--price" | "--delivery-hours"
-            | "--order-limit" => &flag.as_str()[2..],
+            f if ADD_OPTIONS.contains(&f) => &f[2..],
             other => return Err(format!("unknown option {other:?}")),
         };
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;

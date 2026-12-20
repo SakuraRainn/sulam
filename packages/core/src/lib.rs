@@ -2,6 +2,7 @@
 
 pub mod eth;
 pub mod judges;
+pub mod manual;
 pub mod out;
 pub mod payout;
 pub mod protocol;

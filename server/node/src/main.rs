@@ -45,6 +45,25 @@ use sulam_node::paths::Root;
 use sulam_node::run::{self, Options, Outcome};
 use sulam_node::{error, info};
 
+/// Every command `main` accepts; a word that is not one prints the usage.
+/// The manuals name each one, and each option below
+/// (`tests::the_manuals_name_every_word`).
+const COMMANDS: &[&str] = &["run", "join", "configure", "leave", "version", "--version"];
+
+/// `join`'s own options, besides the site options ([`SiteFlags`]).
+const JOIN_OPTIONS: &[&str] = &[
+    "--host",
+    "--name",
+    "--listen",
+    "--reality-target",
+    "--reality-server-name",
+    "--vless-port",
+    "--hy2-port",
+];
+
+/// `configure`'s own options, besides the site options ([`SiteFlags`]).
+const CONFIGURE_OPTIONS: &[&str] = &["--host", "--listen"];
+
 fn usage() -> ExitCode {
     eprintln!(
         "usage: sulam-node [run] | join --host HOST [--name LABEL] [--reality-target HOST:PORT] \
@@ -61,6 +80,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let root = Root::from_env();
     match args.first().map(String::as_str) {
+        Some(c) if !COMMANDS.contains(&c) => usage(),
         None | Some("run") => cmd_run(root),
         Some("join") => cmd_join(root, &args[1..]),
         Some("configure") => cmd_configure(root, &args[1..]),
@@ -127,6 +147,9 @@ fn cmd_configure(root: Root, args: &[String]) -> ExitCode {
                 return usage();
             }
         }
+        if !CONFIGURE_OPTIONS.contains(&arg.as_str()) {
+            return usage();
+        }
         match arg.as_str() {
             "--host" => host = it.next().cloned().unwrap_or_default(),
             "--listen" => match join::listen_arg(it.next().map_or("", String::as_str)) {
@@ -176,6 +199,9 @@ fn cmd_join(root: Root, args: &[String]) -> ExitCode {
                 error!("{e}");
                 return usage();
             }
+        }
+        if arg.starts_with("--") && !JOIN_OPTIONS.contains(&arg.as_str()) {
+            return usage();
         }
         let mut value = || it.next().cloned();
         match arg.as_str() {
@@ -237,6 +263,31 @@ fn cmd_join(root: Root, args: &[String]) -> ExitCode {
         Err(e) => {
             error!("join failed: {e}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The English and the Chinese manual name every command and option
+    /// `sulam-node` accepts (docs/man).
+    #[test]
+    fn the_manuals_name_every_word() {
+        let words: Vec<&str> = COMMANDS
+            .iter()
+            .chain(JOIN_OPTIONS)
+            .chain(CONFIGURE_OPTIONS)
+            .chain(SiteFlags::FLAGS)
+            .chain(SiteFlags::SWITCHES)
+            .copied()
+            .collect();
+        for page in ["man8/sulam-node.8", "zh_CN/man8/sulam-node.8"] {
+            let path = format!("{}/../../docs/man/{page}", env!("CARGO_MANIFEST_DIR"));
+            let text = std::fs::read_to_string(&path).unwrap();
+            let missing = sulam_core::manual::missing(&text, &words);
+            assert!(missing.is_empty(), "{page} does not name {missing:?}");
         }
     }
 }

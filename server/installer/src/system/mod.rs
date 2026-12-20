@@ -17,6 +17,7 @@
 
 mod eravon_move;
 mod links;
+mod manuals;
 pub(crate) mod nft;
 mod payout_move;
 mod reapply;
@@ -94,6 +95,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     }
     sulam_core::outln!("  units: {}", written.join(", "));
     links::ensure(root, role)?;
+    manuals::ensure(root)?;
     let linked = links::commands(role);
     if !linked.is_empty() {
         sulam_core::outln!("  commands: {} in {}.", linked.join(", "), paths::LINK_DIR);

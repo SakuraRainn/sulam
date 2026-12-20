@@ -1,0 +1,214 @@
+.\" Sulam manual (UTF-8)
+.TH SULAM-CONTROL 8 "" "Sulam" "系统管理"
+.SH 名称
+sulam\-control \- 管理节点和订单
+.SH 用法
+.nf
+sulam\-control [\-\-config FILE] COMMAND [OPTIONS]
+.fi
+.SH "入门"
+先用以下命令查看节点、待审核队列和订单。
+.br
+运行 send，不带参数，查看是否已开启订单交易发送。
+.nf
+sudo sulam\-control node list
+sudo sulam\-control queue
+sudo sulam\-control orders
+sudo sulam\-control send
+.fi
+管理命令通过本地套接字连接运行中的服务。
+.br
+用 sudo 或以 sulam 用户身份运行。
+.br
+连接失败时，用 systemctl status sulam\-control 检查服务，并核对所选配置文件。
+.SH "节点"
+.TP
+.B node list
+查看节点 ID 和状态。
+.br
+set 和 remove 使用这里的 ID。
+.TP
+.B node add [\-\-name LABEL] [\-\-trial] [\-\-region TEXT]
+签发接入令牌。
+.br
+在节点主机上运行 sudo sulam install \-\-role node \-\-join \-，从标准输入提供令牌。
+.br
+不要把令牌写入命令历史或日志。
+.TP
+.B node tokens
+列出未使用且未到期的令牌句柄和到期时间。
+.TP
+.B node revoke\-token HANDLE
+用句柄撤销未使用的令牌。
+.br
+已接入节点不受影响。
+.TP
+.B node set NODE_ID [\-\-trial on|off] [\-\-region TEXT]
+至少设置一项。
+.br
+用 \-\-region "" 清空地区。
+.br
+标记试用节点会限制试用期内订阅所列的节点。
+.TP
+.B node remove NODE_ID
+撤销已接入的节点。
+.br
+下线前请核对节点 ID。
+.SH "订单"
+.TP
+.B queue
+查看待审核订单和服务器运行的各项检查。
+.br
+请阅读每一条警告。
+.br
+各项内容：
+.RS
+.TP
+.B send
+服务器是否发送订单交易。
+.TP
+.B sanctions_list
+名单的日期和上次获取的情况。
+.br
+没有可用名单时，每笔已付款订单都等待审核。
+.TP
+.B payout
+上次提取运行的情况。
+.br
+警告会指出提取密钥没有 ETH 付 gas，或提取失败。
+.TP
+.B payout_address
+Eravon 是否把卖家收入付给分账合约，启动时和每天读取一次。
+.br
+若不是分账合约，警告写着 THE PAYOUT ADDRESS IS NOT THE SPLIT。
+.br
+此时店铺不再创建新的结账，也不接受收据粘贴，直到之后某次核对重新读到分账合约。
+.br
+已有的订单照常进行。
+.br
+收款地址被改，可能意味着服务器已被入侵；由运营者决定怎么办。
+.TP
+.B auto_open
+Eravon 的「付款即开案」设置，启动时和每天读取一次。
+.br
+安装程序第 7 步会关闭它，这样每笔已付款订单在开启前都经过筛查。
+.br
+若读到它已开启，收据粘贴会被拒绝，直到它关闭：运行 sudo sulam install \-\-resume。
+.br
+若某次粘贴显示一笔订单在付款时、筛查之前已被 Eravon 开启，警告会说有商品开启了「付款即开案」。
+.br
+此后该套餐的粘贴都被拒绝，直到控制服务器重启。
+.br
+先关闭该商品的设置，再重启。
+.TP
+.B judges
+每天对本店要约中每个判官和行会的检查：pass、fail 或 unread，未通过的项目，以及未检查的项目。
+.br
+未通过只是警告，套餐照常在售。
+.br
+在签下一批要约之前，在 sulam.toml 中换掉它，再运行 sudo sulam install \-\-resume。
+.TP
+.B needs_resign
+要约仍指向判官旧文件的套餐，附处理办法：先 sudo sulam plan retire ID，再用新的 ID 运行 sudo sulam plan add。
+.TP
+.B offers_expiring
+在售套餐中要约即将到期或已到期的。
+.br
+用 sulam plan add 发布新套餐。
+.TP
+.B orders
+被标记的订单，以及需要运营者处理的订单。
+.TP
+.B trial_nodes
+标为试用的节点数和在线数。
+.br
+若没有一个在线，处于退款期内的订阅在有节点恢复之前不列出任何节点。
+.RE
+.TP
+.B approve ORDER [\-\-plan ID]
+审核后批准被标记的订单。
+.br
+若未匹配到套餐，指定套餐 ID。
+.br
+批准后可能在链上开单。
+.TP
+.B reject ORDER
+拒绝为被标记的订单开单。
+.TP
+.B orders
+列出订单及其状态。
+.TP
+.B suspend ORDER
+暂停此订单的使用权限。
+.TP
+.B reinstate ORDER
+解除暂停。
+.TP
+.B send [on|off]
+不带参数时查看发送状态。
+.br
+指定 on 或 off 会保存订单交易发送设置。
+.br
+此设置不控制独立的分账任务。
+.TP
+.B tick
+立即处理一轮订单。
+.br
+已开启发送时可能发出交易。
+.SH "服务命令"
+.TP
+.B init
+初始化存储和证书，输出 CA 指纹。
+.TP
+.B serve
+运行控制服务器。
+.br
+通常由 sulam\-control.service 启动。
+.TP
+.B sanctions\-fetch
+获取制裁名单。
+.br
+通常每天执行一次。
+.TP
+.B payout
+执行提取运行，可能发送交易。
+.br
+只从 sulam\-payout.service 以 sulam\-payout 用户运行，只有它能拿到提取密钥；root 运行会被拒绝。
+.TP
+.B eravon\-helper
+运行卖家密钥助手。
+.br
+只从 sulam\-eravon.service 以 sulam\-eravon 用户运行，只有它能拿到保险库密码；root 运行会被拒绝。
+.br
+它只运行控制服务器需要的 Eravon 命令，其中没有任何命令能转走保险库的资金、设置收款地址或发布要约。
+.SH "文件"
+.TP
+.B /etc/sulam/control/control.json
+默认配置。
+.br
+可用 \-\-config FILE 指定其他文件。
+.TP
+.B /var/lib/sulam/control/admin/control.sock
+本地管理套接字。
+.TP
+.B /run/sulam\-eravon/eravon.sock
+卖家密钥助手的套接字。
+.br
+只回应 root、sulam\-eravon 和 sulam。
+.TP
+.B /var/lib/sulam/eravon/eravon
+Eravon 数据目录，属于 sulam\-eravon。
+.br
+sulam 用户无法读取。
+.TP
+.B /var/lib/sulam/payout/
+提取运行的锁文件和状态，属于 sulam\-payout。
+.br
+queue 读取其中的状态。
+.TP
+.B /etc/systemd/system/sulam\-eravon.service
+卖家密钥助手的服务单元。
+.br
+控制服务器由 sulam\-control.service 运行，提取运行由 sulam\-payout.service 及其定时器运行，制裁名单由 sulam\-sanctions.service 及其定时器获取。
+.SH "另见"
+sulam(8), sulam\-node(8)
