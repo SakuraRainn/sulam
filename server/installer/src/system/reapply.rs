@@ -55,8 +55,10 @@ pub fn reapply(ctx: &mut Ctx) -> Result<(), String> {
     let control = matches!(role, Role::All | Role::Control);
     if control {
         super::ensure_eravon_user(ctx.runner, root, false)?;
+        super::ensure_payout_user(ctx.runner, root, false)?;
         // Before the units: the new ones run `eravon` as the helper.
         super::eravon_move::begin(ctx)?;
+        super::payout_move::run(ctx)?;
     }
     if matches!(role, Role::All | Role::Node) {
         // Before the script is checked: nft looks the group up by name.
@@ -212,8 +214,8 @@ mod tests {
     fn installed(cmd: &str) -> Output {
         match cmd {
             "getent passwd sulam" => Output::code(0, &me_passwd()),
-            "getent passwd sulam-eravon" => {
-                Output::code(0, &crate::seller::testing::me_eravon_passwd())
+            c if c.starts_with("getent passwd sulam-") => {
+                Output::code(0, &crate::seller::testing::me_passwd_of(c))
             }
             _ => Output::code(0, ""),
         }
@@ -736,5 +738,86 @@ mod tests {
         reapply(&mut Ctx::for_test(&root, state, &mut r)).unwrap();
         assert!(root.path(paths::OLD_ERAVON_DATA).join("vault.bin").exists());
         assert!(!root.path(paths::ERAVON_MOVE_MARK).exists());
+    }
+
+    /// An install from before the payout had its own user: its status and
+    /// lock in the control server's state directory.
+    fn old_payout(t: &TestDir) {
+        let root = t.root();
+        let var = root.path(paths::VAR_CONTROL);
+        fs::create_dir_all(&var).unwrap();
+        fs::write(var.join("payout.status"), r#"{"pending_withdraws":true}"#).unwrap();
+        fs::write(var.join("payout.lock"), "").unwrap();
+        let config = root.path(paths::CONTROL_CONFIG);
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(
+            &config,
+            r#"{"eravon": {"data": "/var/lib/sulam/eravon/eravon", "helper_socket": "/run/sulam-eravon/eravon.sock"}, "payout": {"split": "0xs", "threshold": 5}}"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn the_payout_gets_its_own_folder_with_its_status() {
+        let (t, state) = set_up("reapply-payout", Role::All, Step::for_role(Role::All));
+        let root = t.root();
+        old_payout(&t);
+        let mut r = Script::new(|cmd| match cmd {
+            "systemctl is-active --quiet sulam-payout.service" => Output::code(3, ""),
+            c => installed(c),
+        });
+        reapply_with(&t, &state, &mut r).unwrap();
+        assert_eq!(
+            effects(&r),
+            ["systemctl is-active --quiet sulam-payout.service"]
+        );
+        let dir = root.path(paths::PAYOUT_DIR);
+        assert_eq!(crate::fsutil::mode_of(&dir).unwrap(), 0o750);
+        let status = dir.join("payout.status");
+        assert_eq!(
+            fs::read_to_string(&status).unwrap(),
+            r#"{"pending_withdraws":true}"#
+        );
+        assert_eq!(crate::fsutil::mode_of(&status).unwrap(), 0o640);
+        assert!(!root.path(paths::VAR_CONTROL).join("payout.status").exists());
+        assert!(!root.path(paths::VAR_CONTROL).join("payout.lock").exists());
+        let config: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.path(paths::CONTROL_CONFIG)).unwrap()).unwrap();
+        assert_eq!(config["payout"]["dir"], paths::PAYOUT_DIR);
+        assert_eq!(config["payout"]["threshold"], 5);
+
+        // Done: a later run asks nothing.
+        let mut r = Script::new(installed);
+        reapply_with(&t, &state, &mut r).unwrap();
+        assert!(effects(&r).is_empty(), "{:?}", r.calls);
+    }
+
+    #[test]
+    fn a_running_payout_is_not_moved_under_it() {
+        let (t, state) = set_up(
+            "reapply-payout-busy",
+            Role::Control,
+            Step::for_role(Role::Control),
+        );
+        let root = t.root();
+        old_payout(&t);
+        let mut r = Script::new(installed);
+        let e = reapply_with(&t, &state, &mut r).unwrap_err();
+        assert!(e.contains("payout is running"), "{e}");
+        assert!(root.path(paths::VAR_CONTROL).join("payout.status").exists());
+        assert!(!root.path(paths::PAYOUT_DIR).exists());
+    }
+
+    #[test]
+    fn without_a_payout_in_the_config_nothing_moves() {
+        let (t, state) = set_up("reapply-payout-none", Role::All, Step::for_role(Role::All));
+        let root = t.root();
+        old_payout(&t);
+        let config = root.path(paths::CONTROL_CONFIG);
+        fs::write(&config, r#"{"eravon": {"data": "/var/lib/sulam/eravon/eravon", "helper_socket": "/run/sulam-eravon/eravon.sock"}, "payout": null}"#).unwrap();
+        let mut r = Script::new(installed);
+        reapply_with(&t, &state, &mut r).unwrap();
+        assert!(effects(&r).is_empty(), "{:?}", r.calls);
+        assert!(!root.path(paths::PAYOUT_DIR).exists());
     }
 }

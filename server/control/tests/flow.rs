@@ -3113,6 +3113,7 @@ async fn a_payout_address_that_is_not_the_split_stops_new_checkouts() {
         key_address: "0x2222222222222222222222222222222222222222".into(),
         key_file: None,
         threshold: 50_000_000,
+        dir: None,
     });
     let show =
         |payout: &str| json!({"ok": true, "key": "0x98", "payout": payout, "payoutOwn": false});

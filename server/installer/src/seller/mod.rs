@@ -261,12 +261,20 @@ pub mod testing {
         me_passwd().replacen("sulam:", "sulam-eravon:", 1)
     }
 
+    /// The passwd line `getent passwd <name>` (the command `cmd`) answers
+    /// for one of Sulam's side users, with the uid and gid running the
+    /// tests.
+    pub fn me_passwd_of(cmd: &str) -> String {
+        let name = cmd.trim_start_matches("getent passwd ");
+        me_passwd().replacen("sulam:", &format!("{name}:"), 1)
+    }
+
     /// A runner that knows the `sulam` user and lets every other command pass.
     pub fn runner() -> Script {
         Script::new(|cmd| match cmd {
             "getent passwd sulam" => Output::code(0, &me_passwd()),
-            "getent passwd sulam-eravon" => {
-                Output::code(0, &crate::seller::testing::me_eravon_passwd())
+            c if c.starts_with("getent passwd sulam-") => {
+                Output::code(0, &crate::seller::testing::me_passwd_of(c))
             }
             _ => Output::code(0, ""),
         })

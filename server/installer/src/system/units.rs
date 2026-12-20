@@ -12,7 +12,9 @@
 //!   the server needs (server/control/src/helper.rs).
 //! - `sulam-sanctions.timer` and `sulam-payout.timer` run `sulam-control
 //!   sanctions-fetch` and `sulam-control payout` once a day, each as a
-//!   oneshot service of its own.
+//!   oneshot service of its own. The payout runs as its own user,
+//!   `sulam-payout`, so the control server's user cannot read the payout
+//!   key's credential or trace it.
 //! - `sulam-node.service` runs sulam-node, which starts Xray and Hysteria as
 //!   its own child processes (docs/design/node.md: it "configures and runs"
 //!   them). One unit means one sandbox and one capability grant for the
@@ -290,9 +292,10 @@ WantedBy=timers.target
 /// long-running server, which faces the internet, never holds it.
 pub fn payout() -> String {
     let bin = paths::BIN_DIR;
-    let var_control = paths::VAR_CONTROL;
+    let dir = paths::PAYOUT_DIR;
     let config = paths::CONTROL_CONFIG;
     let key = paths::PAYOUT_KEY;
+    let user = super::PAYOUT_USER;
     format!(
         "\
 # Written by `sulam install` (step 2). Pays out the split: distribute() and
@@ -305,13 +308,16 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-User=sulam
+# Its own user, not sulam's: the control server cannot read the key's
+# credential or trace this process. The group reads control.json, and
+# `sulam-control queue` reads the status file in its folder (0750).
+User={user}
 Group=sulam
 ExecStart={bin}/sulam-control --config {config} payout
 TimeoutStartSec=1h
-StateDirectory=sulam/control
-StateDirectoryMode=0700
-WorkingDirectory={var_control}
+StateDirectory=sulam/payout
+StateDirectoryMode=0750
+WorkingDirectory={dir}
 # The payout key stays root:root 0600 on disk; systemd hands a copy to this
 # service only, in its private credentials directory. Step 6 creates it.
 LoadCredential={PAYOUT_KEY_CREDENTIAL}:{key}
@@ -579,14 +585,17 @@ mod tests {
     }
 
     #[test]
-    fn the_payout_runs_daily_as_sulam_with_the_key_as_a_credential() {
+    fn the_payout_runs_daily_as_its_own_user_with_the_key_as_a_credential() {
         let unit = payout();
         let k = keys(&unit);
         for want in [
             "Type=oneshot",
-            "User=sulam",
+            "User=sulam-payout",
+            "Group=sulam",
             "ExecStart=/opt/sulam/bin/sulam-control --config /etc/sulam/control/control.json payout",
-            "StateDirectory=sulam/control",
+            "StateDirectory=sulam/payout",
+            "StateDirectoryMode=0750",
+            "WorkingDirectory=/var/lib/sulam/payout",
             "LoadCredential=payout.key:/etc/sulam/control/payout.key",
             "CapabilityBoundingSet=",
             "NoNewPrivileges=yes",

@@ -149,31 +149,53 @@ pub fn finish(ctx: &mut Ctx) -> Result<(), String> {
 }
 
 /// Sets the control config's `eravon.data` and `eravon.helper_socket`, if
-/// the file exists and says otherwise. It keeps its mode and group.
+/// the file exists and says otherwise.
 fn point_config(ctx: &Ctx) -> Result<(), String> {
-    let path = ctx.root.path(paths::CONTROL_CONFIG);
-    let bytes = match fs::read(&path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-    };
-    let mut v: Value =
-        serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    let Some(eravon) = v.get_mut("eravon").and_then(Value::as_object_mut) else {
-        return Err(format!("{}: no `eravon` object", path.display()));
-    };
     let want = [
         ("data", paths::ERAVON_DATA),
         ("helper_socket", paths::ERAVON_SOCKET),
     ];
+    match set_in_config(ctx, "eravon", &want)? {
+        Some(true) => {
+            sulam_core::outln!(
+                "  control config: {} (Eravon through the helper)",
+                paths::CONTROL_CONFIG
+            );
+            Ok(())
+        }
+        Some(false) => Ok(()),
+        None => Err(format!("{}: no `eravon` object", paths::CONTROL_CONFIG)),
+    }
+}
+
+/// Sets `want` in the control config's object `object`, if the file
+/// exists. Answers `None` when there is no file or no such object (null
+/// counts as none), else whether it changed the file. The file keeps its
+/// mode (0640) and group; everything else in it stays as it was.
+pub(super) fn set_in_config(
+    ctx: &Ctx,
+    object: &str,
+    want: &[(&str, &str)],
+) -> Result<Option<bool>, String> {
+    let path = ctx.root.path(paths::CONTROL_CONFIG);
+    let bytes = match fs::read(&path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let mut v: Value =
+        serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let Some(o) = v.get_mut(object).and_then(Value::as_object_mut) else {
+        return Ok(None);
+    };
     if want
         .iter()
-        .all(|(k, w)| eravon.get(*k).and_then(Value::as_str) == Some(*w))
+        .all(|(k, w)| o.get(*k).and_then(Value::as_str) == Some(*w))
     {
-        return Ok(());
+        return Ok(Some(false));
     }
     for (k, w) in want {
-        eravon.insert(k.into(), Value::from(w));
+        o.insert((*k).into(), Value::from(*w));
     }
     let mut text = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
     text.push('\n');
@@ -183,11 +205,7 @@ fn point_config(ctx: &Ctx) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", path.display()))?;
     std::os::unix::fs::chown(&path, None, Some(meta.gid()))
         .map_err(|e| format!("chown {}: {e}", path.display()))?;
-    sulam_core::outln!(
-        "  control config: {} (Eravon through the helper)",
-        paths::CONTROL_CONFIG
-    );
-    Ok(())
+    Ok(Some(true))
 }
 
 fn empty_or_absent(dir: &Path) -> Result<bool, String> {

@@ -31,7 +31,7 @@
 
 - 运营者以 root 身份运行：`sudo sulam-control queue`。`--config` 默认为 `/etc/sulam/control/control.json`。
 - 管理套接字（`/var/lib/sulam/control/admin/control.sock`，0600，位于 0700 的目录中）和状态都属于 `sulam` 用户。以 root 运行时，`sulam-control` 以 `sulam` 身份、用相同参数重新启动自己，不带 root 的附加组；状态目录中不会出现属于 root 的文件。其他账户只会看到一行提示：请以 root 或 `sulam` 身份运行。
-- `serve`、`payout` 和 `eravon-helper` 不切换用户。它们的服务单元以 `sulam` 运行 `serve` 和 `payout`，以 `sulam-eravon` 运行 `eravon-helper`。只有提取服务的单元能拿到提取密钥，只有助手的单元能拿到保险库密码（`LoadCredential=`）。以 root 运行时，它们拒绝执行，并说明应启动的服务（`systemctl start sulam-control.service`、`systemctl start sulam-payout.service`、`systemctl start sulam-eravon.service`）。
+- `serve`、`payout` 和 `eravon-helper` 不切换用户。它们的服务单元以 `sulam` 运行 `serve`，以 `sulam-payout` 运行 `payout`，以 `sulam-eravon` 运行 `eravon-helper`。只有提取服务的单元能拿到提取密钥，只有助手的单元能拿到保险库密码（`LoadCredential=`）。以 root 运行时，它们拒绝执行，并说明应启动的服务（`systemctl start sulam-control.service`、`systemctl start sulam-payout.service`、`systemctl start sulam-eravon.service`）。
 
 ## 存储与访问
 

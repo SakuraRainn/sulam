@@ -44,6 +44,10 @@ pub const LIBRARY_STATE: &str = "/var/lib/sulam/library/state";
 pub const VAR_NODE: &str = "/var/lib/sulam/node";
 /// sulam-control's state directory (its unit's StateDirectory=) and HOME.
 pub const VAR_CONTROL: &str = "/var/lib/sulam/control";
+/// The payout's own folder (`StateDirectory=sulam/payout`), owned by
+/// [`crate::system::PAYOUT_USER`], group `sulam`, 0750: its lock file and
+/// the status file `sulam-control queue` reads.
+pub const PAYOUT_DIR: &str = "/var/lib/sulam/payout";
 /// The Eravon vault passcode (root:root, 0600), created by step 4 and handed
 /// to the seller-key helper (`sulam-eravon.service`) with systemd's
 /// LoadCredential=.

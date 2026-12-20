@@ -149,6 +149,12 @@ pub struct PayoutConfig {
     /// token's smallest units.
     #[serde(default = "default_payout_threshold")]
     pub threshold: u64,
+    /// The payout's own folder, for its lock and status files: the
+    /// payout runs as its own user (`sulam-payout`), which cannot write the
+    /// state directory. The status file in it is readable by the group
+    /// (`sulam`), for `queue`. Absent: the state directory, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<PathBuf>,
 }
 
 fn default_payout_threshold() -> u64 {

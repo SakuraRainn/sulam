@@ -185,7 +185,7 @@ pub fn query_get<'a>(q: &'a [(String, String)], key: &str) -> Option<&'a str> {
 /// Writes a file readable by its owner only, atomically: a temporary file,
 /// fsync, rename, then fsync of the directory.
 pub fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
-    write_private_via(path, data, "tmp")
+    write_private_via(path, data, "tmp", 0o600)
 }
 
 /// [`write_private`] for a file more than one process may write at once
@@ -194,8 +194,14 @@ pub fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()>
 /// share it; the last complete file renamed into place wins. On a failure
 /// the temporary file is removed.
 pub fn write_private_shared(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    write_shared_mode(path, data, 0o600)
+}
+
+/// [`write_private_shared`] with the file's mode given: 0640 for a file
+/// another user of the group reads (the payout status).
+pub fn write_shared_mode(path: &std::path::Path, data: &[u8], mode: u32) -> std::io::Result<()> {
     let tag = format!("{}.tmp", std::process::id());
-    let r = write_private_via(path, data, &tag);
+    let r = write_private_via(path, data, &tag, mode);
     if r.is_err() {
         let _ = std::fs::remove_file(temp_name(path, &tag));
     }
@@ -211,7 +217,12 @@ fn temp_name(path: &std::path::Path, tag: &str) -> std::path::PathBuf {
     ))
 }
 
-fn write_private_via(path: &std::path::Path, data: &[u8], tag: &str) -> std::io::Result<()> {
+fn write_private_via(
+    path: &std::path::Path,
+    data: &[u8],
+    tag: &str,
+    mode: u32,
+) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     let dir = path.parent().unwrap_or(std::path::Path::new("."));
@@ -221,7 +232,7 @@ fn write_private_via(path: &std::path::Path, data: &[u8], tag: &str) -> std::io:
             .write(true)
             .create(true)
             .truncate(true)
-            .mode(0o600)
+            .mode(mode)
             .open(&tmp)?;
         f.write_all(data)?;
         f.sync_all()?;

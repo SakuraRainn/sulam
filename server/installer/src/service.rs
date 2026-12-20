@@ -1047,6 +1047,8 @@ fn payout_config(ctx: &Ctx) -> Result<Value, String> {
         "key_address": key,
         "key_file": paths::PAYOUT_KEY,
         "threshold": threshold,
+        // Its own folder: it runs as its own user (sulam-payout).
+        "dir": paths::PAYOUT_DIR,
     }))
 }
 
@@ -1328,8 +1330,8 @@ mod tests {
     fn runner_answer(cmd: &str) -> Output {
         match cmd {
             "getent passwd sulam" => Output::code(0, &me_passwd()),
-            "getent passwd sulam-eravon" => {
-                Output::code(0, &crate::seller::testing::me_eravon_passwd())
+            c if c.starts_with("getent passwd sulam-") => {
+                Output::code(0, &crate::seller::testing::me_passwd_of(c))
             }
             c if c.ends_with(" init") => Output::code(0, "AB:CD\n"),
             c if c.contains(" node add ") => Output::code(0, &format!("{TOKEN}\n")),
@@ -1740,6 +1742,7 @@ mod tests {
         assert_eq!(p["split"], SPLIT);
         assert_eq!(p["key_address"], KEY);
         assert_eq!(p["key_file"], paths::PAYOUT_KEY);
+        assert_eq!(p["dir"], paths::PAYOUT_DIR);
         // 50 USDC by default (docs/design/split.md, "Payout").
         assert_eq!(p["threshold"], 50_000_000u64);
         let calls = r.calls.join("\n");

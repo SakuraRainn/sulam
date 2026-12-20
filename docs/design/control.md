@@ -31,7 +31,7 @@ One per service.
 
 - The operator runs them as root: `sudo sulam-control queue`. `--config` defaults to `/etc/sulam/control/control.json`.
 - The admin socket (`/var/lib/sulam/control/admin/control.sock`, 0600 in a 0700 folder) and the state belong to the `sulam` user. Run as root, `sulam-control` starts itself again as `sulam`, with the same arguments and without root's groups; nothing in the state directory becomes root's. Any other account gets one line: run it as root or as `sulam`.
-- `serve`, `payout` and `eravon-helper` are not switched. Their units run `serve` and `payout` as `sulam`, and `eravon-helper` as `sulam-eravon`. Only the payout's unit gets the payout key, and only the helper's unit gets the vault passcode (`LoadCredential=`). Run as root, they refuse and name the unit to start (`systemctl start sulam-control.service`, `systemctl start sulam-payout.service`, `systemctl start sulam-eravon.service`).
+- `serve`, `payout` and `eravon-helper` are not switched. Their units run `serve` as `sulam`, `payout` as `sulam-payout` and `eravon-helper` as `sulam-eravon`. Only the payout's unit gets the payout key, and only the helper's unit gets the vault passcode (`LoadCredential=`). Run as root, they refuse and name the unit to start (`systemctl start sulam-control.service`, `systemctl start sulam-payout.service`, `systemctl start sulam-eravon.service`).
 
 ## Storage and access
 
