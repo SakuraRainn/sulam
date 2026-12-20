@@ -78,10 +78,12 @@ These are the defaults every Sulam service ships with. An operator can change th
 
 - Zikaron keeps a signed, append-only ledger of content hashes, anchored on Ethereum.
 - For each Sulam release, the authors sign into Zikaron:
-  - the hashes of the sulam-node and operator-console builds (and the checkout window's, once it exists);
-  - the split contract's bytecode hash;
+  - the hashes of the installer, control server and sulam-node builds (and the checkout window's, once it exists);
+  - the split contract's code hash and creation code;
+  - the pins of the upstream programs (Eravon, Xray, Hysteria);
   - the default configuration;
   - the list of settings operators may change.
+- Releases are signed by a Zikaron identity used only for them. It names the GitHub account that owns the repository, and that account names it, so anyone can check who made a release ([Recording a release in Zikaron](docs/design/release.md#recording-a-release-in-zikaron)).
 - Builds are reproducible: anyone can rebuild from source and get exactly the hashes in Zikaron.
 - The Zikaron record is the reference for "the original program" in every conformance check ([Transparency and conformance (G1)](docs/proposal/mechanisms.md#transparency-and-conformance-g1)).
 
@@ -186,7 +188,7 @@ Out of scope for the MVP:
 3. Default plan prices on Base, OP Mainnet and Ethereum mainnet. **Answered:** there are none. Each operator sets their own plans and prices. Sulam warns when a price is low for the chain's gas ([Gas per order](docs/design/chains.md#gas-per-order)).
 4. A longer confirmation window (for example 30 days), so that quality disputes stay possible after the 3-day refund: after the MVP. Galeed puts no limit on it; Eravon's limits are being asked.
 5. G9: when will Eravon have a long-term escrow contract type, and how should it release funds (monthly stages, a daily stream)?
-6. Which settings may operators change without it counting as a deviation (ports, domain, plan sizes, …)?
+6. Which settings may operators change without it counting as a deviation (ports, domain, plan sizes, …)? **Answered:** each release lists them in its changeable settings ([Recording a release in Zikaron](docs/design/release.md#recording-a-release-in-zikaron)).
 7. Which guilds will audit operators, and how is an audit paid for?
 8. Should level-3 attestation stay optional, or become required for some guarantees (for example, to claim G6)?
 9. Penalties for logging: should operators post a bond that a judge can take if they are shown to have kept logs (for example, by handing over data they said they never collected)? How would it fit the operator rules?

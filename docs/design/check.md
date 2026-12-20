@@ -105,7 +105,7 @@ Results are kept in memory for the visit only (D7). Leaving the page forgets the
 
 ## What it needs from the release record
 
-A separate design for recording releases in Zikaron is being drafted. sulam-check needs from it:
+[Recording a release in Zikaron](release.md#recording-a-release-in-zikaron) gives sulam-check what it needs:
 
 1. A machine-readable record per release, with at least: the accepted split runtime code hashes and creation codes; the minimum donation share (300); the maintainer addresses per chain; the required confirmation window (259200 seconds) and the refund rule (D5, D6); the tokens G4 allows per chain; the Eravon logic and proxy code hashes the release accepts.
 2. The record's hash anchored by the authors' Zikaron identity, and a way to tell that it was not revoked. Zikaron's registry on Ethereum mainnet is `0x36Ea…809A`, from block 26,087,229 (Zikaron v0.2.4 `README.en.md`, "Networks"). Its `Anchored(author, hash)` event has both fields indexed (`ZikaronRegistry.sol`), so one `eth_getLogs` checks it.

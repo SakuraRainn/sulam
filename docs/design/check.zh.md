@@ -105,7 +105,7 @@ L1.3 读的是订单真实的条款，不是挂单。合约不检查报价与它
 
 ## 它需要发布记录提供什么
 
-在 Zikaron 中记录发布版本的设计另行起草中。sulam-check 需要它提供：
+[在 Zikaron 中记录一个版本](release.zh.md#在-zikaron-中记录一个版本)为 sulam-check 提供它需要的：
 
 1. 每个版本一份机器可读的记录，至少包括：认可的分账合约运行时代码哈希和创建代码；最低捐赠份额（300）；各链的维护者地址；要求的确认期限（259200 秒）和退款规则（D5、D6）；G4 在各链允许的代币；该版本认可的 Eravon 逻辑合约与代理代码哈希。
 2. 这份记录的哈希由作者的 Zikaron 身份锚定，并能判断它未被撤销。Zikaron 在以太坊主网上的登记合约为 `0x36Ea…809A`，起始区块 26,087,229（Zikaron v0.2.4 `README.en.md`，“Networks”）。它的 `Anchored(author, hash)` 事件两个字段都是 indexed（`ZikaronRegistry.sol`），一次 `eth_getLogs` 即可核对。
