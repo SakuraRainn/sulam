@@ -40,3 +40,8 @@ ureq = { version = "=3.6.0", default-features = false, features = ["rustls"] }
 # server as inline SVG (docs/design/web.md): Nayuki's reference encoder,
 # pure Rust, no dependencies of its own.
 qrcodegen = "=1.8.0"
+# setsid(2) for the command root starts again as sulam, so it has no
+# controlling terminal of root's (runas.rs; Finding 10 of the 2026-12-18
+# review). The version already in Cargo.lock (through tokio), so no new
+# crate enters it.
+libc = "=0.2.191"

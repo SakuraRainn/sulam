@@ -1,6 +1,7 @@
 //! Sulam core: chain client and shared types (docs/design/core.md).
 
 pub mod eth;
+pub mod judges;
 pub mod out;
 pub mod payout;
 pub mod protocol;

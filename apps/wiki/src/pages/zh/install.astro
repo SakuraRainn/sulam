@@ -128,9 +128,12 @@ import { withBase } from '../../lib/paths';
       判官必须在线，才能接受每笔订单的案件。判官接单之前，订单不会交付。若判官在其报价允许的时间内始终没有接单，控制服务器会自动全额退款给买家，订单页会说明判官没有接这个案件。
     </li>
     <li>
-      你的套餐是带着判官的条款签署的。若判官在套餐发布后又发布了新条款，<b class="zk">Eravon</b>{' '}
-      可能会说该套餐需要重新签署。Sulam 无法在命令行里重新签署套餐。请下架它，再用新的 id 重新发布（见<a
+      你的套餐是带着判官的条款签署的。若判官在套餐发布后又发布了新条款，该套餐就需要重新签署：<code>sulam-control queue</code>{' '}
+      和 <code>sulam plan list</code> 会为它显示 <code>needs_resign</code>。Sulam 无法在命令行里重新签署套餐。请下架它，再用新的 id 重新发布（见<a
       href="#trouble">出了问题怎么办</a>）。
+    </li>
+    <li>
+      Sulam 通过 <b class="zk">Eravon</b> 检查每位判官和每个行会：买家必须能选它；判官在 Galeed 的记录必须读得出，且记有它的地址；它必须在你的代币下给出可用的报价。报价中的各项期限不检查。第 8 步遇到未通过的会停下，控制服务器之后每天再检查一次。
     </li>
   </ul>
 
@@ -236,15 +239,15 @@ rpc_urls = ["<sepolia-rpc-1>", "<sepolia-rpc-2>"]`}</code>
   </p>
   <ol>
     <li><strong>下载并核验。</strong>从 <code>--binaries</code> 取 <code>sulam-control</code> 和 <code>sulam-node</code>，下载 <code>eravon</code> 命令行、Xray 和 Hysteria，并核对每个文件的 SHA-256。</li>
-    <li><strong>系统。</strong>创建 <code>sulam</code> 用户、systemd 单元和 Sulam 的 nftables 表：封锁出站 25 端口，丢弃端口转发的流量（所以 <code>docker run -p</code> 的端口无效），按来源限制连接数。你自己的规则会保留。它把 <code>sulam-control</code> 链接到 <code>/usr/local/bin</code>。</li>
+    <li><strong>系统。</strong>创建 <code>sulam</code> 用户、systemd 单元和 Sulam 的 nftables 表：封锁出站 25 端口，丢弃端口转发的流量（所以 <code>docker run -p</code> 的端口无效），按来源限制连接数。你自己的规则会保留。它还创建两个独立的用户：<code>sulam-eravon</code>，只有它持有 <b class="zk">Eravon</b> 数据和保险库密码；<code>sulam-payout</code>，只有它能拿到提取密钥。它把 <code>sulam-control</code> 链接到 <code>/usr/local/bin</code>。</li>
     <li><strong>域名与 TLS。</strong>为商店的域名申请 Let’s Encrypt 证书。不发送联系邮箱。</li>
-    <li><strong>卖家密钥。</strong>在服务器上创建 <b class="zk">Eravon</b> 卖家密钥。它的 12 个助记词只显示<strong>一次</strong>。请抄在纸上；安装程序会请你输回其中三个。它们不会保存在任何地方。拿到它们的人就能控制卖家密钥。</li>
+    <li><strong>卖家密钥。</strong>在服务器上创建 <b class="zk">Eravon</b> 卖家密钥。它的 12 个助记词只显示<strong>一次</strong>。请抄在纸上；安装程序会请你输回其中三个。它们不会保存在任何地方。拿到它们的人就能控制卖家密钥。保险库密码保存在 <code>/etc/sulam/control/eravon.pass</code>，只有 root 能读。只有卖家密钥助手（<code>sulam-eravon.service</code>）能拿到它。面向互联网的控制服务器只能请助手运行订单所需的少数几条 <b class="zk">Eravon</b> 命令，不能运行其他命令：它不能更改收款地址、发布套餐或转走保险库里的钱。</li>
     <li><strong>充值。</strong>显示卖家地址，等它收到用于 gas 的 ETH，以及用于判官费用和押金的代币。Sepolia 上默认为 0.05 ETH 和 25 个代币。它列出 Sepolia 上 ETH 和 USDC 的水龙头（测试 USDT 没有）。Ctrl-C 停止等待；<code>--resume</code> 再次等待。</li>
     <li><strong>分账。</strong>显示捐赠份额和每个共同所有人的份额。第一次运行时它会停下，并打印部署你的分账合约所需的完整 <code>forge create</code> 命令。见<a href="#split">部署分账合约</a>。拿到分账合约后，它把分账合约设为 <b class="zk">Eravon</b> 的收款地址，并创建<strong>提取密钥</strong>（见<a href="#payout">为提取密钥充值</a>）。这一步不发送任何东西。</li>
     <li><strong>金库与开单。</strong>设定 <b class="zk">Eravon</b> 可从金库提取多少代币用于判官费用和押金（默认 25），并关闭“付款即开单”，让每笔已付款的订单先经过筛查。这一步会发送一笔交易。</li>
-    <li><strong>判官。</strong>添加文件中的判官和行会，或询问一位判官的地址。这一步不发送任何东西。</li>
+    <li><strong>判官。</strong>添加文件中的判官和行会，或询问一位判官的地址，然后逐一检查（见<a href="#judge">判官</a>）。有未通过的，或 <b class="zk">Eravon</b> 此刻读不到的，这一步就停下并说明哪一项未通过。这一步不发送任何东西。</li>
     <li><strong>套餐。</strong>把每个套餐发布为 <b class="zk">Eravon</b> 商品，每个都要你单独同意：交付期 1 小时，确认期 3 天，退款档位 0%、25%、50%、75% 和 100%。文件中没有套餐时，这一步会停下，并给出一段可以填写的设置。</li>
-    <li><strong>启动与检查。</strong>用你的 RPC 地址写入控制服务器的配置（文件中没有就在这里询问），开启每日制裁名单下载和每日提取，启动控制服务器，并检查订阅地址能否响应、订单监视器能否读取链上数据。全部通过后，才开启发送：从此服务器用卖家密钥开单、交付、退款和放款。</li>
+    <li><strong>启动与检查。</strong>用你的 RPC 地址写入控制服务器的配置（文件中没有就在这里询问），开启每日制裁名单下载和每日提取，启动卖家密钥助手和控制服务器，并检查订阅地址能否响应、订单监视器能否读取链上数据。全部通过后，才开启发送：从此服务器用卖家密钥开单、交付、退款和放款。</li>
     <li><strong>完成。</strong>打印商店页面 <code>https://&lt;商店域名&gt;:8443/</code>，买家从这里开始；打印每个套餐自己的 <b class="zk">Eravon</b> 链接（经它付款的买家不会回到商店）；打印卖家地址和设置保存的位置。</li>
   </ol>
   <p>
@@ -347,10 +350,11 @@ sulam install --role node --network sepolia --join - --config /root/sulam.toml -
     <code>distribute()</code>，再为每个应得款项的收款人调用 <code>withdraw</code>。
   </p>
   <ul>
-    <li>这些交易来自第 6 步创建的提取密钥。它的地址在第 6 步和第 10 步显示。密钥保存在 <code>/etc/sulam/control/payout.key</code>，只有 root 能读。面向互联网的服务器从不持有它。</li>
+    <li>这些交易来自第 6 步创建的提取密钥。它的地址在第 6 步和第 10 步显示。密钥保存在 <code>/etc/sulam/control/payout.key</code>，只有 root 能读。每日提取以独立的用户 <code>sulam-payout</code> 运行；面向互联网的服务器从不持有这把密钥，也读不到它。</li>
     <li>往提取密钥的地址转一点 Sepolia ETH 作为 gas。它不需要别的东西：分账合约只付给固定的收款人，所以这把密钥无法把收入转到别处。</li>
     <li>密钥的 gas 不够时，什么都不会发送，<code>sulam-control queue</code> 会说明。</li>
     <li>不要删除密钥文件：它的地址上可能已经有 ETH。重新运行安装程序会保留它。</li>
+    <li>控制服务器每天还会检查 <b class="zk">Eravon</b> 的收款地址是否仍是分账合约。如果不是，<code>queue</code> 在 <code>payout_address</code> 下显示醒目的警告，店铺不再接受新的结账和收据粘贴，直到它重新是分账合约。已有的订单照常进行。</li>
   </ul>
 
   <h2 id="check">检查能否正常工作</h2>
@@ -391,6 +395,8 @@ node apps/check/src/cli.ts --chain sepolia --link '<eravon 链接>' --lang zh`}<
           <li>等你决定的订单及其标记：<code>sanctions_list_match</code>、名单缺失或过旧，或 <code>payer_unread</code>（读不出付款人；这样的订单带有 <code>"rescreen": true</code>，每 5 分钟重新筛查一次）。</li>
           <li>带备注的订单：<code>refund_owed</code>（买家在 <b class="zk">Eravon</b> 应用里用“取回”拿回钱）、<code>refund_stuck</code>、<code>judge_not_accepted</code> 等。</li>
           <li><code>offers_expiring</code>：报价在 7 天内到期的套餐（<code>expires_soon</code>），或已离开商店的套餐（<code>off_sale</code>，到期前 1 天）。</li>
+          <li><code>judges</code>：每位判官和每个行会的 <code>pass</code>、<code>fail</code> 或 <code>unread</code>，未通过的项目和未检查的项目；以及 <code>needs_resign</code>，列出要约仍指向判官旧条款的套餐和处理办法。</li>
+          <li><code>payout_address</code>：<b class="zk">Eravon</b> 的收款地址不再是分账合约时的警告。</li>
           <li>发送是否开启、制裁名单的新旧、最近一次每日提取和提取密钥的 gas，以及试用节点。</li>
         </ul>
       </dd>
@@ -424,7 +430,7 @@ node apps/check/src/cli.ts --chain sepolia --link '<eravon 链接>' --lang zh`}<
     </div>
     <div>
       <dt><code>sulam plan list</code></dt>
-      <dd>每个套餐：id、流量、天数和价格，在售、已下架还是已撤销，报价的到期时间，以及仍在进行的订单。</dd>
+      <dd>每个套餐：id、流量、天数和价格，在售、已下架还是已撤销，报价的到期时间，仍在进行的订单，以及需要重新发布时的 <code>needs_resign</code>。未通过检查的判官列在套餐之后。</dd>
     </div>
     <div>
       <dt><code>sulam plan add --id &lt;id&gt; --title &lt;文字&gt; --gb &lt;n&gt; --days &lt;n&gt; --price &lt;金额&gt; [--order-limit &lt;n&gt;]</code></dt>
@@ -467,8 +473,28 @@ node apps/check/src/cli.ts --chain sepolia --link '<eravon 链接>' --lang zh`}<
     <div>
       <dt>套餐需要重新签署</dt>
       <dd>
-        判官在套餐签署后发布了新条款。Sulam 无法在命令行里重新签署，目前也不会自己提示这一点。请下架该套餐，再用新 id 添加：<code>sulam plan retire &lt;id&gt;</code>，然后{' '}
+        判官在套餐签署后发布了新条款；<code>queue</code> 和 <code>sulam plan list</code> 会显示 <code>needs_resign</code>。Sulam 无法在命令行里重新签署。请下架该套餐，再用新 id 添加：<code>sulam plan retire &lt;id&gt;</code>，然后{' '}
         <code>sulam plan add --id &lt;新 id&gt; …</code>。
+      </dd>
+    </div>
+    <div>
+      <dt>判官未通过检查</dt>
+      <dd>
+        <code>queue</code> 在 <code>judges</code> 下显示该判官和未通过的项目。套餐照常在售。请确认判官在线、在 Sepolia 上接案，并在你的代币下报价。显示为 <code>unread</code> 的判官此刻读不到，下一轮会再检查。
+      </dd>
+    </div>
+    <div>
+      <dt>收款地址不是分账合约</dt>
+      <dd>
+        有人改了 <b class="zk">Eravon</b> 的收款地址。在它重新是分账合约之前，店铺不再接受新的结账。按 <code>queue</code> 在 <code>payout_address</code> 下的说明把它改回去。下一次每日检查，或重启 <code>sulam-control</code>，店铺就会重新开放。
+      </dd>
+    </div>
+    <div>
+      <dt>用较早版本安装的服务器</dt>
+      <dd>
+        用新版本运行 <code>sulam install --resume</code>，会把它迁移到卖家密钥助手：停止控制服务器，把 <b class="zk">Eravon</b> 数据从{' '}
+        <code>/var/lib/sulam/control/eravon</code> 移到 <code>/var/lib/sulam/eravon/eravon</code>（连同 <b class="zk">Eravon</b> 的本机标记，所以仍算同一台机器），交给{' '}
+        <code>sulam-eravon</code>，把提取的状态文件移到 <code>/var/lib/sulam/payout</code>，再启动助手和服务器。在它完成之前，<code>sulam plan add</code> 和 <code>retire</code> 会拒绝运行。若中途被打断，再运行一次即可。若它说两个位置都有 <b class="zk">Eravon</b> 数据，就什么也没有移动：保留装有你卖家密钥的那一份，把另一份手动移走。
       </dd>
     </div>
     <div>

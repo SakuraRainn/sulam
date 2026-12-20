@@ -6,12 +6,13 @@
 //! is restarted once step 2's files are in place: `systemctl try-restart`,
 //! which restarts it only if it is running.
 //!
-//! - `sulam-control` runs in `sulam-control.service`. Its timers
-//!   (sanctions list, payout) start the program afresh each time.
+//! - `sulam-control` runs in `sulam-control.service` and in
+//!   `sulam-eravon.service` (the seller-key helper). Its timers (sanctions
+//!   list, payout) start the program afresh each time.
 //! - `sulam-node`, `xray` and `hysteria` run in `sulam-node.service`: the
 //!   node supervises Xray and Hysteria.
-//! - `eravon` needs no restart: the control server starts it anew for each
-//!   call (`server/control/src/eravon.rs`). Nor does `sulam`, the installer.
+//! - `eravon` needs no restart: the helper starts it anew for each call
+//!   (`server/control/src/eravon.rs`). Nor does `sulam`, the installer.
 //!
 //! Only files this run writes count: a program changed on disk by hand is
 //! not looked for. The service is recorded in the install state before
@@ -27,23 +28,26 @@ use crate::install::Ctx;
 use crate::state::Step;
 use crate::system::units;
 
-/// The service that runs `program`, if it needs a restart to use a new one.
-pub fn unit_of(program: &str) -> Option<&'static str> {
+/// The services that run `program`, if they need a restart to use a new one.
+pub fn units_of(program: &str) -> &'static [&'static str] {
     match program {
-        "sulam-control" => Some(units::CONTROL),
-        "sulam-node" | "xray" | "hysteria" => Some(units::NODE),
-        _ => None,
+        "sulam-control" => &[units::ERAVON, units::CONTROL],
+        "sulam-node" | "xray" | "hysteria" => &[units::NODE],
+        _ => &[],
     }
 }
 
 /// Records that `program` is about to be replaced by a different file, so
-/// its service is restarted (now or on a later run). Saves the state.
+/// its services are restarted (now or on a later run). Saves the state.
 pub fn note_program(ctx: &mut Ctx, program: &str) -> Result<(), String> {
-    let Some(unit) = unit_of(program) else {
-        return Ok(());
-    };
-    if !ctx.state.restarts.iter().any(|u| u == unit) {
-        ctx.state.restarts.push(unit.to_string());
+    let mut changed = false;
+    for unit in units_of(program) {
+        if !ctx.state.restarts.iter().any(|u| u == unit) {
+            ctx.state.restarts.push(unit.to_string());
+            changed = true;
+        }
+    }
+    if changed {
         ctx.save()?;
     }
     Ok(())
@@ -82,7 +86,7 @@ pub fn run(ctx: &mut Ctx, changed_units: &[&str]) -> Result<(), String> {
     }
     let step_10 = step_10_runs(ctx);
     for (unit, unit_changed, program_changed) in todo {
-        if unit == units::CONTROL && step_10 {
+        if (unit == units::CONTROL || unit == units::ERAVON) && step_10 {
             sulam_core::outln!("{unit}: step 10 restarts it in this run.");
             continue;
         }
@@ -138,12 +142,12 @@ mod tests {
 
     #[test]
     fn programs_map_to_the_service_that_runs_them() {
-        assert_eq!(unit_of("sulam-control"), Some(units::CONTROL));
+        assert_eq!(units_of("sulam-control"), [units::ERAVON, units::CONTROL]);
         for p in ["sulam-node", "xray", "hysteria"] {
-            assert_eq!(unit_of(p), Some(units::NODE), "{p}");
+            assert_eq!(units_of(p), [units::NODE], "{p}");
         }
-        assert_eq!(unit_of("eravon"), None);
-        assert_eq!(unit_of("sulam"), None);
+        assert!(units_of("eravon").is_empty());
+        assert!(units_of("sulam").is_empty());
     }
 
     #[test]

@@ -4,7 +4,7 @@
 // without a browser.
 
 import {
-  date, itemText, money, rate, reason, stateText, t, verdictText, type Key, type Lang,
+  date, duration, itemText, money, rate, reason, stateText, t, verdictText, type Key, type Lang,
 } from '../core/text.ts';
 import type { Report } from '../core/types.ts';
 
@@ -102,7 +102,7 @@ export function render(doc: MiniDocument, lang: Lang, r: Report): MiniElement {
     r.plans.length === 0 ? el('p', {}, r.plansNote ? reason(lang, r.plansNote) : w('noPlans')) : null,
     ...r.plans.map((p) => el('article', { class: `plan i-${p.level1.status}` },
       el('h3', {}, money(p.amount, p.tokenSymbol), p.goods ? ` · ${p.goods}` : ''),
-      el('p', { class: 'meta' }, `${w('windows')}: ${p.deliveryWindow / 86400} / ${p.confirmWindow / 86400} ${w('days')}`),
+      el('p', { class: 'meta' }, `${w('windows')}: ${duration(lang, p.deliveryWindow)} / ${duration(lang, p.confirmWindow)}`),
       el('p', { class: 'meta' }, `${w('ladder')}: ${p.ladder.map((x) => `${x.buyerBps / 100}%`).join(' / ')}`),
       el('p', { class: 'item' }, itemText(lang, p.level1)))));
 

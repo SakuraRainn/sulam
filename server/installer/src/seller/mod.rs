@@ -1,12 +1,12 @@
 //! Steps 4–9 of the setup flow: the Eravon seller seat
 //! (docs/design/installer.md, "Setup flow"; docs/design/eravon.md).
 //!
-//! Every step runs `eravon` as the `sulam` user, with the control server's
-//! data root and `HOME` (see `crate::eravon`). The vault passcode stays in
-//! `/etc/sulam/control/eravon.pass` (root:root 0600); for each step the
-//! installer copies it into a 0600 file owned by `sulam` in a 0700 folder on
-//! /run, hands that file's path to `--passcode-file`, and deletes it when the
-//! step ends.
+//! Every step runs `eravon` as the seller-key helper's user (`sulam-eravon`),
+//! with the helper's data root and `HOME` (see `crate::eravon`). The vault
+//! passcode stays in `/etc/sulam/control/eravon.pass` (root:root 0600); for
+//! each step the installer copies it into a 0600 file owned by that user in
+//! a 0700 folder on /run, hands that file's path to `--passcode-file`, and
+//! deletes it when the step ends.
 //!
 //! Each step that sends a transaction (6, 7, 9) first shows what it will
 //! send and asks yes or no (AGENTS.md, "Do" 7), unless
@@ -64,7 +64,11 @@ impl Session {
 }
 
 /// The seat, without the passcode. Makes the control server's state
-/// directory and the Eravon data root (0700, owned by `sulam`) if missing.
+/// directory (0700, owned by `sulam`), and the helper's folder and the
+/// Eravon data root (0700, owned by the helper's user) if missing. Refuses
+/// while the data root is still at its old place: `sulam install
+/// --resume` moves it first (`system::eravon_move`), so no run makes a new
+/// empty home beside it.
 pub fn seat(ctx: &mut Ctx) -> Result<Seat, String> {
     if ctx.runner.is_dry() {
         return Err(format!(
@@ -72,12 +76,31 @@ pub fn seat(ctx: &mut Ctx) -> Result<Seat, String> {
             paths::ROOT_ENV
         ));
     }
-    let user = system::lookup_user(ctx.runner)?
+    // Also while a move is unfinished: Eravon v0.1.5 lets a read run with
+    // a HOME that has no machine mark and lays a new mark there, which
+    // would then stand in the way of the old mark the move brings.
+    if ctx.root.path(paths::OLD_ERAVON_DATA).exists()
+        || ctx.root.path(paths::ERAVON_MOVE_MARK).exists()
+    {
+        return Err(format!(
+            "the Eravon data root has not finished moving from {} to {} for the \
+             seller-key helper: run `sulam install --resume` first, which moves it",
+            paths::OLD_ERAVON_DATA,
+            paths::ERAVON_DATA
+        ));
+    }
+    let sulam = system::lookup_user(ctx.runner)?
         .ok_or_else(|| format!("the {} user does not exist (step 2)", system::USER))?;
-    for dir in [paths::VAR_CONTROL, paths::ERAVON_DATA] {
+    let user = system::lookup_eravon_user(ctx.runner)?
+        .ok_or_else(|| format!("the {} user does not exist (step 2)", system::ERAVON_USER))?;
+    for (dir, owner) in [
+        (paths::VAR_CONTROL, sulam),
+        (paths::ERAVON_HOME, user),
+        (paths::ERAVON_DATA, user),
+    ] {
         let p = ctx.root.path(dir);
         fsutil::ensure_dir(&p, 0o700).map_err(|e| format!("{}: {e}", p.display()))?;
-        std::os::unix::fs::chown(&p, Some(user.0), Some(user.1))
+        std::os::unix::fs::chown(&p, Some(owner.0), Some(owner.1))
             .map_err(|e| format!("chown {}: {e}", p.display()))?;
     }
     let bin = ctx
@@ -87,7 +110,7 @@ pub fn seat(ctx: &mut Ctx) -> Result<Seat, String> {
     Ok(Seat {
         bin,
         data: ctx.root.path(paths::ERAVON_DATA),
-        home: ctx.root.path(paths::VAR_CONTROL),
+        home: ctx.root.path(paths::ERAVON_HOME),
         user: Some(user),
         timeout: ERAVON_TIMEOUT,
     })
@@ -217,6 +240,40 @@ pub fn said_again(verb: &str, e: &Fail, again: &str) -> String {
 }
 
 #[cfg(test)]
+mod seat_tests {
+    use super::*;
+    use crate::fsutil::TestDir;
+    use crate::preflight::Role;
+    use crate::state::State;
+
+    #[test]
+    fn no_eravon_runs_until_the_data_root_has_moved() {
+        let t = TestDir::new("seat-move");
+        let root = t.root();
+        let mut r = testing::runner();
+        let mut ctx = Ctx::for_test(
+            &root,
+            State::new(Role::All, sulam_core::Network::Sepolia, None),
+            &mut r,
+        );
+        let old = root.path(paths::OLD_ERAVON_DATA);
+        std::fs::create_dir_all(&old).unwrap();
+        let e = seat(&mut ctx).err().unwrap();
+        assert!(e.contains("sulam install --resume"), "{e}");
+        // Cut off after the data root moved: still refused.
+        std::fs::remove_dir(&old).unwrap();
+        let mark = root.path(paths::ERAVON_MOVE_MARK);
+        std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
+        std::fs::write(&mark, "running\n").unwrap();
+        let e = seat(&mut ctx).err().unwrap();
+        assert!(e.contains("sulam install --resume"), "{e}");
+        assert!(!root.path(paths::ERAVON_HOME).join(".local").exists());
+        std::fs::remove_file(&mark).unwrap();
+        assert!(seat(&mut ctx).is_ok());
+    }
+}
+
+#[cfg(test)]
 pub mod testing {
     //! Steps 4–9 on the fake `eravon`, in a test root.
     use super::*;
@@ -237,10 +294,27 @@ pub mod testing {
         )
     }
 
+    /// A passwd line for the helper's user, with the uid and gid running
+    /// the tests.
+    pub fn me_eravon_passwd() -> String {
+        me_passwd().replacen("sulam:", "sulam-eravon:", 1)
+    }
+
+    /// The passwd line `getent passwd <name>` (the command `cmd`) answers
+    /// for one of Sulam's side users, with the uid and gid running the
+    /// tests.
+    pub fn me_passwd_of(cmd: &str) -> String {
+        let name = cmd.trim_start_matches("getent passwd ");
+        me_passwd().replacen("sulam:", &format!("{name}:"), 1)
+    }
+
     /// A runner that knows the `sulam` user and lets every other command pass.
     pub fn runner() -> Script {
         Script::new(|cmd| match cmd {
             "getent passwd sulam" => Output::code(0, &me_passwd()),
+            c if c.starts_with("getent passwd sulam-") => {
+                Output::code(0, &crate::seller::testing::me_passwd_of(c))
+            }
             _ => Output::code(0, ""),
         })
     }

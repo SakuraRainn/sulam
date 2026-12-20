@@ -1,7 +1,8 @@
 //! `sulam-control payout`: the daily payout of the split
 //! (docs/design/split.md, "Payout"). A systemd timer runs it once a day as
-//! the `sulam` user (`sulam-payout.service`); it is not part of the
-//! long-running server, so only this short run ever holds the payout key.
+//! its own user, `sulam-payout` (`sulam-payout.service`); it is not part of
+//! the long-running server, so only this short run ever holds the payout
+//! key, and the server's user (`sulam`) cannot read it or trace the run.
 //!
 //! One run, on the first endpoint of `rpc_urls` that is on `chain_id`:
 //!
@@ -26,8 +27,9 @@
 //!    share stays owed in the split. Every transaction is EIP-1559 when
 //!    the chain has a base fee, else legacy with EIP-155.
 //!
-//! The outcome goes into `payout.status` in the state directory (0600),
-//! which `sulam-control queue` shows. After a run that sent something,
+//! The outcome goes into `payout.status` in the payout's own folder
+//! (`payout.dir`: 0640, group `sulam`; without it the state directory,
+//! 0600), which `sulam-control queue` shows. After a run that sent something,
 //! `undistributed()` and `totalOwed()` are read again, so the status shows
 //! what the split holds after the run; the amount a `distribute()` moved is
 //! in its `txs` entry. It is written before each send, so a
@@ -247,14 +249,14 @@ pub fn run_with(cfg: &Config, key: &Key, now: i64, timing: Timing) -> Report {
     let Some(p) = &cfg.payout else {
         return Report::failed("no payout in the config".into());
     };
-    if let Err(e) = crate::util::private_dir(&cfg.state_dir) {
-        return Report::failed(format!("state directory: {}", e.kind()));
+    if let Err(e) = make_dir(cfg) {
+        return Report::failed(format!("payout folder: {}", e.kind()));
     }
     let lock = match std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(cfg.state_dir.join(LOCK_FILE))
+        .open(dir(cfg).join(LOCK_FILE))
     {
         Ok(f) => f,
         Err(e) => return Report::failed(format!("lock file: {}", e.kind())),
@@ -335,7 +337,40 @@ fn log_outcome(p: &PayoutConfig, key: &Key, symbol: &str, r: &Report) {
 }
 
 pub fn status_path(cfg: &Config) -> PathBuf {
-    cfg.state_dir.join(STATUS_FILE)
+    dir(cfg).join(STATUS_FILE)
+}
+
+/// Where the lock and status files are: `payout.dir`, else the state
+/// directory.
+fn dir(cfg: &Config) -> PathBuf {
+    cfg.payout
+        .as_ref()
+        .and_then(|p| p.dir.clone())
+        .unwrap_or_else(|| cfg.state_dir.clone())
+}
+
+/// The state directory stays 0700. The payout's own folder is 0750, so
+/// the group (`sulam`) reads the status; its unit makes it, with this mode.
+fn make_dir(cfg: &Config) -> std::io::Result<()> {
+    if dir(cfg) == cfg.state_dir {
+        return crate::util::private_dir(&cfg.state_dir);
+    }
+    use std::os::unix::fs::DirBuilderExt as _;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o750)
+        .create(dir(cfg))
+}
+
+/// The status file's mode: readable by the group in the payout's own
+/// folder. It holds amounts, addresses and transaction hashes, all public
+/// on chain, and no key.
+fn status_mode(cfg: &Config) -> u32 {
+    if dir(cfg) == cfg.state_dir {
+        0o600
+    } else {
+        0o640
+    }
 }
 
 fn read_status(cfg: &Config) -> Value {
@@ -348,7 +383,7 @@ fn read_status(cfg: &Config) -> Value {
 /// Writes the status file: this run's outcome, and the time of the last
 /// payout that sent something.
 fn record(cfg: &Config, now: i64, r: &Report) {
-    let _ = crate::util::private_dir(&cfg.state_dir);
+    let _ = make_dir(cfg);
     let before = read_status(cfg);
     let paid_at = if r.outcome == Outcome::Paid && !r.txs.is_empty() {
         json!(now)
@@ -371,7 +406,11 @@ fn record(cfg: &Config, now: i64, r: &Report) {
         "error": r.error,
         "last_paid_at": paid_at,
     });
-    if let Err(e) = crate::util::write_private_shared(&status_path(cfg), v.to_string().as_bytes()) {
+    if let Err(e) = crate::util::write_shared_mode(
+        &status_path(cfg),
+        v.to_string().as_bytes(),
+        status_mode(cfg),
+    ) {
         crate::log::line(&format!(
             "payout: cannot write the status file: {}",
             e.kind()
@@ -885,6 +924,7 @@ mod tests {
             key_address: "0x".to_string() + &"22".repeat(20),
             key_file: Some("/etc/sulam/control/payout.key".into()),
             threshold: 1,
+            dir: None,
         };
         assert_eq!(
             key_path(Some("/run/credentials/sulam-payout.service".into()), &p),

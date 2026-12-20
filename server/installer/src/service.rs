@@ -246,15 +246,23 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     // keep its per-order lock up to ten minutes): there is no way to wait
     // for one yet.
     ctx.runner
-        .run_ok("systemctl", &["try-restart", unit::CONTROL])?;
+        .run_ok("systemctl", &["try-restart", unit::ERAVON, unit::CONTROL])?;
     sulam_core::outln!(
         "  control server: restarted with the config just written (if it was running)."
     );
     // That restart also runs a program step 1 replaced.
+    system::restart::restarted(ctx, unit::ERAVON)?;
     system::restart::restarted(ctx, unit::CONTROL)?;
+    // The helper first: the control server runs `eravon` through it.
     ctx.runner.run_ok(
         "systemctl",
-        &["enable", "--now", unit::FIREWALL, unit::CONTROL],
+        &[
+            "enable",
+            "--now",
+            unit::FIREWALL,
+            unit::ERAVON,
+            unit::CONTROL,
+        ],
     )?;
     wait(ctx, probe, "the control server's admin socket", |ctx, _| {
         as_sulam(
@@ -358,8 +366,10 @@ fn send_on(ctx: &mut Ctx) -> Result<(), String> {
 /// then sending on, once its admin socket answers.
 pub fn open_shop(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
     rewrite_control(ctx)?;
-    ctx.runner
-        .run_ok("systemctl", &["enable", "--now", unit::CONTROL])?;
+    ctx.runner.run_ok(
+        "systemctl",
+        &["enable", "--now", unit::ERAVON, unit::CONTROL],
+    )?;
     wait(ctx, probe, "the control server's admin socket", |ctx, _| {
         as_sulam(
             ctx,
@@ -387,11 +397,14 @@ pub fn rewrite_control(ctx: &mut Ctx) -> Result<(), String> {
     write_config(ctx, &domain, &rpc_urls)?;
     ctx.state.seller.for_sale = Some(for_sale(ctx).into_iter().map(|p| p.id).collect());
     ctx.save()?;
+    // The helper too: it reads the same config, and after a hand-back the
+    // new passcode.
     ctx.runner
-        .run_ok("systemctl", &["try-restart", unit::CONTROL])?;
+        .run_ok("systemctl", &["try-restart", unit::ERAVON, unit::CONTROL])?;
     sulam_core::outln!(
         "  control server: restarted with the config just written (if it was running)."
     );
+    system::restart::restarted(ctx, unit::ERAVON)?;
     system::restart::restarted(ctx, unit::CONTROL)
 }
 
@@ -929,6 +942,9 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
             "bin": format!("{}/eravon", paths::BIN_DIR),
             "data": paths::ERAVON_DATA,
             "passcode_file": paths::ERAVON_PASS,
+            // The control server runs every `eravon` call through the
+            // seller-key helper and holds no passcode.
+            "helper_socket": paths::ERAVON_SOCKET,
             "send": false,
             "timeout_secs": unit::ERAVON_TIMEOUT_SECS,
         },
@@ -1065,6 +1081,8 @@ fn payout_config(ctx: &Ctx) -> Result<Value, String> {
         "key_address": key,
         "key_file": paths::PAYOUT_KEY,
         "threshold": threshold,
+        // Its own folder: it runs as its own user (sulam-payout).
+        "dir": paths::PAYOUT_DIR,
     }))
 }
 
@@ -1352,6 +1370,9 @@ mod tests {
     fn runner_answer(cmd: &str) -> Output {
         match cmd {
             "getent passwd sulam" => Output::code(0, &me_passwd()),
+            c if c.starts_with("getent passwd sulam-") => {
+                Output::code(0, &crate::seller::testing::me_passwd_of(c))
+            }
             c if c.ends_with(" init") => Output::code(0, "AB:CD\n"),
             c if c.contains(" node add ") => Output::code(0, &format!("{TOKEN}\n")),
             c if c.contains("/sulam-node configure ") => Output::code(0, "unchanged\n"),
@@ -1431,8 +1452,9 @@ mod tests {
                 .unwrap_or_else(|| panic!("{s} not in {calls}"))
         };
         assert!(
-            pos("systemctl enable --now sulam-firewall.service sulam-control.service")
-                < pos("systemctl enable --now sulam-sanctions.timer")
+            pos(
+                "systemctl enable --now sulam-firewall.service sulam-eravon.service sulam-control.service"
+            ) < pos("systemctl enable --now sulam-sanctions.timer")
         );
         assert!(
             pos("systemctl enable --now sulam-sanctions.timer")
@@ -1572,7 +1594,10 @@ mod tests {
                 .find(s)
                 .unwrap_or_else(|| panic!("{s} not in {calls}"))
         };
-        assert!(pos("systemctl try-restart sulam-control.service") < pos("send on"));
+        assert!(
+            pos("systemctl try-restart sulam-eravon.service sulam-control.service")
+                < pos("send on")
+        );
         assert!(calls.lines().last().unwrap().ends_with("send on"));
         let cfg = control_config(&t);
         assert!(cfg.get("not_open").is_none());
@@ -1607,7 +1632,9 @@ mod tests {
         };
         assert!(
             pos(" init")
-                < pos("systemctl enable --now sulam-firewall.service sulam-control.service")
+                < pos(
+                    "systemctl enable --now sulam-firewall.service sulam-eravon.service sulam-control.service"
+                )
         );
         // The node joins under its own domain, with its site settings and
         // the agreement step 3 recorded.
@@ -1755,6 +1782,7 @@ mod tests {
         assert_eq!(p["split"], SPLIT);
         assert_eq!(p["key_address"], KEY);
         assert_eq!(p["key_file"], paths::PAYOUT_KEY);
+        assert_eq!(p["dir"], paths::PAYOUT_DIR);
         // 50 USDC by default (docs/design/split.md, "Payout").
         assert_eq!(p["threshold"], 50_000_000u64);
         let calls = r.calls.join("\n");
@@ -1785,7 +1813,7 @@ mod tests {
 
     #[test]
     fn a_rerun_restarts_the_running_control_server_before_the_checks() {
-        const RESTART: &str = "systemctl try-restart sulam-control.service";
+        const RESTART: &str = "systemctl try-restart sulam-eravon.service sulam-control.service";
         let order = |r: &Script| {
             let calls = r.calls.join("\n");
             let pos = |s: &str| {
@@ -1918,7 +1946,10 @@ mod tests {
         });
         res.unwrap();
         let restarts: Vec<_> = r.calls.iter().filter(|c| c.contains("restart")).collect();
-        assert_eq!(restarts, ["systemctl try-restart sulam-control.service"]);
+        assert_eq!(
+            restarts,
+            ["systemctl try-restart sulam-eravon.service sulam-control.service"]
+        );
         assert_eq!(st.restarts, [unit::NODE]);
     }
 

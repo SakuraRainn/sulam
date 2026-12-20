@@ -1572,7 +1572,11 @@ mod tests {
         assert_eq!(replaced, ["sulam-control"]);
         assert_eq!(
             ctx.state.restarts,
-            ["sulam-node.service", "sulam-control.service"]
+            [
+                "sulam-node.service",
+                "sulam-eravon.service",
+                "sulam-control.service"
+            ]
         );
         let replaced = local::install(&mut ctx, &b.builds, &names, Arch::X86_64).unwrap();
         assert!(replaced.is_empty());

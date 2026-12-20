@@ -15,12 +15,14 @@
 //! sulam-control payout                        pay out the split (daily timer)
 //! sulam-control approve <order> [--plan <id>] | reject <order>
 //! sulam-control orders | suspend <order> | reinstate <order> | tick
+//! sulam-control eravon-helper                 the seller-key helper (its own service)
 //! ```
 //!
-//! `--config` defaults to `/etc/sulam/control/control.json`. Run as root
-//! (`sudo sulam-control queue`), every command but `serve` and `payout`
-//! starts itself again as the `sulam` user, which owns the admin socket and
-//! the state ([`runas`]).
+//! `--config` defaults to `/etc/sulam/control/control.json`. Run as root,
+//! an admin command (`sudo sulam-control queue`) talks to the admin socket
+//! from root's own process; `init` and `sanctions-fetch` start themselves
+//! again as the `sulam` user, which owns the state, in a new session and
+//! without root's terminal ([`runas`]).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -35,7 +37,7 @@ use sulam_control::{admin, http, log, mgmt, orders, web};
 /// Where the config is when `--config` is not given.
 const DEFAULT_CONFIG: &str = sulam_core::CONTROL_CONFIG;
 
-const USAGE: &str = "usage: sulam-control [--config <path>] init | serve | node add [--name <label>] [--trial] [--region <text>] | node set <node_id> [--trial on|off] [--region <text>] | node tokens | node revoke-token <handle> | node remove <node_id> | node list | queue | sanctions-fetch | payout | approve <order> [--plan <id>] | reject <order> | orders | suspend <order> | reinstate <order> | tick | send [on|off]";
+const USAGE: &str = "usage: sulam-control [--config <path>] init | serve | node add [--name <label>] [--trial] [--region <text>] | node set <node_id> [--trial on|off] [--region <text>] | node tokens | node revoke-token <handle> | node remove <node_id> | node list | queue | sanctions-fetch | payout | approve <order> [--plan <id>] | reject <order> | orders | suspend <order> | reinstate <order> | tick | send [on|off] | eravon-helper";
 
 fn usage() -> ! {
     eprintln!("{USAGE}");
@@ -49,6 +51,8 @@ enum Cmd {
     Serve,
     SanctionsFetch,
     Payout,
+    /// The seller-key helper (`helper.rs`), from `sulam-eravon.service`.
+    Helper,
     /// A request to the running server through its admin socket.
     Admin(Value),
 }
@@ -58,7 +62,9 @@ impl Cmd {
         match self {
             Cmd::Serve => Kind::Serve,
             Cmd::Payout => Kind::Payout,
-            Cmd::Init | Cmd::SanctionsFetch | Cmd::Admin(_) => Kind::AsSulam,
+            Cmd::Helper => Kind::Helper,
+            Cmd::Admin(_) => Kind::Admin,
+            Cmd::Init | Cmd::SanctionsFetch => Kind::AsSulam,
         }
     }
 }
@@ -76,13 +82,13 @@ fn main() {
         runas::lookup(std::path::Path::new("/etc/passwd")).as_ref(),
     ) {
         Action::RunHere => {}
-        Action::Switch(a) => {
-            eprintln!(
-                "sulam-control: {}",
-                runas::switch(&a, std::env::args_os().skip(1))
-            );
-            std::process::exit(1);
-        }
+        Action::Switch(a) => match runas::switch(&a, std::env::args_os().skip(1)) {
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                eprintln!("sulam-control: {e}");
+                std::process::exit(1);
+            }
+        },
         Action::Refuse(line) => {
             eprintln!("{line}");
             std::process::exit(1);
@@ -100,6 +106,7 @@ fn main() {
         Cmd::Serve => serve(cfg),
         Cmd::SanctionsFetch => sanctions_fetch(&cfg),
         Cmd::Payout => sulam_control::payout::run(&cfg, Clock::default().now()),
+        Cmd::Helper => helper(cfg),
         Cmd::Admin(v) => client(&cfg, &v),
     };
     std::process::exit(code);
@@ -120,6 +127,7 @@ fn parse(mut args: Vec<String>) -> Option<(PathBuf, Cmd)> {
         ["serve"] => Some(Cmd::Serve),
         ["sanctions-fetch"] => Some(Cmd::SanctionsFetch),
         ["payout"] => Some(Cmd::Payout),
+        ["eravon-helper"] => Some(Cmd::Helper),
         ["node", "add"] => admin(json!({
             "cmd": "node_add", "name": name,
             "trial": trial != Trial::Absent && trial != Trial::Set(false),
@@ -238,6 +246,8 @@ fn client(cfg: &Config, cmd: &Value) -> i32 {
     match admin::call(&cfg.admin_socket, cmd) {
         Ok(v) => {
             if let Some(t) = v.get("token").and_then(Value::as_str) {
+                // Root's terminal: no control characters from the server.
+                let t: String = t.chars().filter(|c| !c.is_control()).collect();
                 sulam_core::outln!("{t}");
             } else {
                 sulam_core::outln!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
@@ -253,6 +263,89 @@ fn client(cfg: &Config, cmd: &Value) -> i32 {
             1
         }
     }
+}
+
+/// The seller-key helper (docs/design/control.md, "Seller-key helper"):
+/// `eravon` on the data root this user owns, with the passcode systemd
+/// hands this service, for the control server over `eravon.helper_socket`.
+fn helper(cfg: Config) -> i32 {
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("sulam-control: cannot start the runtime: {e}");
+            return 1;
+        }
+    };
+    rt.block_on(async move {
+        match run_helper(cfg).await {
+            Ok(()) => 0,
+            Err(e) => {
+                log::line(&e);
+                1
+            }
+        }
+    })
+}
+
+async fn run_helper(cfg: Config) -> Result<(), String> {
+    use sulam_control::eravon::Eravon;
+    use sulam_control::helper::{self, Helper};
+    let sock = cfg
+        .eravon
+        .helper_socket
+        .clone()
+        .ok_or("eravon.helper_socket is not set: there is no helper to run")?;
+    // The helper's own folder: the one that holds the data root.
+    let state = cfg
+        .eravon
+        .data
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .ok_or("eravon.data has no parent folder")?;
+    let mut ecfg = cfg.eravon.clone();
+    ecfg.helper_socket = None;
+    let eravon = Eravon::new(ecfg, &state, Arc::new(Clock::default()))
+        .map_err(|e| format!("cannot make the eravon work folder: {e}"))?;
+    let mut peers = vec![0];
+    if let Some(me) = runas::euid() {
+        peers.push(me);
+    }
+    if let Some(a) = runas::lookup(std::path::Path::new("/etc/passwd")) {
+        peers.push(a.uid);
+    }
+    let h = Arc::new(Helper {
+        eravon,
+        deliveries: state.join("deliveries"),
+        peers,
+    });
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let served = tokio::spawn({
+        let h = h.clone();
+        async move { helper::serve(h, &sock, stop_rx).await }
+    });
+    log::line("helper started");
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .map_err(|e| format!("signal: {e}"))?;
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term.recv() => {}
+        r = served => {
+            return r.map_err(|e| e.to_string())?;
+        }
+    }
+    // No new connection and no new run; the run going finishes.
+    stop_tx.send_replace(true);
+    h.eravon.stop();
+    let wait = cfg.stop_wait();
+    if h.eravon.idle(wait).await {
+        log::line("helper stopped");
+    } else {
+        log::line("helper stopped: a run still went on and was cut off");
+    }
+    Ok(())
 }
 
 fn serve(cfg: Config) -> i32 {
@@ -374,9 +467,11 @@ mod tests {
         assert_eq!(kind("serve"), Kind::Serve);
         assert_eq!(kind("--config /x serve"), Kind::Serve);
         assert_eq!(kind("payout"), Kind::Payout);
+        assert_eq!(kind("eravon-helper"), Kind::Helper);
+        for c in ["init", "sanctions-fetch"] {
+            assert_eq!(kind(c), Kind::AsSulam, "{c}");
+        }
         for c in [
-            "init",
-            "sanctions-fetch",
             "queue",
             "orders",
             "approve 0x1 --plan p1",
@@ -396,7 +491,7 @@ mod tests {
             "node remove n",
             "node list",
         ] {
-            assert_eq!(kind(c), Kind::AsSulam, "{c}");
+            assert_eq!(kind(c), Kind::Admin, "{c}");
         }
     }
 

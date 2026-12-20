@@ -15,8 +15,10 @@
 //! with the join token on stdin (never on the command line, where `ps` would
 //! show it), then enables and starts `sulam-node.service`.
 
+mod eravon_move;
 mod links;
 pub(crate) mod nft;
+mod payout_move;
 mod reapply;
 pub mod restart;
 pub mod units;
@@ -31,6 +33,17 @@ use crate::runner::Runner;
 
 /// The system user every Sulam service runs as.
 pub const USER: &str = sulam_core::SERVICE_USER;
+
+/// The seller-key helper's user (`sulam-eravon.service`): it alone owns
+/// the Eravon data root and gets the vault passcode. Its primary group is
+/// `sulam`'s, so it reads control.json and shares its socket with the
+/// control server; its own files are 0600/0700.
+pub const ERAVON_USER: &str = "sulam-eravon";
+
+/// The user `sulam-payout.service` runs as (Finding 9 of the 2026-12-18
+/// review): not `sulam`, so the internet-facing server cannot read the
+/// payout key's credential or trace the payout.
+pub const PAYOUT_USER: &str = "sulam-payout";
 
 /// Where distros put `nologin`.
 const NOLOGIN_PATHS: &[&str] = &["/usr/sbin/nologin", "/sbin/nologin", "/usr/bin/nologin"];
@@ -47,6 +60,10 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         crate::nodesite::check_early(&ctx.config.node, ctx.state.network())?;
     }
     ensure_user(ctx.runner, root, true)?;
+    if matches!(role, Role::All | Role::Control) {
+        ensure_eravon_user(ctx.runner, root, true)?;
+        ensure_payout_user(ctx.runner, root, true)?;
+    }
     if matches!(role, Role::All | Role::Node) {
         // Before the script is checked: nft looks the group up by name.
         ensure_node_group(ctx.runner, true)?;
@@ -133,6 +150,7 @@ fn role_units(role: Role, nft: &str) -> Vec<(&'static str, String)> {
     let mut v = vec![(units::FIREWALL, units::firewall(nft))];
     if matches!(role, Role::All | Role::Control) {
         v.extend([
+            (units::ERAVON, units::eravon()),
             (units::CONTROL, units::control()),
             (units::SANCTIONS, units::sanctions()),
             (units::SANCTIONS_TIMER, units::sanctions_timer()),
@@ -175,6 +193,70 @@ fn ensure_user(r: &mut dyn Runner, root: &Root, loud: bool) -> Result<(), String
     Ok(())
 }
 
+/// Creates the seller-key helper's system user ([`ERAVON_USER`]: no login
+/// shell, no home, primary group `sulam`) unless it exists. The `sulam`
+/// user must exist first.
+pub(crate) fn ensure_eravon_user(
+    r: &mut dyn Runner,
+    root: &Root,
+    loud: bool,
+) -> Result<(), String> {
+    ensure_side_user(r, root, loud, ERAVON_USER, "Sulam seller-key helper")
+}
+
+/// Creates the payout's system user ([`PAYOUT_USER`]), like
+/// [`ensure_eravon_user`]: the `sulam` user cannot read its credential or
+/// trace it.
+pub(crate) fn ensure_payout_user(
+    r: &mut dyn Runner,
+    root: &Root,
+    loud: bool,
+) -> Result<(), String> {
+    ensure_side_user(r, root, loud, PAYOUT_USER, "Sulam split payout")
+}
+
+/// A system user of its own for one unit: no login shell, no home, primary
+/// group `sulam` (to read the control config), unless it exists.
+fn ensure_side_user(
+    r: &mut dyn Runner,
+    root: &Root,
+    loud: bool,
+    name: &str,
+    comment: &str,
+) -> Result<(), String> {
+    if let Some((uid, _)) = lookup_named(r, name)? {
+        if loud {
+            sulam_core::outln!("  user {name}: exists (uid {uid}).");
+        }
+        return Ok(());
+    }
+    let shell = find(root, NOLOGIN_PATHS).unwrap_or("/bin/false");
+    r.run_ok(
+        "useradd",
+        &[
+            "--system",
+            "--gid",
+            USER,
+            "--no-create-home",
+            "--home-dir",
+            "/nonexistent",
+            "--shell",
+            shell,
+            "--comment",
+            comment,
+            name,
+        ],
+    )?;
+    sulam_core::outln!("  user {name}: created.");
+    Ok(())
+}
+
+/// The helper's uid and gid, or `None` if there is none (or the commands
+/// are only printed).
+pub fn lookup_eravon_user(r: &mut dyn Runner) -> Result<Option<(u32, u32)>, String> {
+    lookup_named(r, ERAVON_USER)
+}
+
 /// Creates the system group sulam-node.service runs as
 /// ([`nft::NODE_GROUP`]) unless it exists. It has no members: only the
 /// unit's `Group=` puts sulam-node, Xray and Hysteria in it. It says when it
@@ -208,27 +290,37 @@ fn ensure_node_group(r: &mut dyn Runner, loud: bool) -> Result<(), String> {
 /// The uid and gid of the `sulam` user, or `None` if there is none (or the
 /// commands are only printed).
 pub fn lookup_user(r: &mut dyn Runner) -> Result<Option<(u32, u32)>, String> {
+    lookup_named(r, USER)
+}
+
+pub(super) fn lookup_named(r: &mut dyn Runner, name: &str) -> Result<Option<(u32, u32)>, String> {
     if r.is_dry() {
         return Ok(None);
     }
-    let out = r.run("getent", &["passwd", USER])?;
+    let out = r.run("getent", &["passwd", name])?;
     match out.code {
-        Some(0) => parse_passwd(&out.stdout)
+        Some(0) => parse_passwd_of(&out.stdout, name)
             .map(Some)
-            .ok_or_else(|| format!("unexpected `getent passwd {USER}` output")),
+            .ok_or_else(|| format!("unexpected `getent passwd {name}` output")),
         // getent(1): 2 means the key was not found.
         Some(2) => Ok(None),
         _ => Err(format!(
-            "`getent passwd {USER}` failed: {}",
+            "`getent passwd {name}` failed: {}",
             out.stderr.trim()
         )),
     }
 }
 
-/// uid and gid from a passwd(5) line: `name:x:uid:gid:gecos:home:shell`.
+/// uid and gid of `sulam` from a passwd(5) line.
+#[cfg(test)]
 fn parse_passwd(line: &str) -> Option<(u32, u32)> {
+    parse_passwd_of(line, USER)
+}
+
+/// uid and gid from a passwd(5) line of `name`: `name:x:uid:gid:gecos:home:shell`.
+fn parse_passwd_of(line: &str, name: &str) -> Option<(u32, u32)> {
     let f: Vec<&str> = line.lines().next()?.split(':').collect();
-    if f.len() != 7 || f[0] != USER {
+    if f.len() != 7 || f[0] != name {
         return None;
     }
     Some((f[2].parse().ok()?, f[3].parse().ok()?))
@@ -251,6 +343,7 @@ fn write_unit(root: &Root, name: &str, text: &str) -> Result<(), String> {
 /// The control server, and the daily sanctions-list fetch and split
 /// payout with their timers.
 fn write_control_units(root: &Root) -> Result<(), String> {
+    write_unit(root, units::ERAVON, &units::eravon())?;
     write_unit(root, units::CONTROL, &units::control())?;
     write_unit(root, units::SANCTIONS, &units::sanctions())?;
     write_unit(root, units::SANCTIONS_TIMER, &units::sanctions_timer())?;
@@ -313,11 +406,18 @@ mod tests {
         fake_nft(&t);
         // No user at first; useradd creates it.
         let mut created = false;
+        let mut helper = false;
         let mut r = Script::new(move |cmd| match cmd {
             "getent passwd sulam" if created => Output::code(0, &me_passwd()),
-            "getent passwd sulam" => Output::code(2, ""),
+            "getent passwd sulam-eravon" if helper => {
+                Output::code(0, &crate::seller::testing::me_eravon_passwd())
+            }
+            "getent passwd sulam" | "getent passwd sulam-eravon" | "getent passwd sulam-payout" => {
+                Output::code(2, "")
+            }
             "getent group sulam-node" => Output::code(2, ""),
             c => {
+                helper |= c.starts_with("useradd") && c.ends_with("sulam-eravon");
                 created |= c.starts_with("useradd");
                 Output::code(0, "")
             }
@@ -329,6 +429,12 @@ mod tests {
                 "getent passwd sulam",
                 "useradd --system --user-group --no-create-home --home-dir /nonexistent \
                  --shell /usr/sbin/nologin --comment Sulam sulam",
+                "getent passwd sulam-eravon",
+                "useradd --system --gid sulam --no-create-home --home-dir /nonexistent \
+                 --shell /usr/sbin/nologin --comment Sulam seller-key helper sulam-eravon",
+                "getent passwd sulam-payout",
+                "useradd --system --gid sulam --no-create-home --home-dir /nonexistent \
+                 --shell /usr/sbin/nologin --comment Sulam split payout sulam-payout",
                 "getent group sulam-node",
                 "groupadd --system sulam-node",
                 "getent passwd sulam",
@@ -375,6 +481,9 @@ mod tests {
         fake_nft(&t);
         let mut r = Script::new(|cmd| match cmd {
             "getent passwd sulam" => Output::code(0, &me_passwd()),
+            c if c.starts_with("getent passwd sulam-") => {
+                Output::code(0, &crate::seller::testing::me_passwd_of(c))
+            }
             _ => Output::code(0, ""),
         });
         run_step(&t, Role::Node, &mut r).unwrap();
@@ -392,6 +501,9 @@ mod tests {
         fake_nft(&t);
         let mut r = Script::new(|cmd| match cmd {
             "getent passwd sulam" => Output::code(0, &me_passwd()),
+            c if c.starts_with("getent passwd sulam-") => {
+                Output::code(0, &crate::seller::testing::me_passwd_of(c))
+            }
             c if c.contains("nft -c") => Output {
                 code: Some(1),
                 stdout: String::new(),
@@ -414,6 +526,9 @@ mod tests {
 
         let answer = |cmd: &str| match cmd {
             "getent passwd sulam" => Output::code(0, &me_passwd()),
+            c if c.starts_with("getent passwd sulam-") => {
+                Output::code(0, &crate::seller::testing::me_passwd_of(c))
+            }
             _ => Output::code(0, ""),
         };
         run_step(&t, Role::All, &mut Script::new(answer)).unwrap();
@@ -438,6 +553,9 @@ mod tests {
             fake_nft(&t);
             let mut r = Script::new(|cmd| match cmd {
                 "getent passwd sulam" => Output::code(0, &me_passwd()),
+                c if c.starts_with("getent passwd sulam-") => {
+                    Output::code(0, &crate::seller::testing::me_passwd_of(c))
+                }
                 _ => Output::code(0, ""),
             });
             run_step(&t, role, &mut r).unwrap();
@@ -452,6 +570,9 @@ mod tests {
                 role,
                 &mut Script::new(|cmd| match cmd {
                     "getent passwd sulam" => Output::code(0, &me_passwd()),
+                    c if c.starts_with("getent passwd sulam-") => {
+                        Output::code(0, &crate::seller::testing::me_passwd_of(c))
+                    }
                     _ => Output::code(0, ""),
                 }),
             )
@@ -462,6 +583,9 @@ mod tests {
         fake_nft(&t);
         let mut r = Script::new(|cmd| match cmd {
             "getent passwd sulam" => Output::code(0, &me_passwd()),
+            c if c.starts_with("getent passwd sulam-") => {
+                Output::code(0, &crate::seller::testing::me_passwd_of(c))
+            }
             _ => Output::code(0, ""),
         });
         run_step(&t, Role::Control, &mut r).unwrap();
@@ -477,6 +601,9 @@ mod tests {
             fake_nft(&t);
             let mut r = Script::new(|cmd| match cmd {
                 "getent passwd sulam" => Output::code(0, &me_passwd()),
+                c if c.starts_with("getent passwd sulam-") => {
+                    Output::code(0, &crate::seller::testing::me_passwd_of(c))
+                }
                 _ => Output::code(0, ""),
             });
             run_step(&t, role, &mut r).unwrap();
@@ -494,6 +621,9 @@ mod tests {
         fake_nft(&t);
         let mut r = Script::new(|cmd| match cmd {
             "getent passwd sulam" => Output::code(0, &me_passwd()),
+            c if c.starts_with("getent passwd sulam-") => {
+                Output::code(0, &crate::seller::testing::me_passwd_of(c))
+            }
             _ => Output::code(0, ""),
         });
         run_step(&t, Role::Control, &mut r).unwrap();
@@ -507,6 +637,9 @@ mod tests {
         fake_nft(&t);
         let mut r = Script::new(|cmd| match cmd {
             "getent passwd sulam" => Output::code(0, &me_passwd()),
+            c if c.starts_with("getent passwd sulam-") => {
+                Output::code(0, &crate::seller::testing::me_passwd_of(c))
+            }
             "getent group sulam-node" => Output::code(1, ""),
             _ => Output::code(0, ""),
         });
@@ -519,6 +652,9 @@ mod tests {
     fn the_operators_commands_are_linked_for_the_role() {
         let answer = |cmd: &str| match cmd {
             "getent passwd sulam" => Output::code(0, &me_passwd()),
+            c if c.starts_with("getent passwd sulam-") => {
+                Output::code(0, &crate::seller::testing::me_passwd_of(c))
+            }
             _ => Output::code(0, ""),
         };
         for (role, linked) in [
@@ -557,6 +693,9 @@ mod tests {
         fs::write(&at, b"mine").unwrap();
         let mut r = Script::new(|cmd| match cmd {
             "getent passwd sulam" => Output::code(0, &me_passwd()),
+            c if c.starts_with("getent passwd sulam-") => {
+                Output::code(0, &crate::seller::testing::me_passwd_of(c))
+            }
             _ => Output::code(0, ""),
         });
         let e = run_step(&t, Role::Control, &mut r).unwrap_err();

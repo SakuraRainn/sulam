@@ -8,7 +8,7 @@
 
 ## 命令
 
-- `sulam plan list`：列出每个套餐的 `id`、标题、流量、天数和价格；它是在售、已下架还是已撤销；其要约的到期时间；以及仍在进行的订单数。只读。
+- `sulam plan list`：列出每个套餐的 `id`、标题、流量、天数和价格；它是在售、已下架还是已撤销；其要约的到期时间；仍在进行的订单数；以及其要约仍指向判官旧文件时的 `needs_resign`（[判官检查](eravon.zh.md#判官检查)）。未通过检查的判官列在套餐之后。只读。
 - `sulam plan add --id <id> --title <文字> --gb <n> --days <n> --price <金额> [--delivery-hours <n>] [--order-limit <n>]`：按第 9 步的规则检查套餐（订单上限默认 50，0 表示不设上限；价格相对该链的 gas 偏低时发出警告并询问，见[每笔订单的 gas](chains.zh.md#每笔订单的-gas)），发布为 Eravon 商品，读取开案期限，在 `sulam.toml` 末尾添加一个 `[[plans]]` 块，写入控制服务器的配置并重启控制服务器。新套餐排在商店最后。
 - `sulam plan retire <id>`：把套餐从商店撤下，撤销其 Eravon 要约（`seller-product-revoke`），并把它的块从 `sulam.toml` 中删除。已付款的订单继续服务到结束。撤销只阻止新的付款：Eravon 在订单开始时检查它（v0.1.5 `base/eravon-standard/src/Eravon.sol`，`init`）。
 
