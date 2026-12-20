@@ -574,6 +574,42 @@ impl Eravon {
             .await
     }
 
+    /// The helper's delivery folders (by the SHA-256 of their order id), or
+    /// `None` without a helper. Takes no turn: it runs no `eravon`.
+    pub async fn helper_deliveries(&self) -> Result<Option<Vec<String>>, EravonError> {
+        let Some(sock) = &self.helper else {
+            return Ok(None);
+        };
+        let raw = crate::helper::call(
+            sock,
+            crate::helper::LIST_DELIVERIES,
+            &[],
+            &[],
+            Duration::from_secs(crate::helper::REPLY_MARGIN_SECS),
+        )
+        .await?;
+        serde_json::from_slice(&raw.stdout)
+            .map(Some)
+            .map_err(|_| EravonError::BadAnswer("delivery-list: not a list".into()))
+    }
+
+    /// Has the helper delete the delivery folder of the order whose id has
+    /// SHA-256 `hash`. Nothing without a helper.
+    pub async fn forget_helper_delivery(&self, hash: &str) -> Result<(), EravonError> {
+        let Some(sock) = &self.helper else {
+            return Ok(());
+        };
+        crate::helper::call(
+            sock,
+            crate::helper::FORGET_DELIVERY,
+            &[("--hash".into(), hash.into())],
+            &[],
+            Duration::from_secs(crate::helper::REPLY_MARGIN_SECS),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `seller-candidate-list`: the candidate table, each row read again on
     /// chain (CLI-SCHEMA.md:1309). Reads only; gives way to the order flow.
     pub async fn candidate_list(&self) -> Result<Value, EravonError> {

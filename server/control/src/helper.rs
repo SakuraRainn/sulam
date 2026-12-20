@@ -8,8 +8,8 @@
 //! control server, which faces the internet and holds no passcode.
 //!
 //! It runs only the verbs in [`allow`], each with its flags and values
-//! checked: the verbs `serve` uses (server/control/src/eravon.rs) and
-//! nothing else. So a server taken over cannot run `seller-payout-set`,
+//! checked: the verbs `serve` uses (server/control/src/eravon.rs), and two
+//! of its own that list and delete its delivery folders, and nothing else. So a server taken over cannot run `seller-payout-set`,
 //! `*-wallet-send`, `seller-product-*` or any other verb, and cannot name a
 //! file or a data root: the helper adds `--data`, `--now` and
 //! `--passcode-file` itself, and refuses any flag it does not know.
@@ -73,6 +73,8 @@ enum Value_ {
     True,
     /// A local order id: letters, digits, `-`, `_`, `.`, `:`.
     Id,
+    /// 64 lowercase hex digits without `0x`: a delivery folder's name.
+    Hash,
     /// An `eravon-receipt:` text (eravon.rs `ReceiptPeek::parse`).
     Receipt,
     /// A judge's address or a `galeed:guild:<n>:0x…` pointer.
@@ -201,7 +203,27 @@ const FORMS: &[Form] = &[
         may: &[],
         files: false,
     },
+    // The helper's own: the delivery folders it keeps for `seller-claim`.
+    // They run no `eravon`.
+    Form {
+        verb: LIST_DELIVERIES,
+        need: &[],
+        may: &[],
+        files: false,
+    },
+    Form {
+        verb: FORGET_DELIVERY,
+        need: &[("--hash", V::Hash)],
+        may: &[],
+        files: false,
+    },
 ];
+
+/// The helper's own verb that answers its delivery folders' names.
+pub const LIST_DELIVERIES: &str = "delivery-list";
+
+/// The helper's own verb that deletes one delivery folder.
+pub const FORGET_DELIVERY: &str = "delivery-forget";
 
 /// The verbs the helper runs, for the docs and the report.
 pub fn verbs() -> Vec<&'static str> {
@@ -230,6 +252,7 @@ fn fits(kind: Value_, v: &str) -> bool {
                 && v.bytes()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b':'))
         }
+        V::Hash => v.len() == 64 && v.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')),
         V::Receipt => crate::eravon::ReceiptPeek::parse(v).is_ok_and(|r| r.text == v),
         V::Candidate => {
             hex(v, 40)
@@ -313,6 +336,9 @@ impl Helper {
             crate::log::line(&format!("helper: refused {}: {why}", short(&req.verb)));
             return json!({"error": "refused", "why": why});
         }
+        if req.verb == LIST_DELIVERIES || req.verb == FORGET_DELIVERY {
+            return self.deliveries_answer(&req);
+        }
         let mut args = req.args.clone();
         if req.verb == "seller-claim" {
             let id = args
@@ -341,6 +367,38 @@ impl Helper {
             Err(EravonError::Timeout) => json!({"error": "timeout"}),
             Err(EravonError::Stopping) => json!({"error": "stopping"}),
             Err(e) => json!({"error": "spawn", "why": e.code()}),
+        }
+    }
+}
+
+impl Helper {
+    /// The delivery folders: listed, or one deleted. The control server
+    /// deletes its own copy at expiry, at a refund or at an order's end,
+    /// and has the helper delete this one then too, so the link is kept no
+    /// longer than Data retention allows (docs/proposal/operator-duties.md).
+    fn deliveries_answer(&self, req: &Request) -> Value {
+        let done = |stdout: String| json!({"exit": 0, "stdout": stdout, "stderr": ""});
+        if req.verb == LIST_DELIVERIES {
+            let mut names: Vec<String> = match std::fs::read_dir(&self.deliveries) {
+                Ok(it) => it
+                    .filter_map(Result::ok)
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .filter(|n| fits(V::Hash, n))
+                    .collect(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                Err(e) => {
+                    return json!({"error": "spawn", "why": format!("deliveries: {}", e.kind())});
+                }
+            };
+            names.sort();
+            return done(Value::from(names).to_string());
+        }
+        // Checked by `allow`: 64 hex digits, so it names a folder in there.
+        let hash = &req.args[0].1;
+        match std::fs::remove_dir_all(self.deliveries.join(hash)) {
+            Ok(()) => done("{}".into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => done("{}".into()),
+            Err(e) => json!({"error": "spawn", "why": format!("deliveries: {}", e.kind())}),
         }
     }
 }
@@ -673,7 +731,29 @@ mod tests {
                 "seller-payout-show",
                 "seller-candidate-list",
                 "seller-candidate-show",
+                "delivery-list",
+                "delivery-forget",
             ]
         );
+    }
+
+    #[test]
+    fn a_delivery_folder_is_named_by_its_hash_only() {
+        let h = "ab".repeat(32);
+        assert!(allow(&req(FORGET_DELIVERY, &[("--hash", &h)])).is_ok());
+        assert!(allow(&req(LIST_DELIVERIES, &[])).is_ok());
+        for bad in [
+            "..",
+            "../../etc",
+            &"AB".repeat(32),
+            &format!("0x{h}"),
+            &h[..62],
+        ] {
+            assert!(
+                allow(&req(FORGET_DELIVERY, &[("--hash", bad)])).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(allow(&req(FORGET_DELIVERY, &[])).is_err());
     }
 }

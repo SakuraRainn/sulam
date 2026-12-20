@@ -3232,6 +3232,18 @@ async fn through_the_helper_an_order_is_delivered_and_other_verbs_are_refused() 
     let sub = std::fs::read_to_string(dir.join("subscription.txt")).unwrap();
     assert!(sub.starts_with("https://shop.example:8443/sub/"), "{sub}");
 
+    // The helper's copy is kept while the server keeps its own; a folder
+    // whose order the server has forgotten is deleted on the next pass.
+    let stray = helper_state.join("deliveries").join("ab".repeat(32));
+    std::fs::create_dir_all(&stray).unwrap();
+    std::fs::write(stray.join("subscription.txt"), "https://old").unwrap();
+    orders::tick_all(&app).await;
+    assert!(dir.join("subscription.txt").exists());
+    assert!(!stray.exists());
+    std::fs::remove_dir_all(app.delivery_dir(ORDER_ID)).unwrap();
+    orders::tick_all(&app).await;
+    assert!(!dir.exists());
+
     // A request outside the list never reaches eravon.
     let before = env.calls().lines().count();
     for (verb, args) in [

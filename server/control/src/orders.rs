@@ -302,6 +302,7 @@ pub async fn tick_all(app: &App) {
         return;
     }
     housekeeping(app).await;
+    sweep_helper_deliveries(app).await;
     {
         let Some(_flow) = app.flow_step().await else {
             return;
@@ -784,7 +785,7 @@ async fn refund_landed(app: &App, id: &str, why: &str) -> Result<(), FlowError> 
                 }
             })
             .await?;
-            forget_delivery(app, id);
+            forget_delivery(app, id).await;
             Ok(())
         }
     }
@@ -906,7 +907,7 @@ async fn lapse(app: &App, id: &str, note: Option<Note>) -> Result<(), FlowError>
         }
     })
     .await?;
-    forget_delivery(app, id);
+    forget_delivery(app, id).await;
     Ok(())
 }
 
@@ -1321,7 +1322,7 @@ async fn rejected_ended(app: &App, id: &str, w: &Watched) -> Result<(), FlowErro
         }
     })
     .await?;
-    forget_delivery(app, id);
+    forget_delivery(app, id).await;
     crate::log::line(&format!(
         "rejected order ended on chain ({why}); it was never opened"
     ));
@@ -1335,7 +1336,7 @@ async fn end(app: &App, id: &str, status: OrderStatus, why: &str) -> Result<(), 
     let now = app.now();
     let why = why.to_string();
     app.write(|d| close(d, id, status, &why, now)).await?;
-    forget_delivery(app, id);
+    forget_delivery(app, id).await;
     Ok(())
 }
 
@@ -1343,8 +1344,35 @@ async fn end(app: &App, id: &str, status: OrderStatus, why: &str) -> Result<(), 
 /// kept while the subscription runs, so the buyer can fetch the link from
 /// Eravon again, and deleted at expiry, at a refund, or when the order is
 /// closed without a subscription.
-fn forget_delivery(app: &App, id: &str) {
+///
+/// The seller-key helper keeps its own copy for `seller-claim`; it is
+/// deleted too. If the helper cannot be reached, the next
+/// [`sweep_helper_deliveries`] deletes it.
+async fn forget_delivery(app: &App, id: &str) {
     let _ = std::fs::remove_dir_all(app.delivery_dir(id));
+    let hash = util::sha256_hex(id.as_bytes());
+    if let Err(e) = app.eravon.forget_helper_delivery(&hash).await {
+        crate::log::line(&format!("helper delivery folder: {}", e.code()));
+    }
+}
+
+/// Deletes the helper's delivery folders whose order has no delivery
+/// folder here any more: those [`forget_delivery`] could not reach.
+async fn sweep_helper_deliveries(app: &App) {
+    let names = match app.eravon.helper_deliveries().await {
+        Ok(Some(n)) => n,
+        Ok(None) => return,
+        Err(e) => {
+            crate::log::line(&format!("helper delivery folders: {}", e.code()));
+            return;
+        }
+    };
+    let here = app.cfg.state_dir.join("deliveries");
+    for name in names {
+        if !here.join(&name).exists() {
+            let _ = app.eravon.forget_helper_delivery(&name).await;
+        }
+    }
 }
 
 /// Revokes the credential and deletes the buyer's address. On expiry the
@@ -1444,7 +1472,7 @@ pub async fn request_refund(app: &App, checkout_hash: &str) -> Result<(), FlowEr
             }
         })
         .await?;
-        forget_delivery(app, &id);
+        forget_delivery(app, &id).await;
         crate::log::line("refund requested; credential revoked");
         id
     };
@@ -1559,7 +1587,7 @@ pub async fn expire(app: &App) {
     match r {
         Ok(due) => {
             for id in due {
-                forget_delivery(app, &id);
+                forget_delivery(app, &id).await;
                 crate::log::line("subscription expired; credential revoked, wallet link deleted");
             }
         }
