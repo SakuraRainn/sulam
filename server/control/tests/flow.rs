@@ -2972,8 +2972,9 @@ async fn keep_lifts_the_cap_only_once_the_confirm_is_on_chain() {
 
 /// Finding 11 of the 2026-12-18 review: the watcher reads Eravon's "Open
 /// on payment" at start and daily; while it reads on, receipts are
-/// refused and the queue warns. A paste that answers `opens: true` stops
-/// further pastes for that plan's terms.
+/// refused and the queue warns. A paste after which Eravon shows the order
+/// open, though this server never cleared it, stops further pastes for that
+/// plan's terms.
 #[tokio::test]
 async fn open_on_payment_is_checked_daily_and_stops_pastes() {
     use sulam_control::admin::{Cmd, run};
@@ -3009,12 +3010,11 @@ async fn open_on_payment_is_checked_daily_and_stops_pastes() {
     assert_eq!(run(&app, Cmd::Queue).await["auto_open"]["on"], false);
 
     // A product of its own opened on payment: noted, its terms stopped.
-    let mut pasted: Value = serde_json::from_str(
-        &std::fs::read_to_string(env.fake_dir().join("seller-receipt-paste.json")).unwrap(),
-    )
-    .unwrap();
-    pasted["opens"] = json!(true);
-    env.answer("seller-receipt-paste", &pasted, 0);
+    env.answer(
+        "seller-receipt-paste",
+        &paste_answer(&env, "deployed", Some("0xd1")),
+        0,
+    );
     let c = checkout(&app).await;
     let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
     assert_eq!(s, 303);
@@ -3028,4 +3028,110 @@ async fn open_on_payment_is_checked_daily_and_stops_pastes() {
     let c = checkout(&app).await;
     let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
     assert_eq!(s, 503);
+}
+
+/// The paste answer as Eravon v0.1.5 gives it with the vault open
+/// (crates/eravon-cli/src/seller/terms.rs `pasted_rows`): `opens` true
+/// whatever was sent, `state`, and `sent` only when the poll sent.
+fn paste_answer(env: &Env, state: &str, sent: Option<&str>) -> Value {
+    let mut v: Value = serde_json::from_str(
+        &std::fs::read_to_string(env.fake_dir().join("seller-receipt-paste.json")).unwrap(),
+    )
+    .unwrap();
+    v["opens"] = json!(true);
+    v["state"] = json!(state);
+    v["number"] = json!("1");
+    if let Some(tx) = sent {
+        v["sent"] = json!(tx);
+    }
+    v
+}
+
+/// Pastes the receipt once with `answer` (Open on payment read off) and
+/// says whether the queue warns and a second paste is refused.
+async fn paste_alarms(env: &Env, answer: impl Fn(&Env) -> Value) -> (bool, bool) {
+    use sulam_control::admin::{Cmd, run};
+    env.answer("seller-payways-set", &payways(false), 0);
+    env.answer("seller-receipt-paste", &answer(env), 0);
+    let app = env.open();
+    orders::tick_all(&app).await;
+    let c = checkout(&app).await;
+    let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 303);
+    let warns = run(&app, Cmd::Queue).await["auto_open"]
+        .get("warning")
+        .is_some();
+    // The same checkout again (a reload): refused only by the alarm.
+    let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert!(s == 303 || s == 503, "{s}");
+    (warns, s == 503)
+}
+
+/// Seen on a test server: with the vault open Eravon answers `opens: true`
+/// on every paste, also when Open on payment is off and it sent nothing
+/// (state `ready`, no `sent`). That is no alarm, and pastes go on.
+#[tokio::test]
+async fn opens_true_without_an_opening_is_no_alarm() {
+    let env = Env::new("opens-ready", true);
+    env.order_ready(BUYER);
+    let (warns, blocked) = paste_alarms(&env, |e| paste_answer(e, "ready", None)).await;
+    assert!(!warns && !blocked);
+}
+
+/// The paste's poll sent the opening (`sent`, state `deployed`): alarm,
+/// and that plan's pastes are refused.
+#[tokio::test]
+async fn a_paste_that_sent_the_opening_alarms() {
+    let env = Env::new("opens-sent", true);
+    env.order_ready(BUYER);
+    let (warns, blocked) = paste_alarms(&env, |e| paste_answer(e, "deployed", Some("0xd1"))).await;
+    assert!(warns && blocked);
+}
+
+/// Open after the paste with nothing sent by it (the chain already shows
+/// it open, e.g. an earlier paste's send landed): still an order this
+/// server never cleared, so alarm.
+#[tokio::test]
+async fn an_order_open_before_screening_without_sent_alarms() {
+    let env = Env::new("opens-deployed", true);
+    env.order_ready(BUYER);
+    let (warns, blocked) = paste_alarms(&env, |e| paste_answer(e, "deployed", None)).await;
+    assert!(warns && blocked);
+}
+
+/// Something sent that is no opening: the send-back of an order that can
+/// no longer open (state `expired`). No alarm.
+#[tokio::test]
+async fn a_send_back_on_paste_is_no_alarm() {
+    let env = Env::new("opens-expired", true);
+    env.order_ready(BUYER);
+    let (warns, blocked) = paste_alarms(&env, |e| paste_answer(e, "expired", Some("0xe1"))).await;
+    assert!(!warns && !blocked);
+}
+
+/// The buyer pastes again after this server screened and opened the order:
+/// it reads `deployed`, and the poll may send a judge redraw. No alarm.
+#[tokio::test]
+async fn a_paste_of_an_order_opened_here_is_no_alarm() {
+    use sulam_control::admin::{Cmd, run};
+    let env = Env::new("opens-here", true);
+    env.order_ready(BUYER);
+    env.answer("seller-payways-set", &payways(false), 0);
+    let app = env.open();
+    let c = opened_order(&env, &app, (json!({"ok": true}), 0)).await;
+    assert_ne!(status(&app).await, OrderStatus::AwaitingPayment);
+    env.answer(
+        "seller-receipt-paste",
+        &paste_answer(&env, "deployed", Some("0xd2")),
+        0,
+    );
+    let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 303);
+    assert!(
+        run(&app, Cmd::Queue).await["auto_open"]
+            .get("warning")
+            .is_none()
+    );
+    let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 303, "not refused");
 }
