@@ -63,7 +63,9 @@
 //! 6. Only then: shows the seller address, says this server now signs with
 //!    its key, turns on the daily split payout (`sulam-payout.timer`, once
 //!    step 6 has recorded the split and the payout key), and turns sending
-//!    on (`sulam-control send on`, kept in the store across restarts).
+//!    on (`sulam-control send on`, kept in the store across restarts) the
+//!    first time; on a later run it reads `sulam-control send` and leaves
+//!    sending as the operator set it.
 //!
 //!
 //! An unattended install (docs/design/unattended.md#hand-back) ends closed:
@@ -298,11 +300,42 @@ pub fn start_with(ctx: &mut Ctx, probe: &mut dyn Probe) -> Result<(), String> {
         );
         return Ok(());
     }
-    send_on(ctx)
+    sending(ctx)
+}
+
+/// The end of step 10: sending on the first time step 10 gets here; on a
+/// later run, left as the operator set it, read from the running control
+/// server (`sulam-control send`). A rerun never turns it back on.
+fn sending(ctx: &mut Ctx) -> Result<(), String> {
+    if !ctx.state.seller.send_turned_on {
+        return send_on(ctx);
+    }
+    let said = as_sulam(
+        ctx,
+        &control_bin(),
+        &["--config", paths::CONTROL_CONFIG, "send"],
+    )?;
+    match serde_json::from_str::<Value>(said.trim())
+        .ok()
+        .and_then(|v| v.get("send").and_then(Value::as_bool))
+    {
+        Some(true) => sulam_core::outln!("  sending: on, as it was."),
+        Some(false) => sulam_core::outln!(
+            "  sending: left off, as the operator set it; `sulam-control send on` turns it on."
+        ),
+        None => {
+            return Err(
+                "the control server did not say whether sending is on (`sulam-control send`)"
+                    .into(),
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Turns sending on: from now on the control server signs and sends with
-/// the seller key.
+/// the seller key. Recorded, so a later run of step 10 leaves it as the
+/// operator sets it.
 fn send_on(ctx: &mut Ctx) -> Result<(), String> {
     sulam_core::outln!(
         "  From now on this server signs and sends with this key: it delivers and \
@@ -314,7 +347,8 @@ fn send_on(ctx: &mut Ctx) -> Result<(), String> {
         &["--config", paths::CONTROL_CONFIG, "send", "on"],
     )?;
     sulam_core::outln!("  sending: on.");
-    Ok(())
+    ctx.state.seller.send_turned_on = true;
+    ctx.save()
 }
 
 /// The end of `sulam hand-back` (docs/design/unattended.md#hand-back, step
@@ -1784,6 +1818,88 @@ mod tests {
         res.unwrap();
         assert!(!control_config(&t)["payout"].is_null());
         order(&r);
+    }
+
+    /// Answers `sulam-control send` with sending `on`; the rest as
+    /// [`runner_answer`].
+    fn runner_sending(on: bool) -> Script {
+        Script::new(move |cmd| {
+            if cmd.ends_with(" send") {
+                Output::code(0, &format!("{{\n  \"ok\": true,\n  \"send\": {on}\n}}\n"))
+            } else {
+                runner_answer(cmd)
+            }
+        })
+    }
+
+    fn sends_on(r: &Script) -> bool {
+        r.calls.iter().any(|c| c.ends_with("send on"))
+    }
+
+    #[test]
+    fn the_first_step_10_turns_sending_on_and_records_it() {
+        let t = TestDir::new("send-first");
+        let (res, r, st) = run_in(
+            &t,
+            Role::Control,
+            404,
+            r#"{"ok":true}"#,
+            runner_sending(false),
+            |_| {},
+        );
+        res.unwrap();
+        assert!(sends_on(&r), "{:?}", r.calls);
+        assert!(st.seller.send_turned_on);
+        let saved = State::load(&t.root().path(paths::STATE)).unwrap().unwrap();
+        assert!(saved.seller.send_turned_on);
+    }
+
+    #[test]
+    fn a_rerun_leaves_sending_off_when_the_operator_turned_it_off() {
+        let t = TestDir::new("send-left-off");
+        let (res, r, st) = run_in(
+            &t,
+            Role::Control,
+            404,
+            r#"{"ok":true}"#,
+            runner_sending(false),
+            |ctx| {
+                ctx.state.seller.send_turned_on = true;
+            },
+        );
+        res.unwrap();
+        assert!(!sends_on(&r), "{:?}", r.calls);
+        assert!(st.seller.send_turned_on);
+    }
+
+    #[test]
+    fn a_rerun_with_sending_on_keeps_it_on_without_sending_it_again() {
+        let t = TestDir::new("send-kept-on");
+        let (res, r, _) = run_in(
+            &t,
+            Role::All,
+            404,
+            r#"{"ok":true}"#,
+            runner_sending(true),
+            |ctx| {
+                ctx.state.seller.send_turned_on = true;
+            },
+        );
+        res.unwrap();
+        assert!(!sends_on(&r), "{:?}", r.calls);
+        // It asked the control server after the checks.
+        assert!(r.calls.last().unwrap().ends_with(" send"), "{:?}", r.calls);
+    }
+
+    #[test]
+    fn a_rerun_stops_when_the_send_state_cannot_be_read() {
+        let t = TestDir::new("send-unread");
+        let (res, r, _) = run_in(&t, Role::Control, 404, r#"{"ok":true}"#, runner(), |ctx| {
+            ctx.state.seller.send_turned_on = true;
+        });
+        let e = res.unwrap_err();
+        assert!(e.contains("whether sending is on"), "{e}");
+        assert!(!sends_on(&r));
     }
 
     #[test]

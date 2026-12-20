@@ -193,6 +193,12 @@ pub struct Seller {
     /// The control server's management CA fingerprint (step 10).
     #[serde(default)]
     pub control_ca: Option<String>,
+    /// Step 10 (or the hand-back) has turned sending on once. A later run
+    /// of step 10 then leaves sending as the operator set it
+    /// (`sulam-control send off` stays off). Absent, and so false, in a
+    /// state written before this field: that run turns it on once more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub send_turned_on: bool,
     /// A `sulam plan add` or `retire` that has not finished
     /// (docs/design/plans.md, "Rules"): the next run of the same command
     /// finishes it without sending its transaction again.
