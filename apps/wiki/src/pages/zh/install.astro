@@ -115,7 +115,15 @@ import { withBase } from '../../lib/paths';
     判官裁决。判官是在 Galeed 登记、报出费用并接受案件的人或服务；行会是一组判官，每个案件从中抽出一位。
   </p>
   <ul>
-    <li>你必须指定至少一位判官或一个行会。没有默认值，Sulam 也不推荐任何判官。想自己担任判官，请看 Galeed 自己的文档。</li>
+    <li>你必须指定至少一位判官或一个行会。没有默认值，Sulam 也不推荐任何判官。</li>
+    <li>
+      在 Sepolia 上测试时，你可以用 <b class="zk">Galeed</b>{' '}
+      自己的桌面应用，自己担任判官。在测试模式（Sepolia）下开设它的判官席，用一把单独的密钥：不能是卖家密钥，也不能是你自己的钱包。这把密钥需要一点 Sepolia
+      ETH 作为 gas。在应用的「约法」里，把 Sepolia 上的 <b class="zk">Eravon</b>{' '}
+      声明为场所，设好「接单方式」和「收费」，然后发布。Galeed 使用手册有完整步骤：Galeed 仓库（v0.1.4）中的{' '}
+      <code>docs/manual/DESK-zh.md</code>，「判官：一条完整的走法」。然后把这位判官的地址写在{' '}
+      <code>[[judges]]</code> 下。请让应用保持运行和在线：每个案件都要判官接单。
+    </li>
     <li>
       判官必须在线，才能接受每笔订单的案件。判官接单之前，订单不会交付。若判官在其报价允许的时间内始终没有接单，控制服务器会自动全额退款给买家，订单页会说明判官没有接这个案件。
     </li>
@@ -128,8 +136,8 @@ import { withBase } from '../../lib/paths';
 
   <h2 id="build">构建 Sulam</h2>
   <p>
-    三个程序构建一次，再复制到两台服务器上。任何一台有几 GB 可用空间的 x86_64 Linux
-    机器都可以，包括服务器 A。构建使用 Nix：它固定了 Rust 工具链，也带有部署分账合约所需的{' '}
+    三个程序构建一次，再复制到两台服务器上。任何一台有数 GB 可用空间的 x86_64 Linux
+    机器都可以，包括服务器 A。在一次测试中，固定版本的 Nix 工具约占 2.3 GB，Rust 依赖包和构建另占约 1 GB。构建使用 Nix：它固定了 Rust 工具链，也带有部署分账合约所需的{' '}
     <code>forge</code>。以 root 身份（Debian 或 Ubuntu）运行：
   </p>
   <div class="cmd">
@@ -232,7 +240,7 @@ rpc_urls = ["<sepolia-rpc-1>", "<sepolia-rpc-2>"]`}</code>
     <li><strong>域名与 TLS。</strong>为商店的域名申请 Let’s Encrypt 证书。不发送联系邮箱。</li>
     <li><strong>卖家密钥。</strong>在服务器上创建 <b class="zk">Eravon</b> 卖家密钥。它的 12 个助记词只显示<strong>一次</strong>。请抄在纸上；安装程序会请你输回其中三个。它们不会保存在任何地方。拿到它们的人就能控制卖家密钥。</li>
     <li><strong>充值。</strong>显示卖家地址，等它收到用于 gas 的 ETH，以及用于判官费用和押金的代币。Sepolia 上默认为 0.05 ETH 和 25 个代币。它列出 Sepolia 上 ETH 和 USDC 的水龙头（测试 USDT 没有）。Ctrl-C 停止等待；<code>--resume</code> 再次等待。</li>
-    <li><strong>分账。</strong>显示捐赠份额和每个共同所有人的份额。第一次运行时它会停下，并打印部署你的分账合约所需的完整 <code>forge create</code> 命令。见<a href="#split">部署分账合约</a>。拿到分账合约后，它把分账合约设为 <b class="zk">Eravon</b> 的收款地址，并创建<strong>提取密钥</strong>（见<a href="#payout">为提取密钥充值</a>）。</li>
+    <li><strong>分账。</strong>显示捐赠份额和每个共同所有人的份额。第一次运行时它会停下，并打印部署你的分账合约所需的完整 <code>forge create</code> 命令。见<a href="#split">部署分账合约</a>。拿到分账合约后，它把分账合约设为 <b class="zk">Eravon</b> 的收款地址，并创建<strong>提取密钥</strong>（见<a href="#payout">为提取密钥充值</a>）。这一步不发送任何东西。</li>
     <li><strong>金库与开单。</strong>设定 <b class="zk">Eravon</b> 可从金库提取多少代币用于判官费用和押金（默认 25），并关闭“付款即开单”，让每笔已付款的订单先经过筛查。这一步会发送一笔交易。</li>
     <li><strong>判官。</strong>添加文件中的判官和行会，或询问一位判官的地址。这一步不发送任何东西。</li>
     <li><strong>套餐。</strong>把每个套餐发布为 <b class="zk">Eravon</b> 商品，每个都要你单独同意：交付期 1 小时，确认期 3 天，退款档位 0%、25%、50%、75% 和 100%。文件中没有套餐时，这一步会停下，并给出一段可以填写的设置。</li>

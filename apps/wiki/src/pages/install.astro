@@ -154,8 +154,19 @@ import { withBase } from '../lib/paths';
   <ul>
     <li>
       You must name at least one judge or guild. There is no default, and
-      Sulam suggests none. To run a judge yourself, see Galeed’s own
-      documentation.
+      Sulam suggests none.
+    </li>
+    <li>
+      For a Sepolia test you can run a judge yourself, with{' '}
+      <b class="zk">Galeed</b>’s own desktop app. Open its judge seat in test
+      mode (Sepolia) under a key of its own: not the seller key, and not your
+      own wallet. That key needs a little Sepolia ETH for gas. In the app’s
+      Covenant, declare <b class="zk">Eravon</b> on Sepolia as a venue, set
+      Acceptance and Fees, and publish. The Galeed user manual walks through
+      it: <code>docs/manual/DESK-en.md</code>, “Judge: a full walkthrough”,
+      in the Galeed repository (v0.1.4). Then put that judge’s address under{' '}
+      <code>[[judges]]</code>. Keep the app running and online: the judge
+      must accept each case.
     </li>
     <li>
       The judge must be online to accept each order’s case. An order is not
@@ -175,8 +186,9 @@ import { withBase } from '../lib/paths';
   <h2 id="build">Build Sulam</h2>
   <p>
     Build the three programs once, then copy them to both servers. Any x86_64
-    Linux machine with about a few GB of free disk will do, server A
-    included. The build uses Nix, which pins the Rust toolchain and also
+    Linux machine with several GB of free disk will do, server A included.
+    In a test, the pinned Nix tools took about 2.3 GB, and the Rust crates
+    and the build about 1 GB more. The build uses Nix, which pins the Rust toolchain and also
     brings <code>forge</code> for the split. As root (Debian or Ubuntu):
   </p>
   <div class="cmd">
@@ -327,6 +339,7 @@ rpc_urls = ["<sepolia-rpc-1>", "<sepolia-rpc-2>"]`}</code>
       <a href="#split">Deploy the split</a>. Once it has the split, it makes
       the split the <b class="zk">Eravon</b> payout address and creates the{' '}
       <strong>payout key</strong> (see <a href="#payout">Fund the payout key</a>).
+      This sends nothing.
     </li>
     <li>
       <strong>Vault and opening.</strong> Sets how much of the token{' '}
