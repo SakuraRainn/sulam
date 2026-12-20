@@ -176,10 +176,18 @@ import { withBase } from '../lib/paths';
     </li>
     <li>
       Your plans are signed with the judge’s terms. If the judge publishes new
-      terms after a plan is published, <b class="zk">Eravon</b> may say the
-      plan needs re-signing. Sulam cannot re-sign a plan from the command
-      line. Retire it and publish it again under a new id (see{' '}
+      terms after a plan is published, the plan needs re-signing:{' '}
+      <code>sulam-control queue</code> and <code>sulam plan list</code> show{' '}
+      <code>needs_resign</code> for it. Sulam cannot re-sign a plan from the
+      command line. Retire it and publish it again under a new id (see{' '}
       <a href="#trouble">When something goes wrong</a>).
+    </li>
+    <li>
+      Sulam checks each judge and guild through <b class="zk">Eravon</b>: a
+      buyer must be able to choose it, a judge’s record in Galeed must read
+      and name its address, and it must quote a usable fee in your token. It
+      does not check the quote’s time limits. Step 8 stops on one that fails,
+      and the control server checks again once a day.
     </li>
   </ul>
 
@@ -311,7 +319,10 @@ rpc_urls = ["<sepolia-rpc-1>", "<sepolia-rpc-2>"]`}</code>
       <strong>System.</strong> A <code>sulam</code> user, the systemd units,
       and Sulam’s nftables table: outbound port 25 blocked, port-forwarded
       traffic dropped (so <code>docker run -p</code> ports do not work),
-      per-source connection limits. Your own rules are kept. It links{' '}
+      per-source connection limits. Your own rules are kept. It also makes
+      two users of their own: <code>sulam-eravon</code>, which alone holds the{' '}
+      <b class="zk">Eravon</b> data and vault passcode, and{' '}
+      <code>sulam-payout</code>, which alone gets the payout key. It links{' '}
       <code>sulam-control</code> into <code>/usr/local/bin</code>.
     </li>
     <li>
@@ -323,7 +334,13 @@ rpc_urls = ["<sepolia-rpc-1>", "<sepolia-rpc-2>"]`}</code>
       key on the server. Its 12 recovery words are shown{' '}
       <strong>once</strong>. Write them on paper; the installer asks for three
       of them back. They are stored nowhere. Anyone who has them controls the
-      seller key.
+      seller key. The vault passcode is kept in{' '}
+      <code>/etc/sulam/control/eravon.pass</code>, readable by root only.
+      Only the seller-key helper (<code>sulam-eravon.service</code>) gets it.
+      The control server, which faces the internet, asks the helper for the
+      few <b class="zk">Eravon</b> commands orders need, and cannot run any
+      other: it cannot change the payout address, publish a plan or send the
+      vault’s money.
     </li>
     <li>
       <strong>Funding.</strong> Shows the seller address and waits until it
@@ -349,7 +366,10 @@ rpc_urls = ["<sepolia-rpc-1>", "<sepolia-rpc-2>"]`}</code>
     </li>
     <li>
       <strong>Judges.</strong> Adds the judges and guilds from the file, or
-      asks for one judge’s address. This sends nothing.
+      asks for one judge’s address, then checks each one (see{' '}
+      <a href="#judge">The judge</a>). One that fails, or that{' '}
+      <b class="zk">Eravon</b> cannot read now, stops the step with what
+      failed. This sends nothing.
     </li>
     <li>
       <strong>Plans.</strong> Publishes each plan as an{' '}
@@ -361,8 +381,8 @@ rpc_urls = ["<sepolia-rpc-1>", "<sepolia-rpc-2>"]`}</code>
     <li>
       <strong>Start and check.</strong> Writes the control server’s config
       with your RPC endpoints (asked here if the file has none), turns on the
-      daily sanctions-list fetch and the daily payout, starts the control
-      server, and checks that the subscription URL answers and the order
+      daily sanctions-list fetch and the daily payout, starts the seller-key
+      helper and the control server, and checks that the subscription URL answers and the order
       watcher reads the chain. Only then does it turn on sending: from then on
       the server opens, delivers, refunds and releases orders with the seller
       key.
@@ -517,7 +537,8 @@ sulam install --role node --network sepolia --join - --config /root/sulam.toml -
       These transactions come from the payout key that step 6 made. Its
       address is shown in step 6 and step 10. It is kept in{' '}
       <code>/etc/sulam/control/payout.key</code>, readable by root only. The
-      server that faces the internet never holds it.
+      daily payout runs as its own user, <code>sulam-payout</code>; the
+      server that faces the internet never holds the key and cannot read it.
     </li>
     <li>
       Send a little Sepolia ETH to the payout key’s address, for gas. It
@@ -531,6 +552,13 @@ sulam install --role node --network sepolia --join - --config /root/sulam.toml -
     <li>
       Do not delete the key file: ETH may already be on its address. A rerun
       of the installer keeps it.
+    </li>
+    <li>
+      Once a day the control server also checks that the{' '}
+      <b class="zk">Eravon</b> payout address is still the split. If it is
+      not, <code>queue</code> shows a loud warning under{' '}
+      <code>payout_address</code>, and the shop takes no new checkout and no
+      receipt paste until it is the split again. Orders already made go on.
     </li>
   </ul>
 
@@ -613,6 +641,16 @@ node apps/check/src/cli.ts --chain sepolia --link '<eravon link>'`}</code>
             (<code>off_sale</code>, 1 day before it expires).
           </li>
           <li>
+            <code>judges</code>: each judge and guild with <code>pass</code>,{' '}
+            <code>fail</code> or <code>unread</code>, what failed, and what
+            was not checked; and <code>needs_resign</code> with the plans whose
+            offers name a judge’s old terms, and the fix.
+          </li>
+          <li>
+            <code>payout_address</code>: a warning if the{' '}
+            <b class="zk">Eravon</b> payout address is no longer the split.
+          </li>
+          <li>
             Whether sending is on, the sanctions list’s age, the last daily
             payout and the payout key’s gas, and the trial nodes.
           </li>
@@ -661,7 +699,9 @@ node apps/check/src/cli.ts --chain sepolia --link '<eravon link>'`}</code>
       <dt><code>sulam plan list</code></dt>
       <dd>
         Each plan: its id, size, days and price, whether it is for sale,
-        retired or revoked, its offer’s expiry, and its running orders.
+        retired or revoked, its offer’s expiry, its running orders, and{' '}
+        <code>needs_resign</code> when it must be published again. Judges
+        that fail the check are listed after the plans.
       </dd>
     </div>
     <div>
@@ -729,11 +769,49 @@ node apps/check/src/cli.ts --chain sepolia --link '<eravon link>'`}</code>
     <div>
       <dt>A plan needs re-signing</dt>
       <dd>
-        The judge published new terms after the plan was signed. Sulam cannot
-        re-sign it from the command line, and does not show this itself yet.
-        Retire the plan and add it again under a new id:{' '}
+        The judge published new terms after the plan was signed;{' '}
+        <code>queue</code> and <code>sulam plan list</code> show{' '}
+        <code>needs_resign</code>. Sulam cannot re-sign it from the command
+        line. Retire the plan and add it again under a new id:{' '}
         <code>sulam plan retire &lt;id&gt;</code>, then{' '}
         <code>sulam plan add --id &lt;new-id&gt; …</code>.
+      </dd>
+    </div>
+    <div>
+      <dt>A judge fails the check</dt>
+      <dd>
+        <code>queue</code> shows the judge under <code>judges</code> with
+        what failed. Plans stay on sale. Check that the judge is online,
+        accepts cases on Sepolia and quotes a fee in your token. A judge
+        shown as <code>unread</code> could not be read now; it is checked
+        again on the next pass.
+      </dd>
+    </div>
+    <div>
+      <dt>The payout address is not the split</dt>
+      <dd>
+        Someone changed the <b class="zk">Eravon</b> payout address. The shop
+        takes no new checkout until it is the split again. Set it back as{' '}
+        <code>queue</code> says, under <code>payout_address</code>. The next
+        daily check, or a restart of <code>sulam-control</code>, opens the
+        shop again.
+      </dd>
+    </div>
+    <div>
+      <dt>An install from an earlier build</dt>
+      <dd>
+        <code>sulam install --resume</code> with the new build moves it to
+        the seller-key helper. It stops the control server, moves the{' '}
+        <b class="zk">Eravon</b> data from{' '}
+        <code>/var/lib/sulam/control/eravon</code> to{' '}
+        <code>/var/lib/sulam/eravon/eravon</code> (with{' '}
+        <b class="zk">Eravon</b>’s machine mark, so it stays the same
+        machine), gives it to <code>sulam-eravon</code>, moves the payout’s
+        status to <code>/var/lib/sulam/payout</code>, and starts the helper
+        and the server again. Until it has run, <code>sulam plan add</code>{' '}
+        and <code>retire</code> refuse. If it is cut off, run it again. If it says both
+        places hold <b class="zk">Eravon</b> data, nothing was moved: keep the
+        one your seller key is in and move the other away by hand.
       </dd>
     </div>
     <div>
