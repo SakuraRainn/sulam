@@ -97,7 +97,7 @@ Results are kept in memory for the visit only (D7). Leaving the page forgets the
 
 **Payouts and donations**, per split: each recipient's address, its share, and whether it is a maintainer (named "Xray (XTLS)" or "Hysteria (apernet)" only where the release record names that address); credited, withdrawn and still owed; the undistributed balance; the list of withdrawals with dates. Donations are the maintainers' rows. Contributors' addresses are shown: they are the operator's side, public by G1.
 
-**Plans on sale now:** price, the first line of `goods_md`, windows, the refund levels, and the L1.3 result.
+**Plans on sale now:** price, the first line of `goods_md`, windows, the refund levels, and the L1.3 result. A window of whole days is shown in days; one under a day, or with part of a day, in hours and minutes ("2 h", "1 day 6 h").
 
 **Conformance panel:** level 1 met, not met or could not check, with each item; the scanned block range; the endpoints used; the release record used; the lines for levels 2 and 3 and no-logs.
 

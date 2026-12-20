@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { TOPIC, addressTopic } from '../src/core/abi.ts';
-import { reportText } from '../src/core/text.ts';
+import { duration, reportText } from '../src/core/text.ts';
 import { exitCode, runCheck, toJson } from '../src/core/report.ts';
 import { Rpc, getLogs } from '../src/core/rpc.ts';
 import type { Report } from '../src/core/types.ts';
@@ -143,6 +143,26 @@ test('test 10: revoked, expired and bad-hash listings are left out; another post
     const f = (r.params as { topics: unknown[] }[])[0]!;
     if (f.topics[0] === TOPIC.Posted) assert.equal(f.topics[1], addressTopic(K.seller!));
   }
+});
+
+test('windows read as days, or as hours and minutes under a day, in both languages', async () => {
+  assert.equal(duration('en', 259200), '3 days');
+  assert.equal(duration('en', 86400), '1 day');
+  assert.equal(duration('en', 7200), '2 h');
+  assert.equal(duration('en', 5400), '1 h 30 min');
+  assert.equal(duration('en', 108000), '1 day 6 h');
+  assert.equal(duration('en', 1800), '30 min');
+  assert.equal(duration('en', 45), '45 s');
+  assert.equal(duration('zh', 259200), '3 天');
+  assert.equal(duration('zh', 7200), '2 小时');
+  assert.equal(duration('zh', 5400), '1 小时 30 分钟');
+  const { report } = await run(await shop());
+  report.plans[0]!.deliveryWindow = 7200;
+  assert.match(reportText('en', report), /delivery window \/ refund window: 2 h \/ 3 days/);
+  assert.match(reportText('zh', report), /交付期限 \/ 退款期限: 2 小时 \/ 3 天/);
+  assert.match(html(report, 'en'), /delivery window \/ refund window: 2 h \/ 3 days/);
+  assert.match(html(report, 'zh'), /交付期限 \/ 退款期限: 2 小时 \/ 3 天/);
+  assert.doesNotMatch(html(report, 'en'), /0\.08/);
 });
 
 test('test 11 (G1): no buyer address in the report, the text, the HTML or any request', async () => {
