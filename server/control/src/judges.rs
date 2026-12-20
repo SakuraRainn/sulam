@@ -231,6 +231,18 @@ mod tests {
         );
         assert!(c.due(11), "an unread candidate is read again next pass");
         c.record(
+            12,
+            Ok(vec![checked(
+                Outcome::Unread(sulam_core::judges::NO_DOCUMENT.into()),
+                &[],
+            )]),
+        );
+        assert!(c.due(13), "no document found: read again next pass");
+        assert!(!c.failing());
+        let s = c.status(&cfg);
+        assert_eq!(s["judges"][0]["result"], "unread");
+        assert_eq!(s["judges"][0]["unread"], "E_CANDS_NO_DOCUMENT");
+        c.record(
             20,
             Ok(vec![checked(Outcome::Fail(vec!["selectable".into()]), &[])]),
         );

@@ -20,11 +20,13 @@
 //!   (crates/eravon-cands/src/judge.rs:206).
 //! - `detail.guild`: `selectable`, `needsResign`, `resignItems`, `quotes[]`;
 //!   no `accepting` and no ledger (candsview.rs:208 `guild_out`).
-//! - `detail.absent`: `{class, detail, name}`; `E_CANDS_UNREACHABLE` is a read
-//!   that did not reach the chain, the others (`E_CANDS_NO_DOCUMENT`,
-//!   `E_CANDS_RETIRED`, `E_CANDS_SUCCEEDED`, `E_CANDS_UNVERIFIED`,
+//! - `detail.absent`: `{class, detail, name}`. `E_CANDS_UNREACHABLE` (a read
+//!   that did not reach the chain) and `E_CANDS_NO_DOCUMENT` (no judge
+//!   document found: Eravon puts it in the same `unreachable` class, and
+//!   offline it looks the same) are unread: checked again on the next pass.
+//!   The others (`E_CANDS_RETIRED`, `E_CANDS_SUCCEEDED`, `E_CANDS_UNVERIFIED`,
 //!   `E_CANDS_NO_REGISTRY`) say the judge cannot be used
-//!   (crates/eravon-cands/src/fault.rs:52).
+//!   (crates/eravon-cands/src/fault.rs:52, :72 `class`).
 //! - A quote's `token` is the token's address; `usable` is true when the
 //!   quote decodes (crates/eravon-cands/src/quote.rs:54).
 //! - `resignItems` names the products whose signed offers name this judge's
@@ -53,6 +55,14 @@ pub const GUILD_LEDGER: &str = "the ledger (Eravon shows none for a guild)";
 
 /// The refusal name of a read that did not reach the chain.
 pub const UNREACHABLE: &str = "E_CANDS_UNREACHABLE";
+
+/// The refusal name when no judge document was found. Offline it cannot
+/// be told from an unreached read, so it counts as unread too.
+pub const NO_DOCUMENT: &str = "E_CANDS_NO_DOCUMENT";
+
+/// The absent names that are unread, not failed: the name is kept as the
+/// reason and the candidate is read again on the next pass.
+pub const UNREAD_ABSENT: [&str; 2] = [UNREACHABLE, NO_DOCUMENT];
 
 /// How a candidate came out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,7 +159,7 @@ pub fn check(answer: &Value, token: &str) -> Checked {
     };
     if let Some(a) = detail.get("absent") {
         let name = text(a, "name");
-        c.outcome = if name == UNREACHABLE {
+        c.outcome = if UNREAD_ABSENT.contains(&name.as_str()) {
             Outcome::Unread(name)
         } else {
             Outcome::Fail(vec![format!(
@@ -329,6 +339,15 @@ mod tests {
         assert_eq!(
             check(&absent(UNREACHABLE), TOKEN).outcome,
             Outcome::Unread(UNREACHABLE.into())
+        );
+        // No document found: unread too, with its name as the reason.
+        let c = check(&absent(NO_DOCUMENT), TOKEN);
+        assert_eq!(c.outcome, Outcome::Unread(NO_DOCUMENT.into()));
+        assert!(!c.passed());
+        assert!(
+            c.line().contains("not read now (E_CANDS_NO_DOCUMENT)"),
+            "{}",
+            c.line()
         );
         // The products could not be read: a said object, not a judge.
         let said = json!({"ok": true, "address": J, "kind": "judge", "label": "Ann",

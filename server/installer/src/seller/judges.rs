@@ -245,6 +245,26 @@ mod tests {
         })
         .unwrap_err();
         assert!(e.contains("no usable quote"), "{e}");
+
+        // No judge document found: unread, not failed, but the step still
+        // stops, naming the code.
+        let w = World::new("judges-no-doc", true);
+        w.fake.answer(
+            "seller-candidate-list",
+            &format!(r#"{{"ok":true,"count":1,"candidates":[{{"address":"{J}","kind":"judge","label":"A"}}],"rows":[]}}"#),
+            0,
+        );
+        w.fake.answer(
+            "seller-candidate-show",
+            &format!(r#"{{"ok":true,"address":"{J}","kind":"judge","label":"A","detail":{{"address":"{J}","label":"A","codes":[],"absent":{{"class":"unreachable","detail":"x","name":"E_CANDS_NO_DOCUMENT"}}}}}}"#),
+            0,
+        );
+        let e = run_with(&w, |ctx| {
+            ctx.config.judges = vec![judge(Some(J), None, "A")]
+        })
+        .unwrap_err();
+        assert!(e.contains("not read now (E_CANDS_NO_DOCUMENT)"), "{e}");
+        assert!(!e.contains("fails:"), "{e}");
     }
 
     #[test]
