@@ -1,136 +1,224 @@
 ---
 import WikiLayout from '../layouts/WikiLayout.astro';
 import { pageHref } from '../lib/wiki';
+import { withBase } from '../lib/paths';
 ---
 
 <WikiLayout
   lang="en"
   slug="install"
-  description="How to run a Sulam service: what you need, the installer step by step on Sepolia, funding the payout key, checking the server, and the daily commands."
+  description="How to run a Sulam service on Sepolia: a control server and a proxy node on two servers, step by step, from building Sulam to the first test order."
   toc={[
     { id: 'status', label: 'Where things stand' },
     { id: 'need', label: 'What you need' },
-    { id: 'get', label: 'Get Sulam' },
-    { id: 'config', label: 'The settings file' },
-    { id: 'run', label: 'Run the installer' },
-    { id: 'steps', label: 'The steps' },
+    { id: 'judge', label: 'The judge' },
+    { id: 'build', label: 'Build Sulam' },
+    { id: 'config-a', label: 'Settings for server A' },
+    { id: 'install-a', label: 'Install server A' },
+    { id: 'split', label: 'Deploy the split' },
+    { id: 'node', label: 'Add server B as a node' },
+    { id: 'one', label: 'One server instead' },
     { id: 'payout', label: 'Fund the payout key' },
     { id: 'check', label: 'Check that it works' },
     { id: 'daily', label: 'Day-to-day commands' },
+    { id: 'trouble', label: 'When something goes wrong' },
   ]}
 >
   <h1>Install guide</h1>
   <p class="lede">
-    How to set up a Sulam service on one server: the control server and one
-    proxy node together, tested on Sepolia first.
+    How to set up a Sulam service on the Sepolia testnet with two fresh
+    servers: server A runs the control server (the shop), server B runs one
+    proxy node. A one-server variant is at the end.
   </p>
 
   <h2 id="status">Where things stand</h2>
   <div class="call">
     <p>
-      <strong>Sepolia only, for now.</strong> Run everything on the Sepolia
-      testnet with test USDC (or test USDT) before anything else. Today a mainnet install
-      cannot finish: the installer cannot yet deploy the revenue split from the
-      seller key, and deploying it yourself is accepted on Sepolia only.
+      <strong>Sepolia only, for now.</strong> Sulam’s own programs
+      (<code>sulam</code>, <code>sulam-control</code>, <code>sulam-node</code>)
+      have no pinned release yet. You build them from source and give them to
+      the installer with <code>--binaries</code>, and the installer accepts
+      that on Sepolia only. So an install on Base, OP Mainnet or Ethereum
+      mainnet cannot finish yet.
     </p>
     <p>
-      <strong>No release yet.</strong> Sulam’s own programs are not yet
-      published as a pinned release. Until they are, build them from source (see{' '}
-      <a href="#get">Get Sulam</a>) and pass them to the installer with{' '}
-      <code>--binaries</code>. This works on Sepolia only.
+      <strong>The split is deployed by you.</strong> The installer cannot yet
+      deploy the revenue split from the seller key. You deploy it yourself
+      with <code>forge</code>, on any network, and give the installer its
+      address and the hash of the transaction that created it. The installer
+      checks both before it uses the split.
     </p>
   </div>
 
   <h2 id="need">What you need</h2>
   <dl>
     <div>
-      <dt>A server</dt>
+      <dt>Two servers</dt>
       <dd>
-        A fresh Linux VPS with systemd and kernel 5.10 or newer, and root. For
-        the control server it must be x86_64 with glibc 2.31 or later, because{' '}
-        <b class="zk">Eravon</b>’s command line has no other build yet. Ubuntu
-        and Debian are tested first. Install <code>nftables</code> (the{' '}
-        <code>nft</code> command); it is the only distro package needed. Ports
-        443/tcp, 443/udp, 80/tcp and 8443/tcp must be free. The minimums are
+        Fresh Linux VPSes (x86_64 or aarch64) with systemd, kernel 5.10 or
+        newer, root, and a public IP each. Ubuntu and Debian are tested first.
+        Install <code>nftables</code> (the <code>nft</code> command) on both;
+        it is the only distro package the installer needs. The minimums are
         provisional: 512 MiB of memory and 2 GiB free under <code>/var</code>.
       </dd>
     </div>
     <div>
-      <dt>A domain name</dt>
+      <dt>Open ports</dt>
       <dd>
-        <b class="zk">Eravon</b> returns buyers only to <code>https://</code>{' '}
-        addresses with a domain name. Point your domain’s DNS at the server.
-        For a test, you can leave it out and use the free{' '}
-        <code>&lt;ip&gt;.sslip.io</code> name the installer picks.
+        <p>
+          The installer adds its own nftables table and does not close other
+          ports. Your provider’s firewall (security group) must let these in:
+        </p>
+        <ul>
+          <li>
+            Server A (control): 80/tcp (Let’s Encrypt), 8443/tcp (the shop,
+            the order pages and subscriptions), 9443/tcp (nodes on other
+            servers connect here).
+          </li>
+          <li>
+            Server B (node): 80/tcp (Let’s Encrypt and a redirect), 443/tcp
+            (VLESS) and 443/udp (Hysteria 2).
+          </li>
+        </ul>
+        <p>
+          Keep your SSH port open too. Server B must reach server A on
+          9443/tcp.
+        </p>
       </dd>
     </div>
     <div>
-      <dt>Wallets</dt>
+      <dt>Domain names</dt>
       <dd>
-        Your own wallet, for your share of the revenue. The addresses of any
-        co-owners and their shares. On Sepolia, test ETH and test USDC from the
-        faucets the installer lists. The installer never asks your own wallet
-        to sign anything.
+        One for the shop, pointing at server A, and one for the node, pointing
+        at server B. On Sepolia you may leave both out: the installer then uses
+        a free <code>&lt;ip&gt;.sslip.io</code> name for each server.{' '}
+        <b class="zk">Eravon</b> returns buyers only to <code>https://</code>{' '}
+        addresses with a domain name. On mainnet the node’s domain must not be
+        under the shop’s domain.
+      </dd>
+    </div>
+    <div>
+      <dt>Shop and node on separate IPs</dt>
+      <dd>
+        The shop names the service in public, so on mainnet a node must not
+        share the shop’s public IP: the control server refuses such a node.
+        With two servers this holds already. Sepolia allows sharing one IP.
+      </dd>
+    </div>
+    <div>
+      <dt>Wallets and keys</dt>
+      <dd>
+        Your own wallet address, for your share of the revenue, and the
+        addresses and shares of any co-owners. A Sepolia key of your own with
+        a little test ETH, to deploy the split (never the seller key). Test
+        ETH and test USDC for the seller address; the installer shows faucets.
+        The installer never asks your own wallet to sign anything.
       </dd>
     </div>
     <div>
       <dt>A judge</dt>
       <dd>
-        The address of at least one <b class="zk">Galeed</b> judge, or a guild,
-        that will hear your buyers’ disputes. There is no default judge.
+        The address of a <b class="zk">Galeed</b> judge, or a guild. See{' '}
+        <a href="#judge">The judge</a>.
+      </dd>
+    </div>
+    <div>
+      <dt>RPC endpoints</dt>
+      <dd>
+        One or more JSON-RPC URLs for Sepolia. The control server reads through
+        them who paid each order, to screen every payer against the sanctions
+        list. They must answer <code>eth_getLogs</code> for blocks at least 7
+        days back. Some public nodes keep less history or refuse such
+        requests, so list more than one. A URL from a node provider may hold
+        an access key; the installer never prints it.
       </dd>
     </div>
     <div>
       <dt>Legal advice</dt>
       <dd>
         You run the service under your own law. Read{' '}
-        <a href={pageHref('en', 'operators')}>Operator duties</a> and the
-        questions to take to a lawyer before you sell to anyone.
+        <a href={pageHref('en', 'operators')}>Operator duties</a> before you
+        sell to anyone.
       </dd>
     </div>
   </dl>
 
-  <h2 id="get">Get Sulam</h2>
+  <h2 id="judge">The judge</h2>
   <p>
-    There is no Sulam release yet. Build the programs from source on any x86_64
-    Linux machine (Ubuntu 22.04 or 24.04, Debian 12), as root or with sudo:
+    A buyer who is not satisfied can open a dispute in the{' '}
+    <b class="zk">Eravon</b> app. A <b class="zk">Galeed</b> judge decides
+    it. A judge is a person or service registered in Galeed that quotes a fee
+    and accepts cases; a guild is a group of judges, one of whom is drawn for
+    a case.
+  </p>
+  <ul>
+    <li>
+      You must name at least one judge or guild. There is no default, and
+      Sulam suggests none. To run a judge yourself, see Galeed’s own
+      documentation.
+    </li>
+    <li>
+      The judge must be online to accept each order’s case. An order is not
+      delivered until its judge accepts. If the judge never accepts within the
+      time its offer allows, the control server refunds the buyer in full
+      automatically, and the order page says the judge did not take the case.
+    </li>
+    <li>
+      Your plans are signed with the judge’s terms. If the judge publishes new
+      terms after a plan is published, <b class="zk">Eravon</b> may say the
+      plan needs re-signing. Sulam cannot re-sign a plan from the command
+      line. Retire it and publish it again under a new id (see{' '}
+      <a href="#trouble">When something goes wrong</a>).
+    </li>
+  </ul>
+
+  <h2 id="build">Build Sulam</h2>
+  <p>
+    Build the three programs once, then copy them to both servers. Any x86_64
+    Linux machine with about a few GB of free disk will do, server A
+    included. The build uses Nix, which pins the Rust toolchain and also
+    brings <code>forge</code> for the split. As root (Debian or Ubuntu):
   </p>
   <div class="cmd">
     <code>{`apt-get update
-apt-get install -y --no-install-recommends ca-certificates curl build-essential musl-tools git
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-. "$HOME/.cargo/env"
+apt-get install -y --no-install-recommends ca-certificates curl xz-utils git
+curl --proto '=https' --tlsv1.2 -fsSLo nix-install https://releases.nixos.org/nix/nix-2.35.6/install
+echo "6f7bf206efb54cd4941fb274930dbc74fdfc16fcb06757ef261c8d7d69cfd60e  nix-install" | sha256sum -c -
+sh nix-install --daemon --yes
+. /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
 git clone https://github.com/SakuraRainn/sulam.git && cd sulam
-rustup toolchain install
-rustup target add x86_64-unknown-linux-musl
-cargo build --release --locked --target x86_64-unknown-linux-musl -p sulam-installer -p sulam-control -p sulam-node`}</code>
+nix --extra-experimental-features 'nix-command flakes' develop -c \\
+  cargo build --release --locked --target x86_64-unknown-linux-musl \\
+  -p sulam-installer -p sulam-control -p sulam-node`}</code>
   </div>
   <p>
-    This takes a few minutes and about 2 GB of disk. It can run on the server
-    itself or on another machine. The programs are in{' '}
-    <code>target/x86_64-unknown-linux-musl/release/</code>: <code>sulam</code>,{' '}
-    <code>sulam-control</code> and <code>sulam-node</code>. Copy them into one
-    folder on the server, for example <code>/root/sulam-bin/</code>, and pass
-    that folder to the installer with <code>--binaries</code>. If you use Nix,{' '}
-    <code>nix develop -c cargo build …</code> with the same arguments gives the
-    pinned build environment.
+    The programs are in <code>target/x86_64-unknown-linux-musl/release/</code>:{' '}
+    <code>sulam</code>, <code>sulam-control</code> and <code>sulam-node</code>.
+    For aarch64 servers, use <code>--target aarch64-unknown-linux-musl</code>.
+    On each server, put them in one folder and the installer on root’s path:
   </p>
+  <div class="cmd">
+    <code>{`mkdir -p /root/sulam-bin
+# copy sulam, sulam-control and sulam-node into /root/sulam-bin (scp or rsync)
+install -m 0755 /root/sulam-bin/sulam /usr/local/bin/sulam`}</code>
+  </div>
   <p>
     These builds are not a pinned release and are not recorded in{' '}
-    <b class="zk">Zikaron</b>. The installer says so, and refuses them on
-    mainnet. <b class="zk">Eravon</b>’s command line, Xray and Hysteria are
-    still downloaded and checked by the installer.
+    <b class="zk">Zikaron</b>; the installer says so. It still downloads{' '}
+    <b class="zk">Eravon</b>’s command line, Xray and Hysteria itself and
+    checks each against its pinned hash.
   </p>
 
-  <h2 id="config">The settings file</h2>
+  <h2 id="config-a">Settings for server A</h2>
   <p>
-    Every question the installer asks can also be answered in a file. Start
-    with one: some answers can only be given there, and a resumed install reads
-    the same file again. A Sepolia test might start like this:
+    Every question the installer asks can be answered in a file. Write{' '}
+    <code>/root/sulam.toml</code> on server A. Later runs read the same file
+    again. For a Sepolia test:
   </p>
   <div class="cmd">
     <code>{`[server]
-domain = "<your-domain>"       # leave out for <ip>.sslip.io
+domain = "<shop-domain>"       # leave out for <ip>.sslip.io
+# name = "My Service"          # shown on the buyer pages; default: the domain
 
 [acme]
 accept_terms = true            # you agree to Let's Encrypt's Subscriber Agreement
@@ -138,140 +226,140 @@ accept_terms = true            # you agree to Let's Encrypt's Subscriber Agreeme
 [[split.donations]]            # the upstream maintainers: at least 3% (300 bps) together
 address = "<donation-address>"
 bps = 300
-label = "upstream maintainers"
+label = "Xray (XTLS)"
 
-[[split.contributors]]         # co-owners; asked at the terminal if left out
+[[split.contributors]]         # you and any co-owners; all shares add up to 10000
 address = "<your-wallet>"
 bps = 9700
 
-[[judges]]
-address = "<judge-address>"
+[[judges]]                     # at least one; no default
+address = "<judge-address>"    # or: guild = "galeed:guild:1:0x…"
 label = "Judge"
 
-[[plans]]                      # the defaults
-id = "p100"
+[[plans]]                      # your own plans and prices; Sulam has no default
+id = "basic-30"                # a-z, 0-9 and -; never reused
 title = "100 GB / 30 days"
 gb = 100
 days = 30
 price = "5"                    # in the token chosen with --token
+# order_limit = 50             # orders Eravon opens, then the plan is off sale;
+                               # default 50, 0 for no limit
 
-[[plans]]
-id = "p1"
-title = "1 GB / 30 days"
-gb = 1
-days = 30
-price = "5"`}</code>
+[control]
+rpc_urls = ["<sepolia-rpc-1>", "<sepolia-rpc-2>"]`}</code>
   </div>
-  <p>
-    The maintainers’ receiving addresses are not set by default; they are
-    still open in the proposal. For a Sepolia test, use addresses you control.
-  </p>
+  <ul>
+    <li>
+      <strong>Donation address.</strong> The maintainers’ addresses are listed
+      in the proposal (Revenue split). Today only Xray has published one:{' '}
+      <code>0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee</code>. On Sepolia the
+      tokens have no value. With this address, sulam-check’s L1.2 passes; with
+      an address of your own the install works the same, but L1.2 fails.
+    </li>
+    <li>
+      <strong>Plans.</strong> The plan above is an example, not a default. A
+      plan cannot change once published: to change it, retire it and add a
+      new one with a new id. The confirmation window (3 days) and the refund
+      levels are fixed. A GB is 1024³ bytes, the unit proxy apps show. On
+      mainnet, a price that is low for the chain’s gas gets a warning and a
+      question; it is never refused. Sepolia gives no such warning.
+    </li>
+    <li>
+      <strong>Order limit.</strong> <code>order_limit</code> bounds how much
+      buyer money one plan can put into <b class="zk">Eravon</b>’s contracts.
+      When it is reached, the shop shows the plan as Sold out.
+    </li>
+  </ul>
 
-  <h2 id="run">Run the installer</h2>
-  <p>As root, check the server first. This changes nothing:</p>
+  <h2 id="install-a">Install server A</h2>
+  <p>As root on server A, check the server first. This changes nothing:</p>
   <div class="cmd">
-    <code>/root/sulam-bin/sulam preflight --role all</code>
+    <code>sulam preflight --role control</code>
   </div>
-  <p>Then install the control server and one node on the same server:</p>
+  <p>Then start the install:</p>
   <div class="cmd">
-    <code>/root/sulam-bin/sulam install --role all --network sepolia --token usdc --config /root/sulam.toml --binaries /root/sulam-bin</code>
-  </div>
-  <p>
-    <code>--token usdc</code> or <code>--token usdt</code> picks what buyers pay in
-    (default <code>usdc</code>). It cannot change later: another token needs a new install.
-  </p>
-  <p>
-    Each step records its progress in{' '}
-    <code>/var/lib/sulam/install-state.json</code>. If a step fails or stops,
-    fix the cause and continue from that step:
-  </p>
-  <div class="cmd">
-    <code>sulam install --resume</code>
+    <code>sulam install --role control --network sepolia --token usdc --config /root/sulam.toml --binaries /root/sulam-bin</code>
   </div>
   <p>
-    Before each on-chain transaction it sends (in steps 7 and 9), the
-    installer shows what it will send and asks yes or no.
+    <code>--token usdc</code> or <code>usdt</code> is what buyers pay in. It
+    cannot change later. Each step records its progress in{' '}
+    <code>/var/lib/sulam/install-state.json</code>. When a step stops, fix
+    the cause and run <code>sulam install --resume</code>; it continues from
+    that step with the same settings file. Before each on-chain transaction
+    (steps 7 and 9) the installer shows it and asks yes or no.
   </p>
-
-  <h2 id="steps">The steps</h2>
   <ol>
     <li>
-      <strong>Download and verify.</strong> Fetches Sulam, the{' '}
-      <code>eravon</code> command line, Xray and Hysteria at the versions the
-      release pins, and checks each file’s SHA-256.
+      <strong>Download and verify.</strong> Takes <code>sulam-control</code>{' '}
+      and <code>sulam-node</code> from <code>--binaries</code>, downloads the{' '}
+      <code>eravon</code> command line, Xray and Hysteria, and checks each
+      file’s SHA-256.
     </li>
     <li>
-      <strong>System.</strong> Makes a <code>sulam</code> user, the systemd
-      services and Sulam’s own nftables table. It opens 443/tcp, 443/udp, 80/tcp
-      and 8443/tcp, blocks outbound port 25, drops port-forwarded traffic (so{' '}
-      <code>docker run -p</code> ports do not work), and limits connections per
-      source. It never flushes your existing rules. It warns if ufw or
-      firewalld is active.
+      <strong>System.</strong> A <code>sulam</code> user, the systemd units,
+      and Sulam’s nftables table: outbound port 25 blocked, port-forwarded
+      traffic dropped (so <code>docker run -p</code> ports do not work),
+      per-source connection limits. Your own rules are kept. It links{' '}
+      <code>sulam-control</code> into <code>/usr/local/bin</code>.
     </li>
     <li>
-      <strong>Domain and TLS.</strong> Uses your domain, or{' '}
-      <code>&lt;ip&gt;.sslip.io</code>, and warns if the name does not point to
-      this server. It asks you to agree to Let’s Encrypt’s Subscriber Agreement,
-      then gets a certificate. No contact email is sent.
+      <strong>Domain and TLS.</strong> Gets a Let’s Encrypt certificate for
+      the shop’s domain. No contact email is sent.
     </li>
     <li>
       <strong>Seller key.</strong> Creates the <b class="zk">Eravon</b> seller
-      key on the server. Its 12 recovery words are shown <strong>once</strong>.
-      Write them on paper; the installer then asks for three of them. They are
-      not stored anywhere. Anyone who has them controls the seller key.
+      key on the server. Its 12 recovery words are shown{' '}
+      <strong>once</strong>. Write them on paper; the installer asks for three
+      of them back. They are stored nowhere. Anyone who has them controls the
+      seller key.
     </li>
     <li>
       <strong>Funding.</strong> Shows the seller address and waits until it
-      holds ETH for gas and the service's token (USDC or USDT) for judge fees and deposits. The defaults on
-      Sepolia are 0.05 ETH and 25 of the token. On Sepolia it lists faucets for USDC. Ctrl-C
-      stops the wait; <code>--resume</code> waits again.
+      holds ETH for gas and the token for judge fees and deposits. On Sepolia
+      the defaults are 0.05 ETH and 25 of the token. It lists Sepolia faucets
+      for ETH and USDC (none for test USDT). Ctrl-C stops the wait;{' '}
+      <code>--resume</code> waits again.
     </li>
     <li>
-      <strong>Split and payout key.</strong> Shows the split: the donation share
-      and each co-owner’s share. It asks for co-owners if the file lists none.
-      The installer cannot deploy the split yet, so it stops and prints the
-      exact <code>forge create</code> command. Deploy it from a key of your own
-      (the split has no owner, so the key does not matter; it needs about 0.01
-      Sepolia ETH). Put <code>address = "&lt;split-address&gt;"</code> under{' '}
-      <code>[split]</code> in the file and run <code>--resume</code>. The
-      installer checks the split’s code hash, token and shares, and makes it
-      the <b class="zk">Eravon</b> payout address. Then it creates the{' '}
-      <strong>payout key</strong> and shows its address (see{' '}
-      <a href="#payout">Fund the payout key</a>).
+      <strong>Split.</strong> Shows the donation share and each co-owner’s
+      share. The first time, it stops and prints the exact{' '}
+      <code>forge create</code> command for your split. See{' '}
+      <a href="#split">Deploy the split</a>. Once it has the split, it makes
+      the split the <b class="zk">Eravon</b> payout address and creates the{' '}
+      <strong>payout key</strong> (see <a href="#payout">Fund the payout key</a>).
     </li>
     <li>
       <strong>Vault and opening.</strong> Sets how much of the token{' '}
       <b class="zk">Eravon</b> may draw from the vault for judge fees and
-      deposits (25 by default). Turns off “open on payment”, so every paid
-      order is screened first.
+      deposits (25 by default), and turns off “open on payment”, so every paid
+      order is screened first. This sends a transaction.
     </li>
     <li>
-      <strong>Judges.</strong> Adds the judges and guilds from the file, or asks
-      for a judge’s address and a name for it.
+      <strong>Judges.</strong> Adds the judges and guilds from the file, or
+      asks for one judge’s address. This sends nothing.
     </li>
     <li>
-      <strong>Plans.</strong> Publishes each plan in the file as an{' '}
-      <b class="zk">Eravon</b> product, each after its own yes: a 1-hour delivery window, a 3-day
-      confirmation window, and refund levels of 0%, 25%, 50%, 75% and 100%. A
-      GB is 1024³ bytes, the unit proxy apps show. Yearly plans are not set up
-      by the installer.
+      <strong>Plans.</strong> Publishes each plan as an{' '}
+      <b class="zk">Eravon</b> product, each after its own yes: a 1-hour
+      delivery window, a 3-day confirmation window and refund levels of 0%,
+      25%, 50%, 75% and 100%. If the file lists no plan, the step stops and
+      shows a block to fill in.
     </li>
     <li>
-      <strong>Start and check.</strong> Asks for one or more JSON-RPC endpoints
-      for the chain; the control server reads who paid each order through them,
-      to screen every payer. It installs the daily sanctions-list timer and
-      fetches the list once. It starts the services and joins the node. Then it
-      checks that VLESS and Hysteria listen, the subscription URL answers and
-      the order watcher reads the chain. Only after these checks pass does it
-      turn on the daily payout timer and turn on sending: from then on the
-      server opens, delivers, refunds and releases orders with the seller key.
+      <strong>Start and check.</strong> Writes the control server’s config
+      with your RPC endpoints (asked here if the file has none), turns on the
+      daily sanctions-list fetch and the daily payout, starts the control
+      server, and checks that the subscription URL answers and the order
+      watcher reads the chain. Only then does it turn on sending: from then on
+      the server opens, delivers, refunds and releases orders with the seller
+      key.
     </li>
     <li>
       <strong>Done.</strong> Prints the shop page,{' '}
-      <code>https://&lt;your-domain&gt;:8443/</code>, where buyers start. It
-      also prints the plan’s own <b class="zk">Eravon</b> link; buyers who pay
-      through it are not brought back to the shop. It prints the seller address
-      and where the settings are kept.
+      <code>https://&lt;shop-domain&gt;:8443/</code>, where buyers start; each
+      plan’s own <b class="zk">Eravon</b> link (buyers who pay through it do
+      not come back to the shop); the seller address; and where the settings
+      are kept.
     </li>
   </ol>
   <p>
@@ -279,80 +367,243 @@ price = "5"`}</code>
     install still finishes, but every paid order waits for you in{' '}
     <code>sulam-control queue</code> until the cause is fixed.
   </p>
+
+  <h2 id="split">Deploy the split</h2>
   <p>
-    Extra nodes on other servers (<code>--role node --join &lt;token&gt;</code>)
-    are not finished yet: the installer runs only steps 1 and 2 for them.
+    The split is the contract that receives the released payments and pays
+    the donation and each co-owner their share. It has no owner, so it does
+    not matter which key deploys it. Use a Sepolia key of your own with about
+    0.01 Sepolia ETH. Never use the seller key.
   </p>
+  <ol>
+    <li>
+      When step 6 stops, it prints a <code>forge create</code> command with
+      your token and shares filled in. Copy it.
+    </li>
+    <li>
+      On the machine where you built Sulam, in the same clone:
+      <div class="cmd">
+        <code>{`cd sulam
+nix --extra-experimental-features 'nix-command flakes' develop
+cd contracts/split
+# paste the forge create command step 6 printed, with your RPC URL in it`}</code>
+      </div>
+      <p>
+        <code>forge</code> comes with the pinned Nix shell. Its first run
+        downloads the Solidity compiler 0.8.28. The command has{' '}
+        <code>--interactive</code>: forge asks for the private key, so it is
+        not on the command line or in your shell history.
+      </p>
+    </li>
+    <li>
+      forge prints <code>Deployed to: 0x…</code> and{' '}
+      <code>Transaction hash: 0x…</code>. Add both to{' '}
+      <code>/root/sulam.toml</code> on server A, under <code>[split]</code>:
+      <div class="cmd">
+        <code>{`[split]
+address = "<Deployed to>"
+tx = "<Transaction hash>"`}</code>
+      </div>
+      <p>
+        Both are needed. Keep the <code>[[split.donations]]</code> and{' '}
+        <code>[[split.contributors]]</code> exactly as they were when you
+        deployed.
+      </p>
+    </li>
+    <li>
+      Run <code>sulam install --resume</code>. The installer checks the
+      split’s code hash, proves from that transaction that the split was made
+      by sulam-split’s own creation code with your token and shares, and
+      reads them back. It sends no transaction for this.
+    </li>
+  </ol>
+
+  <h2 id="node">Add server B as a node</h2>
+  <p>
+    Server B joins the control server with a one-time token. Do this after
+    server A’s install has finished.
+  </p>
+  <ol>
+    <li>
+      On server A, make a join token:
+      <div class="cmd">
+        <code>sulam-control node add --name &lt;label&gt;</code>
+      </div>
+      <p>
+        It prints one line, the token. It works once, for 1 hour. Add{' '}
+        <code>--trial</code> to make it a trial node, and{' '}
+        <code>--region "&lt;text&gt;"</code> to name its location for buyers
+        (see <a href="#daily">Day-to-day commands</a>).
+      </p>
+    </li>
+    <li>
+      On server B, write <code>/root/sulam.toml</code>:
+      <div class="cmd">
+        <code>{`[acme]
+accept_terms = true            # Let's Encrypt, for the node's own certificate
+
+[node]
+domain = "<node-domain>"       # leave out on Sepolia for <ip>.sslip.io
+# site = "library"             # a mirror of free documentation, or a folder
+                               # of your own pages; Sepolia shows a
+                               # placeholder page if neither is set
+ip_check = "blacklists"        # step 0 checks this IP against DNS blacklists`}</code>
+      </div>
+    </li>
+    <li>
+      On server B, check it, then install:
+      <div class="cmd">
+        <code>{`sulam preflight --role node
+sulam install --role node --network sepolia --join - --config /root/sulam.toml --binaries /root/sulam-bin`}</code>
+      </div>
+      <p>
+        With <code>--join -</code> the installer waits for the token on the
+        first line: paste it and press Enter. This keeps the token out of the
+        process list and your shell history.
+      </p>
+    </li>
+  </ol>
+  <p>
+    A node runs steps 0–2, 10 and 11. Step 10 joins it to the control
+    server, starts it, and waits up to 3 minutes for its Let’s Encrypt
+    certificate: Xray and Hysteria start only once it has it. Then it checks
+    that 443/tcp and 443/udp listen, that its site answers, and that port 80
+    redirects to <code>https://&lt;node-domain&gt;/</code>. On server A,{' '}
+    <code>sulam-control node list</code> then shows the node, and
+    subscriptions list it.
+  </p>
+  <p>
+    If the token ran out, make a new one on server A and run{' '}
+    <code>sulam install --resume --join -</code> on server B. A node that has
+    joined needs no token again.
+  </p>
+
+  <h2 id="one">One server instead</h2>
+  <p>
+    For a quick test, the control server and one node can share a server:
+    use <code>--role all</code> instead of <code>--role control</code>, with
+    the same settings file plus a <code>[node]</code> table. It needs ports
+    80/tcp, 443/tcp, 443/udp and 8443/tcp. On Sepolia one public IP is
+    allowed. On mainnet <code>--role all</code> needs two public IPs on the
+    server, <code>[server] ip</code> for the shop and <code>[node] ip</code>{' '}
+    for the node, and is refused with one.
+  </p>
+  <div class="cmd">
+    <code>sulam install --role all --network sepolia --token usdc --config /root/sulam.toml --binaries /root/sulam-bin</code>
+  </div>
 
   <h2 id="payout">Fund the payout key</h2>
   <p>
-    Once a day, when the split holds 50 of the token or more (a setting,{' '}
-    <code>[split] payout_threshold</code>), a short run of the control server
-    pays the split out: it calls <code>distribute()</code> and then{' '}
+    Once a day, when the split holds 50 of the token or more
+    (<code>[split] payout_threshold</code>), a short run of the control
+    server pays the split out: it calls <code>distribute()</code> and then{' '}
     <code>withdraw</code> for each recipient owed something.
   </p>
   <ul>
     <li>
-      These transactions come from the payout key, a key of its own made in
-      step 6. It is stored in <code>/etc/sulam/control/payout.key</code>,
-      readable by root only. Only the daily payout run receives it; the server
-      that faces the internet never holds it.
+      These transactions come from the payout key that step 6 made. Its
+      address is shown in step 6 and step 10. It is kept in{' '}
+      <code>/etc/sulam/control/payout.key</code>, readable by root only. The
+      server that faces the internet never holds it.
     </li>
     <li>
-      Send a little ETH to the payout key’s address, for gas. It never needs
-      anything else. The split pays only its fixed recipients, so this key
-      cannot move the revenue anywhere else.
+      Send a little Sepolia ETH to the payout key’s address, for gas. It
+      never needs anything else: the split pays only its fixed recipients,
+      so this key cannot move the revenue anywhere else.
     </li>
     <li>
       If the key runs short of gas, nothing is sent and{' '}
-      <code>sulam-control queue</code> warns you. A withdrawal that would fail,
-      such as for a frozen recipient, is skipped and shown to you.
+      <code>sulam-control queue</code> says so.
     </li>
     <li>
-      A rerun of the installer keeps the key it made. Do not delete the file:
-      ETH may already sit on its address.
+      Do not delete the key file: ETH may already be on its address. A rerun
+      of the installer keeps it.
     </li>
   </ul>
-  <p>
-    Anyone may call <code>distribute()</code> and <code>withdraw</code>, so a
-    recipient can also withdraw their own share at any time.
-  </p>
 
   <h2 id="check">Check that it works</h2>
-  <p>Step 10 checks the services itself. Then test the whole path by hand on Sepolia:</p>
+  <p>
+    Step 10 checks the services itself. Then test the whole path on Sepolia,
+    with a test wallet in the <b class="zk">Eravon</b> app (see the{' '}
+    <a href={pageHref('en', 'buy')}>Buyer guide</a>):
+  </p>
   <ol>
     <li>
-      Buy the plan from the shop page with a test wallet in the{' '}
-      <b class="zk">Eravon</b> app, as in the{' '}
-      <a href={pageHref('en', 'buy')}>Buyer guide</a>.
+      Buy a plan from the shop page. Once the judge has accepted the case
+      and the order is delivered, the order page shows the subscription
+      link. If it waits, see{' '}
+      <a href="#trouble">When something goes wrong</a>.
     </li>
-    <li>Add the subscription link to Clash, sing-box or v2rayN, and check it works.</li>
-    <li>Within 3 days, check that the 10% cap holds.</li>
-    <li>Press Refund, and check that the link stops working.</li>
+    <li>Add the link to Clash, sing-box or v2rayN, and check it works.</li>
     <li>
-      On a second order, keep it in the <b class="zk">Eravon</b> app, and check
-      that the payment is released and the cap lifts.
+      During the 3-day window, check that traffic stops at 10% of the plan.
+    </li>
+    <li>Press Refund on the order page, and check that the link stops working.</li>
+    <li>
+      Buy a second order. Either wait until the 3 days have passed, or press{' '}
+      <strong>Keep and unlock</strong> on the order page. Check that the
+      payment is released to the split and the full plan opens.
     </li>
     <li>
-      Run <code>sulam-control queue</code> and check that the sanctions list is
-      fresh and the payout is not short of gas.
+      Run <code>sulam-control queue</code> and check that the sanctions list
+      is fresh and the payout key has gas.
     </li>
   </ol>
+  <p>
+    Then check the shop as a buyer would, with{' '}
+    <a href={withBase('check/')}>sulam-check</a>. It reads the chain only.
+    On the command line, from the clone where you built Sulam:
+  </p>
+  <div class="cmd">
+    <code>{`nix --extra-experimental-features 'nix-command flakes' develop
+pnpm install
+node apps/check/src/cli.ts --chain sepolia --link '<eravon link>'`}</code>
+  </div>
+  <p>
+    The <b class="zk">Eravon</b> link is the one step 11 printed for a plan.
+    Add <code>--lang zh</code> for Chinese. It exits 0 when every check is
+    met, 1 when one is not, and 2 when it could not check. On Sepolia it
+    compares against values built from this repository, labelled “Sepolia
+    preview: not a Zikaron record”. <strong>L1.2</strong> checks that the
+    donation is at least 3% and goes to the maintainers’ published
+    addresses. If your test split donates to an address of your own, L1.2
+    fails. That is expected for a test; on a real service it must pass.
+  </p>
 
   <h2 id="daily">Day-to-day commands</h2>
   <p>
-    Run these as root, for example <code>sudo sulam-control queue</code>.
-    Each answers in JSON. No answer
-    holds a buyer’s address.
+    Run these as root on server A. <code>sulam-control</code> answers in
+    JSON; no answer holds a buyer’s address.
   </p>
   <dl>
     <div>
       <dt><code>sulam-control queue</code></dt>
       <dd>
-        Orders waiting for your decision, each with its reason (a sanctions-list
-        match, a missing or stale list, payers that could not be read, or an
-        unknown plan). It also shows whether sending is on, and the state of the
-        sanctions list and the daily payout.
+        <p>What needs you:</p>
+        <ul>
+          <li>
+            Orders waiting for a decision, with their flag:{' '}
+            <code>sanctions_list_match</code>, a missing or old list, or{' '}
+            <code>payer_unread</code> (the payers could not be read; such an
+            order has <code>"rescreen": true</code> and is screened again
+            every 5 minutes).
+          </li>
+          <li>
+            Orders with a note: <code>refund_owed</code> (the buyer takes the
+            money back with Take back in the <b class="zk">Eravon</b> app),{' '}
+            <code>refund_stuck</code>, <code>judge_not_accepted</code>, and
+            others.
+          </li>
+          <li>
+            <code>offers_expiring</code>: plans whose offer expires within 7
+            days (<code>expires_soon</code>) or has left the shop
+            (<code>off_sale</code>, 1 day before it expires).
+          </li>
+          <li>
+            Whether sending is on, the sanctions list’s age, the last daily
+            payout and the payout key’s gas, and the trial nodes.
+          </li>
+        </ul>
       </dd>
     </div>
     <div>
@@ -360,29 +611,125 @@ price = "5"`}</code>
       <dd>Every order, with its status and its transactions.</dd>
     </div>
     <div>
-      <dt><code>sulam-control approve &lt;id&gt; --plan &lt;plan&gt;</code></dt>
+      <dt><code>sulam-control approve &lt;id&gt; [--plan &lt;plan&gt;]</code></dt>
       <dd>
         Clears a waiting order, so it is opened and delivered. Give{' '}
-        <code>--plan</code> (the plan’s id, such as <code>p100</code>) when the
-        server does not know which plan the order is for.
+        <code>--plan</code> when the server does not know which plan the
+        order is for.
       </dd>
     </div>
     <div>
       <dt><code>sulam-control reject &lt;id&gt;</code></dt>
       <dd>
-        The order is never opened. Once its opening window ends, the buyer
-        takes the money back through the escrow in the <b class="zk">Eravon</b>{' '}
-        app. A sanctions match is handled this
-        way; see{' '}
-        <a href={`${pageHref('en', 'operators')}#sanctions`}>Sanctions screening</a>{' '}
-        for the open legal question.
+        The order is never opened. When its opening window ends, the buyer
+        takes the money back through the escrow. See{' '}
+        <a href={`${pageHref('en', 'operators')}#sanctions`}>Sanctions screening</a>.
       </dd>
     </div>
     <div>
       <dt><code>sulam-control send off</code> / <code>send on</code></dt>
       <dd>
-        Stops or restarts the server’s transactions. While sending is off, the
-        server only reads the chain, and orders that need a transaction wait.
+        Stops or restarts the server’s transactions. While sending is off,
+        orders that need a transaction wait.
+      </dd>
+    </div>
+    <div>
+      <dt><code>sulam-control node add</code> / <code>node list</code></dt>
+      <dd>
+        <code>node add --name &lt;label&gt; [--trial] [--region &lt;text&gt;]</code>{' '}
+        makes a join token for a new node. <code>node list</code> shows each
+        node, whether it is up, and its trial mark and region.{' '}
+        <code>node set &lt;node_id&gt; --trial on|off</code> or{' '}
+        <code>--region &lt;text&gt;</code> changes them. During the refund
+        window a subscription lists only trial nodes, if you marked any.
+      </dd>
+    </div>
+    <div>
+      <dt><code>sulam plan list</code></dt>
+      <dd>
+        Each plan: its id, size, days and price, whether it is for sale,
+        retired or revoked, its offer’s expiry, and its running orders.
+      </dd>
+    </div>
+    <div>
+      <dt><code>sulam plan add --id &lt;id&gt; --title &lt;text&gt; --gb &lt;n&gt; --days &lt;n&gt; --price &lt;amount&gt; [--order-limit &lt;n&gt;]</code></dt>
+      <dd>
+        Publishes a new plan (after your yes), adds it to{' '}
+        <code>sulam.toml</code>, and lists it last in the shop. An id is used
+        once, ever.
+      </dd>
+    </div>
+    <div>
+      <dt><code>sulam plan retire &lt;id&gt;</code></dt>
+      <dd>
+        Takes the plan off the shop and revokes its offer (after your yes).
+        Orders already paid keep working. The last plan for sale needs{' '}
+        <code>--last</code>.
+      </dd>
+    </div>
+  </dl>
+
+  <h2 id="trouble">When something goes wrong</h2>
+  <dl>
+    <div>
+      <dt>The installer stops</dt>
+      <dd>
+        It says which step failed and why. Fix the cause, then run{' '}
+        <code>sulam install --resume</code> (with{' '}
+        <code>--binaries /root/sulam-bin</code> if you rebuilt). Steps already
+        done are not run again, and no transaction is sent twice.
+      </dd>
+    </div>
+    <div>
+      <dt>You changed sulam.toml</dt>
+      <dd>
+        Run <code>sulam install --resume</code>. New plans are published, and
+        a changed <code>[control] rpc_urls</code>, <code>[server] name</code>,{' '}
+        <code>[split] payout_threshold</code> or <code>[node]</code> is
+        written again: the installer names what changed and runs steps 10 and
+        11 again. To add or retire one plan, <code>sulam plan</code> is
+        quicker.
+      </dd>
+    </div>
+    <div>
+      <dt>Orders wait with <code>payer_unread</code></dt>
+      <dd>
+        No RPC endpoint could read who paid. Check that{' '}
+        <code>[control] rpc_urls</code> lists working Sepolia endpoints that
+        serve <code>eth_getLogs</code> 7 days back, add another, and run{' '}
+        <code>sulam install --resume</code>. The orders are screened again
+        every 5 minutes. You can also decide one by hand with{' '}
+        <code>approve</code> or <code>reject</code>.
+      </dd>
+    </div>
+    <div>
+      <dt>The judge does not accept</dt>
+      <dd>
+        An order stays undelivered while its judge has not accepted the case.
+        If the judge never does, the order is refunded in full and{' '}
+        <code>queue</code> shows <code>judge_not_accepted</code> until the
+        refund is sent. Check that your judge is online. Step 8 adds the
+        judges of <code>sulam.toml</code> once: Sulam has no command yet to
+        add another judge after the install.
+      </dd>
+    </div>
+    <div>
+      <dt>A plan needs re-signing</dt>
+      <dd>
+        The judge published new terms after the plan was signed. Sulam cannot
+        re-sign it from the command line, and does not show this itself yet.
+        Retire the plan and add it again under a new id:{' '}
+        <code>sulam plan retire &lt;id&gt;</code>, then{' '}
+        <code>sulam plan add --id &lt;new-id&gt; …</code>.
+      </dd>
+    </div>
+    <div>
+      <dt>The node waits for its certificate</dt>
+      <dd>
+        Check that the node’s domain points to server B and that 80/tcp is
+        open in the provider’s firewall. <code>systemctl status
+        sulam-node</code> shows why it waits. Then run{' '}
+        <code>sulam install --resume</code> on server B.
       </dd>
     </div>
   </dl>
