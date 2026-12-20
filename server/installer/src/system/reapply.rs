@@ -550,6 +550,12 @@ mod tests {
             &[Step::Download, Step::System, Step::Start, Step::Done],
         );
         let root = t.root();
+        let mut state = state;
+        // Step 10 recorded what it wrote: only step 2 is applied again.
+        state.start_settings = Some(crate::install::start_settings(
+            Role::Node,
+            &crate::config::Config::default(),
+        ));
         state.save(&root.path(paths::STATE)).unwrap();
         age(
             &unit_path(&t, units::NODE),
@@ -819,5 +825,74 @@ mod tests {
         reapply_with(&t, &state, &mut r).unwrap();
         assert!(effects(&r).is_empty(), "{:?}", r.calls);
         assert!(!root.path(paths::PAYOUT_DIR).exists());
+    }
+
+    /// An install from before the seller-key helper and before step 10
+    /// recorded its settings: one `--resume` moves the data root and the
+    /// payout's status, then runs steps 10 and 11 again, which start the
+    /// helper and the control server themselves.
+    #[test]
+    fn a_resume_moves_the_data_root_and_runs_steps_10_and_11_again() {
+        let (t, state) = set_up(
+            "reapply-move-resume",
+            Role::Control,
+            Step::for_role(Role::Control),
+        );
+        let root = t.root();
+        old_eravon(&t);
+        old_payout(&t);
+        // old_payout wrote a config already pointed at the helper; an old
+        // install's names the old data root.
+        let config = root.path(paths::CONTROL_CONFIG);
+        let text = fs::read_to_string(&config)
+            .unwrap()
+            .replace(
+                "/var/lib/sulam/eravon/eravon",
+                "/var/lib/sulam/control/eravon",
+            )
+            .replace(", \"helper_socket\": \"/run/sulam-eravon/eravon.sock\"", "");
+        fs::write(&config, text).unwrap();
+        assert!(state.start_settings.is_none());
+        state.save(&root.path(paths::STATE)).unwrap();
+        let state = crate::install::prepare(&crate::install::Start::Resume, &root).unwrap();
+        let mut r = Script::new(|cmd| match cmd {
+            "systemctl is-active --quiet sulam-payout.service" => Output::code(3, ""),
+            c => installed(c),
+        });
+        let mut ran = Vec::new();
+        crate::install::run(state, &root, &mut r, reapply, |s, ctx| {
+            // Step 10 finds the move done.
+            assert!(!ctx.root.path(paths::ERAVON_MOVE_MARK).exists());
+            assert!(ctx.root.path(paths::ERAVON_DATA).join("vault.bin").exists());
+            ran.push(s);
+            Ok(())
+        })
+        .unwrap();
+        // Step 9 too here: this test's state has no plan published.
+        assert!(ran.ends_with(&[Step::Start, Step::Done]), "{ran:?}");
+        // Stopped for the move; step 10, not the move, starts them again.
+        assert!(
+            r.calls
+                .iter()
+                .any(|c| c == "systemctl stop sulam-control.service")
+        );
+        assert!(
+            !r.calls
+                .iter()
+                .any(|c| c.starts_with("systemctl enable") || c.starts_with("systemctl start"))
+        );
+        let config: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+        assert_eq!(config["eravon"]["data"], paths::ERAVON_DATA);
+        assert_eq!(config["eravon"]["helper_socket"], paths::ERAVON_SOCKET);
+        assert_eq!(config["payout"]["dir"], paths::PAYOUT_DIR);
+        assert!(root.path(paths::PAYOUT_DIR).join("payout.status").exists());
+        assert!(
+            root.path(paths::ERAVON_HOME)
+                .join(".local/share/ERAVON/.eravon-desk.d")
+                .exists()
+        );
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert!(saved.start_settings.is_some());
     }
 }

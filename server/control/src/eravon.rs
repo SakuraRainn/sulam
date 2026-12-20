@@ -197,9 +197,41 @@ pub struct Pasted {
     pub case_id: String,
     pub buyer_key: String,
     pub open_by: u64,
-    /// The product opens on payment: this run may have opened the order
-    /// before screening (`opens`, CLI-SCHEMA.md:1287).
+    /// The vault was open, so the run's poll followed the product's own
+    /// Open on payment setting (`Opens::Own`) instead of only reading
+    /// (`Opens::Read`): ../eravon v0.1.5 crates/app/src/house/orders/list.rs
+    /// `paste` (`opens: opens != Opens::Read`). It does not say that the
+    /// order was opened: with the setting off nothing is sent
+    /// (crates/eravon-watch/src/send.rs `tick`, `OPEN_OFF_NOTE`). Context
+    /// only; see [`Pasted::opened`].
     pub opens: bool,
+    /// The order's state after the run's poll (`state`, CLI-SCHEMA.md:1287;
+    /// crates/eravon-watch/src/order.rs `State::word`): `awaiting`, `short`,
+    /// `ready`, `pending-consent`, `price-stale`, `deposit-short`,
+    /// `blocked`, `await-prev`, `deployed`, `expired`, `revoked`,
+    /// `cancelled`. Empty when the answer has none.
+    pub state: String,
+    /// The hash of what the run's poll sent, if it sent anything (`sent`,
+    /// CLI-SCHEMA.md:1287; crates/eravon-cli/src/seller/terms.rs
+    /// `pasted_rows`): the opening (`init`), or for an order already open a
+    /// judge redraw, or for one that can no longer open the send-back
+    /// (send.rs `tick`, `draw`).
+    pub sent: Option<String>,
+}
+
+impl Pasted {
+    /// The order contract is open after this paste. Of the state words only
+    /// `deployed` means opened (crates/eravon-watch/src/order.rs
+    /// `State::word`; `tick` sets it once the opening landed or the chain
+    /// shows it open). Without a state, anything sent counts as opened.
+    /// Whether it was opened before screening is for the caller to judge:
+    /// an order this server opened reads `deployed` too.
+    pub fn opened(&self) -> bool {
+        match self.state.as_str() {
+            "" => self.sent.is_some(),
+            s => s == "deployed",
+        }
+    }
 }
 
 /// What `seller-watch --id` answers (pre-opening state of one order).
@@ -552,6 +584,12 @@ impl Eravon {
             buyer_key: str_of(&v, "buyerKey"),
             open_by: v.get("openBy").and_then(Value::as_u64).unwrap_or(0),
             opens: v.get("opens").and_then(Value::as_bool) == Some(true),
+            state: str_of(&v, "state"),
+            sent: v
+                .get("sent")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(String::from),
         })
     }
 
@@ -1067,6 +1105,41 @@ pub(crate) mod tests {
             timeout_secs: 10,
             helper_socket: None,
         }
+    }
+
+    /// `opens` is no sign of an opening; `deployed` is, and without a state
+    /// anything sent (crates/eravon-watch/src/order.rs `State::word`).
+    #[test]
+    fn opened_reads_the_state_not_opens() {
+        let p = |state: &str, sent: Option<&str>| Pasted {
+            id: "o".into(),
+            instance: "0x1".into(),
+            case_id: String::new(),
+            buyer_key: String::new(),
+            open_by: 0,
+            opens: true,
+            state: state.into(),
+            sent: sent.map(String::from),
+        };
+        for s in [
+            "awaiting",
+            "short",
+            "ready",
+            "pending-consent",
+            "price-stale",
+            "deposit-short",
+            "blocked",
+            "await-prev",
+            "expired",
+            "revoked",
+            "cancelled",
+        ] {
+            assert!(!p(s, None).opened(), "{s}");
+        }
+        assert!(!p("expired", Some("0xe")).opened(), "a send-back");
+        assert!(p("deployed", None).opened());
+        assert!(p("deployed", Some("0xd")).opened());
+        assert!(p("", Some("0xd")).opened() && !p("", None).opened());
     }
 
     #[tokio::test]

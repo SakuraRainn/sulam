@@ -294,6 +294,7 @@ pub fn run_with<E: Into<Stop>>(
         sulam_core::outln!("The install state now records plans by id.");
     }
     reopen_plans(&mut ctx.state, &ctx.config);
+    reopen_start(&mut ctx.state, &ctx.config);
     ctx.save()?;
     // Before step 2's files: the units run these programs.
     refresh(&mut ctx).map_err(|e| {
@@ -339,6 +340,10 @@ pub fn run_with<E: Into<Stop>>(
             Stop::Waiting(m) => Stop::Waiting(format!("{step} waits: {m}")),
         })?;
         ctx.state.mark_done(step);
+        if step == Step::Start {
+            // What step 10 has now written, so a later run sees a change.
+            ctx.state.start_settings = Some(start_settings(ctx.state.role(), &ctx.config));
+        }
         ctx.save()?;
         sulam_core::outln!("{step}: done.");
         if step == Step::System {
@@ -385,14 +390,116 @@ fn reopen_why(state: &State, config: &Config) -> Option<&'static str> {
     }
 }
 
-/// The steps of the role this run will run: those not done, and steps
-/// 9–11 again when [`reopen_plans`] reopens them.
+/// Steps 10 and 11 again when a setting of sulam.toml that step 10 writes
+/// into the control server's config or the node's changed since step 10
+/// last ran, or was not recorded
+/// (docs/design/installer.md#a-changed-sulamtoml). Step 10 sends no
+/// transaction, so running it again is safe. Nothing else is reopened.
+fn reopen_start(state: &mut State, config: &Config) {
+    let Some(why) = start_why(state, config) else {
+        return;
+    };
+    sulam_core::outln!("{why}: running steps 10–11 again.");
+    for s in RESTARTED {
+        state.unmark_done(s);
+    }
+}
+
+/// The steps [`reopen_start`] runs again.
+const RESTARTED: [Step; 2] = [Step::Start, Step::Done];
+
+/// Why steps 10–11 run again on this run, if they do (see
+/// [`reopen_start`]).
+fn start_why(state: &State, config: &Config) -> Option<String> {
+    if !state.is_done(Step::Start) {
+        return None;
+    }
+    let now = start_settings(state.role(), config);
+    let Some(was) = &state.start_settings else {
+        return Some("The sulam.toml settings step 10 last wrote are not recorded".into());
+    };
+    let changed: Vec<&str> = now
+        .iter()
+        .filter(|(table, digest)| was.get(*table) != Some(digest))
+        .map(|(table, _)| table.as_str())
+        .collect();
+    (!changed.is_empty()).then(|| {
+        format!(
+            "{} in sulam.toml changed since step 10 last ran",
+            changed.join(", ")
+        )
+    })
+}
+
+/// The settings of sulam.toml that step 10 writes, by table, each as the
+/// SHA-256 of its values: what the control server's config takes from the
+/// file (`[server] name` and `ip`, `[control] rpc_urls`, `[split]
+/// payout_threshold`; the plans have their own check, [`reopen_plans`]),
+/// and what the node is joined or configured with (`[node]` but its step-0
+/// `ip_check`, `[acme] directory`, and on a node `[server] public_ip`).
+/// Only the tables the role's step 10 reads.
+pub fn start_settings(role: Role, config: &Config) -> std::collections::BTreeMap<String, String> {
+    use serde_json::json;
+    let ip = |a: Option<std::net::IpAddr>| a.map(|a| a.to_string());
+    let mut out = std::collections::BTreeMap::new();
+    let mut put = |table: &str, v: serde_json::Value| {
+        out.insert(
+            table.to_string(),
+            download::sha256(v.to_string().as_bytes()),
+        );
+    };
+    let shop = matches!(role, Role::All | Role::Control);
+    let node = matches!(role, Role::All | Role::Node);
+    let server = &config.server;
+    if shop {
+        put(
+            "[server]",
+            json!({
+                "name": server.name,
+                "ip": ip(server.ip),
+                // The node's address when [node] ip is not set.
+                "public_ip": if node { ip(server.public_ip) } else { None },
+            }),
+        );
+        put("[control]", json!({ "rpc_urls": config.control.rpc_urls }));
+        put(
+            "[split]",
+            json!({ "payout_threshold": config.split.payout_threshold }),
+        );
+    } else {
+        put("[server]", json!({ "public_ip": ip(server.public_ip) }));
+    }
+    if node {
+        let n = &config.node;
+        put(
+            "[node]",
+            json!({
+                "domain": n.domain,
+                "site": n.site,
+                "site_target": n.site_target,
+                "site_name": n.site_name,
+                "ip": ip(n.ip),
+            }),
+        );
+        put("[acme]", json!({ "directory": config.acme.directory }));
+    }
+    out
+}
+
+/// The steps of the role this run will run: those not done, steps 9–11
+/// again when [`reopen_plans`] reopens them, and steps 10–11 again when
+/// [`reopen_start`] does.
 pub fn steps_to_run(state: &State, config: &Config) -> Vec<Step> {
-    let again = reopen_why(state, config).is_some();
+    let plans = reopen_why(state, config).is_some();
+    let start = start_why(state, config).is_some();
     Step::for_role(state.role())
         .iter()
         .copied()
-        .filter(|s| !state.is_done(*s) || (again && REOPENED.contains(s)))
+        .filter(|s| {
+            !state.is_done(*s)
+                || (plans && REOPENED.contains(s))
+                || (start && RESTARTED.contains(s))
+        })
         .collect()
 }
 
@@ -645,6 +752,8 @@ mod tests {
         for &s in Step::for_role(Role::All) {
             state.mark_done(s);
         }
+        // Step 10 recorded what it wrote.
+        state.start_settings = Some(start_settings(Role::All, &Config::parse(toml).unwrap()));
         setup(&mut state);
         let mut ran = Vec::new();
         run(state, &root, &mut DryRun, no_reapply, |s, _| {
@@ -727,10 +836,188 @@ mod tests {
         for s in [Step::Download, Step::System, Step::Start, Step::Done] {
             state.mark_done(s);
         }
+        state.start_settings = Some(start_settings(Role::Node, &Config::default()));
         run(state, &root, &mut DryRun, no_reapply, |s, _| {
             panic!("{s} ran again")
         })
         .unwrap();
+    }
+
+    const RPC_A: &str = "[control]\nrpc_urls = [\"https://a.example/\"]\n";
+    const RPC_B: &str = "[control]\nrpc_urls = [\"https://a.example/\", \"https://b.example/\"]\n";
+
+    /// A finished install whose step 10 ran with sulam.toml `was`, run
+    /// again with `now` in the file (unattended when `unattended`).
+    /// Answers the steps run and the saved state.
+    fn rerun_with_settings(
+        tag: &str,
+        role: Role,
+        (was, now): (&str, &str),
+        unattended: bool,
+    ) -> (Vec<Step>, State) {
+        let t = TestDir::new(tag);
+        let root = t.root();
+        let cfg = t.0.join("sulam.toml");
+        std::fs::write(&cfg, now).unwrap();
+        let start = Start::Fresh {
+            role,
+            network: Network::Sepolia,
+            token: Token::Usdc,
+            config: Some(cfg),
+        };
+        let mut state = prepare(&start, &root).unwrap();
+        for &s in Step::for_role(role) {
+            state.mark_done(s);
+        }
+        if role != Role::Node {
+            published(&mut state, &["p100"]);
+        }
+        state.unattended = unattended;
+        state.start_settings = Some(start_settings(role, &Config::parse(was).unwrap()));
+        let mut ran = Vec::new();
+        run(state, &root, &mut DryRun, no_reapply, |s, ctx| {
+            assert_eq!(ctx.state.unattended, unattended);
+            ran.push(s);
+            Ok(())
+        })
+        .unwrap();
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        (ran, saved)
+    }
+
+    /// Seen on a test server: a new `[control] rpc_urls` in a finished
+    /// install never reached the control config, as every step was done.
+    #[test]
+    fn a_changed_rpc_url_runs_steps_10_and_11_again_and_is_recorded() {
+        let was = format!("{P100}{RPC_A}");
+        let now = format!("{P100}{RPC_B}");
+        for unattended in [false, true] {
+            let (ran, saved) = rerun_with_settings(
+                &format!("restart-rpc-{unattended}"),
+                Role::All,
+                (&was, &now),
+                unattended,
+            );
+            assert_eq!(ran, [Step::Start, Step::Done], "unattended {unattended}");
+            let now_cfg = Config::parse(&now).unwrap();
+            assert_eq!(
+                saved.start_settings,
+                Some(start_settings(Role::All, &now_cfg))
+            );
+            // The next run finds it recorded: nothing runs.
+            let ran = rerun_finished("restart-rpc-after", &now, |s| {
+                published(s, &["p100"]);
+                s.start_settings = saved.start_settings.clone();
+            });
+            assert!(ran.is_empty(), "{ran:?}");
+        }
+    }
+
+    #[test]
+    fn the_reason_names_the_table_that_changed() {
+        let mut state = State::new(Role::Control, Network::Sepolia, None);
+        state.mark_done(Step::Start);
+        state.start_settings = Some(start_settings(
+            Role::Control,
+            &Config::parse(RPC_A).unwrap(),
+        ));
+        let now = Config::parse(&format!("{RPC_B}[split]\npayout_threshold = \"10\"\n")).unwrap();
+        assert_eq!(
+            start_why(&state, &now).as_deref(),
+            Some("[control], [split] in sulam.toml changed since step 10 last ran")
+        );
+        assert_eq!(start_why(&state, &Config::parse(RPC_A).unwrap()), None);
+        // Before step 10 has run, nothing is reopened.
+        state.unmark_done(Step::Start);
+        assert_eq!(start_why(&state, &now), None);
+    }
+
+    #[test]
+    fn settings_step_10_does_not_write_reopen_nothing() {
+        let was = format!("{P100}{RPC_A}");
+        for (tag, extra) in [
+            ("funding", "[funding]\nmin_eth = \"1\"\n"),
+            ("ip-check", "[node]\nip_check = \"off\"\n"),
+            (
+                "judges",
+                "[[judges]]\naddress = \"0x4444444444444444444444444444444444444444\"\nlabel = \"J\"\n",
+            ),
+            ("terms", "[acme]\naccept_terms = true\n"),
+        ] {
+            let (ran, _) = rerun_with_settings(
+                &format!("restart-none-{tag}"),
+                Role::All,
+                (&was, &format!("{was}{extra}")),
+                false,
+            );
+            assert!(ran.is_empty(), "{tag}: {ran:?}");
+        }
+    }
+
+    #[test]
+    fn each_setting_step_10_writes_reopens_steps_10_and_11() {
+        let base = format!("{P100}{RPC_A}");
+        for (tag, role, extra) in [
+            ("name", Role::All, "[server]\nname = \"Night Owl\"\n"),
+            ("shop-ip", Role::Control, "[server]\nip = \"203.0.113.7\"\n"),
+            (
+                "threshold",
+                Role::All,
+                "[split]\npayout_threshold = \"10\"\n",
+            ),
+            ("node-site", Role::All, "[node]\nsite = \"library\"\n"),
+            (
+                "node-alone",
+                Role::Node,
+                "[node]\nsite_name = \"Field Notes\"\n",
+            ),
+            (
+                "node-ip",
+                Role::Node,
+                "[server]\npublic_ip = \"203.0.113.7\"\n",
+            ),
+            ("acme", Role::Node, "[acme]\ndirectory = \"staging\"\n"),
+        ] {
+            let was = if role == Role::Node {
+                ""
+            } else {
+                base.as_str()
+            };
+            let now = format!("{was}{extra}");
+            let (ran, _) = rerun_with_settings(&format!("restart-{tag}"), role, (was, &now), false);
+            assert_eq!(ran, [Step::Start, Step::Done], "{tag}");
+        }
+        // A control server alone has no node: its [node] is not read.
+        let (ran, _) = rerun_with_settings(
+            "restart-control-node",
+            Role::Control,
+            (&base, &format!("{base}[node]\nsite = \"library\"\n")),
+            false,
+        );
+        assert!(ran.is_empty(), "{ran:?}");
+    }
+
+    /// An install from before step 10 recorded its settings: steps 10 and
+    /// 11 run once, then the settings are recorded.
+    #[test]
+    fn settings_not_recorded_run_steps_10_and_11_once() {
+        let ran = rerun_finished("restart-unrecorded", P100, |s| {
+            published(s, &["p100"]);
+            s.start_settings = None;
+        });
+        assert_eq!(ran, [Step::Start, Step::Done]);
+    }
+
+    #[test]
+    fn steps_to_run_counts_steps_10_and_11_when_a_setting_changed() {
+        let mut s = State::new(Role::Node, Network::Sepolia, None);
+        for step in Step::for_role(Role::Node) {
+            s.mark_done(*step);
+        }
+        s.start_settings = Some(start_settings(Role::Node, &Config::default()));
+        assert!(steps_to_run(&s, &Config::default()).is_empty());
+        let changed = Config::parse("[node]\nsite = \"library\"\n").unwrap();
+        assert_eq!(steps_to_run(&s, &changed), [Step::Start, Step::Done]);
     }
 
     #[test]
