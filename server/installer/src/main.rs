@@ -86,6 +86,26 @@ plan       Adds or retires a plan on the control server, as root
            retire takes a plan off the shop and revokes its offer; orders
              already paid keep working. --last: it is the last plan.";
 
+/// Every command `parse` accepts, besides help. A word not listed here is
+/// refused; the manuals name each one (`tests::the_manuals_name_every_word`).
+const COMMANDS: &[&str] = &["preflight", "install", "hand-back", "ip-check", "plan"];
+
+/// Every option `parse` accepts after a command other than `plan` and
+/// `hand-back`, besides help; refused if not listed, named in the manuals.
+const OPTIONS: &[&str] = &[
+    "--role",
+    "--network",
+    "--token",
+    "--join",
+    "--config",
+    "--resume",
+    "--binaries",
+    "--ip",
+    "--databases",
+    "--unattended",
+    "--adopt",
+];
+
 #[derive(Debug, PartialEq, Eq)]
 enum Cmd {
     Help,
@@ -114,6 +134,9 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
     };
     if matches!(cmd.as_str(), "-h" | "--help" | "help") {
         return Ok(Cmd::Help);
+    }
+    if !COMMANDS.contains(&cmd.as_str()) {
+        return Err(format!("unknown command {cmd:?}"));
     }
     if cmd == "plan" {
         if rest.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
@@ -145,9 +168,14 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
     let mut adopt = false;
     let mut it = rest.iter();
     while let Some(flag) = it.next() {
+        if matches!(flag.as_str(), "-h" | "--help") {
+            return Ok(Cmd::Help);
+        }
+        if !OPTIONS.contains(&flag.as_str()) {
+            return Err(format!("unknown option {flag:?}"));
+        }
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
         match flag.as_str() {
-            "-h" | "--help" => return Ok(Cmd::Help),
             "--role" => {
                 let v = value()?;
                 role = Some(
@@ -897,5 +925,34 @@ mod tests {
                 unattended: false
             })
         );
+    }
+
+    /// The English and the Chinese manual name every command, option and
+    /// choice the parser accepts (docs/man).
+    #[test]
+    fn the_manuals_name_every_word() {
+        let mut words: Vec<String> = COMMANDS.iter().map(|c| c.to_string()).collect();
+        words.extend(OPTIONS.iter().map(|o| o.to_string()));
+        words.extend(plans::COMMANDS.iter().map(|c| format!("plan {c}")));
+        words.extend(plans::ADD_OPTIONS.iter().map(|o| o.to_string()));
+        words.extend(plans::RETIRE_OPTIONS.iter().map(|o| o.to_string()));
+        words.extend(Network::ALL.iter().map(|n| n.name().to_string()));
+        words.extend(Token::ALL.iter().map(|t| t.name().to_string()));
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        for page in ["man8/sulam.8", "zh_CN/man8/sulam.8"] {
+            let path = format!("{}/../../docs/man/{page}", env!("CARGO_MANIFEST_DIR"));
+            let text = std::fs::read_to_string(&path).unwrap();
+            let missing = sulam_core::manual::missing(&text, &words);
+            assert!(missing.is_empty(), "{page} does not name {missing:?}");
+        }
+        // Each listed word is one the parser takes.
+        for o in OPTIONS {
+            let e = p(&format!("install {o}")).err().unwrap_or_default();
+            assert!(!e.contains("unknown option"), "{o}: {e}");
+        }
+        for c in COMMANDS {
+            let e = p(c).err().unwrap_or_default();
+            assert!(!e.contains("unknown command"), "{c}: {e}");
+        }
     }
 }

@@ -44,6 +44,34 @@ fn usage() -> ! {
     std::process::exit(2)
 }
 
+/// Every command `parse` accepts; a word that is not one is refused. The
+/// manuals name each one (`tests::the_manuals_name_every_word`).
+const COMMANDS: &[&str] = &[
+    "init",
+    "serve",
+    "sanctions-fetch",
+    "payout",
+    "eravon-helper",
+    "node add",
+    "node set",
+    "node tokens",
+    "node revoke-token",
+    "node remove",
+    "node list",
+    "queue",
+    "approve",
+    "reject",
+    "orders",
+    "suspend",
+    "reinstate",
+    "tick",
+    "send",
+];
+
+/// Every option `parse` takes; [`take_flag`] and [`take_trial`] take only
+/// these.
+const OPTIONS: &[&str] = &["--config", "--name", "--plan", "--region", "--trial"];
+
 /// A command line, understood.
 #[derive(Debug, PartialEq)]
 enum Cmd {
@@ -121,6 +149,14 @@ fn parse(mut args: Vec<String>) -> Option<(PathBuf, Cmd)> {
     let region = take_flag(&mut args, "--region")?;
     let trial = take_trial(&mut args)?;
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let command = match words.as_slice() {
+        ["node", sub, ..] => format!("node {sub}"),
+        [first, ..] => first.to_string(),
+        [] => return None,
+    };
+    if !COMMANDS.contains(&command.as_str()) {
+        return None;
+    }
     let admin = |v: Value| Some(Cmd::Admin(v));
     let cmd = match words.as_slice() {
         ["init"] => Some(Cmd::Init),
@@ -169,6 +205,7 @@ fn parse(mut args: Vec<String>) -> Option<(PathBuf, Cmd)> {
 /// Takes `name <value>` out of `args`: `Some(None)` if it is not there,
 /// `None` if it has no value.
 fn take_flag(args: &mut Vec<String>, name: &str) -> Option<Option<String>> {
+    debug_assert!(OPTIONS.contains(&name), "{name} is not in OPTIONS");
     let Some(i) = args.iter().position(|a| a == name) else {
         return Some(None);
     };
@@ -190,6 +227,7 @@ enum Trial {
 
 /// Takes `--trial [on|off]` out of `args`; `None` if it is there twice.
 fn take_trial(args: &mut Vec<String>) -> Option<Trial> {
+    debug_assert!(OPTIONS.contains(&"--trial"));
     let Some(i) = args.iter().position(|a| a == "--trial") else {
         return Some(Trial::Absent);
     };
@@ -445,6 +483,37 @@ async fn run(cfg: Config) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The English and the Chinese manual name every command and option
+    /// the parser accepts (docs/man).
+    #[test]
+    fn the_manuals_name_every_word() {
+        let words: Vec<&str> = COMMANDS.iter().chain(OPTIONS).copied().collect();
+        for page in ["man8/sulam-control.8", "zh_CN/man8/sulam-control.8"] {
+            let path = format!("{}/../../docs/man/{page}", env!("CARGO_MANIFEST_DIR"));
+            let text = std::fs::read_to_string(&path).unwrap();
+            let missing = sulam_core::manual::missing(&text, &words);
+            assert!(missing.is_empty(), "{page} does not name {missing:?}");
+        }
+        // Each listed command is one the parser takes.
+        for c in COMMANDS {
+            let line = match *c {
+                "node set" => "node set n1 --trial on".to_string(),
+                "node revoke-token" | "node remove" => format!("{c} x"),
+                "approve" | "reject" | "suspend" | "reinstate" => format!("{c} o1"),
+                _ => c.to_string(),
+            };
+            assert!(parse(args(&line)).is_some(), "{line}");
+        }
+        for o in OPTIONS {
+            let line = match *o {
+                "--trial" => "node add --trial".to_string(),
+                "--plan" => "approve o1 --plan p1".to_string(),
+                _ => format!("node add {o} x"),
+            };
+            assert!(parse(args(&line)).is_some(), "{line}");
+        }
+    }
 
     fn args(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()

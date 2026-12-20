@@ -47,7 +47,10 @@ pub struct SiteFlags {
 }
 
 impl SiteFlags {
-    /// The flags this takes: each but `--acme-agreed` has a value.
+    /// The flags this takes without a value.
+    pub const SWITCHES: &[&str] = &["--acme-agreed"];
+
+    /// The flags this takes with a value.
     pub const FLAGS: &[&str] = &[
         "--domain",
         "--site",
@@ -62,7 +65,7 @@ impl SiteFlags {
         flag: &str,
         value: impl FnOnce() -> Option<String>,
     ) -> Result<bool, String> {
-        if flag == "--acme-agreed" {
+        if Self::SWITCHES.contains(&flag) {
             self.acme_agreed = true;
             return Ok(true);
         }
