@@ -76,10 +76,15 @@ pub fn seat(ctx: &mut Ctx) -> Result<Seat, String> {
             paths::ROOT_ENV
         ));
     }
-    if ctx.root.path(paths::OLD_ERAVON_DATA).exists() {
+    // Also while a move is unfinished: Eravon v0.1.5 lets a read run with
+    // a HOME that has no machine mark and lays a new mark there, which
+    // would then stand in the way of the old mark the move brings.
+    if ctx.root.path(paths::OLD_ERAVON_DATA).exists()
+        || ctx.root.path(paths::ERAVON_MOVE_MARK).exists()
+    {
         return Err(format!(
-            "the Eravon data root is still at {}: run `sulam install --resume` first, \
-             which moves it to {} for the seller-key helper",
+            "the Eravon data root has not finished moving from {} to {} for the \
+             seller-key helper: run `sulam install --resume` first, which moves it",
             paths::OLD_ERAVON_DATA,
             paths::ERAVON_DATA
         ));
@@ -232,6 +237,40 @@ pub fn said_again(verb: &str, e: &Fail, again: &str) -> String {
         _ => String::new(),
     };
     format!("{verb}: {e}{hint}")
+}
+
+#[cfg(test)]
+mod seat_tests {
+    use super::*;
+    use crate::fsutil::TestDir;
+    use crate::preflight::Role;
+    use crate::state::State;
+
+    #[test]
+    fn no_eravon_runs_until_the_data_root_has_moved() {
+        let t = TestDir::new("seat-move");
+        let root = t.root();
+        let mut r = testing::runner();
+        let mut ctx = Ctx::for_test(
+            &root,
+            State::new(Role::All, sulam_core::Network::Sepolia, None),
+            &mut r,
+        );
+        let old = root.path(paths::OLD_ERAVON_DATA);
+        std::fs::create_dir_all(&old).unwrap();
+        let e = seat(&mut ctx).err().unwrap();
+        assert!(e.contains("sulam install --resume"), "{e}");
+        // Cut off after the data root moved: still refused.
+        std::fs::remove_dir(&old).unwrap();
+        let mark = root.path(paths::ERAVON_MOVE_MARK);
+        std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
+        std::fs::write(&mark, "running\n").unwrap();
+        let e = seat(&mut ctx).err().unwrap();
+        assert!(e.contains("sulam install --resume"), "{e}");
+        assert!(!root.path(paths::ERAVON_HOME).join(".local").exists());
+        std::fs::remove_file(&mark).unwrap();
+        assert!(seat(&mut ctx).is_ok());
+    }
 }
 
 #[cfg(test)]

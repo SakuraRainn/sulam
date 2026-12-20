@@ -5,8 +5,14 @@
 //! `/var/lib/sulam/control/eravon`, owned by `sulam`, with Eravon's machine
 //! mark under `/var/lib/sulam/control/.local` (Eravon keeps it under
 //! `$HOME`). The helper runs as `sulam-eravon` with
-//! `HOME=/var/lib/sulam/eravon`, so both move there together (a write with
-//! another `$HOME` is refused as another machine) and change owner.
+//! `HOME=/var/lib/sulam/eravon`, so both move there together and change
+//! owner. Checked with Eravon v0.1.5 built from its tag: the machine mark is
+//! `$HOME/.local/share/ERAVON/.eravon-desk.d/eravon-machine-mark`
+//! (crates/eravon-os/src/house.rs `app_data_dir`, machine.rs `of`); after
+//! the move, reads and writes work with the new `HOME`, also as another
+//! uid; a write with any other `HOME` is refused (`E_STORE_OTHER_MACHINE`),
+//! while a read there works and lays a new mark. So nothing may run
+//! `eravon` until the move is finished (`seller::seat` checks the mark).
 //!
 //! [`begin`] runs in [`super::reapply`] before the units are written:
 //! - it records in [`paths::ERAVON_MOVE_MARK`] whether the control server
