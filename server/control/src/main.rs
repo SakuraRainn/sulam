@@ -82,13 +82,13 @@ fn main() {
         runas::lookup(std::path::Path::new("/etc/passwd")).as_ref(),
     ) {
         Action::RunHere => {}
-        Action::Switch(a) => {
-            eprintln!(
-                "sulam-control: {}",
-                runas::switch(&a, std::env::args_os().skip(1))
-            );
-            std::process::exit(1);
-        }
+        Action::Switch(a) => match runas::switch(&a, std::env::args_os().skip(1)) {
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                eprintln!("sulam-control: {e}");
+                std::process::exit(1);
+            }
+        },
         Action::Refuse(line) => {
             eprintln!("{line}");
             std::process::exit(1);
@@ -246,6 +246,8 @@ fn client(cfg: &Config, cmd: &Value) -> i32 {
     match admin::call(&cfg.admin_socket, cmd) {
         Ok(v) => {
             if let Some(t) = v.get("token").and_then(Value::as_str) {
+                // Root's terminal: no control characters from the server.
+                let t: String = t.chars().filter(|c| !c.is_control()).collect();
                 sulam_core::outln!("{t}");
             } else {
                 sulam_core::outln!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());

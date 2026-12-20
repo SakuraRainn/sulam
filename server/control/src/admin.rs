@@ -339,7 +339,8 @@ pub fn call(path: &Path, cmd: &Value) -> Result<Value, String> {
     line.push(b'\n');
     s.write_all(&line).map_err(|e| e.to_string())?;
     let mut out = String::new();
-    std::io::BufReader::new(s)
+    // Root may be the one asking: an answer is read up to 16 MiB.
+    std::io::BufReader::new(std::io::Read::take(s, 16 * 1024 * 1024))
         .read_line(&mut out)
         .map_err(|e| e.to_string())?;
     serde_json::from_str(&out).map_err(|e| format!("bad answer: {e}"))
