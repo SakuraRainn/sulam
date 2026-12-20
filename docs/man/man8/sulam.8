@@ -37,22 +37,42 @@ Use local builds of the server programs on Sepolia only.
 .TP
 .B \-\-resume
 Reuse the recorded role, network, token choice and configuration. Omit these options. A completed install can also refresh system files.
+.IP
+Each run reads sulam.toml again. If a setting that step 10 writes has changed since step 10 last ran, the installer names the table and runs steps 10 and 11 again. Step 10 sends no transaction then, and leaves sending on or off as the operator set it. Changed plans follow their own rule: a published plan cannot change, so it needs a new ID.
+.IP
+On a control server from before the seller\-key helper, \-\-resume first moves the Eravon data root and machine mark to /var/lib/sulam/eravon and gives them to the sulam\-eravon user. The control server is stopped during the move. If both the old and the new place hold a data root, the run stops and moves nothing.
 .TP
 .B \-\-unattended
 Use answers from the configuration file. Exit status 3 means the installer needs funds. After funding, repeat with \-\-resume \-\-unattended. Keep /root/sulam\-recovery\-words.txt private.
 .TP
+.B \-\-adopt
+Taking over an existing proxy service is planned for a later phase. This release refuses the option, and it is never allowed with \-\-unattended.
+.TP
 .B hand\-back
-After unattended setup the owner runs sudo sulam hand\-back in a terminal to reclaim root access, rotate the seller key, set the vault passcode and open the shop.
+After unattended setup the owner runs sudo sulam hand\-back in a terminal to reclaim root access, rotate the seller key, set the vault passcode and open the shop. It takes no options; \-\-unattended and \-\-force are refused.
+.SH "SETUP STEPS"
+Most steps need no attention. These change what the server holds:
+.TP
+.B Step 2, system
+Creates the sulam user and, on a control server, the sulam\-eravon and sulam\-payout users. The seller\-key helper (sulam\-eravon.service) runs as sulam\-eravon. Of the services, only it gets the vault passcode. The daily payout runs as sulam\-payout. Step 2 also installs these manuals. A later run applies changed units and firewall rules again and restarts only the services they affect.
+.TP
+.B Step 8, judges
+Adds the judges and guilds from sulam.toml as candidates, then checks each one through Eravon. A candidate fails if buyers cannot select it, a judge's ledger does not read or lacks its address, or it has no usable quote in the shop's token. A failure, or a candidate Eravon cannot read, stops the step.
+.TP
+.B Step 10, start and check
+Starts the services and checks them. Only the first time it passes does it turn on sending of order transactions.
 .SH "PLANS"
 .TP
 .B plan list
-Show prices and availability, offer expiry and running orders without changing them.
+Show prices and availability, offer expiry and running orders without changing them. A plan whose offers name a judge's old document is marked needs_resign, with the fix: retire it and add it again under a new ID. Judges and guilds that fail the judge check are listed after the plans.
 .TP
 .B plan add \-\-id ID \-\-title TEXT \-\-gb N \-\-days N \-\-price AMOUNT
 Publish a new plan with an unused ID. The delivery window defaults to one hour (\-\-delivery\-hours N). The order limit defaults to 50 (\-\-order\-limit N, 0 for unlimited). Review each transaction before confirming.
 .TP
 .B plan retire ID [\-\-last]
 Remove the plan from sale and revoke the offer. Paid orders continue. Use \-\-last to confirm retirement of the final plan.
+.PP
+plan add, plan retire and hand\-back refuse to run while the Eravon data root has not finished moving. Run sudo sulam install \-\-resume first.
 .SH "DIAGNOSTICS"
 .TP
 .B ip\-check
@@ -72,5 +92,20 @@ sudo sulam install \-\-role node \-\-join \-
 .TP
 .B /var/lib/sulam/install\-state.json
 Saved installation progress. Keep it for \-\-resume.
+.TP
+.B /var/lib/sulam/eravon/
+Home of the sulam\-eravon user. The Eravon data root, which holds the seller key, is /var/lib/sulam/eravon/eravon.
+.TP
+.B /var/lib/sulam/eravon\-move\-pending
+Present while a move of the Eravon data root is unfinished. The next \-\-resume finishes it.
+.TP
+.B /var/lib/sulam/payout/
+The payout's lock and status, owned by sulam\-payout.
+.TP
+.B /etc/systemd/system/sulam\-eravon.service
+The seller\-key helper. Other units: sulam\-control, sulam\-node, sulam\-firewall, sulam\-sanctions and sulam\-payout, the last two with daily timers.
+.TP
+.B /usr/local/share/man/
+These manuals in English and, under zh_CN, in Chinese.
 .SH "SEE ALSO"
 sulam\-control(8), sulam\-node(8)

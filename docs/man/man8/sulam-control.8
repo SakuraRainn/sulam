@@ -37,7 +37,39 @@ Revoke a joined node. Check its ID before removing it from service.
 .SH "ORDERS"
 .TP
 .B queue
-Show orders awaiting review and the state of the sanctions list and payout job.
+Show orders awaiting review and the checks the server runs. Read every warning. The items:
+.RS
+.TP
+.B send
+Whether the server sends order transactions.
+.TP
+.B sanctions_list
+The list's date and the last fetch. Without a usable list, every paid order waits for review.
+.TP
+.B payout
+The last payout run. A warning names a payout key without ETH for gas, or a failed run.
+.TP
+.B payout_address
+Whether Eravon pays the seller's revenue to the split contract, read at start and once a day. If it is not the split, the warning reads THE PAYOUT ADDRESS IS NOT THE SPLIT. The shop then makes no new checkout and takes no receipt paste until a later check reads the split again. Orders already made go on. A changed payout address can mean the server was taken over; the operator decides what to do.
+.TP
+.B auto_open
+Eravon's Open on payment setting, read at start and once a day. Installer step 7 turns it off, so every paid order is screened before it opens. If it reads on, receipt pastes are refused until it is off: run sudo sulam install \-\-resume. If a paste shows an order that Eravon opened on payment, before screening, the warning says a product has Open on payment on. Pastes for that plan are then refused until the control server restarts. Turn the product's setting off first, then restart.
+.TP
+.B judges
+The daily check of each judge and guild in the shop's offers: pass, fail or unread, what failed and what was not checked. A failing one is a warning; plans stay on sale. Replace it in sulam.toml and run sudo sulam install \-\-resume before the next offers are signed.
+.TP
+.B needs_resign
+Plans whose offers name a judge's old document, with the fix: sudo sulam plan retire ID, then sudo sulam plan add under a new ID.
+.TP
+.B offers_expiring
+Plans for sale whose offer expires soon or has expired. Publish a new plan with sulam plan add.
+.TP
+.B orders
+Flagged orders and orders that need the operator.
+.TP
+.B trial_nodes
+How many nodes are marked for trial and how many are up. If none is up, subscriptions in the refund window list no node until one is back.
+.RE
 .TP
 .B approve ORDER [\-\-plan ID]
 Approve a flagged order after review. Specify a plan if the order lacks a match. Approval can lead to an on\-chain opening.
@@ -71,7 +103,10 @@ Run the control server. Normally started by sulam\-control.service.
 Fetch the sanctions list. Normally scheduled daily.
 .TP
 .B payout
-Run the payout job. It can send transactions. Normally systemd supplies its key to sulam\-payout.service.
+Run the payout job. It can send transactions. It runs only from sulam\-payout.service, as the sulam\-payout user, which alone gets the payout key; root is refused.
+.TP
+.B eravon\-helper
+Run the seller\-key helper. It runs only from sulam\-eravon.service, as the sulam\-eravon user, which alone gets the vault passcode; root is refused. It runs only the Eravon commands the control server needs; none of them moves the vault's funds, sets the payout address or publishes an offer.
 .SH "FILES"
 .TP
 .B /etc/sulam/control/control.json
@@ -79,5 +114,17 @@ Default configuration. Override with \-\-config FILE.
 .TP
 .B /var/lib/sulam/control/admin/control.sock
 Local administration socket.
+.TP
+.B /run/sulam\-eravon/eravon.sock
+The seller\-key helper's socket. It answers only root, sulam\-eravon and sulam.
+.TP
+.B /var/lib/sulam/eravon/eravon
+The Eravon data root, owned by sulam\-eravon. The sulam user cannot read it.
+.TP
+.B /var/lib/sulam/payout/
+The payout's lock and status, owned by sulam\-payout. queue reads the status.
+.TP
+.B /etc/systemd/system/sulam\-eravon.service
+The seller\-key helper's unit. The control server runs from sulam\-control.service, the payout from sulam\-payout.service and its timer, the sanctions list fetch from sulam\-sanctions.service and its timer.
 .SH "SEE ALSO"
 sulam(8), sulam\-node(8)

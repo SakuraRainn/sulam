@@ -67,6 +67,20 @@ Sepolia 允许共用一个 IP。
 无需再传这些选项。
 .br
 已完成的安装也可借此更新系统文件。
+.IP
+每次运行都会重新读取 sulam.toml。
+.br
+若第 10 步写入的设置在它上次运行后有改动，安装程序会说出是哪个表，并重新运行第 10、11 步。
+.br
+这时第 10 步不发送交易，发送保持运营者设定的开或关。
+.br
+改动的套餐另有规则：已发布的套餐不能更改，需要换一个新的 ID。
+.IP
+卖家密钥助手出现之前安装的控制服务器，\-\-resume 会先把 Eravon 数据目录和本机标记移到 /var/lib/sulam/eravon，交给 sulam\-eravon 用户。
+.br
+移动期间控制服务器停止。
+.br
+若新旧两个位置都已有数据目录，本次运行停止，不移动任何东西。
 .TP
 .B \-\-unattended
 从配置文件读取答案。
@@ -77,12 +91,50 @@ Sepolia 允许共用一个 IP。
 .br
 请保管好 /root/sulam\-recovery\-words.txt。
 .TP
+.B \-\-adopt
+接管现有代理服务是以后阶段的功能。
+.br
+本版本拒绝此选项，也绝不能与 \-\-unattended 同用。
+.TP
 .B hand\-back
-无人值守安装后，所有者在终端运行 sudo sulam hand\-back，收回 root 权限，更换卖家密钥，设置密钥库口令并开店。
+无人值守安装后，所有者在终端运行 sudo sulam hand\-back，收回 root 权限，更换卖家密钥，设置保险库密码并开店。
+.br
+它不接受任何选项；\-\-unattended 和 \-\-force 都会被拒绝。
+.SH "安装步骤"
+大多数步骤无需关注。以下步骤会改变服务器上保存的内容：
+.TP
+.B 第 2 步，系统
+创建 sulam 用户；在控制服务器上还创建 sulam\-eravon 和 sulam\-payout 用户。
+.br
+卖家密钥助手（sulam\-eravon.service）以 sulam\-eravon 运行。
+.br
+所有服务中只有它能拿到保险库密码。
+.br
+每日的提取运行使用 sulam\-payout 用户。
+.br
+第 2 步还会安装这些手册。
+.br
+再次运行时，重新应用改动过的服务单元和防火墙规则，只重启受影响的服务。
+.TP
+.B 第 8 步，判官
+把 sulam.toml 中的判官和行会加为候选，再通过 Eravon 逐一检查。
+.br
+买家不能选它、判官的账本读不出或其中没有它的地址、或它在本店代币下没有可用的报价，候选即未通过。
+.br
+有候选未通过，或 Eravon 读不到它，这一步就停下。
+.TP
+.B 第 10 步，启动和检查
+启动并检查各项服务。
+.br
+只有第一次通过时，才开启订单交易的发送。
 .SH "套餐"
 .TP
 .B plan list
 查看套餐价格、销售状态、报价到期时间和执行中的订单，不做更改。
+.br
+要约仍指向判官旧文件的套餐标为 needs_resign，并附处理办法：下架该套餐，再用新的 ID 重新加入。
+.br
+未通过判官检查的判官和行会列在套餐之后。
 .TP
 .B plan add \-\-id ID \-\-title TEXT \-\-gb N \-\-days N \-\-price AMOUNT
 使用未用过的 ID 发布新套餐。
@@ -99,6 +151,10 @@ Sepolia 允许共用一个 IP。
 已付款订单继续有效。
 .br
 下架最后一个套餐时加 \-\-last 确认。
+.PP
+Eravon 数据目录尚未移动完成时，plan add、plan retire 和 hand\-back 都拒绝运行。
+.br
+请先运行 sudo sulam install \-\-resume。
 .SH "诊断"
 .TP
 .B ip\-check
@@ -124,5 +180,26 @@ sudo sulam install \-\-role node \-\-join \-
 保存安装进度。
 .br
 请保留此文件，以便用 \-\-resume 继续。
+.TP
+.B /var/lib/sulam/eravon/
+sulam\-eravon 用户的主目录。
+.br
+保存卖家密钥的 Eravon 数据目录是 /var/lib/sulam/eravon/eravon。
+.TP
+.B /var/lib/sulam/eravon\-move\-pending
+Eravon 数据目录的移动尚未完成时存在。
+.br
+下一次 \-\-resume 会完成移动。
+.TP
+.B /var/lib/sulam/payout/
+提取运行的锁文件和状态，属于 sulam\-payout。
+.TP
+.B /etc/systemd/system/sulam\-eravon.service
+卖家密钥助手。
+.br
+其他服务单元：sulam\-control、sulam\-node、sulam\-firewall、sulam\-sanctions 和 sulam\-payout，后两者各有每日定时器。
+.TP
+.B /usr/local/share/man/
+这些手册的英文版，以及 zh_CN 下的中文版。
 .SH "另见"
 sulam\-control(8), sulam\-node(8)

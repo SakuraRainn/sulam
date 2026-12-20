@@ -57,7 +57,73 @@ set 和 remove 使用这里的 ID。
 .SH "订单"
 .TP
 .B queue
-查看待审核订单、制裁名单和分账任务状态。
+查看待审核订单和服务器运行的各项检查。
+.br
+请阅读每一条警告。
+.br
+各项内容：
+.RS
+.TP
+.B send
+服务器是否发送订单交易。
+.TP
+.B sanctions_list
+名单的日期和上次获取的情况。
+.br
+没有可用名单时，每笔已付款订单都等待审核。
+.TP
+.B payout
+上次提取运行的情况。
+.br
+警告会指出提取密钥没有 ETH 付 gas，或提取失败。
+.TP
+.B payout_address
+Eravon 是否把卖家收入付给分账合约，启动时和每天读取一次。
+.br
+若不是分账合约，警告写着 THE PAYOUT ADDRESS IS NOT THE SPLIT。
+.br
+此时店铺不再创建新的结账，也不接受收据粘贴，直到之后某次核对重新读到分账合约。
+.br
+已有的订单照常进行。
+.br
+收款地址被改，可能意味着服务器已被入侵；由运营者决定怎么办。
+.TP
+.B auto_open
+Eravon 的「付款即开案」设置，启动时和每天读取一次。
+.br
+安装程序第 7 步会关闭它，这样每笔已付款订单在开启前都经过筛查。
+.br
+若读到它已开启，收据粘贴会被拒绝，直到它关闭：运行 sudo sulam install \-\-resume。
+.br
+若某次粘贴显示一笔订单在付款时、筛查之前已被 Eravon 开启，警告会说有商品开启了「付款即开案」。
+.br
+此后该套餐的粘贴都被拒绝，直到控制服务器重启。
+.br
+先关闭该商品的设置，再重启。
+.TP
+.B judges
+每天对本店要约中每个判官和行会的检查：pass、fail 或 unread，未通过的项目，以及未检查的项目。
+.br
+未通过只是警告，套餐照常在售。
+.br
+在签下一批要约之前，在 sulam.toml 中换掉它，再运行 sudo sulam install \-\-resume。
+.TP
+.B needs_resign
+要约仍指向判官旧文件的套餐，附处理办法：先 sudo sulam plan retire ID，再用新的 ID 运行 sudo sulam plan add。
+.TP
+.B offers_expiring
+在售套餐中要约即将到期或已到期的。
+.br
+用 sulam plan add 发布新套餐。
+.TP
+.B orders
+被标记的订单，以及需要运营者处理的订单。
+.TP
+.B trial_nodes
+标为试用的节点数和在线数。
+.br
+若没有一个在线，处于退款期内的订阅在有节点恢复之前不列出任何节点。
+.RE
 .TP
 .B approve ORDER [\-\-plan ID]
 审核后批准被标记的订单。
@@ -105,9 +171,16 @@ set 和 remove 使用这里的 ID。
 通常每天执行一次。
 .TP
 .B payout
-执行分账任务，可能发送交易。
+执行提取运行，可能发送交易。
 .br
-通常由 systemd 向 sulam\-payout.service 提供密钥。
+只从 sulam\-payout.service 以 sulam\-payout 用户运行，只有它能拿到提取密钥；root 运行会被拒绝。
+.TP
+.B eravon\-helper
+运行卖家密钥助手。
+.br
+只从 sulam\-eravon.service 以 sulam\-eravon 用户运行，只有它能拿到保险库密码；root 运行会被拒绝。
+.br
+它只运行控制服务器需要的 Eravon 命令，其中没有任何命令能转走保险库的资金、设置收款地址或发布要约。
 .SH "文件"
 .TP
 .B /etc/sulam/control/control.json
@@ -117,5 +190,25 @@ set 和 remove 使用这里的 ID。
 .TP
 .B /var/lib/sulam/control/admin/control.sock
 本地管理套接字。
+.TP
+.B /run/sulam\-eravon/eravon.sock
+卖家密钥助手的套接字。
+.br
+只回应 root、sulam\-eravon 和 sulam。
+.TP
+.B /var/lib/sulam/eravon/eravon
+Eravon 数据目录，属于 sulam\-eravon。
+.br
+sulam 用户无法读取。
+.TP
+.B /var/lib/sulam/payout/
+提取运行的锁文件和状态，属于 sulam\-payout。
+.br
+queue 读取其中的状态。
+.TP
+.B /etc/systemd/system/sulam\-eravon.service
+卖家密钥助手的服务单元。
+.br
+控制服务器由 sulam\-control.service 运行，提取运行由 sulam\-payout.service 及其定时器运行，制裁名单由 sulam\-sanctions.service 及其定时器获取。
 .SH "另见"
 sulam(8), sulam\-node(8)
