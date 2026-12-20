@@ -1,0 +1,73 @@
+.\" Sulam manual (UTF-8)
+.TH SULAM-NODE 8 "" "Sulam" "System Administration"
+.SH NAME
+sulam\-node \- Run a proxy node
+.SH SYNOPSIS
+.nf
+sulam\-node [run]
+sulam\-node join \-\-host HOST [OPTIONS] (\- | TOKEN)
+sulam\-node configure \-\-host HOST [\-\-listen IP] [SITE OPTIONS]
+sulam\-node leave
+sulam\-node version
+.fi
+.SH "GETTING STARTED"
+Use systemctl status sulam\-node to check the service. Let the installer join the node. Pass the join token through standard input with \-\-join \-. Keep it out of shell history.
+.PP
+The installer runs join and configure as the sulam user. Running them as root can leave files the service cannot read. The binary is outside PATH.
+.SH "COMMANDS"
+.TP
+.B run
+Start the node, Xray and Hysteria. This is the default. Use systemd to manage the installed service.
+.TP
+.B join \-\-host HOST [OPTIONS] \-
+Enroll using the public node name or address and a token from sulam\-control node add. A literal token argument is visible in the process list. Use a dash to read from standard input.
+.TP
+.B configure \-\-host HOST [\-\-listen IP] [SITE OPTIONS]
+Replace settings on a joined node. Omitted listen and site settings are cleared. Supply all settings you want to keep. Prints changed or unchanged. Restart the service after a change.
+.TP
+.B leave
+Stop the service first. This deletes local credentials, counters and generated configurations. To revoke a node on the control server, use sulam\-control node remove NODE_ID.
+.TP
+.B version, \-\-version
+Print the node version.
+.SH "JOIN OPTIONS"
+.TP
+.B \-\-name LABEL
+Display name. Defaults to HOST.
+.TP
+.B \-\-vless\-port PORT, \-\-hy2\-port PORT
+VLESS uses TCP and Hysteria 2 uses UDP. Both default to 443.
+.TP
+.B \-\-reality\-target HOST:PORT, \-\-reality\-server\-name NAME
+Reality target and client server name for a node without \-\-domain.
+.SH "JOIN AND CONFIGURE OPTIONS"
+.TP
+.B \-\-listen IP
+Bind the proxies and node HTTP site to one local address. Default to all addresses.
+.TP
+.B \-\-domain NAME
+Use the node's own domain for its HTTPS site.
+.TP
+.B \-\-site DIR, \-\-site\-target HOST:PORT
+Choose either a static directory or an existing HTTPS server on loopback.
+.TP
+.B \-\-site\-name NAME
+Name on the placeholder page.
+.TP
+.B \-\-acme\-directory URL, \-\-acme\-agreed
+Select the ACME directory (default Let's Encrypt production). Use \-\-acme\-agreed only after accepting the terms.
+.SH "DIAGNOSTICS"
+.nf
+/opt/sulam/bin/sulam\-node version
+systemctl status sulam\-node
+.fi
+If the shop on TCP 8443 works directly but fails through this node, check whether both share a host. The default firewall rejects proxy connections back to local addresses, even across different ports.
+.SH "FILES"
+.TP
+.B /etc/sulam/node/
+Node settings, control endpoint, certificates and private keys.
+.TP
+.B /var/lib/sulam/node/
+State, counters and generated configurations. These can contain credentials. Do not share them.
+.SH "SEE ALSO"
+sulam(8), sulam\-control(8)

@@ -1,0 +1,76 @@
+.\" Sulam manual (UTF-8)
+.TH SULAM 8 "" "Sulam" "System Administration"
+.SH NAME
+sulam \- Install Sulam and manage plans
+.SH SYNOPSIS
+.nf
+sulam preflight [\-\-role all|control|node]
+sulam install \-\-role ROLE [OPTIONS]
+sulam install \-\-resume [\-\-join \-] [\-\-binaries DIR] [\-\-unattended]
+sulam hand\-back
+sulam ip\-check [\-\-ip ADDRESS] [\-\-databases] [\-\-config FILE]
+sulam plan list | add OPTIONS | retire ID [\-\-last]
+.fi
+.SH "GETTING STARTED"
+Run sulam preflight \-\-role control to check a control host without changing it. Start on Sepolia. After a failed install, use sudo sulam install \-\-resume to continue with the saved settings.
+.PP
+Run the installer from its download directory as ./sulam if it is outside PATH. Use root for installation and plan management.
+.SH "INSTALLATION"
+.TP
+.B \-\-role control|node|all
+Use control for the shop and node for a separate proxy host. The all role runs both and is the default for preflight. On mainnet they need different public IPs even on one machine. Sepolia permits one IP.
+.TP
+.B \-\-network sepolia|base|op\-mainnet|mainnet
+Default sepolia. Other networks use real funds.
+.TP
+.B \-\-token usdc|usdt
+Choose one payment token per shop. The default is usdc. This choice is permanent.
+.TP
+.B \-\-config FILE
+Read answers from a TOML file. Protect files containing secrets with mode 0600.
+.TP
+.B \-\-join \-
+For a separate node, obtain a token with sudo sulam\-control node add on the control host. Read it from the first line of standard input on the node. A literal token argument exposes it in the process list.
+.TP
+.B \-\-binaries DIR
+Use local builds of the server programs on Sepolia only.
+.TP
+.B \-\-resume
+Reuse the recorded role, network, token choice and configuration. Omit these options. A completed install can also refresh system files.
+.TP
+.B \-\-unattended
+Use answers from the configuration file. Exit status 3 means the installer needs funds. After funding, repeat with \-\-resume \-\-unattended. Keep /root/sulam\-recovery\-words.txt private.
+.TP
+.B hand\-back
+After unattended setup the owner runs sudo sulam hand\-back in a terminal to reclaim root access, rotate the seller key, set the vault passcode and open the shop.
+.SH "PLANS"
+.TP
+.B plan list
+Show prices and availability, offer expiry and running orders without changing them.
+.TP
+.B plan add \-\-id ID \-\-title TEXT \-\-gb N \-\-days N \-\-price AMOUNT
+Publish a new plan with an unused ID. The delivery window defaults to one hour (\-\-delivery\-hours N). The order limit defaults to 50 (\-\-order\-limit N, 0 for unlimited). Review each transaction before confirming.
+.TP
+.B plan retire ID [\-\-last]
+Remove the plan from sale and revoke the offer. Paid orders continue. Use \-\-last to confirm retirement of the final plan.
+.SH "DIAGNOSTICS"
+.TP
+.B ip\-check
+Query DNS blocklists for \-\-ip ADDRESS, the configured node IP or the first public address, in that order. \-\-databases also queries external IP databases.
+.SH "EXAMPLES"
+Check a host, then install a control server on Sepolia.
+.nf
+sulam preflight \-\-role control
+sudo sulam install \-\-role control \-\-network sepolia
+sudo sulam plan list
+.fi
+On a separate node, supply the join token when requested.
+.nf
+sudo sulam install \-\-role node \-\-join \-
+.fi
+.SH "FILES"
+.TP
+.B /var/lib/sulam/install\-state.json
+Saved installation progress. Keep it for \-\-resume.
+.SH "SEE ALSO"
+sulam\-control(8), sulam\-node(8)

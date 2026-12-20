@@ -1,0 +1,83 @@
+.\" Sulam manual (UTF-8)
+.TH SULAM-CONTROL 8 "" "Sulam" "System Administration"
+.SH NAME
+sulam\-control \- Manage nodes and orders
+.SH SYNOPSIS
+.nf
+sulam\-control [\-\-config FILE] COMMAND [OPTIONS]
+.fi
+.SH "GETTING STARTED"
+Start with the following checks. Run send without arguments to check whether the server can send order transactions.
+.nf
+sudo sulam\-control node list
+sudo sulam\-control queue
+sudo sulam\-control orders
+sudo sulam\-control send
+.fi
+Administrative commands contact the running service through a local socket. Run them with sudo or as the sulam user. If the socket is unavailable, check systemctl status sulam\-control and the selected configuration file.
+.SH "NODES"
+.TP
+.B node list
+Show node IDs and status. Use these IDs for set and remove.
+.TP
+.B node add [\-\-name LABEL] [\-\-trial] [\-\-region TEXT]
+Issue a secret join token. On the node host, run sudo sulam install \-\-role node \-\-join \- and supply it through standard input. Keep it out of shell history and logs.
+.TP
+.B node tokens
+List unused, unexpired token handles and expiry times.
+.TP
+.B node revoke\-token HANDLE
+Invalidate an unused token by its handle. Joined nodes are unaffected.
+.TP
+.B node set NODE_ID [\-\-trial on|off] [\-\-region TEXT]
+Set at least one field. Use \-\-region "" to clear the region. Marking trial nodes restricts which nodes a capped subscription lists.
+.TP
+.B node remove NODE_ID
+Revoke a joined node. Check its ID before removing it from service.
+.SH "ORDERS"
+.TP
+.B queue
+Show orders awaiting review and the state of the sanctions list and payout job.
+.TP
+.B approve ORDER [\-\-plan ID]
+Approve a flagged order after review. Specify a plan if the order lacks a match. Approval can lead to an on\-chain opening.
+.TP
+.B reject ORDER
+Decline to open a flagged order.
+.TP
+.B orders
+List orders and their status.
+.TP
+.B suspend ORDER
+Disable access for this order.
+.TP
+.B reinstate ORDER
+Lift the suspension.
+.TP
+.B send [on|off]
+Without an argument, read the sending state. With on or off, save the new setting for order transactions. This does not control the separate payout job.
+.TP
+.B tick
+Run one order processing cycle immediately. This can send transactions when sending is enabled.
+.SH "SERVICE COMMANDS"
+.TP
+.B init
+Initialize the store and certificates and print the CA fingerprint.
+.TP
+.B serve
+Run the control server. Normally started by sulam\-control.service.
+.TP
+.B sanctions\-fetch
+Fetch the sanctions list. Normally scheduled daily.
+.TP
+.B payout
+Run the payout job. It can send transactions. Normally systemd supplies its key to sulam\-payout.service.
+.SH "FILES"
+.TP
+.B /etc/sulam/control/control.json
+Default configuration. Override with \-\-config FILE.
+.TP
+.B /var/lib/sulam/control/admin/control.sock
+Local administration socket.
+.SH "SEE ALSO"
+sulam(8), sulam\-node(8)

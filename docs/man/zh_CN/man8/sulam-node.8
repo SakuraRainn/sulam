@@ -1,0 +1,73 @@
+.\" Sulam manual (UTF-8)
+.TH SULAM-NODE 8 "" "Sulam" "系统管理"
+.SH 名称
+sulam\-node \- 运行代理节点
+.SH 用法
+.nf
+sulam\-node [run]
+sulam\-node join \-\-host HOST [OPTIONS] (\- | TOKEN)
+sulam\-node configure \-\-host HOST [\-\-listen IP] [SITE OPTIONS]
+sulam\-node leave
+sulam\-node version
+.fi
+.SH "入门"
+用 systemctl status sulam\-node 查看服务状态。由安装程序接入节点。用 \-\-join \- 从标准输入读取令牌，避免令牌进入命令历史。
+.PP
+安装程序以 sulam 用户身份运行 join 和 configure。用 root 运行可能导致服务无法读取生成的文件。程序不在 PATH 中。
+.SH "命令"
+.TP
+.B run
+启动节点、Xray 和 Hysteria。这是默认命令。已安装的服务由 systemd 管理。
+.TP
+.B join \-\-host HOST [OPTIONS] \-
+使用节点公网域名或地址以及 sulam\-control node add 生成的令牌接入。直接把令牌作为参数会在进程列表中暴露它。用短横线从标准输入读取。
+.TP
+.B configure \-\-host HOST [\-\-listen IP] [SITE OPTIONS]
+替换已接入节点的配置。省略的监听地址和站点设置会被清空。请传入所有要保留的设置。输出 changed 或 unchanged。更改后重启服务。
+.TP
+.B leave
+先停止服务。此命令会删除本地凭据、计数器和生成的配置。要在控制服务器撤销节点，用 sulam\-control node remove NODE_ID。
+.TP
+.B version, \-\-version
+显示节点版本。
+.SH "接入选项"
+.TP
+.B \-\-name LABEL
+显示名称。默认为 HOST。
+.TP
+.B \-\-vless\-port PORT, \-\-hy2\-port PORT
+VLESS 使用 TCP，Hysteria 2 使用 UDP。默认端口均为 443。
+.TP
+.B \-\-reality\-target HOST:PORT, \-\-reality\-server\-name NAME
+未设置 \-\-domain 时使用的 Reality 目标和客户端发送的服务器名称。
+.SH "接入和配置选项"
+.TP
+.B \-\-listen IP
+将代理和节点 HTTP 站点绑定到指定的本机地址。默认监听所有地址。
+.TP
+.B \-\-domain NAME
+使用节点自己的域名提供 HTTPS 站点。
+.TP
+.B \-\-site DIR, \-\-site\-target HOST:PORT
+选择静态文件目录或回环地址上的现有 HTTPS 服务，二者选一。
+.TP
+.B \-\-site\-name NAME
+占位页显示的名称。
+.TP
+.B \-\-acme\-directory URL, \-\-acme\-agreed
+选择 ACME 目录（默认使用 Let's Encrypt 正式环境）。接受条款后才可使用 \-\-acme\-agreed。
+.SH "诊断"
+.nf
+/opt/sulam/bin/sulam\-node version
+systemctl status sulam\-node
+.fi
+如果直连 TCP 8443 能打开商店，经此节点却打不开，请检查两者是否同机。默认防火墙拒绝代理回连本机地址，即使端口不同也会拒绝。
+.SH "文件"
+.TP
+.B /etc/sulam/node/
+节点设置、控制服务器地址、证书和私钥。
+.TP
+.B /var/lib/sulam/node/
+状态、计数器和生成的配置。可能包含凭据，请勿外传。
+.SH "另见"
+sulam(8), sulam\-control(8)

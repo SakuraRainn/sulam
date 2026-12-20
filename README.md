@@ -31,6 +31,10 @@ cargo test
 pnpm install       # TypeScript workspace
 ```
 
+## Command manuals
+
+Run `man sulam`, `man sulam-control` or `man sulam-node`. To read the Chinese manual, run `man -L zh_CN.UTF-8 sulam`. If `man` cannot find a page, add `-M /usr/local/share/man`. From the repository root, use `man -M "$PWD/docs/man" sulam`. For Chinese, use `man -M "$PWD/docs/man/zh_CN" sulam`.
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE).

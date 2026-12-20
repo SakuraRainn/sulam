@@ -31,6 +31,10 @@ cargo test
 pnpm install       # TypeScript 工作区
 ```
 
+## 命令手册
+
+运行 `man sulam`、`man sulam-control` 或 `man sulam-node`。用 `man -L zh_CN.UTF-8 sulam` 查看中文手册。如果找不到手册页，加上 `-M /usr/local/share/man`。在仓库根目录下可用 `man -M "$PWD/docs/man" sulam`。 中文版用 `man -M "$PWD/docs/man/zh_CN" sulam`。
+
 ## 许可证
 
 MIT，见 [LICENSE](LICENSE)。
