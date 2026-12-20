@@ -63,6 +63,7 @@ pub fn reapply(ctx: &mut Ctx) -> Result<(), String> {
         sulam_core::outln!("Linked {link} to {target}.");
     }
 
+    super::manuals::ensure(root)?;
     let script = changed(
         root.path(paths::FIREWALL_SCRIPT),
         nft::script(
@@ -491,6 +492,38 @@ mod tests {
         reapply_with(&t, &state, &mut r).unwrap();
         assert!(r.calls.is_empty(), "{:?}", r.calls);
         assert!(!t.root().path(paths::FIREWALL_SCRIPT).exists());
+    }
+
+    #[test]
+    fn manuals_are_installed_and_refreshed_without_service_changes() {
+        for role in [Role::Control, Role::Node, Role::All] {
+            let (t, state) = set_up("manuals", role, &[Step::Download, Step::System]);
+            let dir = t.root().path("/usr/local/share/man");
+            for locale in ["man8", "zh_CN/man8"] {
+                for cmd in ["sulam", "sulam-control", "sulam-node"] {
+                    let path = dir.join(locale).join(format!("{cmd}.8"));
+                    assert_eq!(fsutil::mode_of(&path).unwrap(), 0o644);
+                    let text = fs::read_to_string(path).unwrap();
+                    assert!(text.contains(&format!(".TH {} 8 ", cmd.to_uppercase())));
+                }
+            }
+            let missing = dir.join("man8/sulam.8");
+            let outdated = dir.join("zh_CN/man8/sulam-node.8");
+            let other = dir.join("man8/sulam-control.8");
+            let keep = dir.join("zh_CN/man8/sulam.8");
+            let inode = fs::metadata(&keep).unwrap().ino();
+            fs::remove_file(&missing).unwrap();
+            let expected = fs::read_to_string(&outdated).unwrap();
+            age(&outdated, "运行代理节点", "旧版");
+            fs::write(&other, "local manual").unwrap();
+            let mut r = Script::new(installed);
+            reapply_with(&t, &state, &mut r).unwrap();
+            assert!(missing.is_file());
+            assert_eq!(fs::read_to_string(outdated).unwrap(), expected);
+            assert_eq!(fs::read_to_string(other).unwrap(), "local manual");
+            assert_eq!(fs::metadata(keep).unwrap().ino(), inode);
+            assert!(effects(&r).is_empty());
+        }
     }
 
     #[test]
