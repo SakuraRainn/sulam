@@ -122,7 +122,6 @@ export const W = {
   noPlans: { en: 'No plans on sale found.', zh: '没有找到在售套餐。' },
   windows: { en: 'delivery window / refund window', zh: '交付期限 / 退款期限' },
   ladder: { en: 'refund levels', zh: '退款档位' },
-  days: { en: 'days', zh: '天' },
 } satisfies Words;
 
 export type Key = keyof typeof W;
@@ -187,6 +186,27 @@ const CAUSES: { en: string; zh: string }[] = [
   { en: 'the shop refunded', zh: '机场退款' },
   { en: 'the buyer cancelled', zh: '买家取消' },
 ];
+
+/**
+ * A window in seconds as people say it: whole days as days; under a day,
+ * or a part of one, as hours and minutes (seconds only when nothing else
+ * is left). "3 days", "2 h", "1 day 6 h", "1 h 30 min"; "3 天", "2 小时".
+ */
+export function duration(lang: Lang, secs: number): string {
+  const s = Math.max(0, Math.floor(secs));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rest = s % 60;
+  const en = lang === 'en';
+  const parts: string[] = [];
+  if (d) parts.push(en ? `${d} ${d === 1 ? 'day' : 'days'}` : `${d} 天`);
+  if (h) parts.push(en ? `${h} h` : `${h} 小时`);
+  if (m) parts.push(en ? `${m} min` : `${m} 分钟`);
+  if (rest && parts.length === 0) parts.push(en ? `${rest} s` : `${rest} 秒`);
+  if (parts.length === 0) parts.push(en ? '0 h' : '0 小时');
+  return parts.join(' ');
+}
 
 export function date(lang: Lang, unix: number | null): string {
   if (unix === null) return '—';
@@ -293,7 +313,7 @@ export function reportText(lang: Lang, r: Report): string {
   if (r.plans.length === 0) L.push(`  ${r.plansNote ? reason(lang, r.plansNote) : t(lang, 'noPlans')}`);
   for (const p of r.plans) {
     L.push(`  ${money(p.amount, p.tokenSymbol)}${p.goods ? ` · ${p.goods}` : ''}`);
-    L.push(`    ${t(lang, 'windows')}: ${p.deliveryWindow / 86400} / ${p.confirmWindow / 86400} ${t(lang, 'days')}`);
+    L.push(`    ${t(lang, 'windows')}: ${duration(lang, p.deliveryWindow)} / ${duration(lang, p.confirmWindow)}`);
     L.push(`    ${t(lang, 'ladder')}: ${p.ladder.map((x) => `${x.buyerBps / 100}%`).join(' / ')}`);
     L.push(`    ${itemText(lang, p.level1)}`);
   }

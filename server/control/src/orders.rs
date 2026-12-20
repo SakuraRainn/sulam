@@ -109,6 +109,10 @@ pub async fn accept_receipt(
     if app.open_check.blocks(&peek.terms_hash) {
         return Err(FlowError::Unavailable("auto_open_on".into()));
     }
+    // E2: no new order while revenue would not go to the split (paycheck.rs).
+    if app.payout_check.blocks() {
+        return Err(FlowError::Unavailable(crate::paycheck::REFUSED.into()));
+    }
     // Finding 2 of the 2026-12-18 review: limits first (paste.rs); the
     // paste gives way to the order flow and holds no order-flow lock.
     let known_terms = app.cfg.plan_by_terms(&peek.terms_hash).is_some();
@@ -125,8 +129,16 @@ pub async fn accept_receipt(
         Err(e) => return Err(e.into()),
     };
     drop(ticket);
-    if pasted.opens && app.open_check.opened_on_paste(&peek.terms_hash) {
-        crate::log::line(crate::opening::WARNING_OPENED);
+    // Not `opens`: that only says the vault was open (opening.rs). The
+    // alarm is for an order open after the paste that this server never
+    // cleared: Eravon opened it before screening.
+    if pasted.opened() {
+        let cleared = app
+            .read(|d| d.orders.get(&pasted.id).is_some_and(cleared_here))
+            .await;
+        if !cleared && app.open_check.opened_on_paste(&peek.terms_hash) {
+            crate::log::line(crate::opening::WARNING_OPENED);
+        }
     }
     // Only to record it: a step of the watcher for this order (one found
     // in Eravon's list meanwhile) does not run halfway across the write.
@@ -233,6 +245,23 @@ pub async fn accept_receipt(
     Ok(id)
 }
 
+/// This server screened and cleared the order (and so may have opened it).
+fn cleared_here(o: &OrderRec) -> bool {
+    o.open_tx.is_some()
+        || matches!(
+            o.status,
+            OrderStatus::Cleared
+                | OrderStatus::Opened
+                | OrderStatus::DeliveryLapsed
+                | OrderStatus::Delivered
+                | OrderStatus::Unlocked
+                | OrderStatus::RefundRequested
+                | OrderStatus::RefundOwed
+                | OrderStatus::Refunded
+                | OrderStatus::Expired
+        )
+}
+
 /// The checkout a receipt came back to: its hash, and for a checkout no
 /// order is bound to yet and not stored (checkout.rs) its plan and the time
 /// it was made, to store with the order. `NotFound` once its lifetime has
@@ -298,6 +327,7 @@ pub async fn tick_all(app: &App) {
         return;
     }
     housekeeping(app).await;
+    sweep_helper_deliveries(app).await;
     {
         let Some(_flow) = app.flow_step().await else {
             return;
@@ -348,6 +378,12 @@ pub async fn tick_all(app: &App) {
     expire(app).await;
     if !app.stopping() {
         crate::opening::check_if_due(app).await;
+    }
+    if !app.stopping() {
+        crate::paycheck::check_if_due(app).await;
+    }
+    if !app.stopping() {
+        crate::judges::check_if_due(app).await;
     }
 }
 
@@ -774,7 +810,7 @@ async fn refund_landed(app: &App, id: &str, why: &str) -> Result<(), FlowError> 
                 }
             })
             .await?;
-            forget_delivery(app, id);
+            forget_delivery(app, id).await;
             Ok(())
         }
     }
@@ -896,7 +932,7 @@ async fn lapse(app: &App, id: &str, note: Option<Note>) -> Result<(), FlowError>
         }
     })
     .await?;
-    forget_delivery(app, id);
+    forget_delivery(app, id).await;
     Ok(())
 }
 
@@ -1311,7 +1347,7 @@ async fn rejected_ended(app: &App, id: &str, w: &Watched) -> Result<(), FlowErro
         }
     })
     .await?;
-    forget_delivery(app, id);
+    forget_delivery(app, id).await;
     crate::log::line(&format!(
         "rejected order ended on chain ({why}); it was never opened"
     ));
@@ -1325,7 +1361,7 @@ async fn end(app: &App, id: &str, status: OrderStatus, why: &str) -> Result<(), 
     let now = app.now();
     let why = why.to_string();
     app.write(|d| close(d, id, status, &why, now)).await?;
-    forget_delivery(app, id);
+    forget_delivery(app, id).await;
     Ok(())
 }
 
@@ -1333,8 +1369,35 @@ async fn end(app: &App, id: &str, status: OrderStatus, why: &str) -> Result<(), 
 /// kept while the subscription runs, so the buyer can fetch the link from
 /// Eravon again, and deleted at expiry, at a refund, or when the order is
 /// closed without a subscription.
-fn forget_delivery(app: &App, id: &str) {
+///
+/// The seller-key helper keeps its own copy for `seller-claim`; it is
+/// deleted too. If the helper cannot be reached, the next
+/// [`sweep_helper_deliveries`] deletes it.
+async fn forget_delivery(app: &App, id: &str) {
     let _ = std::fs::remove_dir_all(app.delivery_dir(id));
+    let hash = util::sha256_hex(id.as_bytes());
+    if let Err(e) = app.eravon.forget_helper_delivery(&hash).await {
+        crate::log::line(&format!("helper delivery folder: {}", e.code()));
+    }
+}
+
+/// Deletes the helper's delivery folders whose order has no delivery
+/// folder here any more: those [`forget_delivery`] could not reach.
+async fn sweep_helper_deliveries(app: &App) {
+    let names = match app.eravon.helper_deliveries().await {
+        Ok(Some(n)) => n,
+        Ok(None) => return,
+        Err(e) => {
+            crate::log::line(&format!("helper delivery folders: {}", e.code()));
+            return;
+        }
+    };
+    let here = app.cfg.state_dir.join("deliveries");
+    for name in names {
+        if !here.join(&name).exists() {
+            let _ = app.eravon.forget_helper_delivery(&name).await;
+        }
+    }
 }
 
 /// Revokes the credential and deletes the buyer's address. On expiry the
@@ -1434,7 +1497,7 @@ pub async fn request_refund(app: &App, checkout_hash: &str) -> Result<(), FlowEr
             }
         })
         .await?;
-        forget_delivery(app, &id);
+        forget_delivery(app, &id).await;
         crate::log::line("refund requested; credential revoked");
         id
     };
@@ -1549,7 +1612,7 @@ pub async fn expire(app: &App) {
     match r {
         Ok(due) => {
             for id in due {
-                forget_delivery(app, &id);
+                forget_delivery(app, &id).await;
                 crate::log::line("subscription expired; credential revoked, wallet link deleted");
             }
         }

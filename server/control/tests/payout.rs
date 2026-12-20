@@ -36,6 +36,7 @@ fn setup(tag: &str, split_balance: u128) -> Env {
         key_address: KEY_ADDRESS.into(),
         key_file: Some(key),
         threshold: 50 * ONE_TOKEN as u64,
+        dir: None,
     });
     env.chain.state.lock().unwrap().split = Some(SplitSim {
         address: SPLIT.into(),
@@ -98,6 +99,22 @@ fn below_the_threshold_nothing_is_sent() {
     assert_eq!(s["outcome"], "below_threshold");
     assert_eq!(s["warning"], serde_json::Value::Null);
     assert_eq!(payout::exit_code(&r), 0);
+}
+
+#[test]
+fn in_its_own_folder_the_status_is_readable_by_the_group_and_the_state_untouched() {
+    let mut env = setup("payout-own-dir", 50 * ONE_TOKEN - 1);
+    let own = env.root.join("payout");
+    env.cfg.payout.as_mut().unwrap().dir = Some(own.clone());
+    let r = run(&env);
+    assert_eq!(r.outcome, Outcome::Below);
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&own), 0o750);
+    assert_eq!(mode(&own.join(payout::STATUS_FILE)), 0o640);
+    assert!(own.join("payout.lock").exists());
+    assert!(!env.cfg.state_dir.join(payout::STATUS_FILE).exists());
+    assert!(!env.cfg.state_dir.join("payout.lock").exists());
+    assert_eq!(status(&env)["outcome"], "below_threshold");
 }
 
 #[test]

@@ -39,8 +39,8 @@ use std::path::{Path, PathBuf};
 
 use ureq::Agent;
 
-pub use fetch::sha256_file;
-use fetch::{MAX_SIZE, sha256};
+use fetch::MAX_SIZE;
+pub use fetch::{sha256, sha256_file};
 pub use local::{SEPOLIA_ONLY, check_state as check_local_builds};
 pub use pins::programs;
 use pins::{Arch, Kind, Pin, Pins, RELEASE_PINS, RecordCheck, ReleaseRecord, ZikaronRecord};
@@ -1572,7 +1572,11 @@ mod tests {
         assert_eq!(replaced, ["sulam-control"]);
         assert_eq!(
             ctx.state.restarts,
-            ["sulam-node.service", "sulam-control.service"]
+            [
+                "sulam-node.service",
+                "sulam-eravon.service",
+                "sulam-control.service"
+            ]
         );
         let replaced = local::install(&mut ctx, &b.builds, &names, Arch::X86_64).unwrap();
         assert!(replaced.is_empty());
@@ -1623,6 +1627,11 @@ mod tests {
         ctx.state.mark_done(crate::state::Step::System);
         ctx.state.mark_done(crate::state::Step::Start);
         ctx.state.mark_done(crate::state::Step::Done);
+        // Step 10 recorded what it wrote: a later run reopens nothing.
+        ctx.state.start_settings = Some(crate::install::start_settings(
+            Role::Node,
+            &crate::config::Config::default(),
+        ));
         ctx.save().unwrap();
         ctx.state
     }

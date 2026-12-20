@@ -218,6 +218,9 @@ async fn checkout(app: &App, body: &[u8]) -> Resp {
     if app.cfg.not_open {
         return Resp::error(503, "not_open");
     }
+    if app.payout_check.blocks() {
+        return Resp::error(503, crate::paycheck::REFUSED);
+    }
     let Some(plan) = app.cfg.plan_for_sale(&b.plan, app.now()) else {
         return Resp::error(404, "unknown_plan");
     };
@@ -248,6 +251,9 @@ fn new_checkout(app: &App, plan_id: &str) -> String {
 async fn buy(app: &App, req: &Req) -> Resp {
     if app.cfg.not_open {
         return Resp::error(503, "not_open");
+    }
+    if app.payout_check.blocks() {
+        return Resp::error(503, crate::paycheck::REFUSED);
     }
     let form = util::parse_query(&String::from_utf8_lossy(&req.body));
     let plan = util::query_get(&form, "plan").and_then(|id| app.cfg.plan_for_sale(id, app.now()));

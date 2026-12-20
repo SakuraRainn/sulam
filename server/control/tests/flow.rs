@@ -2972,8 +2972,9 @@ async fn keep_lifts_the_cap_only_once_the_confirm_is_on_chain() {
 
 /// Finding 11 of the 2026-12-18 review: the watcher reads Eravon's "Open
 /// on payment" at start and daily; while it reads on, receipts are
-/// refused and the queue warns. A paste that answers `opens: true` stops
-/// further pastes for that plan's terms.
+/// refused and the queue warns. A paste after which Eravon shows the order
+/// open, though this server never cleared it, stops further pastes for that
+/// plan's terms.
 #[tokio::test]
 async fn open_on_payment_is_checked_daily_and_stops_pastes() {
     use sulam_control::admin::{Cmd, run};
@@ -3009,12 +3010,11 @@ async fn open_on_payment_is_checked_daily_and_stops_pastes() {
     assert_eq!(run(&app, Cmd::Queue).await["auto_open"]["on"], false);
 
     // A product of its own opened on payment: noted, its terms stopped.
-    let mut pasted: Value = serde_json::from_str(
-        &std::fs::read_to_string(env.fake_dir().join("seller-receipt-paste.json")).unwrap(),
-    )
-    .unwrap();
-    pasted["opens"] = json!(true);
-    env.answer("seller-receipt-paste", &pasted, 0);
+    env.answer(
+        "seller-receipt-paste",
+        &paste_answer(&env, "deployed", Some("0xd1")),
+        0,
+    );
     let c = checkout(&app).await;
     let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
     assert_eq!(s, 303);
@@ -3028,4 +3028,362 @@ async fn open_on_payment_is_checked_daily_and_stops_pastes() {
     let c = checkout(&app).await;
     let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
     assert_eq!(s, 503);
+}
+
+/// Finding G1 of the 2026-12-18 review: the watcher checks the named
+/// judges through Eravon at start and daily; one that fails is a warning
+/// in the queue (plans stay on sale), and plans signed over a judge's old
+/// document are named with the fix.
+#[tokio::test]
+async fn judges_are_checked_daily_and_shown_in_the_queue() {
+    use sulam_control::admin::{Cmd, run};
+    const J: &str = "0x4444444444444444444444444444444444444444";
+    let env = Env::new("judge-check", true);
+    env.answer(
+        "seller-candidate-list",
+        &json!({"ok": true, "count": 1, "rows": [],
+                "candidates": [{"addedAt": 1, "address": J, "kind": "judge", "label": "Ann"}]}),
+        0,
+    );
+    let shown = |selectable: bool, resign: Value| {
+        json!({"ok": true, "address": J, "kind": "judge", "label": "Ann", "detail": {
+            "judge": {"accepting": true, "selectable": selectable,
+                      "needsResign": resign.as_array().is_some_and(|a| !a.is_empty()),
+                      "resignItems": resign,
+                      "quotes": [{"token": USDC, "usable": true, "cells": {}}],
+                      "ledger": {"ok": true, "inLineage": true, "amanahFound": true, "unadded": []}}}})
+    };
+    env.answer("seller-candidate-show", &shown(false, json!([])), 0);
+    let app = env.open();
+    orders::tick_all(&app).await;
+    assert!(env.calls().contains("seller-candidate-show --data"));
+    assert!(env.calls().contains(&format!("--candidate {J}")));
+    let q = run(&app, Cmd::Queue).await;
+    let j = &q["judges"];
+    assert_eq!(j["judges"][0]["result"], "fail", "{q}");
+    assert!(
+        j["warning"]
+            .as_str()
+            .unwrap()
+            .contains("fails the judge check")
+    );
+    assert!(
+        j["judges"][0]["not_checked"]
+            .as_array()
+            .is_some_and(|a| a.len() == 2)
+    );
+    // The plan stays on sale.
+    assert!(app.cfg.plan_for_sale("p100", app.now()).is_some());
+
+    // Once a day; then it passes, and the plan signed over the old
+    // document is named.
+    env.answer(
+        "seller-candidate-show",
+        &shown(true, json!(["100 GB / 30 days"])),
+        0,
+    );
+    orders::tick_all(&app).await;
+    assert_eq!(env.calls().matches("seller-candidate-show").count(), 1);
+    env.clock.set(T0 + 86_400);
+    orders::tick_all(&app).await;
+    let q = run(&app, Cmd::Queue).await;
+    assert_eq!(q["judges"]["judges"][0]["result"], "pass", "{q}");
+    assert!(q["judges"].get("warning").is_none());
+    assert_eq!(q["judges"]["needs_resign"][0]["plans"], json!(["p100"]));
+    assert!(
+        q["judges"]["needs_resign"][0]["fix"]
+            .as_str()
+            .unwrap()
+            .contains("sulam plan retire")
+    );
+}
+
+/// E2 of the 2026-12-18 review: the payout address is read at start and
+/// daily; while it is not the split the queue warns loudly and the shop
+/// makes no checkout and takes no receipt.
+#[tokio::test]
+async fn a_payout_address_that_is_not_the_split_stops_new_checkouts() {
+    use sulam_control::admin::{Cmd, run};
+    use sulam_control::config::PayoutConfig;
+    const SPLIT: &str = "0x917eddf18e01de40732e06445f79e67cde15d28f";
+    const OTHER: &str = "0x1111111111111111111111111111111111111111";
+    let mut env = Env::new("payout-address", true);
+    env.cfg.payout = Some(PayoutConfig {
+        split: SPLIT.into(),
+        key_address: "0x2222222222222222222222222222222222222222".into(),
+        key_file: None,
+        threshold: 50_000_000,
+        dir: None,
+    });
+    let show =
+        |payout: &str| json!({"ok": true, "key": "0x98", "payout": payout, "payoutOwn": false});
+    env.answer("seller-payout-show", &show(OTHER), 0);
+    let app = env.open();
+    let c = checkout(&app).await;
+    orders::tick_all(&app).await;
+    assert!(env.calls().contains("seller-payout-show"));
+    let q = run(&app, Cmd::Queue).await;
+    let w = q["payout_address"]["warning"].as_str().unwrap();
+    assert!(w.contains("NOT THE SPLIT") && w.contains(OTHER), "{q}");
+    let (s, v, _) = call(&app, "POST", "/api/checkout", &json!({"plan": "p100"})).await;
+    assert_eq!((s, v["error"].as_str()), (503, Some("payout_not_split")));
+    let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 503);
+    assert!(!env.calls().contains("seller-receipt-paste"));
+
+    // Put back: read again a day later, and checkouts work again.
+    env.answer("seller-payout-show", &show(SPLIT), 0);
+    orders::tick_all(&app).await;
+    assert_eq!(env.calls().matches("seller-payout-show").count(), 1);
+    env.clock.set(T0 + 86_400);
+    orders::tick_all(&app).await;
+    let q = run(&app, Cmd::Queue).await;
+    assert_eq!(q["payout_address"]["split"], true, "{q}");
+    checkout(&app).await;
+}
+
+/// Finding 12 of the 2026-12-18 review: with `eravon.helper_socket` set,
+/// the server runs no `eravon` itself and holds no passcode; the helper
+/// adds the data root and its own passcode, runs only allowed verbs, and
+/// writes the delivery file into a folder of its own.
+#[tokio::test]
+async fn through_the_helper_an_order_is_delivered_and_other_verbs_are_refused() {
+    use sulam_control::eravon::Eravon;
+    use sulam_control::helper::{self, Helper, Request};
+    let mut env = Env::new("helper", true);
+    env.order_ready(BUYER);
+    let helper_state = env.root.join("helper-state");
+    let sock = env.root.join("helper.sock");
+    let h = std::sync::Arc::new(Helper {
+        eravon: Eravon::with_credentials(
+            env.cfg.eravon.clone(),
+            &helper_state,
+            env.clock.clone(),
+            None,
+        )
+        .unwrap(),
+        deliveries: helper_state.join("deliveries"),
+        peers: vec![sulam_control::runas::euid().unwrap()],
+    });
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let served = tokio::spawn({
+        let (h, sock) = (h.clone(), sock.clone());
+        async move { helper::serve(h, &sock, stop_rx).await }
+    });
+    for _ in 0..100 {
+        if sock.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o660);
+    }
+    // The server: the helper's socket, and a passcode path it must not use.
+    let helper_pass = env.cfg.eravon.passcode_file.clone().unwrap();
+    let server_pass = env.root.join("server-passcode-never-used");
+    env.cfg.eravon.helper_socket = Some(sock.clone());
+    env.cfg.eravon.passcode_file = Some(server_pass.clone());
+    env.cfg.eravon.bin = "/nonexistent/eravon".into();
+    let app = env.open();
+    assert!(app.eravon.via_helper());
+    join_node(&app).await;
+    let c = checkout(&app).await;
+    let (s, _, _) = call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(s, 303);
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+    env.show("awaitDelivery", T0 + 3600);
+    env.answer(
+        &format!("seller-claim@{INSTANCE}"),
+        &sent_answer("claimDelivery", "0xc1a1"),
+        0,
+    );
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+
+    let calls = env.calls();
+    let data = env.cfg.eravon.data.display().to_string();
+    for l in calls.lines().filter(|l| !l.is_empty()) {
+        assert!(l.contains(&format!("--data {data}")), "{l}");
+        assert!(
+            l.contains(&format!("--passcode-file {}", helper_pass.display())),
+            "{l}"
+        );
+        assert!(!l.contains(&server_pass.display().to_string()), "{l}");
+    }
+    let claim = calls
+        .lines()
+        .find(|l| l.starts_with("seller-claim"))
+        .unwrap();
+    let dir = helper_state
+        .join("deliveries")
+        .join(sulam_control::util::sha256_hex(ORDER_ID.as_bytes()));
+    assert!(
+        claim.contains(&format!("--manifest-dir {}", dir.display())),
+        "{claim}"
+    );
+    let sub = std::fs::read_to_string(dir.join("subscription.txt")).unwrap();
+    assert!(sub.starts_with("https://shop.example:8443/sub/"), "{sub}");
+
+    // The helper's copy is kept while the server keeps its own; a folder
+    // whose order the server has forgotten is deleted on the next pass.
+    let stray = helper_state.join("deliveries").join("ab".repeat(32));
+    std::fs::create_dir_all(&stray).unwrap();
+    std::fs::write(stray.join("subscription.txt"), "https://old").unwrap();
+    orders::tick_all(&app).await;
+    assert!(dir.join("subscription.txt").exists());
+    assert!(!stray.exists());
+    std::fs::remove_dir_all(app.delivery_dir(ORDER_ID)).unwrap();
+    orders::tick_all(&app).await;
+    assert!(!dir.exists());
+
+    // A request outside the list never reaches eravon.
+    let before = env.calls().lines().count();
+    for (verb, args) in [
+        (
+            "seller-payout-set",
+            vec![("--address".to_string(), INSTANCE.to_string())],
+        ),
+        ("seller-wallet-send", vec![]),
+        ("seller-product-publish", vec![]),
+        (
+            "seller-order-list",
+            vec![("--data".to_string(), "/tmp".to_string())],
+        ),
+    ] {
+        let r = helper::call(&sock, verb, &args, &[], std::time::Duration::from_secs(5)).await;
+        match r {
+            Err(sulam_control::eravon::EravonError::Misuse(m)) => {
+                assert!(m.starts_with("E_HELPER_REFUSED"), "{m}")
+            }
+            other => panic!("{verb}: {other:?}"),
+        }
+    }
+    let r = h
+        .answer(Request {
+            verb: "seller-product-revoke".into(),
+            args: vec![],
+            files: vec![],
+        })
+        .await;
+    assert_eq!(r["error"], "refused");
+    assert_eq!(env.calls().lines().count(), before);
+
+    stop_tx.send_replace(true);
+    served.await.unwrap().unwrap();
+    assert!(!sock.exists(), "the socket is removed on stop");
+}
+
+/// The paste answer as Eravon v0.1.5 gives it with the vault open
+/// (crates/eravon-cli/src/seller/terms.rs `pasted_rows`): `opens` true
+/// whatever was sent, `state`, and `sent` only when the poll sent.
+fn paste_answer(env: &Env, state: &str, sent: Option<&str>) -> Value {
+    let mut v: Value = serde_json::from_str(
+        &std::fs::read_to_string(env.fake_dir().join("seller-receipt-paste.json")).unwrap(),
+    )
+    .unwrap();
+    v["opens"] = json!(true);
+    v["state"] = json!(state);
+    v["number"] = json!("1");
+    if let Some(tx) = sent {
+        v["sent"] = json!(tx);
+    }
+    v
+}
+
+/// Pastes the receipt once with `answer` (Open on payment read off) and
+/// says whether the queue warns and a second paste is refused.
+async fn paste_alarms(env: &Env, answer: impl Fn(&Env) -> Value) -> (bool, bool) {
+    use sulam_control::admin::{Cmd, run};
+    env.answer("seller-payways-set", &payways(false), 0);
+    env.answer("seller-receipt-paste", &answer(env), 0);
+    let app = env.open();
+    orders::tick_all(&app).await;
+    let c = checkout(&app).await;
+    let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 303);
+    let warns = run(&app, Cmd::Queue).await["auto_open"]
+        .get("warning")
+        .is_some();
+    // The same checkout again (a reload): refused only by the alarm.
+    let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert!(s == 303 || s == 503, "{s}");
+    (warns, s == 503)
+}
+
+/// Seen on a test server: with the vault open Eravon answers `opens: true`
+/// on every paste, also when Open on payment is off and it sent nothing
+/// (state `ready`, no `sent`). That is no alarm, and pastes go on.
+#[tokio::test]
+async fn opens_true_without_an_opening_is_no_alarm() {
+    let env = Env::new("opens-ready", true);
+    env.order_ready(BUYER);
+    let (warns, blocked) = paste_alarms(&env, |e| paste_answer(e, "ready", None)).await;
+    assert!(!warns && !blocked);
+}
+
+/// The paste's poll sent the opening (`sent`, state `deployed`): alarm,
+/// and that plan's pastes are refused.
+#[tokio::test]
+async fn a_paste_that_sent_the_opening_alarms() {
+    let env = Env::new("opens-sent", true);
+    env.order_ready(BUYER);
+    let (warns, blocked) = paste_alarms(&env, |e| paste_answer(e, "deployed", Some("0xd1"))).await;
+    assert!(warns && blocked);
+}
+
+/// Open after the paste with nothing sent by it (the chain already shows
+/// it open, e.g. an earlier paste's send landed): still an order this
+/// server never cleared, so alarm.
+#[tokio::test]
+async fn an_order_open_before_screening_without_sent_alarms() {
+    let env = Env::new("opens-deployed", true);
+    env.order_ready(BUYER);
+    let (warns, blocked) = paste_alarms(&env, |e| paste_answer(e, "deployed", None)).await;
+    assert!(warns && blocked);
+}
+
+/// Something sent that is no opening: the send-back of an order that can
+/// no longer open (state `expired`). No alarm.
+#[tokio::test]
+async fn a_send_back_on_paste_is_no_alarm() {
+    let env = Env::new("opens-expired", true);
+    env.order_ready(BUYER);
+    let (warns, blocked) = paste_alarms(&env, |e| paste_answer(e, "expired", Some("0xe1"))).await;
+    assert!(!warns && !blocked);
+}
+
+/// The buyer pastes again after this server screened and opened the order:
+/// it reads `deployed`, and the poll may send a judge redraw. No alarm.
+#[tokio::test]
+async fn a_paste_of_an_order_opened_here_is_no_alarm() {
+    use sulam_control::admin::{Cmd, run};
+    let env = Env::new("opens-here", true);
+    env.order_ready(BUYER);
+    env.answer("seller-payways-set", &payways(false), 0);
+    let app = env.open();
+    let c = opened_order(&env, &app, (json!({"ok": true}), 0)).await;
+    assert_ne!(status(&app).await, OrderStatus::AwaitingPayment);
+    env.answer(
+        "seller-receipt-paste",
+        &paste_answer(&env, "deployed", Some("0xd2")),
+        0,
+    );
+    let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 303);
+    assert!(
+        run(&app, Cmd::Queue).await["auto_open"]
+            .get("warning")
+            .is_none()
+    );
+    let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
+    assert_eq!(s, 303, "not refused");
 }

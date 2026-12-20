@@ -544,6 +544,7 @@ impl Env {
                 passcode_file: Some(pass),
                 send,
                 timeout_secs: 20,
+                helper_socket: None,
             },
             sanctions_list: Some(list),
             rpc_urls: vec![format!("{}/v3/{RPC_KEY}?key={RPC_KEY}", chain.url)],

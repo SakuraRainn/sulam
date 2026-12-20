@@ -36,7 +36,7 @@ pub const ONE_WAY: &str = "0.1.5";
 /// The version the step is about to replace, when installing `to` needs the
 /// operator's yes first: `Some(from)` (`"unknown"` when none is recorded).
 pub fn needed(ctx: &Ctx, to: &str) -> Option<String> {
-    if !is_home(&ctx.root.path(paths::ERAVON_DATA)) {
+    if !is_home(&ctx.root.path(data_root(ctx))) {
         return None;
     }
     let from = ctx
@@ -53,48 +53,59 @@ pub fn needed(ctx: &Ctx, to: &str) -> Option<String> {
 /// says what happens, asks, stops the control server, copies the data root
 /// and starts the server again. Answers the copy's path.
 pub fn agree_and_back_up(ctx: &mut Ctx, from: &str, to: &str, now: u64) -> Result<PathBuf, String> {
-    let data = ctx.root.path(paths::ERAVON_DATA);
+    let shown = data_root(ctx);
+    let data = ctx.root.path(shown);
     let backup = backup_path(&data, from, now);
     sulam_core::outln!(
         "  Eravon {to} upgrades the seller's data root ({}) once. After {to} has \
          opened it, Eravon {from} cannot open it again.",
-        paths::ERAVON_DATA
+        shown
     );
     sulam_core::outln!(
         "  Before that, the installer copies it to {} (readable by root only), \
          stopping the control server while it copies.",
-        backup_shown(&backup)
+        backup_shown(shown, &backup)
     );
     agree(ctx, to)?;
     if ctx.runner.is_dry() {
-        sulam_core::outln!(
-            "  would copy {} to {}",
-            paths::ERAVON_DATA,
-            backup_shown(&backup)
-        );
+        sulam_core::outln!("  would copy {} to {}", shown, backup_shown(shown, &backup));
         return Ok(backup);
     }
+    // The control server, and the helper that runs `eravon` for it.
     let running = ctx
         .runner
         .run("systemctl", &["is-active", "--quiet", units::CONTROL])?
         .success();
+    let helper = ctx
+        .runner
+        .run("systemctl", &["is-active", "--quiet", units::ERAVON])?
+        .success();
     if running {
         ctx.runner.run_ok("systemctl", &["stop", units::CONTROL])?;
+    }
+    if helper {
+        ctx.runner.run_ok("systemctl", &["stop", units::ERAVON])?;
     }
     let copied = copy_private(&data, &backup).map_err(|e| {
         format!(
             "copying the Eravon data root to {}: {e}",
-            backup_shown(&backup)
+            backup_shown(shown, &backup)
         )
     });
     if copied.is_err() {
         let _ = fs::remove_dir_all(&backup);
     }
+    if helper {
+        ctx.runner.run_ok("systemctl", &["start", units::ERAVON])?;
+    }
     if running {
         ctx.runner.run_ok("systemctl", &["start", units::CONTROL])?;
     }
     copied?;
-    sulam_core::outln!("  Copied the data root to {}.", backup_shown(&backup));
+    sulam_core::outln!(
+        "  Copied the data root to {}.",
+        backup_shown(shown, &backup)
+    );
     Ok(backup)
 }
 
@@ -163,12 +174,21 @@ fn backup_path(data: &Path, from: &str, now: u64) -> PathBuf {
     path
 }
 
+/// The data root as the operator sees it: where an install from before the
+/// seller-key helper keeps it until this run moves it
+/// (`system/eravon_move.rs`), which happens after step 1.
+fn data_root(ctx: &Ctx) -> &'static str {
+    if ctx.root.path(paths::OLD_ERAVON_DATA).exists() {
+        paths::OLD_ERAVON_DATA
+    } else {
+        paths::ERAVON_DATA
+    }
+}
+
 /// The backup's path as the operator sees it (without a test root).
-fn backup_shown(p: &Path) -> String {
+fn backup_shown(shown: &str, p: &Path) -> String {
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
-    let dir = Path::new(paths::ERAVON_DATA)
-        .parent()
-        .unwrap_or(Path::new("/"));
+    let dir = Path::new(shown).parent().unwrap_or(Path::new("/"));
     dir.join(name.unwrap_or_default()).display().to_string()
 }
 
@@ -303,6 +323,24 @@ mod tests {
     }
 
     #[test]
+    fn a_home_not_moved_to_the_helper_yet_is_the_one_asked_about_and_copied() {
+        let t = TestDir::new("upgrade-old-home");
+        let root = t.root();
+        let old = root.path(paths::OLD_ERAVON_DATA);
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("vault.bin"), b"sealed vault").unwrap();
+        let mut r = Script::ok();
+        let mut state = State::new(Role::All, Network::Sepolia, None);
+        with_eravon(&mut state, "0.1.4");
+        let mut ctx = Ctx::for_test(&root, state, &mut r);
+        assert_eq!(needed(&ctx, "0.1.5").as_deref(), Some("0.1.4"));
+        ctx.term = Box::new(Scripted::new(&["yes"]));
+        let backup = agree_and_back_up(&mut ctx, "0.1.4", "0.1.5", 0).unwrap();
+        assert_eq!(backup.parent(), old.parent());
+        assert_eq!(fs::read(backup.join("vault.bin")).unwrap(), b"sealed vault");
+    }
+
+    #[test]
     fn a_yes_stops_the_server_copies_the_home_privately_and_starts_it() {
         let t = TestDir::new("upgrade-yes");
         let root = t.root();
@@ -332,7 +370,10 @@ mod tests {
             r.calls,
             [
                 "systemctl is-active --quiet sulam-control.service",
+                "systemctl is-active --quiet sulam-eravon.service",
                 "systemctl stop sulam-control.service",
+                "systemctl stop sulam-eravon.service",
+                "systemctl start sulam-eravon.service",
                 "systemctl start sulam-control.service",
             ]
         );

@@ -557,11 +557,13 @@ fn set_password(ctx: &mut Ctx) -> Result<(), String> {
 // 2. Rotate, 3. New words
 // ---------------------------------------------------------------------
 
-/// Stops the control server so nothing else uses the vault while its key
-/// and passcode change: before the first of steps 2–7 a run does, so a
-/// rerun after a reboot stops it again. Step 8 starts it.
+/// Stops the control server and the seller-key helper so nothing else
+/// uses the vault while its key and passcode change: before the first of
+/// steps 2–7 a run does, so a rerun after a reboot stops them again. Step 8
+/// starts them, the helper with the new passcode.
 fn stop_control(ctx: &mut Ctx) -> Result<(), String> {
-    ctx.runner.run_ok("systemctl", &["stop", units::CONTROL])?;
+    ctx.runner
+        .run_ok("systemctl", &["stop", units::CONTROL, units::ERAVON])?;
     sulam_core::outln!("  control server: stopped until the hand-back finishes.");
     Ok(())
 }

@@ -147,7 +147,9 @@ pub async fn run(app: &App, cmd: Cmd) -> Value {
                 "send": app.eravon.sends(),
                 "sanctions_list": crate::sanctions::status(&app.cfg, now),
                 "payout": crate::payout::status(&app.cfg, now),
+                "payout_address": app.payout_check.status(),
                 "auto_open": app.open_check.status(),
+                "judges": app.judge_check.status(&app.cfg),
                 "offers_expiring": app.cfg.offers_expiring(now),
                 "orders": list,
                 "trial_nodes": app.read(|d| trial_status(d, now)).await,
@@ -337,7 +339,8 @@ pub fn call(path: &Path, cmd: &Value) -> Result<Value, String> {
     line.push(b'\n');
     s.write_all(&line).map_err(|e| e.to_string())?;
     let mut out = String::new();
-    std::io::BufReader::new(s)
+    // Root may be the one asking: an answer is read up to 16 MiB.
+    std::io::BufReader::new(std::io::Read::take(s, 16 * 1024 * 1024))
         .read_line(&mut out)
         .map_err(|e| e.to_string())?;
     serde_json::from_str(&out).map_err(|e| format!("bad answer: {e}"))

@@ -25,12 +25,13 @@ One per service.
 - The step that is running, and its `eravon` run, finish and are recorded. The server waits at most one run's timeout (`eravon.timeout_secs`) plus 15 seconds, then exits. A step cut short runs again at the next start; every step is safe to run again.
 - The unit sends SIGTERM to the server only (`KillMode=mixed`), so the `eravon` run is not signalled. Its `TimeoutStopSec` is longer than the server's wait ([Setup flow](installer.md#setup-flow)).
 - The log says only "stopping" and "stopped".
+- The `eravon` runs happen in the seller-key helper ([Seller-key helper](#seller-key-helper)). It stops the same way: on SIGTERM it takes no new request, lets the run that is going finish, then exits. Its unit also uses `KillMode=mixed`.
 
 ## Admin commands
 
 - The operator runs them as root: `sudo sulam-control queue`. `--config` defaults to `/etc/sulam/control/control.json`.
-- The admin socket (`/var/lib/sulam/control/admin/control.sock`, 0600 in a 0700 folder) and the state belong to the `sulam` user. Run as root, `sulam-control` starts itself again as `sulam`, with the same arguments and without root's groups; nothing in the state directory becomes root's. Any other account gets one line: run it as root or as `sulam`.
-- `serve` and `payout` are not switched. Their units run them as `sulam`, and only the payout's unit gets the payout key (`LoadCredential=`). Run as root, they refuse and name the unit to start (`systemctl start sulam-control.service`, `systemctl start sulam-payout.service`).
+- The admin socket (`/var/lib/sulam/control/admin/control.sock`, 0600 in a 0700 folder) and the state belong to the `sulam` user. Run as root, an admin command (`queue`, `node …`, `send`, …) connects to the socket itself, as root may, and writes nothing. It prints the answer without control characters. `init` and `sanctions-fetch` write the state directory, so as root they start `sulam-control` again as `sulam`, with the same arguments and without root's groups; nothing in the state directory becomes root's. That run gets no terminal of root's: it starts a new session, its input is `/dev/null`, and its output comes back through pipes, without control characters. Its environment is cleared except `PATH` and `LANG`, with `HOME`, `USER` and `LOGNAME` set for `sulam`. Any other account gets one line: run it as root or as `sulam`.
+- `serve`, `payout` and `eravon-helper` are not switched. Their units run `serve` as `sulam`, `payout` as `sulam-payout` and `eravon-helper` as `sulam-eravon`. Only the payout's unit gets the payout key, and only the helper's unit gets the vault passcode (`LoadCredential=`). Run as root, they refuse and name the unit to start (`systemctl start sulam-control.service`, `systemctl start sulam-payout.service`, `systemctl start sulam-eravon.service`).
 
 ## Storage and access
 
@@ -38,7 +39,7 @@ One per service.
 - The buyer's order key is kept until the subscription expires. The refund address is deleted once screening is done.
 - The delivered subscription link is kept in a file until the subscription expires, for a quality dispute, then deleted. It is also deleted on a refund.
 - Screening uses a local sanctions list file ([Sanctions list](#sanctions-list)). There is no blocking by region: it would need buyers' IP addresses, which G6 forbids keeping.
-- Eravon is called as `eravon <verb> --data … --now … --passcode-file …` ([How Sulam uses Eravon](eravon.md)). The passcode arrives through systemd `LoadCredential=` and never appears on a command line. `HOME` is set to `/var/lib/sulam/control`, where Eravon keeps its per-machine mark.
+- The control server does not run `eravon` itself and holds no passcode. The seller-key helper runs `eravon <verb> --data … --now … --passcode-file …` for it ([Seller-key helper](#seller-key-helper), [How Sulam uses Eravon](eravon.md)).
 - Sending (`--send true`) is off until installer step 10 turns it on ([Setup flow](installer.md#setup-flow)). The operator can turn it off again; orders that need a transaction then wait in the console.
 - A buyer reaches their order with a checkout secret carried in the return address; only its SHA-256 is stored. Wallet sign-in is not built yet. It cannot be a plain "sign this message" login: Eravon's terms standard lets a party's key sign nothing outside the Eravon client (../eravon base/docs/eravon-terms-v1.md, the signing rules).
 - The order page says that its link is a key: anyone who has it can see the subscription and refund the order. A refund pays only the buyer's own address. The page asks the buyer to keep the link private.
@@ -47,6 +48,20 @@ One per service.
 - An unbound checkout lasts for its plan's open window plus 1 day. The window is the one in the plan's published offer, which the installer records (3 days for a plan with the 2 days step 7 sets). For a plan whose window is not recorded, it lasts 3 days. Until then a receipt pasted for it is still accepted.
 - At most 200 checkouts of one plan, and 1000 in all, can be bound to orders that still wait for payment. Past that, a new receipt gets "try again"; the buyer's payment stays in its escrow.
 
+## Seller-key helper
+
+The seller key is in Eravon's vault. Whoever can run `eravon` with the vault passcode can sign as the seller. The control server faces the internet, so it does not hold the passcode. A small helper does, and runs only what the control server needs.
+
+- `sulam-control eravon-helper` runs as its own system user, `sulam-eravon` (group `sulam`), from `sulam-eravon.service`. Only this unit gets the vault passcode (`LoadCredential=`). It has no capabilities and the same hardening as the control server's unit.
+- The Eravon data root is `/var/lib/sulam/eravon/eravon`, and `HOME` is `/var/lib/sulam/eravon`, where Eravon keeps its per-machine mark. Both belong to `sulam-eravon`, in a 0700 folder: the `sulam` user cannot read them.
+- The helper listens on `/run/sulam-eravon/eravon.sock` (0660, group `sulam`, in a 0750 folder). It answers only root, its own user and `sulam`, checked with `SO_PEERCRED`.
+- A request names one verb with its flags. The helper runs it only if the verb, every flag and every value's form are on its list, and adds `--data`, `--now` and `--passcode-file` itself. Anything else is refused and never reaches `eravon`. The list is the verbs the control server uses: `contract`, `seller-receipt-paste`, `seller-payways-set` (with no setting), `seller-watch`, `seller-order-list`, `seller-order-show`, `seller-advance`, `seller-claim`, `seller-refund`, `seller-confirm-bysig`, `seller-payout-show`, `seller-candidate-list` and `seller-candidate-show`. No verb on it sends the vault's funds, sets the payout, publishes or revokes an offer, or shows the recovery words.
+- For `seller-claim`, the helper writes the delivery file itself (one file, at most 4 KiB) in its own folder for the order. It deletes that folder when the control server deletes its own copy (at expiry, at a refund, or when the order ends). Two verbs of its own, `delivery-list` and `delivery-forget`, do this; they run no `eravon`. A folder whose order the control server no longer has is deleted on the next pass.
+- For a refused request the log gives its verb and the reason (at most a flag's name), never a value.
+- The installer runs its own `eravon` commands (steps 4 to 9, `sulam plan`, the hand-back) as `sulam-eravon` too, on the same data root.
+- This limits what someone who takes over the control server can do with the key: run the order steps (deliver, refund, confirm), not take the vault's money. It does not protect against root, who can read the passcode ([Unattended install](unattended.md)).
+- An install from before the helper is moved by `sulam install --resume` ([Setup flow](installer.md#setup-flow)).
+
 ## Limits
 
 - Web port: at most 1024 connections at once; more are closed. A request's headers and its body must each arrive within 15 seconds. Bodies are at most 4 KiB, and at most 49 KiB on the two receipt routes (`/api/receipt`, `/order/receipt`).
@@ -54,7 +69,8 @@ One per service.
 - Receipt pastes run `seller-receipt-paste` and can come from anyone. At most 2 run at once, and one at a time per checkout. They are limited to a burst of 30, then one every 30 seconds; to 6 an hour per checkout; and receipts whose terms match no plan to 3 every 10 minutes. A paste gives way to order steps: it waits while an order step needs Eravon, and takes the order lock only to record its result. Over a limit, the answer is "try again".
 - A watcher pass reads every opened order, and at most 20 orders that wait for payment, the longest unread first.
 - The control unit raises its open file limit to 65536 (`LimitNOFILE`).
-- Once a day, and at start, the server reads Eravon's **Open on payment** setting (`seller-payways-set` with no setting given, which answers the saved settings). Step 7 turns it off, so every paid order is screened before it opens. If it reads on, or a paste answers that Eravon opened the order itself (`opens`), `queue` warns and receipt pastes are refused until it is off. A product's own setting cannot be read through the command line; only a paste's `opens` shows it.
+- Once a day, and at start, the server reads Eravon's **Open on payment** setting (`seller-payways-set` with no setting given, which answers the saved settings). Step 7 turns it off, so every paid order is screened before it opens. If it reads on, `queue` warns and receipt pastes are refused until it is off. If a paste shows an order open that the server never cleared (the answer's `state` is `deployed`: Eravon opened it on payment, before screening), `queue` warns and pastes for that plan are refused until the server restarts. The paste's `opens` is no such sign: it only says that Eravon ran with the seller key unlocked, and then every paste answers `opens: true`, also when nothing was sent. A product's own setting cannot be read through the command line; only such a paste shows it.
+- Once a day, and at start, the server checks the named judges and guilds through Eravon ([Judge check](eravon.md#judge-check)). `queue` shows the result under `judges`; a failing one is a warning and no plan is taken off sale.
 
 ## Refunds
 

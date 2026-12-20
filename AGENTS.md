@@ -50,9 +50,10 @@ Rules for every agent (and person) that works in this repository.
 10. **No edits to sibling repositories** (Eravon, Galeed, Zikaron). Report what they need instead.
 11. **No new dependency without a reason** stated in the commit, and never an unpinned or "latest" version.
 12. **No personal details of the authors.** No real names, photos, locations, employers or personal accounts in the repository, docs, releases, release records or pages.
+13. **No work in the main checkout.** Do not switch its branch, edit files in it or commit from it, except to merge with the user's yes.
 
 ## 6. Working with other agents
 
 1. One writer per file at a time. Before editing a file another agent may be changing, check with it.
-2. A delegated task runs in its own worktree and branch, with a written spec.
+2. Every agent works in its own git worktree and branch, whether it was delegated or started by the user. The main checkout (`/home/sakurarainn/workspace/sulam`) stays on `main` and is used only to merge. A delegated task also gets a written spec.
 3. Its result is reviewed against PROPOSAL and DESIGN before it is merged.

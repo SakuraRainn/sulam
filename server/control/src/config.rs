@@ -149,6 +149,12 @@ pub struct PayoutConfig {
     /// token's smallest units.
     #[serde(default = "default_payout_threshold")]
     pub threshold: u64,
+    /// The payout's own folder, for its lock and status files: the
+    /// payout runs as its own user (`sulam-payout`), which cannot write the
+    /// state directory. The status file in it is readable by the group
+    /// (`sulam`), for `queue`. Absent: the state directory, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<PathBuf>,
 }
 
 fn default_payout_threshold() -> u64 {
@@ -265,6 +271,12 @@ pub struct EravonConfig {
     /// Seconds one `eravon` run may take.
     #[serde(default = "default_eravon_timeout")]
     pub timeout_secs: u64,
+    /// The seller-key helper's socket (`helper.rs`). Set: `serve` runs no
+    /// `eravon` itself and holds no passcode; every run goes through the
+    /// helper, which allows only the verbs the server needs. The helper
+    /// listens here. Absent: `serve` runs `eravon` itself, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper_socket: Option<PathBuf>,
 }
 
 fn default_mgmt_listen() -> String {
@@ -472,8 +484,20 @@ pub fn check_name(n: &str) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A small valid config with one plan, `p1` titled "Monthly".
+    pub(crate) fn sample() -> Config {
+        serde_json::from_value(serde_json::json!({
+            "state_dir": "/s", "pki_dir": "/p", "web_listen": "127.0.0.1:0",
+            "public_url": "https://x", "admin_socket": "/a", "chain_id": 1,
+            "eravon": {"bin": "/e", "data": "/d"},
+            "plans": [{"id": "p1", "title": "Monthly", "bytes": 1, "days": 1, "price": "1 USDC",
+                       "link": "eravon://open?e=A", "terms_hashes": [], "for_sale": true}],
+        }))
+        .unwrap()
+    }
 
     #[test]
     fn the_name_is_optional_and_checked() {

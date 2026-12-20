@@ -39,10 +39,19 @@ Sulam 通过 Eravon 托管收款。每个运营者用自己的 Eravon 卖家密�
 
 ## 运行命令行
 
-- 非交互，作为 systemd 服务以 `sulam` 用户运行，服务器上没有桌面。
-- 每个命令都带 `--data <目录> --now <unix 时间>`。口令来自 `--passcode-file`，只有属主可读，经 systemd `LoadCredential=` 交给服务。
+- 非交互，服务器上没有桌面，由卖家密钥助手以 `sulam-eravon` 用户替控制服务器运行（[卖家密钥助手](control.zh.md#卖家密钥助手)）。只允许控制服务器需要的命令。
+- 每个命令都带 `--data <目录> --now <unix 时间>`。口令来自 `--passcode-file`，只有属主可读，经 systemd `LoadCredential=` 交给助手的服务单元。
 - 运营者打开发送之后才发送（`--send true`）。重试是安全的，因为重复发送会先核对上一次（Eravon `CLI-SCHEMA.md` §12）。
 - 服务器程序是静态编译的（musl），支持 x86_64 和 aarch64。安装程序按固定值核对每个下载文件的 SHA-256（[安装流程](installer.zh.md#安装流程)）。在 Eravon 的服务器构建出来之前，`eravon` 取自其 x86_64 `.deb`（同一节）。
+
+## 判官检查
+
+Sulam 不自己检查判官，而是问 Eravon：`seller-candidate-show --candidate <地址>` 在链上读取一个候选，回答买家能否选它（`selectable`）、判官的账本（`ledger.ok`、`ledger.inLineage`），以及按代币列出的报价（`quotes[].token`、`usable`）（Eravon v0.1.5 `crates/eravon-cli/src/deskops/candsview.rs`）。
+- 候选通过的条件：可选；若是判官，其账本读得出，且其地址在密钥的传承中；并在本店代币下有一份可用的报价。回答里行会没有账本，所以行会只查另外两项。
+- 不检查：报价的各个期限和期满时的默认处理。Eravon 只以中文文字显示它们，Sulam 不解析；每个结果都写明这一点。
+- 安装程序第 8 步在加入候选之后运行这项检查。有候选未通过，或 Eravon 此刻读不到它，这一步就停下并说明哪一项未通过。这一步不询问任何事，无人值守时也一样，可以安全地重新运行。
+- 控制服务器在启动时和每天一次，对候选表（`seller-candidate-list`）的每一行运行这项检查。`sulam-control queue` 显示 `judges`：每个候选的名称、`pass`、`fail` 或 `unread`、未通过的项目，以及未检查的项目。未通过的候选只是警告：运营者在签下一批要约之前换掉它。套餐照常在售。
+- **判官的新文件。** 套餐签署之后判官重新发布了文件，套餐的要约就仍指向旧文件，Eravon 在 `resignItems` 里列出这些商品。Eravon 命令行没有按商品重新签署的命令（`seller-product-resign` 需要条款块文件；只有桌面应用会自己重新签署）。所以 `queue` 显示 `needs_resign`，列出套餐和处理办法：下架该套餐，再用新的 id 重新加入（先 `sulam plan retire <id>`，再 `sulam plan add …`）。`sulam plan list` 在该套餐那一行也会显示。
 
 ## Sulam 需要 Eravon 提供的
 

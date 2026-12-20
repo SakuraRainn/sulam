@@ -22,8 +22,8 @@ pub fn check_payout_is_split(answer: &Value, split: &str) -> Result<(), String> 
         "Revenue must go to the split (G2), so this stops here; nothing was changed. \
          Find out who changed it: if not you, treat the server as compromised. To put \
          it back, run `eravon seller-payout-set --address {split} --again {split}` as \
-         the sulam user on the control server's Eravon data root, with its passcode \
-         file. It applies to offers signed afterwards: plans published while it was \
+         the sulam-eravon user (the seller-key helper's) on the control server's \
+         Eravon data root, with its passcode file. It applies to offers signed afterwards: plans published while it was \
          changed pay to the other address; revoke them and publish them again."
     );
     if payout.is_empty() || own.is_none() {
