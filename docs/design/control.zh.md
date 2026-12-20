@@ -25,12 +25,13 @@
 - 正在进行的步骤及其 `eravon` 运行会完成并被记录。服务器最多等待一次运行的超时（`eravon.timeout_secs`）再加 15 秒，然后退出。被中断的步骤在下次启动时重新运行；每个步骤都可以安全地重新运行。
 - 服务单元只向服务器发送 SIGTERM（`KillMode=mixed`），因此 `eravon` 运行不会收到该信号。其 `TimeoutStopSec` 长于服务器的等待时间（[安装流程](installer.zh.md#安装流程)）。
 - 日志只写 "stopping" 和 "stopped"。
+- `eravon` 运行在卖家密钥助手中进行（[卖家密钥助手](#卖家密钥助手)）。它以同样的方式停止：收到 SIGTERM 后不再接受新的请求，让正在进行的运行完成，然后退出。它的服务单元同样使用 `KillMode=mixed`。
 
 ## 管理命令
 
 - 运营者以 root 身份运行：`sudo sulam-control queue`。`--config` 默认为 `/etc/sulam/control/control.json`。
 - 管理套接字（`/var/lib/sulam/control/admin/control.sock`，0600，位于 0700 的目录中）和状态都属于 `sulam` 用户。以 root 运行时，`sulam-control` 以 `sulam` 身份、用相同参数重新启动自己，不带 root 的附加组；状态目录中不会出现属于 root 的文件。其他账户只会看到一行提示：请以 root 或 `sulam` 身份运行。
-- `serve` 和 `payout` 不切换用户。它们的服务单元以 `sulam` 运行它们，且只有提取服务的单元能拿到提取密钥（`LoadCredential=`）。以 root 运行时，它们拒绝执行，并说明应启动的服务（`systemctl start sulam-control.service`、`systemctl start sulam-payout.service`）。
+- `serve`、`payout` 和 `eravon-helper` 不切换用户。它们的服务单元以 `sulam` 运行 `serve` 和 `payout`，以 `sulam-eravon` 运行 `eravon-helper`。只有提取服务的单元能拿到提取密钥，只有助手的单元能拿到保险库密码（`LoadCredential=`）。以 root 运行时，它们拒绝执行，并说明应启动的服务（`systemctl start sulam-control.service`、`systemctl start sulam-payout.service`、`systemctl start sulam-eravon.service`）。
 
 ## 存储与访问
 
@@ -38,7 +39,7 @@
 - 买家的订单密钥保留到订阅到期。退款地址在筛查完成后即删除。
 - 交付的订阅链接保存在文件中，直到订阅到期，以备服务质量争议，然后删除。退款时也会删除。
 - 筛查使用本地制裁名单文件（[制裁名单](#制裁名单)）。不按地区拦截：那需要买家的 IP 地址，而 G6 禁止保存。
-- 以 `eravon <命令> --data … --now … --passcode-file …` 调用 Eravon（[Sulam 如何使用 Eravon](eravon.zh.md)）。口令经 systemd `LoadCredential=` 传入，从不出现在命令行上。`HOME` 设为 `/var/lib/sulam/control`，Eravon 在那里保存本机标记。
+- 控制服务器自己不运行 `eravon`，也不持有口令。卖家密钥助手替它运行 `eravon <命令> --data … --now … --passcode-file …`（[卖家密钥助手](#卖家密钥助手)，[Sulam 如何使用 Eravon](eravon.zh.md)）。
 - 发送（`--send true`）在安装程序第 10 步开启之前一直关闭（[安装流程](installer.zh.md#安装流程)）。运营者可以再关闭它；此时需要交易的订单在管理后台等待。
 - 买家凭返回地址中的结账密钥访问订单；只存其 SHA-256。钱包登录尚未实现。它不能是普通的“签署这条消息”登录：Eravon 的条款标准不许一方的密钥在 Eravon 客户端之外签署任何东西（../eravon base/docs/eravon-terms-v1.md，签名规则）。
 - 订单页说明它的链接就是一把钥匙：拿到它的人能看到订阅，也能退款。退款只付回买家自己的地址。页面请买家不要把链接给别人。
@@ -46,6 +47,20 @@
 - 新建结账时不写入任何东西。它的密钥带有套餐和时间，并用只有控制服务器持有的密钥封装（状态目录中的 `checkout.key`，0600）。只有当收据把一笔订单绑定到这个结账时，才按密钥的 SHA-256 把它存下来。
 - 未绑定订单的结账在其套餐的开案期限再加 1 天内有效。期限取自该套餐已发布的要约，由安装程序记录（第 7 步设为 2 天的套餐即 3 天）。未记录期限的套餐为 3 天。在此之前，为它粘贴的收据仍会被接受。
 - 同一套餐最多 200 个、总共最多 1000 个结账可以绑定到仍在等待付款的订单。超出后，新的收据会得到“请稍后再试”；买家的货款仍在它的托管合约里。
+
+## 卖家密钥助手
+
+卖家密钥在 Eravon 的保险库中。谁能带着保险库密码运行 `eravon`，谁就能以卖家身份签名。控制服务器面向互联网，所以它不持有这个密码。由一个小助手持有，并且只运行控制服务器需要的命令。
+
+- `sulam-control eravon-helper` 以独立的系统用户 `sulam-eravon`（组 `sulam`）运行，由 `sulam-eravon.service` 启动。只有这个服务单元能拿到保险库密码（`LoadCredential=`）。它没有任何 capability，加固设置与控制服务器的服务单元相同。
+- Eravon 数据目录是 `/var/lib/sulam/eravon/eravon`，`HOME` 是 `/var/lib/sulam/eravon`，Eravon 在那里保存本机标记。两者都属于 `sulam-eravon`，位于 0700 的目录中：`sulam` 用户无法读取。
+- 助手监听 `/run/sulam-eravon/eravon.sock`（0660，组 `sulam`，位于 0750 的目录中）。它只回应 root、它自己的用户和 `sulam`，用 `SO_PEERCRED` 检查。
+- 一个请求只含一个命令及其参数。只有命令、每个参数和每个值的形式都在名单上时，助手才运行它，并自己加上 `--data`、`--now` 和 `--passcode-file`。其他请求一律拒绝，不会到达 `eravon`。名单就是控制服务器用到的命令：`contract`、`seller-receipt-paste`、`seller-payways-set`（不带设置）、`seller-watch`、`seller-order-list`、`seller-order-show`、`seller-advance`、`seller-claim`、`seller-refund`、`seller-confirm-bysig`、`seller-payout-show`、`seller-candidate-list` 和 `seller-candidate-show`。名单上没有任何命令能转走保险库的资金、设置收款地址、发布或撤回要约，或显示恢复词。
+- 对 `seller-claim`，助手自己把交付文件（一个文件，最多 4 KiB）写进它为该订单保留的目录。控制服务器删除自己的副本时（到期、退款或订单结束时），助手也删除这个目录。这由它自己的两个命令 `delivery-list` 和 `delivery-forget` 完成，它们不运行 `eravon`。控制服务器已不再有其订单的目录，会在下一轮被删除。
+- 对被拒绝的请求，日志只写其命令和原因（最多一个参数名），从不写参数值。
+- 安装程序自己的 `eravon` 命令（第 4 到 9 步、`sulam plan`、交还）也以 `sulam-eravon` 在同一个数据目录上运行。
+- 这限制了接管控制服务器的人能用密钥做的事：可以执行订单步骤（交付、退款、确认），不能拿走保险库里的钱。它不防 root：root 能读取密码（[无人值守安装](unattended.zh.md)）。
+- 助手出现之前的安装，由 `sulam install --resume` 迁移（[安装流程](installer.zh.md#安装流程)）。
 
 ## 限制
 

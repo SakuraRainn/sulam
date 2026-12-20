@@ -39,8 +39,8 @@ During the 3 days the subscription is capped at 10% of the plan's traffic. The c
 
 ## Running the command line
 
-- Non-interactive, as a systemd service under the `sulam` user, on a server with no desktop.
-- `--data <dir> --now <unix>` on every verb. The passcode comes from `--passcode-file`, owner-only, handed to the service with systemd `LoadCredential=`.
+- Non-interactive, on a server with no desktop, run by the seller-key helper as the `sulam-eravon` user, for the control server ([Seller-key helper](control.md#seller-key-helper)). Only the verbs the control server needs are allowed.
+- `--data <dir> --now <unix>` on every verb. The passcode comes from `--passcode-file`, owner-only, handed to the helper's unit with systemd `LoadCredential=`.
 - Sending (`--send true`) only after the operator turns it on. Retries are safe because a repeated send first checks the earlier one (Eravon `CLI-SCHEMA.md` §12).
 - Server programs are static (musl), for x86_64 and aarch64. The installer checks each download's SHA-256 against pinned values ([Setup flow](installer.md#setup-flow)). Until Eravon's server build exists, `eravon` comes from its x86_64 `.deb` (same section).
 

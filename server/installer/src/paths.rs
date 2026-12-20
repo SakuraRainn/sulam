@@ -45,7 +45,8 @@ pub const VAR_NODE: &str = "/var/lib/sulam/node";
 /// sulam-control's state directory (its unit's StateDirectory=) and HOME.
 pub const VAR_CONTROL: &str = "/var/lib/sulam/control";
 /// The Eravon vault passcode (root:root, 0600), created by step 4 and handed
-/// to sulam-control with systemd's LoadCredential=.
+/// to the seller-key helper (`sulam-eravon.service`) with systemd's
+/// LoadCredential=.
 pub const ERAVON_PASS: &str = "/etc/sulam/control/eravon.pass";
 /// The new vault passcode while `sulam hand-back` changes it (root:root,
 /// 0600): written before `seller-vault-passcode`, renamed over
@@ -58,9 +59,25 @@ pub const PAYOUT_KEY: &str = "/etc/sulam/control/payout.key";
 pub const ETC_CONTROL: &str = "/etc/sulam/control";
 /// The control server's config (`sulam-control --config`), written by step 10.
 pub const CONTROL_CONFIG: &str = sulam_core::CONTROL_CONFIG;
-/// The Eravon data root of the seller seat (`eravon --data`), inside the
-/// control server's state directory so the service can write it.
-pub const ERAVON_DATA: &str = "/var/lib/sulam/control/eravon";
+/// The seller-key helper's state directory (its unit's StateDirectory=)
+/// and `HOME`, owned by [`crate::system::ERAVON_USER`], 0700. Eravon keeps
+/// its machine mark under `HOME` (`.local/share/ERAVON`).
+pub const ERAVON_HOME: &str = "/var/lib/sulam/eravon";
+/// The Eravon data root of the seller seat (`eravon --data`), in the
+/// helper's state directory: only the helper's user can enter it.
+pub const ERAVON_DATA: &str = "/var/lib/sulam/eravon/eravon";
+/// Where an installer from before the helper kept the data root, in the
+/// control server's state directory; moved to [`ERAVON_DATA`]
+/// (`system::eravon_move`).
+pub const OLD_ERAVON_DATA: &str = "/var/lib/sulam/control/eravon";
+/// Where Eravon kept its machine mark then (under the control server's
+/// `HOME`); moved to `ERAVON_HOME/.local`.
+pub const OLD_ERAVON_LOCAL: &str = "/var/lib/sulam/control/.local";
+/// Set while the move from the old place is not finished: the services it
+/// stopped are started again once it is (root only).
+pub const ERAVON_MOVE_MARK: &str = "/var/lib/sulam/eravon-move-pending";
+/// The helper's socket (sulam-control `helper::SOCKET`).
+pub const ERAVON_SOCKET: &str = "/run/sulam-eravon/eravon.sock";
 /// The control server's management CA and listener certificate. In its
 /// state directory: the server checks the folder's mode and renews the
 /// listener certificate there, and /etc is read-only to it.

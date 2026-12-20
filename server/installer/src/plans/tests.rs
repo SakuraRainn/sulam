@@ -201,6 +201,9 @@ fn run_on(
     state.save(&root.path(paths::STATE)).unwrap();
     let mut r = Script::new(move |cmd| match cmd {
         "getent passwd sulam" => Output::code(0, &me_passwd()),
+        "getent passwd sulam-eravon" => {
+            Output::code(0, &crate::seller::testing::me_eravon_passwd())
+        }
         c if c.ends_with(" orders") => match orders {
             Some(o) => Output::code(0, o),
             None => Output::code(1, ""),
@@ -228,7 +231,7 @@ fn run_on(
     }
 }
 
-const RESTART: &str = "systemctl try-restart sulam-control.service";
+const RESTART: &str = "systemctl try-restart sulam-eravon.service sulam-control.service";
 
 /// Eravon's answers for publishing `new_plan`: product pd9, link L9,
 /// terms hash 0x09, open window 2 days.

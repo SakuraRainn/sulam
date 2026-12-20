@@ -52,6 +52,12 @@ pub fn reapply(ctx: &mut Ctx) -> Result<(), String> {
 
     // Each says so only when it creates one.
     ensure_user(ctx.runner, root, false)?;
+    let control = matches!(role, Role::All | Role::Control);
+    if control {
+        super::ensure_eravon_user(ctx.runner, root, false)?;
+        // Before the units: the new ones run `eravon` as the helper.
+        super::eravon_move::begin(ctx)?;
+    }
     if matches!(role, Role::All | Role::Node) {
         // Before the script is checked: nft looks the group up by name.
         ensure_node_group(ctx.runner, false)?;
@@ -62,6 +68,16 @@ pub fn reapply(ctx: &mut Ctx) -> Result<(), String> {
     for (link, target) in super::links::ensure(root, role)? {
         sulam_core::outln!("Linked {link} to {target}.");
     }
+    rewrite(ctx, role, nft)?;
+    if control {
+        super::eravon_move::finish(ctx)?;
+    }
+    Ok(())
+}
+
+/// Writes the units and the firewall script that differ, and applies them.
+fn rewrite(ctx: &mut Ctx, role: Role, nft: &str) -> Result<(), String> {
+    let root = ctx.root;
 
     let script = changed(
         root.path(paths::FIREWALL_SCRIPT),
@@ -196,6 +212,9 @@ mod tests {
     fn installed(cmd: &str) -> Output {
         match cmd {
             "getent passwd sulam" => Output::code(0, &me_passwd()),
+            "getent passwd sulam-eravon" => {
+                Output::code(0, &crate::seller::testing::me_eravon_passwd())
+            }
             _ => Output::code(0, ""),
         }
     }
@@ -548,5 +567,174 @@ mod tests {
             "{:?}",
             r.calls
         );
+    }
+
+    /// An install from before the seller-key helper: its data root and
+    /// Eravon's machine mark where the control server's user kept them, and
+    /// a control config that names that data root.
+    fn old_eravon(t: &TestDir) {
+        let root = t.root();
+        let old = root.path(paths::OLD_ERAVON_DATA);
+        fs::create_dir_all(old.join("store")).unwrap();
+        fs::write(old.join("vault.bin"), b"sealed vault").unwrap();
+        fs::write(old.join("store/orders"), b"orders").unwrap();
+        std::os::unix::fs::symlink("store/orders", old.join("latest")).unwrap();
+        let mark = root.path(paths::OLD_ERAVON_LOCAL).join("share/ERAVON");
+        fs::create_dir_all(&mark).unwrap();
+        fs::write(mark.join(".eravon-desk.d"), b"desk").unwrap();
+        let config = root.path(paths::CONTROL_CONFIG);
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(
+            &config,
+            r#"{"name": "Shop", "eravon": {"bin": "/opt/sulam/bin/eravon", "data": "/var/lib/sulam/control/eravon", "send": true}}"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_old_data_root_moves_to_the_helper_and_the_shop_starts_again() {
+        let (t, state) = set_up("reapply-move", Role::All, Step::for_role(Role::All));
+        let root = t.root();
+        old_eravon(&t);
+        let mut r = Script::new(installed);
+        reapply_with(&t, &state, &mut r).unwrap();
+        assert_eq!(
+            effects(&r),
+            [
+                "systemctl is-active --quiet sulam-control.service",
+                "systemctl stop sulam-control.service",
+                "systemctl enable sulam-eravon.service",
+                "systemctl start sulam-eravon.service sulam-control.service",
+            ]
+        );
+        let data = root.path(paths::ERAVON_DATA);
+        assert!(!root.path(paths::OLD_ERAVON_DATA).exists());
+        assert!(!root.path(paths::OLD_ERAVON_LOCAL).exists());
+        assert!(!root.path(paths::ERAVON_MOVE_MARK).exists());
+        assert_eq!(fs::read(data.join("vault.bin")).unwrap(), b"sealed vault");
+        assert_eq!(fs::read(data.join("store/orders")).unwrap(), b"orders");
+        assert_eq!(
+            fs::read_link(data.join("latest")).unwrap(),
+            std::path::Path::new("store/orders")
+        );
+        let desk = root
+            .path(paths::ERAVON_HOME)
+            .join(".local/share/ERAVON/.eravon-desk.d");
+        assert_eq!(fs::read(desk).unwrap(), b"desk");
+        assert_eq!(
+            crate::fsutil::mode_of(&root.path(paths::ERAVON_HOME)).unwrap(),
+            0o700
+        );
+        let config: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.path(paths::CONTROL_CONFIG)).unwrap()).unwrap();
+        assert_eq!(config["eravon"]["data"], paths::ERAVON_DATA);
+        assert_eq!(config["eravon"]["helper_socket"], paths::ERAVON_SOCKET);
+        // The rest is kept as it was.
+        assert_eq!(config["name"], "Shop");
+        assert_eq!(config["eravon"]["send"], true);
+        assert_eq!(
+            crate::fsutil::mode_of(&root.path(paths::CONTROL_CONFIG)).unwrap(),
+            0o640
+        );
+
+        // Moved: a later run has nothing to do.
+        let mut r = Script::new(installed);
+        reapply_with(&t, &state, &mut r).unwrap();
+        assert!(effects(&r).is_empty(), "{:?}", r.calls);
+    }
+
+    #[test]
+    fn a_move_cut_off_is_finished_by_the_next_run() {
+        let (t, state) = set_up(
+            "reapply-move-cut",
+            Role::Control,
+            Step::for_role(Role::Control),
+        );
+        let root = t.root();
+        old_eravon(&t);
+        // Cut off after the data root moved, before the machine mark did.
+        fs::write(root.path(paths::ERAVON_MOVE_MARK), "running\n").unwrap();
+        fs::create_dir_all(root.path(paths::ERAVON_HOME)).unwrap();
+        fs::rename(
+            root.path(paths::OLD_ERAVON_DATA),
+            root.path(paths::ERAVON_DATA),
+        )
+        .unwrap();
+        // The control server is stopped now; the mark remembers it ran.
+        let mut r = Script::new(|cmd| match cmd {
+            "systemctl is-active --quiet sulam-control.service" => Output::code(3, ""),
+            c => installed(c),
+        });
+        reapply_with(&t, &state, &mut r).unwrap();
+        assert_eq!(
+            effects(&r),
+            [
+                "systemctl stop sulam-control.service",
+                "systemctl enable sulam-eravon.service",
+                "systemctl start sulam-eravon.service sulam-control.service",
+            ]
+        );
+        assert!(
+            root.path(paths::ERAVON_HOME)
+                .join(".local/share/ERAVON/.eravon-desk.d")
+                .exists()
+        );
+        assert!(!root.path(paths::ERAVON_MOVE_MARK).exists());
+        let config: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.path(paths::CONTROL_CONFIG)).unwrap()).unwrap();
+        assert_eq!(config["eravon"]["data"], paths::ERAVON_DATA);
+    }
+
+    #[test]
+    fn a_stopped_shop_before_step_10_is_moved_and_left_to_step_10() {
+        let (t, state) = set_up(
+            "reapply-move-early",
+            Role::All,
+            &[Step::Download, Step::System, Step::Tls, Step::SellerKey],
+        );
+        let root = t.root();
+        old_eravon(&t);
+        let mut r = Script::new(|cmd| match cmd {
+            "systemctl is-active --quiet sulam-control.service" => Output::code(3, ""),
+            c => installed(c),
+        });
+        reapply_with(&t, &state, &mut r).unwrap();
+        assert_eq!(
+            effects(&r),
+            [
+                "systemctl is-active --quiet sulam-control.service",
+                "systemctl stop sulam-control.service",
+            ]
+        );
+        assert!(root.path(paths::ERAVON_DATA).join("vault.bin").exists());
+        assert!(!root.path(paths::ERAVON_MOVE_MARK).exists());
+    }
+
+    #[test]
+    fn two_data_roots_stop_the_run_with_nothing_moved() {
+        let (t, state) = set_up("reapply-move-two", Role::All, Step::for_role(Role::All));
+        let root = t.root();
+        old_eravon(&t);
+        let data = root.path(paths::ERAVON_DATA);
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("vault.bin"), b"another vault").unwrap();
+        let mut r = Script::new(installed);
+        let e = reapply_with(&t, &state, &mut r).unwrap_err();
+        assert!(e.contains("both"), "{e}");
+        assert!(effects(&r).is_empty(), "{:?}", r.calls);
+        assert!(root.path(paths::OLD_ERAVON_DATA).join("vault.bin").exists());
+        assert_eq!(fs::read(data.join("vault.bin")).unwrap(), b"another vault");
+        assert!(!root.path(paths::ERAVON_MOVE_MARK).exists());
+    }
+
+    #[test]
+    fn a_dry_run_only_says_it_would_move_the_data_root() {
+        let (t, state) = set_up("reapply-move-dry", Role::All, Step::for_role(Role::All));
+        let root = t.root();
+        old_eravon(&t);
+        let mut r = crate::runner::DryRun;
+        reapply(&mut Ctx::for_test(&root, state, &mut r)).unwrap();
+        assert!(root.path(paths::OLD_ERAVON_DATA).join("vault.bin").exists());
+        assert!(!root.path(paths::ERAVON_MOVE_MARK).exists());
     }
 }

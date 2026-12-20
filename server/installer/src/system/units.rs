@@ -6,7 +6,10 @@
 //!   distro's own firewall loader, so a loader that flushes the ruleset
 //!   (Debian's `nftables.service`) does not wipe it. It does not edit
 //!   `/etc/nftables.conf`.
-//! - `sulam-control.service` runs the control server.
+//! - `sulam-control.service` runs the control server. It holds no Eravon
+//!   passcode and runs no `eravon`: `sulam-eravon.service`, the seller-key
+//!   helper, does that for it, as its own user, and allows only the verbs
+//!   the server needs (server/control/src/helper.rs).
 //! - `sulam-sanctions.timer` and `sulam-payout.timer` run `sulam-control
 //!   sanctions-fetch` and `sulam-control payout` once a day, each as a
 //!   oneshot service of its own.
@@ -31,6 +34,9 @@ use crate::paths;
 
 pub const FIREWALL: &str = "sulam-firewall.service";
 pub const CONTROL: &str = "sulam-control.service";
+/// The seller-key helper: `sulam-control eravon-helper`, as
+/// [`super::ERAVON_USER`] (docs/design/control.md, "Seller-key helper").
+pub const ERAVON: &str = "sulam-eravon.service";
 pub const NODE: &str = "sulam-node.service";
 /// `sulam-control sanctions-fetch`, once a day by [`SANCTIONS_TIMER`]
 /// (docs/design/control.md#sanctions-list).
@@ -104,8 +110,8 @@ WantedBy=sysinit.target
     )
 }
 
-/// The credential name sulam-control reads the Eravon vault passcode under:
-/// `$CREDENTIALS_DIRECTORY/eravon.pass`.
+/// The credential name the seller-key helper reads the Eravon vault
+/// passcode under: `$CREDENTIALS_DIRECTORY/eravon.pass`.
 pub const ERAVON_PASS_CREDENTIAL: &str = "eravon.pass";
 
 /// Seconds one `eravon` run may take, as written to control.json
@@ -130,17 +136,17 @@ pub fn control() -> String {
     let bin = paths::BIN_DIR;
     let stop = CONTROL_STOP_TIMEOUT_SECS;
     let tls = paths::TLS_DIR;
-    let pass = paths::ERAVON_PASS;
     let var_control = paths::VAR_CONTROL;
     let config = paths::CONTROL_CONFIG;
     format!(
         "\
 # Written by `sulam install` (step 2). The control server
-# (docs/design/control.md); it runs the `eravon` command line.
+# (docs/design/control.md). It faces the internet, so it holds no Eravon
+# passcode: {ERAVON} runs `eravon` for it, verbs it allows only.
 [Unit]
 Description=Sulam control server
-After=network-online.target {FIREWALL}
-Wants=network-online.target {FIREWALL}
+After=network-online.target {FIREWALL} {ERAVON}
+Wants=network-online.target {FIREWALL} {ERAVON}
 
 [Service]
 Type=simple
@@ -149,34 +155,77 @@ Group=sulam
 ExecStart={bin}/sulam-control --config {config} serve
 Restart=on-failure
 RestartSec=5s
-# On stop the server lets the order step running, and its `eravon` run,
-# finish before it exits. SIGTERM goes to the server only (mixed), not to
-# that run; what is left at the end gets SIGKILL.
+# On stop the server lets the order step running, and the helper's
+# `eravon` run for it, finish before it exits. SIGTERM goes to the server
+# only (mixed); what is left at the end gets SIGKILL.
 KillMode=mixed
 TimeoutStopSec={stop}
 StateDirectory=sulam/control
 StateDirectoryMode=0700
 WorkingDirectory={var_control}
-# The eravon command line keeps a per-machine mark under HOME and fails
-# with E_STORE_MACHINE if it cannot. HOME is the state directory: owned by
-# sulam and writable under ProtectSystem=strict.
 Environment=HOME={var_control}
 # Renews the dashboard certificate in place.
 ReadWritePaths={tls}
-# The Eravon vault passcode stays root:root 0600 on disk; systemd hands a
-# copy to this service only, in its private credentials directory. Step 4
-# creates the file; the service is started (step 10) after that.
-LoadCredential={ERAVON_PASS_CREDENTIAL}:{pass}
-# Eravon takes a secret file only if no other account can read it, and the
-# credential above is root's with an ACL for sulam; the service copies it to
-# a 0600 file here, in memory, removed when the service stops.
-RuntimeDirectory=sulam-control
-RuntimeDirectoryMode=0700
-# Room for the server's own connection caps (web and management listeners)
-# and the `eravon` runs' pipes; systemd's default soft limit is 1024.
+# Room for the server's own connection caps (web and management listeners);
+# systemd's default soft limit is 1024.
 LimitNOFILE={CONTROL_NOFILE}
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+{HARDENING}
+[Install]
+WantedBy=multi-user.target
+"
+    )
+}
+
+/// The seller-key helper (docs/design/control.md, "Seller-key helper"). Its
+/// own user owns the Eravon data root and alone gets the vault passcode. It
+/// listens on a socket in its runtime directory (0750 with the group
+/// `sulam`, the socket 0660), for the control server only.
+pub fn eravon() -> String {
+    let bin = paths::BIN_DIR;
+    let stop = CONTROL_STOP_TIMEOUT_SECS;
+    let pass = paths::ERAVON_PASS;
+    let home = paths::ERAVON_HOME;
+    let config = paths::CONTROL_CONFIG;
+    let user = super::ERAVON_USER;
+    format!(
+        "\
+# Written by `sulam install` (step 2). The seller-key helper: runs the
+# `eravon` command line for {CONTROL}, only the verbs it needs, as its own
+# user, with the vault passcode.
+[Unit]
+Description=Sulam seller-key helper (Eravon)
+After=network-online.target
+Wants=network-online.target
+Before={CONTROL}
+
+[Service]
+Type=simple
+User={user}
+# The group of the control server: it reads control.json (root:sulam 0640)
+# and shares the socket with sulam-control, nothing else.
+Group=sulam
+ExecStart={bin}/sulam-control --config {config} eravon-helper
+Restart=on-failure
+RestartSec=5s
+# A run going finishes before the helper exits.
+KillMode=mixed
+TimeoutStopSec={stop}
+StateDirectory=sulam/eravon
+StateDirectoryMode=0700
+WorkingDirectory={home}
+# The eravon command line keeps a per-machine mark under HOME and fails
+# with E_STORE_MACHINE if it cannot.
+Environment=HOME={home}
+# The Eravon vault passcode stays root:root 0600 on disk; systemd hands a
+# copy to this service only. The helper copies it to a 0600 file in a
+# private folder of its runtime directory, in memory.
+LoadCredential={ERAVON_PASS_CREDENTIAL}:{pass}
+RuntimeDirectory=sulam-eravon
+RuntimeDirectoryMode=0750
+CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 {HARDENING}
 [Install]
@@ -353,7 +402,7 @@ mod tests {
 
     #[test]
     fn names_are_sulam_units() {
-        for u in [FIREWALL, CONTROL, NODE] {
+        for u in [FIREWALL, CONTROL, ERAVON, NODE] {
             assert!(u.starts_with("sulam-") && u.ends_with(".service"));
         }
     }
@@ -445,31 +494,59 @@ mod tests {
             "{stop}"
         );
         assert_eq!(stop, 330);
-        // Only the control server runs eravon.
+        // Only the helper runs eravon, and the control server waits for it.
+        assert!(keys(&eravon()).contains(&"TimeoutStopSec=330"));
         assert!(!node().contains("KillMode="));
     }
 
+    /// Finding 12 of the 2026-12-18 review: only the helper gets the
+    /// passcode; the control server, which faces the internet, does not.
     #[test]
-    fn the_control_server_gets_the_passcode_as_a_credential() {
-        let unit = control();
+    fn only_the_helper_gets_the_passcode_as_a_credential() {
+        let unit = eravon();
         let k = keys(&unit);
-        assert!(k.contains(&"RuntimeDirectory=sulam-control"), "{unit}");
-        assert!(k.contains(&"RuntimeDirectoryMode=0700"), "{unit}");
-        assert!(
-            k.contains(&"LoadCredential=eravon.pass:/etc/sulam/control/eravon.pass"),
-            "{unit}"
-        );
+        for want in [
+            "User=sulam-eravon",
+            "Group=sulam",
+            "ExecStart=/opt/sulam/bin/sulam-control --config /etc/sulam/control/control.json eravon-helper",
+            "LoadCredential=eravon.pass:/etc/sulam/control/eravon.pass",
+            "StateDirectory=sulam/eravon",
+            "StateDirectoryMode=0700",
+            "Environment=HOME=/var/lib/sulam/eravon",
+            "WorkingDirectory=/var/lib/sulam/eravon",
+            "RuntimeDirectory=sulam-eravon",
+            "RuntimeDirectoryMode=0750",
+            "CapabilityBoundingSet=",
+            "NoNewPrivileges=yes",
+            "ProtectSystem=strict",
+            "ProtectHome=yes",
+            "PrivateTmp=yes",
+            "KillMode=mixed",
+            "Restart=on-failure",
+            "WantedBy=multi-user.target",
+        ] {
+            assert!(k.contains(&want), "missing {want} in\n{unit}");
+        }
+        assert_eq!(format!("/var/lib/{}", "sulam/eravon"), paths::ERAVON_HOME);
+        assert!(paths::ERAVON_DATA.starts_with(paths::ERAVON_HOME));
+        assert!(paths::ERAVON_SOCKET.starts_with("/run/sulam-eravon/"));
         // The passcode file itself is not opened up to the service.
+        assert!(!k.iter().any(|l| (l.starts_with("ReadWritePaths=")
+            || l.starts_with("ReadOnlyPaths="))
+            && l.contains("/etc/sulam/control")));
+        // No other unit gets it.
+        for other in [control(), node(), sanctions(), payout()] {
+            assert!(!other.contains("eravon.pass"), "{other}");
+        }
+        // The control server waits for the helper, and has no credential.
+        let c = control();
+        let k = keys(&c);
         assert!(
-            !k.iter()
-                .any(|l| l.starts_with("ReadWritePaths=") && l.contains("/etc/sulam/control"))
+            k.contains(&"Wants=network-online.target sulam-firewall.service sulam-eravon.service"),
+            "{c}"
         );
-        assert!(
-            !k.iter()
-                .any(|l| l.starts_with("ReadOnlyPaths=") && l.contains("eravon.pass"))
-        );
-        // Only the control server gets it.
-        assert!(!node().contains("eravon.pass"));
+        assert!(!k.iter().any(|l| l.starts_with("LoadCredential=")), "{c}");
+        assert!(!k.iter().any(|l| l.starts_with("RuntimeDirectory=")), "{c}");
     }
 
     #[test]
@@ -543,7 +620,7 @@ mod tests {
         // The firewall matches this group (system/nft.rs); sulam-control and
         // the daily runs must not be in it.
         assert!(keys(&node()).contains(&"Group=sulam-node"), "{}", node());
-        for unit in [control(), sanctions(), payout()] {
+        for unit in [control(), eravon(), sanctions(), payout()] {
             assert!(keys(&unit).contains(&"Group=sulam"), "{unit}");
             assert!(!keys(&unit).contains(&"Group=sulam-node"), "{unit}");
         }

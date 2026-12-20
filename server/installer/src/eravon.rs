@@ -13,11 +13,12 @@
 //!   ../eravon/crates/eravon-os/src/unix.rs `is_owner_only`).
 //! - Without `--send true` a sending verb only builds the transaction (§8).
 //!
-//! It runs as the `sulam` user, with `HOME` and `--data` the same as the
-//! control server's (server/control/src/eravon.rs; the unit sets
-//! `HOME=/var/lib/sulam/control`), so the vault, the data root's writer
-//! mark and the machine mark under `HOME` are the ones the server uses
-//! afterwards (CLI-SCHEMA.md §4 `E_STORE_OTHER_MACHINE`, `E_STORE_MACHINE`).
+//! It runs as the seller-key helper's user (`sulam-eravon`), with `HOME`
+//! and `--data` the same as the helper's (server/control/src/helper.rs; its
+//! unit sets `HOME=/var/lib/sulam/eravon`), so the vault, the data root's
+//! writer mark and the machine mark under `HOME` are the ones the helper
+//! uses afterwards (CLI-SCHEMA.md §4 `E_STORE_OTHER_MACHINE`,
+//! `E_STORE_MACHINE`).
 //! The environment is cleared but for `PATH`, `HOME` and `LC_ALL=C`, so no
 //! secret can reach it that way.
 
@@ -96,9 +97,9 @@ pub struct Seat {
     pub bin: PathBuf,
     /// The data root (`--data`): `eravon.data` in the control config.
     pub data: PathBuf,
-    /// `HOME` for eravon: the control server's state directory.
+    /// `HOME` for eravon: the helper's state directory.
     pub home: PathBuf,
-    /// The `sulam` user's uid and gid; `None` runs as the installer.
+    /// The helper user's uid and gid; `None` runs as the installer.
     pub user: Option<(u32, u32)>,
     /// Seconds one run may take.
     pub timeout: Duration,
@@ -265,18 +266,18 @@ pub mod testing {
     }
 
     impl Fake {
-        /// The seat on `<root>/var/lib/sulam/control/eravon`; the fake
+        /// The seat on `<root>/var/lib/sulam/eravon/eravon`; the fake
         /// keeps its answers and logs in `$HOME/eravon/fake`, whatever
         /// `--data` a call is given.
         pub fn new(root: &Path) -> Fake {
-            let data = root.join("var/lib/sulam/control/eravon");
-            let dir = root.join("var/lib/sulam/control/eravon/fake");
+            let data = root.join("var/lib/sulam/eravon/eravon");
+            let dir = root.join("var/lib/sulam/eravon/eravon/fake");
             fs::create_dir_all(&dir).unwrap();
             Fake {
                 seat: Seat {
                     bin: fake_bin(),
                     data,
-                    home: root.join("var/lib/sulam/control"),
+                    home: root.join("var/lib/sulam/eravon"),
                     user: None,
                     timeout: Duration::from_secs(20),
                 },

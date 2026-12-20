@@ -201,6 +201,9 @@ fn hand_back(shop: &Shop, state: State, answers: &[&str], term_on: bool) -> Ran 
     state.save(&root.path(paths::STATE)).unwrap();
     let mut r = Script::new(|cmd| match cmd {
         "getent passwd sulam" => Output::code(0, &me_passwd()),
+        "getent passwd sulam-eravon" => {
+            Output::code(0, &crate::seller::testing::me_eravon_passwd())
+        }
         "getent passwd alice" => Output::code(0, "alice:x:1000:1000::/home/alice:/bin/bash\n"),
         _ => Output::code(0, ""),
     });

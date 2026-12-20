@@ -39,8 +39,8 @@ Sulam 通过 Eravon 托管收款。每个运营者用自己的 Eravon 卖家密�
 
 ## 运行命令行
 
-- 非交互，作为 systemd 服务以 `sulam` 用户运行，服务器上没有桌面。
-- 每个命令都带 `--data <目录> --now <unix 时间>`。口令来自 `--passcode-file`，只有属主可读，经 systemd `LoadCredential=` 交给服务。
+- 非交互，服务器上没有桌面，由卖家密钥助手以 `sulam-eravon` 用户替控制服务器运行（[卖家密钥助手](control.zh.md#卖家密钥助手)）。只允许控制服务器需要的命令。
+- 每个命令都带 `--data <目录> --now <unix 时间>`。口令来自 `--passcode-file`，只有属主可读，经 systemd `LoadCredential=` 交给助手的服务单元。
 - 运营者打开发送之后才发送（`--send true`）。重试是安全的，因为重复发送会先核对上一次（Eravon `CLI-SCHEMA.md` §12）。
 - 服务器程序是静态编译的（musl），支持 x86_64 和 aarch64。安装程序按固定值核对每个下载文件的 SHA-256（[安装流程](installer.zh.md#安装流程)）。在 Eravon 的服务器构建出来之前，`eravon` 取自其 x86_64 `.deb`（同一节）。
 
