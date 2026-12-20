@@ -1105,7 +1105,13 @@ fn summary(state: &crate::state::State, config: &crate::config::Config) -> Vec<S
             ));
         }
     }
-    out.push("  sulam-check:   not available yet (the public check page is not built).".into());
+    // sulam-check (docs/design/check.md#hosting-and-running-locally): the
+    // page under check/ of the wiki's site, or its command line.
+    out.push(format!(
+        "  sulam-check:   the check/ page of the Sulam wiki, or in a Sulam clone: nix develop -c \
+         node apps/check/src/cli.ts --chain {} --link '<Eravon link>'",
+        state.network().name()
+    ));
     if let Some(a) = &state.seller.address {
         out.push(format!(
             "  Seller:        {a} (its key is in Eravon's vault on this server)"
@@ -2800,6 +2806,19 @@ price = "5"
         assert_eq!(saved.seller.for_sale, Some(vec!["p100".into()]));
         let (ran, _, _) = rerun(&t, saved);
         assert!(ran.is_empty(), "{ran:?}");
+    }
+
+    #[test]
+    fn the_summary_says_how_to_run_sulam_check() {
+        let mut s = state(Role::All);
+        s.mark_done(crate::state::Step::Done);
+        let text = summary(&s, &crate::config::Config::default()).join("\n");
+        assert!(text.contains("check/ page of the Sulam wiki"), "{text}");
+        assert!(
+            text.contains("node apps/check/src/cli.ts --chain sepolia --link"),
+            "{text}"
+        );
+        assert!(!text.contains("not available yet"), "{text}");
     }
 
     #[test]
