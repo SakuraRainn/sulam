@@ -4,20 +4,30 @@
 //! (docs/proposal/operator-duties.md#sanctions-screening). If it were
 //! turned on again, a receipt paste with the vault open would open a paid
 //! order before Sulam screens it: `seller-receipt-paste` "opens it when
-//! the product opens on payment" and answers `opens` (../eravon v0.1.5
-//! CLI-SCHEMA.md:1287).
+//! the product opens on payment" (../eravon v0.1.5 CLI-SCHEMA.md:1287).
 //!
 //! So the server reads the setting at start and once a day:
 //! `seller-payways-set` with no setting given saves nothing new and
 //! answers the saved settings, `saved.autoOpen` among them (../eravon
 //! v0.1.5 crates/eravon-cli/src/seller/desk.rs `payways_set`,
 //! crates/eravon-payways/src/ways.rs `rows`). Eravon has no read-only verb
-//! for it. While it reads on, or after a paste answered `opens: true` for a
-//! plan's terms, receipt pastes are refused ("try again") and
-//! `sulam-control queue` shows a warning. A product's own setting, which
-//! overrides the home one (crates/eravon-goods/src/opening.rs
-//! `auto_open_for`), is not readable through the command line; only a
-//! paste's `opens` shows it.
+//! for it. A product's own setting, which overrides the home one
+//! (crates/eravon-goods/src/opening.rs `auto_open_for`), is not readable
+//! through the command line; only a paste that opened an order shows it.
+//!
+//! The paste's `opens` is not that sign. It says only that the vault was
+//! open, so the paste's poll followed the product's own setting
+//! (`Opens::Own`) instead of only reading (`Opens::Read`): with the vault
+//! open every paste answers `opens: true`, also when the setting is off and
+//! nothing was sent (crates/app/src/house/orders/list.rs `paste`;
+//! crates/eravon-watch/src/send.rs `tick`, `OPEN_OFF_NOTE`). The sign is a
+//! paste after which the order is open (`state` `deployed`,
+//! [`crate::eravon::Pasted::opened`]) while this server never cleared it
+//! (orders.rs `cleared_here`).
+//!
+//! While the setting reads on, or after such a paste for a plan's terms,
+//! receipt pastes are refused ("try again") and `sulam-control queue`
+//! shows a warning.
 
 use std::collections::BTreeSet;
 use std::sync::Mutex;
@@ -72,8 +82,8 @@ impl OpenCheck {
         });
     }
 
-    /// A paste answered `opens: true` for `terms_hash`. `true` the first
-    /// time for these terms.
+    /// A paste for `terms_hash` showed an order Eravon opened before
+    /// screening. `true` the first time for these terms.
     pub fn opened_on_paste(&self, terms_hash: &str) -> bool {
         self.with(|s| s.opened_terms.insert(terms_hash.to_ascii_lowercase()))
     }

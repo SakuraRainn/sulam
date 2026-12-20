@@ -125,8 +125,16 @@ pub async fn accept_receipt(
         Err(e) => return Err(e.into()),
     };
     drop(ticket);
-    if pasted.opens && app.open_check.opened_on_paste(&peek.terms_hash) {
-        crate::log::line(crate::opening::WARNING_OPENED);
+    // Not `opens`: that only says the vault was open (opening.rs). The
+    // alarm is for an order open after the paste that this server never
+    // cleared: Eravon opened it before screening.
+    if pasted.opened() {
+        let cleared = app
+            .read(|d| d.orders.get(&pasted.id).is_some_and(cleared_here))
+            .await;
+        if !cleared && app.open_check.opened_on_paste(&peek.terms_hash) {
+            crate::log::line(crate::opening::WARNING_OPENED);
+        }
     }
     // Only to record it: a step of the watcher for this order (one found
     // in Eravon's list meanwhile) does not run halfway across the write.
@@ -231,6 +239,23 @@ pub async fn accept_receipt(
     drop(_flow);
     tick_order(app, &id).await;
     Ok(id)
+}
+
+/// This server screened and cleared the order (and so may have opened it).
+fn cleared_here(o: &OrderRec) -> bool {
+    o.open_tx.is_some()
+        || matches!(
+            o.status,
+            OrderStatus::Cleared
+                | OrderStatus::Opened
+                | OrderStatus::DeliveryLapsed
+                | OrderStatus::Delivered
+                | OrderStatus::Unlocked
+                | OrderStatus::RefundRequested
+                | OrderStatus::RefundOwed
+                | OrderStatus::Refunded
+                | OrderStatus::Expired
+        )
 }
 
 /// The checkout a receipt came back to: its hash, and for a checkout no
