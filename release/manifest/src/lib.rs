@@ -147,7 +147,7 @@ fn hex(bytes: &[u8]) -> String {
 pub fn hex_to_bin(text: &str) -> Result<Vec<u8>, String> {
     let t = text.trim();
     let t = t.strip_prefix("0x").unwrap_or(t);
-    if t.is_empty() || t.len() % 2 != 0 {
+    if t.is_empty() || !t.len().is_multiple_of(2) {
         return Err("hex: an even number of digits is needed".into());
     }
     (0..t.len())
