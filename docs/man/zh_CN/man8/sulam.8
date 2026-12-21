@@ -6,7 +6,7 @@ sulam \- 安装 Sulam 和管理套餐
 .nf
 sulam preflight [\-\-role all|control|node]
 sulam install \-\-role ROLE [OPTIONS]
-sulam install \-\-resume [\-\-join \-] [\-\-binaries DIR] [\-\-unattended]
+sulam install \-\-resume [\-\-join \-] [\-\-binaries DIR] [\-\-record FILE] [\-\-no\-record\-check] [\-\-unattended]
 sulam hand\-back
 sulam ip\-check [\-\-ip ADDRESS] [\-\-databases] [\-\-config FILE]
 sulam plan list | add OPTIONS | retire ID [\-\-last]
@@ -60,6 +60,18 @@ Sepolia 允许共用一个 IP。
 .TP
 .B \-\-binaries DIR
 仅在 Sepolia 上使用本地构建的服务器程序。
+.TP
+.B \-\-record FILE
+第 1 步对照 Zikaron 中的记录检查版本。
+.br
+从 FILE 读取版本账本（sulam\-releases.zkit 的副本），而不是从 Sulam wiki 下载。
+.TP
+.B \-\-no\-record\-check
+在 Sepolia 以外的网络上，即使读不到版本记录也继续安装。
+.br
+此时只对照安装程序内置的固定版本检查；本次运行和第 11 步都会说明这一点。
+.br
+已撤回的版本一律不安装。
 .TP
 .B \-\-resume
 沿用已记录的角色、网络、收款代币和配置。

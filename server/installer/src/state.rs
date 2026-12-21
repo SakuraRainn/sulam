@@ -517,6 +517,12 @@ pub struct State {
     /// an installer from before this field).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_settings: Option<BTreeMap<String, String>>,
+    /// Off Sepolia, the last step 1 ran with `--no-record-check` and could
+    /// not read the release record: why. Step 11 says so again; a run that
+    /// checks the record clears it (docs/design/release.md, "How the
+    /// installer checks a release"). Absent: checked, or on Sepolia.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record_unchecked: Option<String>,
 }
 
 /// A step of `sulam hand-back`, in order (docs/design/unattended.md#hand-back,
@@ -597,6 +603,7 @@ impl State {
             install_user: None,
             hand_back: None,
             start_settings: None,
+            record_unchecked: None,
         }
     }
 

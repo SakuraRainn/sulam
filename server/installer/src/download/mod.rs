@@ -1,9 +1,11 @@
 //! Step 1 of the setup flow: download and verify
 //! (docs/design/installer.md, "Setup flow").
 //!
-//! For each program the role needs: download it (continuing a partial
-//! download), check its SHA-256 against the pin, check it against the release
-//! record (Zikaron, once releases are recorded there), take the program out
+//! First, once per run, the release record in Zikaron is read (`record.rs`;
+//! docs/design/release.md, "How the installer checks a release"). Then, for
+//! each program the role needs: check it against the record, download it
+//! (continuing a partial
+//! download), check its SHA-256 against the pin, take the program out
 //! of its archive (zip, .tar.gz, or a Debian package read without dpkg), check the
 //! program's own hash where it is pinned, check that it is an ELF program for
 //! this architecture, and
@@ -28,6 +30,7 @@ mod deb;
 mod fetch;
 mod local;
 mod pins;
+mod record;
 pub(crate) mod tar;
 mod upgrade;
 
@@ -43,7 +46,9 @@ use fetch::MAX_SIZE;
 pub use fetch::{sha256, sha256_file};
 pub use local::{SEPOLIA_ONLY, check_state as check_local_builds};
 pub use pins::programs;
-use pins::{Arch, Kind, Pin, Pins, RELEASE_PINS, RecordCheck, ReleaseRecord, ZikaronRecord};
+use pins::{Arch, Kind, Pin, Pins, RELEASE_PINS};
+pub use record::RecordOpts;
+use record::{Live, Lookup, Query, Release, ReleaseRecord, ZikaronRecord};
 
 use crate::fsutil;
 use crate::install::Ctx;
@@ -55,9 +60,152 @@ fn this_arch() -> Result<Arch, String> {
         .ok_or_else(|| format!("{} is not supported", std::env::consts::ARCH))
 }
 
+/// This installer's version: its release's manifest is
+/// `sulam-release-<version>.toml`.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     let pins = Pins::parse(RELEASE_PINS)?;
-    run_with(ctx, &pins, this_arch()?, &fetch::agent(), &ZikaronRecord)
+    let (arch, agent) = (this_arch()?, fetch::agent());
+    let downloads = ctx.root.path(paths::DOWNLOADS);
+    let record = ZikaronRecord {
+        env: Live::new(&agent, &pins, arch, &downloads),
+    };
+    run_with(ctx, &pins, arch, &agent, &record)
+}
+
+/// What the release record says for this run.
+enum Checked {
+    /// This version's manifest, recorded and not withdrawn, names the pins
+    /// built into this installer.
+    Recorded(Release),
+    /// Only the pins were checked: a note was given, or the operator said
+    /// `--no-record-check`.
+    PinsOnly,
+}
+
+impl Checked {
+    /// Refuses one of Sulam's own programs whose pinned hash the manifest
+    /// does not list. The other programs are covered by the pins file.
+    fn check(&self, pin: &Pin) -> Result<(), String> {
+        match self {
+            Checked::Recorded(r) if pins::OWN.contains(&pin.name.as_str()) => {
+                if r.lists(&pin.name, &pin.sha256) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "{} {}: the release record disagrees: the manifest of release {} \
+                         does not list SHA-256 {}; refusing it",
+                        pin.name, pin.version, r.version, pin.sha256
+                    ))
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The SHA-256 of the running installer, if it can be read.
+fn own_sha256() -> Option<String> {
+    sha256_file(&std::env::current_exe().ok()?).ok()
+}
+
+/// Reads the release record once, before any program is replaced
+/// (docs/design/release.md, "How the installer checks a release").
+/// `local`: Sulam's own programs come from `--binaries` (Sepolia), which
+/// no record holds. Answers how far the downloads are checked, or why the
+/// run stops.
+fn check_record(
+    ctx: &mut Ctx,
+    pins: &Pins,
+    record: &dyn ReleaseRecord,
+    local: bool,
+    own: Option<&str>,
+) -> Result<Checked, String> {
+    let network = ctx.state.network();
+    if local {
+        sulam_core::outln!(
+            "  Note: local builds (--binaries) are not recorded in Zikaron; the other \
+             programs are checked against the pins built into this installer only."
+        );
+        return Ok(Checked::PinsOnly);
+    }
+    let downloads = ctx.root.path(paths::DOWNLOADS);
+    fsutil::ensure_dir(&downloads, 0o700).map_err(|e| format!("{}: {e}", downloads.display()))?;
+    let lookup = record.read(&Query {
+        network,
+        version: VERSION,
+        downloads: &downloads,
+        record_file: ctx.record.file.as_deref(),
+        rpc_urls: &ctx.config.release.rpc_urls,
+    });
+    let installed = ctx.state.is_done(Step::Download);
+    let nothing = if installed {
+        "Nothing was replaced; the running services are left alone."
+    } else {
+        "Nothing was installed."
+    };
+    match lookup {
+        Lookup::Recorded(release) => {
+            let want = pins.file_sha256();
+            if release.pins_sha256() != Some(want) {
+                return Err(format!(
+                    "the pins built into this installer (SHA-256 {want}) are not the ones \
+                     release {} recorded ({}). {nothing}",
+                    release.version,
+                    release.pins_sha256().unwrap_or("none")
+                ));
+            }
+            sulam_core::outln!(
+                "  Release {}: recorded in Zikaron by the Sulam release root, not withdrawn.",
+                release.version
+            );
+            if let Some(v) = &release.newer {
+                sulam_core::outln!("  A newer release, {v}, is recorded in Zikaron.");
+            }
+            if let Some(own) = own
+                && !release.has(own)
+            {
+                sulam_core::outln!(
+                    "  Warning: this installer's own SHA-256 ({own}) is not in the manifest of \
+                     release {}. Check the installer with `zikaron kit-verify` before \
+                     trusting it (docs/design/release.md).",
+                    release.version
+                );
+            }
+            if ctx.state.record_unchecked.take().is_some() {
+                ctx.save()?;
+            }
+            Ok(Checked::Recorded(release))
+        }
+        Lookup::Withdrawn(note) => Err(format!(
+            "release {VERSION} was withdrawn in its Zikaron record{}. {nothing}",
+            note.map_or(String::new(), |n| format!(": {n}"))
+        )),
+        Lookup::Refused(why) => Err(format!(
+            "the release record does not hold: {why}. {nothing}"
+        )),
+        Lookup::NotRecorded(why) if network == sulam_core::Network::Sepolia => {
+            sulam_core::outln!(
+                "  Note: {why}; hashes were checked against the pins built into this installer only."
+            );
+            Ok(Checked::PinsOnly)
+        }
+        Lookup::NotRecorded(why) if ctx.record.skip => {
+            sulam_core::outln!(
+                "  Note: the release record was not checked (--no-record-check): {why}. Only the \
+                 pins built into this installer were checked."
+            );
+            ctx.state.record_unchecked = Some(why);
+            ctx.save()?;
+            Ok(Checked::PinsOnly)
+        }
+        Lookup::NotRecorded(why) => Err(format!(
+            "{why}. Off Sepolia, step 1 installs only a release recorded in Zikaron \
+             (docs/design/release.md). {nothing} To install with only the pins built into \
+             this installer checked, run again with --no-record-check."
+        )),
+    }
 }
 
 /// Step 1 with the given pins: Sulam's own programs from `--binaries`
@@ -88,8 +236,15 @@ fn run_with(
         Some(_) => own,
         None => local::kept(ctx, &own)?,
     };
+    let checked = check_record(
+        ctx,
+        pins,
+        record,
+        !local.is_empty(),
+        own_sha256().as_deref(),
+    )?;
     let pins = pins.resolve_except(ctx.state.role(), arch, &local)?;
-    let fetched = fetch_all(ctx, &pins, agent, record)?;
+    let fetched = fetch_all(ctx, &pins, agent, &checked)?;
     agree_upgrade(ctx, &fetched)?;
     place_all(ctx, fetched)?;
     if let Some(builds) = builds {
@@ -110,7 +265,12 @@ pub fn refresh(ctx: &mut Ctx) -> Result<(), String> {
         return Ok(());
     }
     let pins = Pins::parse(RELEASE_PINS)?;
-    refresh_with(ctx, &pins, this_arch()?, &fetch::agent(), &ZikaronRecord)
+    let (arch, agent) = (this_arch()?, fetch::agent());
+    let downloads = ctx.root.path(paths::DOWNLOADS);
+    let record = ZikaronRecord {
+        env: Live::new(&agent, &pins, arch, &downloads),
+    };
+    refresh_with(ctx, &pins, arch, &agent, &record)
 }
 
 /// [`refresh`] with the given pins.
@@ -136,7 +296,9 @@ fn install_all(
     agent: &Agent,
     record: &dyn ReleaseRecord,
 ) -> Result<(), String> {
-    let fetched = fetch_all(ctx, pins, agent, record)?;
+    let all = Pins::parse(RELEASE_PINS)?;
+    let checked = check_record(ctx, &all, record, false, None)?;
+    let fetched = fetch_all(ctx, pins, agent, &checked)?;
     agree_upgrade(ctx, &fetched)?;
     place_all(ctx, fetched)
 }
@@ -148,21 +310,20 @@ struct Fetched<'p> {
     verified: PathBuf,
 }
 
-/// Fetches and checks each pin that is not in place yet: its hash, the
-/// release record, the program and data files in it, and the program's
+/// Fetches and checks each pin that is not in place yet: the release
+/// record, its hash, the program and data files in it, and the program's
 /// architecture. Replaces nothing. The verified files stay in the downloads
 /// folder, so a run that stops later does not fetch them again.
 fn fetch_all<'p>(
     ctx: &mut Ctx,
     pins: &'p [Pin],
     agent: &Agent,
-    record: &dyn ReleaseRecord,
+    checked: &Checked,
 ) -> Result<Vec<Fetched<'p>>, String> {
     let downloads = ctx.root.path(paths::DOWNLOADS);
     let bin = ctx.root.path(paths::BIN_DIR);
     fsutil::ensure_dir(&downloads, 0o700).map_err(|e| format!("{}: {e}", downloads.display()))?;
 
-    let mut noted = false;
     let mut fetched = Vec::new();
     for pin in pins {
         let dest = bin.join(&pin.name);
@@ -170,23 +331,8 @@ fn fetch_all<'p>(
             sulam_core::outln!("  {} {}: installed earlier.", pin.name, pin.version);
             continue;
         }
+        checked.check(pin)?;
         let verified = download_verified(agent, pin, &downloads)?;
-        match record.check(pin) {
-            RecordCheck::Matches => {}
-            RecordCheck::Mismatch(why) => {
-                let _ = fs::remove_file(&verified);
-                return Err(format!(
-                    "{} {}: the release record disagrees: {why}; refusing it",
-                    pin.name, pin.version
-                ));
-            }
-            RecordCheck::NotRecorded(why) => {
-                if !noted {
-                    sulam_core::outln!("  Note: {why}.");
-                    noted = true;
-                }
-            }
-        }
         let data = fs::read(&verified).map_err(|e| format!("{}: {e}", verified.display()))?;
         let program = program_bytes(pin, &data)?;
         check_elf(&program, pin.arch).map_err(|e| format!("{}: {e}", pin.name))?;
@@ -515,10 +661,40 @@ mod tests {
         }
     }
 
-    struct Agrees;
+    /// The zikaron command line, the nodes and the wiki: never reached in
+    /// these tests.
+    struct Untouched;
+    impl record::RecordEnv for Untouched {
+        fn zikaron(&self, _: &[std::ffi::OsString], _: &Path) -> Result<(i32, Vec<u8>), String> {
+            panic!("zikaron run")
+        }
+        fn head(&self, _: &str) -> Result<u64, String> {
+            panic!("node asked")
+        }
+        fn fetch(&self, _: &str, _: &Path) -> Result<(), String> {
+            panic!("record fetched")
+        }
+    }
+
+    /// The real check, which with no root pinned reads nothing: on Sepolia
+    /// a note, elsewhere a stop.
+    const NO_NET: ZikaronRecord<Untouched> = ZikaronRecord { env: Untouched };
+
+    /// A release record whose manifest names this installer's pins and the
+    /// given files.
+    struct Agrees(Vec<record::FileHash>);
     impl ReleaseRecord for Agrees {
-        fn check(&self, _: &Pin) -> RecordCheck {
-            RecordCheck::Matches
+        fn read(&self, _: &Query) -> Lookup {
+            let mut files = vec![record::FileHash {
+                name: format!("release-pins-{VERSION}.toml"),
+                sha256: sha256(RELEASE_PINS.as_bytes()),
+            }];
+            files.extend(self.0.clone());
+            Lookup::Recorded(Release {
+                version: VERSION.into(),
+                files,
+                newer: None,
+            })
         }
     }
 
@@ -532,13 +708,7 @@ mod tests {
         fs::write(&src, &data).unwrap();
         let p = pin("hysteria", format!("file://{}", src.display()), &data);
 
-        install_all(
-            &mut ctx,
-            std::slice::from_ref(&p),
-            &fetch::agent(),
-            &ZikaronRecord,
-        )
-        .unwrap();
+        install_all(&mut ctx, std::slice::from_ref(&p), &fetch::agent(), &NO_NET).unwrap();
         let dest = root.path("/opt/sulam/bin/hysteria");
         assert_eq!(fs::read(&dest).unwrap(), data);
         assert_eq!(mode_of(&dest).unwrap(), 0o755);
@@ -556,17 +726,11 @@ mod tests {
 
         // Second run: the source is gone, but nothing needs fetching.
         fs::remove_file(&src).unwrap();
-        install_all(
-            &mut ctx,
-            std::slice::from_ref(&p),
-            &fetch::agent(),
-            &ZikaronRecord,
-        )
-        .unwrap();
+        install_all(&mut ctx, std::slice::from_ref(&p), &fetch::agent(), &NO_NET).unwrap();
 
         // A changed file on disk is noticed and fetched again (and fails here).
         fs::write(&dest, b"tampered").unwrap();
-        assert!(install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).is_err());
+        assert!(install_all(&mut ctx, &[p], &fetch::agent(), &NO_NET).is_err());
     }
 
     #[test]
@@ -581,13 +745,8 @@ mod tests {
             format!("file://{}", src.display()),
             &elf(Arch::X86_64, b"good"),
         );
-        let e = install_all(
-            &mut ctx,
-            std::slice::from_ref(&p),
-            &fetch::agent(),
-            &ZikaronRecord,
-        )
-        .unwrap_err();
+        let e =
+            install_all(&mut ctx, std::slice::from_ref(&p), &fetch::agent(), &NO_NET).unwrap_err();
         assert!(e.contains("refusing"), "{e}");
         assert!(e.contains(&p.sha256), "{e}");
         assert!(!root.path("/opt/sulam/bin/xray").exists());
@@ -615,7 +774,7 @@ mod tests {
         )
         .unwrap();
 
-        install_all(&mut ctx, &[p], &fetch::agent(), &Agrees).unwrap();
+        install_all(&mut ctx, &[p], &fetch::agent(), &NO_NET).unwrap();
         assert_eq!(
             fs::read(root.path("/opt/sulam/bin/sulam-node")).unwrap(),
             data
@@ -639,7 +798,7 @@ mod tests {
         // A stale part file that is not even a prefix of the file.
         fs::write(downloads.join("sulam-node-1.0-x86_64.part"), b"junk").unwrap();
 
-        install_all(&mut ctx, &[p], &fetch::agent(), &Agrees).unwrap();
+        install_all(&mut ctx, &[p], &fetch::agent(), &NO_NET).unwrap();
         assert_eq!(
             fs::read(root.path("/opt/sulam/bin/sulam-node")).unwrap(),
             data
@@ -656,29 +815,212 @@ mod tests {
         fs::write(&src, &data).unwrap();
         // The pin's hash matches, but it was pinned under x86_64 by mistake.
         let p = pin("hysteria", format!("file://{}", src.display()), &data);
-        let e = install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).unwrap_err();
+        let e = install_all(&mut ctx, &[p], &fetch::agent(), &NO_NET).unwrap_err();
         assert_eq!(e, "hysteria: built for aarch64, but this server is x86_64");
         assert!(!root.path("/opt/sulam/bin/hysteria").exists());
     }
 
+    /// A release record that answers `self.0`.
+    struct Says(Lookup);
+    impl ReleaseRecord for Says {
+        fn read(&self, _: &Query) -> Lookup {
+            self.0.clone()
+        }
+    }
+
+    fn ctx_on<'a>(root: &'a crate::paths::Root, network: Network) -> Ctx<'a> {
+        let runner = Box::leak(Box::new(crate::runner::DryRun));
+        Ctx::for_test(root, State::new(Role::Node, network, None), runner)
+    }
+
+    fn file_pin(t: &TestDir, name: &str, tag: &[u8]) -> Pin {
+        let data = elf(Arch::X86_64, tag);
+        let src = t.0.join(name);
+        fs::write(&src, &data).unwrap();
+        pin(name, format!("file://{}", src.display()), &data)
+    }
+
+    #[test]
+    fn off_sepolia_with_no_record_step_1_stops_unless_no_record_check() {
+        for network in [Network::Base, Network::OpMainnet, Network::EthereumMainnet] {
+            let t = TestDir::new("dl-norecord");
+            let root = t.root();
+            let mut ctx = ctx_on(&root, network);
+            let p = file_pin(&t, "hysteria", b"h");
+            let e = install_all(&mut ctx, std::slice::from_ref(&p), &fetch::agent(), &NO_NET)
+                .unwrap_err();
+            assert!(e.starts_with("no release record yet"), "{e}");
+            assert!(e.contains("--no-record-check"), "{e}");
+            assert!(e.contains("Nothing was installed."), "{e}");
+            assert!(!root.path("/opt/sulam/bin/hysteria").exists());
+            assert_eq!(
+                fs::read_dir(root.path(paths::DOWNLOADS)).unwrap().count(),
+                0
+            );
+            assert_eq!(ctx.state.record_unchecked, None);
+
+            // --no-record-check: installed with the pins only, and recorded.
+            ctx.record.skip = true;
+            install_all(&mut ctx, std::slice::from_ref(&p), &fetch::agent(), &NO_NET).unwrap();
+            assert!(root.path("/opt/sulam/bin/hysteria").exists());
+            let why = ctx.state.record_unchecked.clone().unwrap();
+            assert!(why.starts_with("no release record yet"), "{why}");
+            let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+            assert_eq!(saved.record_unchecked, Some(why));
+
+            // A later run that reads the record clears it.
+            ctx.record.skip = false;
+            install_all(&mut ctx, &[p], &fetch::agent(), &Agrees(vec![])).unwrap();
+            assert_eq!(ctx.state.record_unchecked, None);
+            let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+            assert_eq!(saved.record_unchecked, None);
+        }
+    }
+
+    #[test]
+    fn on_sepolia_no_record_is_a_note_and_the_flag_changes_nothing() {
+        let t = TestDir::new("dl-sepolia-note");
+        let root = t.root();
+        let mut ctx = ctx_on(&root, Network::Sepolia);
+        let p = file_pin(&t, "hysteria", b"h");
+        install_all(&mut ctx, std::slice::from_ref(&p), &fetch::agent(), &NO_NET).unwrap();
+        assert_eq!(ctx.state.record_unchecked, None);
+        ctx.record.skip = true;
+        let e = install_all(
+            &mut ctx,
+            &[p],
+            &fetch::agent(),
+            &Says(Lookup::NotRecorded("the chain could not be read".into())),
+        );
+        assert!(e.is_ok());
+        assert_eq!(ctx.state.record_unchecked, None);
+    }
+
+    #[test]
+    fn a_withdrawn_or_refused_release_replaces_nothing() {
+        let t = TestDir::new("dl-withdrawn");
+        let root = t.root();
+        let mut ctx = ctx_on(&root, Network::Base);
+        ctx.record.skip = true;
+        let old = file_pin(&t, "hysteria", b"old");
+        install_all(&mut ctx, &[old], &fetch::agent(), &NO_NET).unwrap();
+        ctx.state.done.push(Step::Download);
+        let dest = root.path("/opt/sulam/bin/hysteria");
+        let before = fs::read(&dest).unwrap();
+        let new = file_pin(&t, "hysteria", b"new");
+        // Withdrawn: even --no-record-check does not install it.
+        let e = install_all(
+            &mut ctx,
+            std::slice::from_ref(&new),
+            &fetch::agent(),
+            &Says(Lookup::Withdrawn(Some("wrong build".into()))),
+        )
+        .unwrap_err();
+        assert_eq!(
+            e,
+            format!(
+                "release {VERSION} was withdrawn in its Zikaron record: wrong build. Nothing \
+                 was replaced; the running services are left alone."
+            )
+        );
+        let e = install_all(
+            &mut ctx,
+            std::slice::from_ref(&new),
+            &fetch::agent(),
+            &Says(Lookup::Refused(
+                "the release ledger copy lacks entries".into(),
+            )),
+        )
+        .unwrap_err();
+        assert!(
+            e.starts_with(
+                "the release record does not hold: the release ledger copy lacks entries."
+            ),
+            "{e}"
+        );
+        // Pins that are not the release's.
+        let e = install_all(
+            &mut ctx,
+            std::slice::from_ref(&new),
+            &fetch::agent(),
+            &Says(Lookup::Recorded(Release {
+                version: VERSION.into(),
+                files: vec![record::FileHash {
+                    name: format!("release-pins-{VERSION}.toml"),
+                    sha256: "0".repeat(64),
+                }],
+                newer: None,
+            })),
+        )
+        .unwrap_err();
+        assert!(e.contains("are not the ones release"), "{e}");
+        assert_eq!(fs::read(&dest).unwrap(), before);
+        assert_eq!(
+            fs::read_dir(root.path(paths::DOWNLOADS)).unwrap().count(),
+            0
+        );
+    }
+
+    #[test]
+    fn a_newer_release_and_a_strange_installer_are_only_said() {
+        let t = TestDir::new("dl-newer");
+        let root = t.root();
+        let mut ctx = ctx_on(&root, Network::Base);
+        let all = Pins::parse(RELEASE_PINS).unwrap();
+        let release = Release {
+            version: VERSION.into(),
+            files: vec![record::FileHash {
+                name: format!("release-pins-{VERSION}.toml"),
+                sha256: all.file_sha256().into(),
+            }],
+            newer: Some("9.9.9".into()),
+        };
+        let got = check_record(
+            &mut ctx,
+            &all,
+            &Says(Lookup::Recorded(release)),
+            false,
+            Some(&"f".repeat(64)),
+        )
+        .unwrap();
+        assert!(matches!(got, Checked::Recorded(r) if r.newer.as_deref() == Some("9.9.9")));
+    }
+
     #[test]
     fn a_release_record_mismatch_is_refused() {
-        struct Disagrees;
-        impl ReleaseRecord for Disagrees {
-            fn check(&self, _: &Pin) -> RecordCheck {
-                RecordCheck::Mismatch("recorded hash is 00…".into())
-            }
-        }
         let t = TestDir::new("dl-record");
         let root = t.root();
         let mut ctx = ctx(&root);
         let data = elf(Arch::X86_64, b"x");
         let src = t.0.join("x");
         fs::write(&src, &data).unwrap();
-        let p = pin("eravon", format!("file://{}", src.display()), &data);
-        let e = install_all(&mut ctx, &[p], &fetch::agent(), &Disagrees).unwrap_err();
+        let mut p = pin("sulam-node", format!("file://{}", src.display()), &data);
+        p.version = VERSION.into();
+        // The manifest lists another build of sulam-node.
+        let other = record::FileHash {
+            name: format!("sulam-node-{VERSION}-linux-x86_64"),
+            sha256: "0".repeat(64),
+        };
+        let e = install_all(
+            &mut ctx,
+            std::slice::from_ref(&p),
+            &fetch::agent(),
+            &Agrees(vec![other]),
+        )
+        .unwrap_err();
         assert!(e.contains("release record disagrees"), "{e}");
-        assert!(!root.path("/opt/sulam/bin/eravon").exists());
+        assert!(e.contains(&p.sha256), "{e}");
+        assert!(!root.path("/opt/sulam/bin/sulam-node").exists());
+        // Nothing was even downloaded.
+        let left: Vec<_> = fs::read_dir(root.path(paths::DOWNLOADS)).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}");
+        // Listed: installed.
+        let mine = record::FileHash {
+            name: format!("sulam-node-{VERSION}-linux-x86_64"),
+            sha256: p.sha256.clone(),
+        };
+        install_all(&mut ctx, &[p], &fetch::agent(), &Agrees(vec![mine])).unwrap();
+        assert!(root.path("/opt/sulam/bin/sulam-node").exists());
     }
 
     #[test]
@@ -708,17 +1050,12 @@ mod tests {
             })
         };
         p.archive = zip("geoip.dat");
-        let e = install_all(
-            &mut ctx,
-            std::slice::from_ref(&p),
-            &fetch::agent(),
-            &ZikaronRecord,
-        )
-        .unwrap_err();
+        let e =
+            install_all(&mut ctx, std::slice::from_ref(&p), &fetch::agent(), &NO_NET).unwrap_err();
         assert!(e.contains("has no file \"geoip.dat\""), "{e}");
 
         p.archive = zip("xray");
-        install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).unwrap();
+        install_all(&mut ctx, &[p], &fetch::agent(), &NO_NET).unwrap();
         assert_eq!(fs::read(root.path("/opt/sulam/bin/xray")).unwrap(), program);
         let rec = &ctx.state.components["xray"];
         assert_eq!(rec.download_sha256, sha256(&archive));
@@ -784,12 +1121,7 @@ mod tests {
         fs::write(&src, &zip).unwrap();
         let p = xray_pin(&src, &zip, &program, [&geoip, &geosite]);
         let install = |ctx: &mut Ctx, p: &Pin| {
-            install_all(
-                ctx,
-                std::slice::from_ref(p),
-                &fetch::agent(),
-                &ZikaronRecord,
-            )
+            install_all(ctx, std::slice::from_ref(p), &fetch::agent(), &NO_NET)
         };
 
         install(&mut ctx, &p).unwrap();
@@ -852,7 +1184,7 @@ mod tests {
             let src = t.0.join("Xray-linux-64.zip");
             fs::write(&src, &zip).unwrap();
             let p = xray_pin(&src, &zip, &program, [b"geoip", b"geosite"]);
-            let e = install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).unwrap_err();
+            let e = install_all(&mut ctx, &[p], &fetch::agent(), &NO_NET).unwrap_err();
             assert!(e.starts_with("xray 1.0: "), "{e}");
             assert!(e.contains(want), "{want}: {e}");
             let bin = root.path(paths::BIN_DIR);
@@ -888,13 +1220,7 @@ mod tests {
         let src = t.0.join("eravon-app_0.1.4_amd64.deb");
         fs::write(&src, &deb).unwrap();
         let p = deb_pin(&src, &deb, &cli);
-        install_all(
-            &mut ctx,
-            std::slice::from_ref(&p),
-            &fetch::agent(),
-            &ZikaronRecord,
-        )
-        .unwrap();
+        install_all(&mut ctx, std::slice::from_ref(&p), &fetch::agent(), &NO_NET).unwrap();
 
         let bin = root.path(paths::BIN_DIR);
         assert_eq!(fs::read(bin.join("eravon")).unwrap(), cli);
@@ -926,7 +1252,7 @@ mod tests {
             &mut ctx,
             &[deb_pin(&src, &good, &cli)],
             &fetch::agent(),
-            &ZikaronRecord,
+            &NO_NET,
         )
         .unwrap_err();
         assert!(e.contains("SHA-256 of file://"), "{e}");
@@ -943,7 +1269,7 @@ mod tests {
         let src = t.0.join("e.deb");
         fs::write(&src, &deb).unwrap();
         let p = deb_pin(&src, &deb, &elf(Arch::X86_64, b"the pinned build"));
-        let e = install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).unwrap_err();
+        let e = install_all(&mut ctx, &[p], &fetch::agent(), &NO_NET).unwrap_err();
         assert!(e.contains("SHA-256 of usr/bin/eravon in"), "{e}");
         assert!(e.contains("refusing"), "{e}");
         assert!(!root.path("/opt/sulam/bin/eravon").exists());
@@ -963,7 +1289,7 @@ mod tests {
             &mut ctx,
             &[deb_pin(&src, &deb, &gui)],
             &fetch::agent(),
-            &ZikaronRecord,
+            &NO_NET,
         )
         .unwrap_err();
         assert_eq!(e, "eravon 1.0: the archive has no file usr/bin/eravon");
@@ -1006,13 +1332,7 @@ mod tests {
         let src = t.0.join("eravon-0.2.0-linux-x86_64-musl.tar.gz");
         fs::write(&src, &tgz).unwrap();
         let p = tgz_pin(&src, &tgz, &cli);
-        install_all(
-            &mut ctx,
-            std::slice::from_ref(&p),
-            &fetch::agent(),
-            &ZikaronRecord,
-        )
-        .unwrap();
+        install_all(&mut ctx, std::slice::from_ref(&p), &fetch::agent(), &NO_NET).unwrap();
 
         let bin = root.path(paths::BIN_DIR);
         assert_eq!(fs::read(bin.join("eravon")).unwrap(), cli);
@@ -1096,13 +1416,8 @@ mod tests {
         p.version = "0.1.5".into();
 
         // No terminal and no `eravon.upgrade`: the step stops, nothing replaced.
-        let e = install_all(
-            &mut ctx,
-            std::slice::from_ref(&p),
-            &fetch::agent(),
-            &ZikaronRecord,
-        )
-        .unwrap_err();
+        let e =
+            install_all(&mut ctx, std::slice::from_ref(&p), &fetch::agent(), &NO_NET).unwrap_err();
         assert!(e.contains("eravon.upgrade = true"), "{e}");
         assert_eq!(fs::read(bin.join("eravon")).unwrap(), old);
         assert_eq!(ctx.state.components["eravon"].version, "0.1.4");
@@ -1119,25 +1434,13 @@ mod tests {
 
         // Agreed in sulam.toml: backed up, then installed.
         ctx.config.eravon.upgrade = Some(true);
-        install_all(
-            &mut ctx,
-            std::slice::from_ref(&p),
-            &fetch::agent(),
-            &ZikaronRecord,
-        )
-        .unwrap();
+        install_all(&mut ctx, std::slice::from_ref(&p), &fetch::agent(), &NO_NET).unwrap();
         assert_eq!(fs::read(bin.join("eravon")).unwrap(), cli);
         assert_eq!(ctx.state.components["eravon"].version, "0.1.5");
         assert_eq!(backups(), 1);
         // A later run has nothing to ask or copy.
         ctx.config.eravon.upgrade = None;
-        install_all(
-            &mut ctx,
-            std::slice::from_ref(&p),
-            &fetch::agent(),
-            &ZikaronRecord,
-        )
-        .unwrap();
+        install_all(&mut ctx, std::slice::from_ref(&p), &fetch::agent(), &NO_NET).unwrap();
         assert_eq!(backups(), 1);
     }
 
@@ -1157,7 +1460,7 @@ mod tests {
             &mut ctx,
             &[tgz_pin(&src, &good, &cli)],
             &fetch::agent(),
-            &ZikaronRecord,
+            &NO_NET,
         )
         .unwrap_err();
         assert!(e.contains("SHA-256 of file://"), "{e}");
@@ -1174,7 +1477,7 @@ mod tests {
         let src = t.0.join("e.tar.gz");
         fs::write(&src, &tgz).unwrap();
         let p = tgz_pin(&src, &tgz, &elf(Arch::X86_64, b"the pinned build"));
-        let e = install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).unwrap_err();
+        let e = install_all(&mut ctx, &[p], &fetch::agent(), &NO_NET).unwrap_err();
         assert!(
             e.contains("SHA-256 of eravon-0.2.0-linux-x86_64-musl/eravon in"),
             "{e}"
@@ -1199,7 +1502,7 @@ mod tests {
             &mut ctx,
             &[tgz_pin(&src, &tgz, b"x")],
             &fetch::agent(),
-            &ZikaronRecord,
+            &NO_NET,
         )
         .unwrap_err();
         assert_eq!(
@@ -1223,7 +1526,7 @@ mod tests {
             &mut ctx,
             &[deb_pin(&src, &deb, &cli)],
             &fetch::agent(),
-            &ZikaronRecord,
+            &NO_NET,
         )
         .unwrap_err();
         assert_eq!(e, "eravon: built for aarch64, but this server is x86_64");
@@ -1259,12 +1562,7 @@ mod tests {
                 let t = TestDir::new("dl-real");
                 let root = t.root();
                 let mut ctx = ctx(&root);
-                let r = install_all(
-                    &mut ctx,
-                    std::slice::from_ref(&p),
-                    &fetch::agent(),
-                    &ZikaronRecord,
-                );
+                let r = install_all(&mut ctx, std::slice::from_ref(&p), &fetch::agent(), &NO_NET);
                 let dest = root.path(paths::BIN_DIR).join(name);
                 if arch == here {
                     r.unwrap();
@@ -1305,7 +1603,7 @@ mod tests {
         let mut p = pin("hysteria", format!("file://{}", src.display()), &data);
         p.version = "app/v2.14.0".into();
         assert_eq!(part_name(&p), "hysteria-app_v2.14.0-x86_64.part");
-        install_all(&mut ctx, &[p], &fetch::agent(), &ZikaronRecord).unwrap();
+        install_all(&mut ctx, &[p], &fetch::agent(), &NO_NET).unwrap();
         assert_eq!(
             fs::read(root.path("/opt/sulam/bin/hysteria")).unwrap(),
             data
@@ -1436,12 +1734,12 @@ mod tests {
     }
 
     fn step1(ctx: &mut Ctx, b: &Bench) -> Result<(), String> {
-        run_with(ctx, &b.pins, Arch::X86_64, &fetch::agent(), &ZikaronRecord)
+        run_with(ctx, &b.pins, Arch::X86_64, &fetch::agent(), &NO_NET)
     }
 
     /// A run after step 1 is done: [`refresh`] with the bench's pins.
     fn later(ctx: &mut Ctx, b: &Bench) -> Result<(), String> {
-        refresh_with(ctx, &b.pins, Arch::X86_64, &fetch::agent(), &ZikaronRecord)
+        refresh_with(ctx, &b.pins, Arch::X86_64, &fetch::agent(), &NO_NET)
     }
 
     #[test]
@@ -1650,7 +1948,7 @@ mod tests {
             state,
             root,
             &mut r,
-            (Some(b.builds.clone()), None),
+            (Some(b.builds.clone()), None, Default::default()),
             |ctx| later(ctx, b),
             |_| Ok(()),
             |s, _| -> Result<(), String> { panic!("{s} ran again") },

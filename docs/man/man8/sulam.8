@@ -6,7 +6,7 @@ sulam \- Install Sulam and manage plans
 .nf
 sulam preflight [\-\-role all|control|node]
 sulam install \-\-role ROLE [OPTIONS]
-sulam install \-\-resume [\-\-join \-] [\-\-binaries DIR] [\-\-unattended]
+sulam install \-\-resume [\-\-join \-] [\-\-binaries DIR] [\-\-record FILE] [\-\-no\-record\-check] [\-\-unattended]
 sulam hand\-back
 sulam ip\-check [\-\-ip ADDRESS] [\-\-databases] [\-\-config FILE]
 sulam plan list | add OPTIONS | retire ID [\-\-last]
@@ -34,6 +34,12 @@ For a separate node, obtain a token with sudo sulam\-control node add on the con
 .TP
 .B \-\-binaries DIR
 Use local builds of the server programs on Sepolia only.
+.TP
+.B \-\-record FILE
+Step 1 checks the release against its record in Zikaron. Read the release ledger from FILE, a copy of sulam\-releases.zkit, instead of the Sulam wiki.
+.TP
+.B \-\-no\-record\-check
+Off Sepolia, install even when the release record cannot be read. Only the pins built into the installer are then checked; the run and step 11 say so. A withdrawn release is never installed.
 .TP
 .B \-\-resume
 Reuse the recorded role, network, token choice and configuration. Omit these options. A completed install can also refresh system files.

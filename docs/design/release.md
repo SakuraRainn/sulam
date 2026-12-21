@@ -98,7 +98,7 @@ Each release fixes its own lists. A later release may change them (the rules are
 - No account tied to an author's real-life identity is bound (AGENTS.md, "Do not", item 12).
 - The key never leaves the Zikaron desktop's vault: not in CI, on a server or in the repository. The command line works through the running desktop (`--home <data folder>`), so it holds no key either (`CLI-SCHEMA.md` section 11).
 - The key holds only a little ETH for gas. It moves no revenue and holds nobody's money.
-- If the key leaks: the author changes the key in Zikaron ("Key handover", manual section 1). The root stays, so the pinned root still works. Withdraw any record the leaked key should not have made. If the root key itself is lost, Zikaron's "Move to a new root" carries the faces to a new root; a new installer release then pins the new root.
+- If the key leaks: the author changes the key in Zikaron ("Key handover", manual section 1). The root stays, but the installer reads anchors only from the keys it pins for the root (today, the root key alone), so a key change also needs a new installer release that pins the new key. Until operators update, their installers do not see records the new key anchors, withdrawals included. Withdraw any record the leaked key should not have made. If the root key itself is lost, Zikaron's "Move to a new root" carries the faces to a new root; a new installer release then pins the new root.
 - **Witnesses (optional).** Anyone who rebuilds a release may record the same file hashes in their own ledger. sulam-check and the release notes may list them. The installer does not need them. For the MVP, one identity signs alone.
 
 ### Which chain
@@ -178,3 +178,4 @@ Requests to Zikaron, not edits:
 4. Records that need M of N identities.
 5. A verifier that runs in a browser, for sulam-check.
 6. Confirmation that `scan` and `audit` on a downloaded kit need no desktop, vault or machine folder.
+7. A `scan` that follows a root's key history, so a reader pins only the root.

@@ -1092,6 +1092,9 @@ pub fn done(ctx: &mut Ctx) -> Result<(), String> {
     for line in summary(&ctx.state, &ctx.config) {
         sulam_core::outln!("{line}");
     }
+    if let Some(line) = record_line(&ctx.state) {
+        sulam_core::outln!("{line}");
+    }
     if ctx.state.unattended {
         sulam_core::outln!();
         sulam_core::outln!("{}", crate::unattended::root_controls());
@@ -1161,6 +1164,19 @@ fn summary(state: &crate::state::State, config: &crate::config::Config) -> Vec<S
 
 /// Step 11 on `--role node`: where the node keeps its files. It sells
 /// nothing itself: buyers get it through the control server it joined.
+/// Step 11's line for an install whose release record was not checked
+/// (`--no-record-check`; docs/design/release.md, "How the installer checks
+/// a release").
+fn record_line(state: &crate::state::State) -> Option<String> {
+    state.record_unchecked.as_ref().map(|why| {
+        format!(
+            "  Release record: not checked (--no-record-check: {why}). Only the pins built \
+             into this installer were checked; run `sulam install --resume` once the record \
+             can be read."
+        )
+    })
+}
+
 fn node_summary(state: &crate::state::State) -> Vec<String> {
     let mut out = vec![
         format!("sulam-node is installed on {}.", state.network().name()),
@@ -1184,6 +1200,18 @@ fn node_summary(state: &crate::state::State) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn step_11_says_again_that_the_record_was_not_checked() {
+        let mut s = crate::state::State::new(Role::All, sulam_core::Network::Base, None);
+        assert_eq!(record_line(&s), None);
+        s.record_unchecked = Some("no release record yet".into());
+        let line = record_line(&s).unwrap();
+        assert!(
+            line.contains("not checked (--no-record-check: no release record yet)"),
+            "{line}"
+        );
+    }
+
     use super::*;
     use crate::eravon::testing::Fake;
     use crate::fsutil::TestDir;

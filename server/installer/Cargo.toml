@@ -32,3 +32,6 @@ getrandom = { version = "=0.4.4", default-features = false }
 # serves its shop (an order limit sells out). No new crate enters
 # Cargo.lock: everything it uses is already there.
 sulam-control = { path = "../control" }
+# The release tool, in this workspace: a test reads the manifest it writes
+# with the installer's own manifest reader. No new crate enters Cargo.lock.
+sulam-release = { path = "../../release/manifest" }
