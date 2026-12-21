@@ -1429,6 +1429,76 @@ async fn an_unread_refund_is_read_again() {
     assert_eq!(status(&app).await, OrderStatus::Refunded);
 }
 
+/// T1 (nothing delivered in time): the chain reads `refunded` after
+/// `advance`, but the push to the buyer failed. The order waits as
+/// RefundOwed, in the queue, and the page says to take it back; it ends
+/// once the money has left the contract (E4, the DeliveryLapsed part).
+#[tokio::test]
+async fn a_t1_refund_left_in_the_contract_waits_until_taken_back() {
+    let env = Env::new("t1-owed", true);
+    env.chain.state.lock().unwrap().owed = 5_000_000;
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = opened_order(&env, &app, (json!({"ok": false}), 3)).await;
+    env.answer(
+        &format!("seller-advance@{INSTANCE}@send"),
+        &sent_answer("advance", "0xad"),
+        0,
+    );
+    env.clock.set(T0 + 86400 + 1);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::DeliveryLapsed);
+
+    env.show("refunded", T0 + 86400);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::RefundOwed);
+    assert_eq!(note(&app).await, "refund_owed");
+    let q = queued(&app).await;
+    assert_eq!(q.len(), 1, "{q:?}");
+    assert_eq!(q[0]["status"], "refund_owed");
+    let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert!(page.contains("Take back"), "{page}");
+
+    env.chain.state.lock().unwrap().owed = 0;
+    env.clock.set(env.clock.now() + orders::REFUND_RETRY_SECS);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+    assert!(queued(&app).await.is_empty());
+}
+
+/// The judge never accepted: `seller-refund` was mined, but the push to
+/// the buyer failed. The order does not end as Refunded while the money
+/// waits in the contract (E4, the judge-never-accepted part).
+#[tokio::test]
+async fn an_accept_overdue_refund_left_in_the_contract_waits_until_taken_back() {
+    let env = Env::new("accept-overdue-owed", true);
+    env.chain.state.lock().unwrap().owed = 5_000_000;
+    env.order_ready(BUYER);
+    let app = env.open();
+    let c = opened_awaiting_accept(&env, &app).await;
+    env.answer(
+        &format!("seller-refund@{INSTANCE}"),
+        &sent_answer("refund", "0xref"),
+        0,
+    );
+    env.show("acceptOverdue", T0 + 86400);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::RefundOwed);
+    assert_eq!(note(&app).await, "refund_owed");
+    assert_eq!(queued(&app).await.len(), 1);
+    let (_, _, page) = call(&app, "GET", &format!("/order?c={c}"), &Value::Null).await;
+    assert!(page.contains("Take back"), "{page}");
+    assert!(!page.contains(&REFUND_TO[2..]), "G1");
+
+    // Read again after REFUND_RETRY_SECS: taken back, so it ends; no
+    // second refund is sent.
+    env.chain.state.lock().unwrap().owed = 0;
+    env.clock.set(env.clock.now() + orders::REFUND_RETRY_SECS);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Refunded);
+    assert_eq!(refund_calls(&env), 1);
+}
+
 /// The buyer confirms in the Eravon app: the server sees `completed` with a
 /// `Confirmed` event and keeps its transaction as `confirm_tx`.
 #[tokio::test]

@@ -24,7 +24,11 @@
 //! 3. The words are shown once, on the terminal only; the operator types
 //!    three of them back.
 //! 4. Only then `seller-vault-init`, with the words in a 0600 file on /run
-//!    that is overwritten and deleted as soon as it returns.
+//!    that is overwritten and deleted as soon as it returns. Off Sepolia it
+//!    is given `--test-mode off`.
+//! 5. The new home is read back with `seller-chain-list` and held to the
+//!    rule of step 1; its chain id is recorded in the state
+//!    (`seller.vault_chain_id`), as it is for a vault reused in step 1.
 //!
 //! The words are never written to the state, a log, or a file that outlives
 //! the call. If the operator loses them, `eravon seller-vault-phrase` shows
@@ -87,7 +91,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         let listed = session
             .call("seller-chain-list", &[])
             .map_err(|e| said("seller-chain-list", &e))?;
-        check_home(&listed, ctx.state.network(), &s.data)?;
+        let home = check_home(&listed, ctx.state.network(), &s.data)?;
         let acc = session
             .call("seller-vault-accounts", &[])
             .map_err(|e| said("seller-vault-accounts", &e))?;
@@ -102,6 +106,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
             add_address(ctx, &address)?;
         }
         ctx.state.seller.address = Some(address);
+        ctx.state.seller.vault_chain_id = Some(home);
         return Ok(());
     }
 
@@ -126,11 +131,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     let phrase_path = phrase.path().display().to_string();
     let made = session.call(
         "seller-vault-init",
-        &[
-            ("--chain", &chain),
-            ("--label", LABEL),
-            ("--phrase-file", &phrase_path),
-        ],
+        &init_args(ctx.state.network(), &chain, &phrase_path),
     );
     drop(phrase);
     let made = made.map_err(|e| {
@@ -145,14 +146,42 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         return Err("seller-vault-init answered no address".into());
     }
     sulam_core::outln!("  seller key: {address}");
+    let home = made_home(ctx, &session, &address)?;
     ctx.state.seller.address = Some(address);
+    ctx.state.seller.vault_chain_id = Some(home);
     Ok(())
+}
+
+/// The flags of `seller-vault-init`. Off Sepolia the home is asked for out
+/// of Eravon's test mode in so many words (`--test-mode off`; Eravon v0.1.5
+/// CLI-SCHEMA.md:1533, absent it follows the current key's home), so a
+/// change of Eravon's default cannot make a test-mode home on mainnet.
+fn init_args<'a>(network: Network, chain: &'a str, phrase: &'a str) -> Vec<(&'a str, &'a str)> {
+    let mut args = vec![
+        ("--chain", chain),
+        ("--label", LABEL),
+        ("--phrase-file", phrase),
+    ];
+    if network != Network::Sepolia {
+        args.push(("--test-mode", "off"));
+    }
+    args
+}
+
+/// A vault just made: its home read back and held to the same rule as a
+/// vault found (review E8), and its chain id answered for the state.
+fn made_home(ctx: &Ctx, session: &super::Session, address: &str) -> Result<u64, String> {
+    let listed = session
+        .call("seller-chain-list", &[])
+        .map_err(|e| said("seller-chain-list", &e))?;
+    check_home(&listed, ctx.state.network(), &session.seat.data)
+        .map_err(|e| format!("the seller key {address} was made, but {e}"))
 }
 
 /// An existing vault's home must be on the install's chain, and off Sepolia
 /// not in Eravon's test mode (review E8). `listed` is `seller-chain-list`'s
-/// answer.
-fn check_home(listed: &serde_json::Value, network: Network, data: &Path) -> Result<(), String> {
+/// answer. Answers the home chain's id.
+fn check_home(listed: &serde_json::Value, network: Network, data: &Path) -> Result<u64, String> {
     let want = network.chain_id();
     let home = listed["chains"]
         .as_array()
@@ -169,7 +198,7 @@ fn check_home(listed: &serde_json::Value, network: Network, data: &Path) -> Resu
     if home != Some(want) {
         let found = home.map_or("no home chain".to_string(), |h| format!("chain {h}"));
         return Err(format!(
-            "the Eravon vault already in {} has its home on {found}, but this install is \
+            "the Eravon vault in {} has its home on {found}, but this install is \
              on {} (chain {want}). {fix}",
             data.display(),
             network.name()
@@ -177,7 +206,7 @@ fn check_home(listed: &serde_json::Value, network: Network, data: &Path) -> Resu
     }
     if network != Network::Sepolia && test_mode != Some(false) {
         return Err(format!(
-            "the Eravon vault already in {} is {} Eravon's test mode, and this install \
+            "the Eravon vault in {} is {} Eravon's test mode, and this install \
              is on {}. {fix}",
             data.display(),
             if test_mode == Some(true) {
@@ -188,7 +217,7 @@ fn check_home(listed: &serde_json::Value, network: Network, data: &Path) -> Resu
             network.name()
         ));
     }
-    Ok(())
+    Ok(want)
 }
 
 /// Step 4 of an unattended install: the words to the root-only file, then
@@ -214,11 +243,7 @@ fn unattended(ctx: &mut Ctx) -> Result<(), String> {
         let phrase_path = phrase.path().display().to_string();
         let made = session.call(
             "seller-vault-init",
-            &[
-                ("--chain", &chain),
-                ("--label", LABEL),
-                ("--phrase-file", &phrase_path),
-            ],
+            &init_args(ctx.state.network(), &chain, &phrase_path),
         );
         drop(phrase);
         let made = made.map_err(|e| said("seller-vault-init", &e))?;
@@ -250,7 +275,10 @@ fn unattended(ctx: &mut Ctx) -> Result<(), String> {
         "  recovery words: written to {} (root only), not shown here.",
         paths::RECOVERY_WORDS
     );
+    let session = open(ctx)?;
+    let home = made_home(ctx, &session, &address)?;
     ctx.state.seller.address = Some(address);
+    ctx.state.seller.vault_chain_id = Some(home);
     Ok(())
 }
 
@@ -479,6 +507,7 @@ mod tests {
         let w = World::new("key-new", false);
         w.fake.answer("seller-vault-list", LIST_EMPTY, 0);
         w.fake.answer("seller-vault-init", INIT, 0);
+        w.fake.answer("seller-chain-list", CHAINS_SEPOLIA, 0);
         let root = w.t.root();
         let (res, state, _) = ctx_run(&w, Scripted::new(CONFIRM));
         res.unwrap();
@@ -492,7 +521,7 @@ mod tests {
 
         // Eravon got both secrets by file, and the call is as documented.
         let calls = w.fake.calls();
-        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert_eq!(calls.len(), 3, "{calls:?}");
         let init = &calls[1];
         assert!(init.starts_with("seller-vault-init --data "), "{init}");
         for part in [
@@ -503,6 +532,11 @@ mod tests {
         ] {
             assert!(init.contains(part), "{part} in {init}");
         }
+        // On Sepolia Eravon's test mode is left to Eravon.
+        assert!(!init.contains("--test-mode"), "{init}");
+        // The made home is read back and its chain recorded (review E8).
+        assert!(calls[2].starts_with("seller-chain-list"), "{calls:?}");
+        assert_eq!(state.seller.vault_chain_id, Some(11_155_111));
         assert!(!init.contains(&p));
         // Nothing secret is left on /run or in the state.
         assert!(!root.path(paths::SECRETS).exists());
@@ -510,26 +544,72 @@ mod tests {
         assert!(!state.contains(&p));
     }
 
-    #[test]
-    fn the_home_is_made_on_the_install_chain_alone() {
-        let w = World::new("key-base", false);
+    /// A fresh step 4 on `network` whose made home reads back as `chains`:
+    /// the result, the state after it, and eravon's calls.
+    fn make_on(
+        tag: &str,
+        network: Network,
+        chains: &str,
+    ) -> (Result<(), String>, crate::state::State, Vec<String>) {
+        let w = World::new(tag, false);
         w.fake.answer("seller-vault-list", LIST_EMPTY, 0);
         w.fake.answer("seller-vault-init", INIT, 0);
+        w.fake.answer("seller-chain-list", chains, 0);
         let root = w.t.root();
         let mut r = runner();
-        let state =
-            crate::state::State::new(crate::preflight::Role::All, sulam_core::Network::Base, None);
+        let state = crate::state::State::new(crate::preflight::Role::All, network, None);
         let mut ctx = Ctx::for_test(&root, state, &mut r);
         ctx.eravon_bin = Some(w.fake.seat.bin.clone());
         ctx.term = Box::new(Scripted::new(CONFIRM));
-        run(&mut ctx).unwrap();
-        let calls = w.fake.calls();
+        let res = run(&mut ctx);
+        (res, ctx.state.clone(), w.fake.calls())
+    }
+
+    const CHAINS_BASE: &str =
+        r#"{"ok":true,"testMode":false,"chains":[{"chainId":8453,"home":true}]}"#;
+
+    #[test]
+    fn the_home_is_made_on_the_install_chain_alone() {
+        let (res, state, calls) = make_on("key-base", Network::Base, CHAINS_BASE);
+        res.unwrap();
         let init = calls
             .iter()
             .find(|c| c.starts_with("seller-vault-init"))
             .unwrap();
         assert!(init.contains("--chain 8453"), "{init}");
         assert!(!init.contains("11155111"), "{init}");
+        // Off Sepolia the home is asked for out of test mode (review E8).
+        assert!(init.contains("--test-mode off"), "{init}");
+        assert_eq!(state.seller.vault_chain_id, Some(8453));
+        assert_eq!(state.seller.address.as_deref(), Some(SELLER));
+    }
+
+    /// Review E8: a made home that does not read back as asked (another
+    /// chain, or test mode off Sepolia) stops the step; no address or chain
+    /// is recorded, so later steps do not run on it.
+    #[test]
+    fn a_made_home_that_reads_back_wrong_stops_the_step() {
+        let test = r#"{"ok":true,"testMode":true,"chains":[{"chainId":8453,"home":true}]}"#;
+        let (res, state, _) = make_on("key-made-test", Network::Base, test);
+        let e = res.unwrap_err();
+        assert!(
+            e.contains(&format!("the seller key {SELLER} was made, but")),
+            "{e}"
+        );
+        assert!(e.contains("is in Eravon's test mode"), "{e}");
+        assert_eq!(state.seller.address, None);
+        assert_eq!(state.seller.vault_chain_id, None);
+
+        let (res, state, _) = make_on("key-made-other", Network::Base, CHAINS_SEPOLIA);
+        assert!(res.unwrap_err().contains("home on chain 11155111"));
+        assert_eq!(state.seller.address, None);
+
+        let (res, _, _) = make_on(
+            "key-made-unread",
+            Network::Base,
+            r#"{"ok":false,"reason":"E_X"}"#,
+        );
+        assert!(res.unwrap_err().contains("seller-chain-list"));
     }
 
     #[test]
@@ -537,6 +617,7 @@ mod tests {
         let w = World::new("key-shown", false);
         w.fake.answer("seller-vault-list", LIST_EMPTY, 0);
         w.fake.answer("seller-vault-init", INIT, 0);
+        w.fake.answer("seller-chain-list", CHAINS_SEPOLIA, 0);
         let term = Scripted::new(CONFIRM);
         let seen = term.seen.clone();
         let (res, state, shown) = ctx_run(&w, term);
@@ -571,7 +652,9 @@ mod tests {
         // own keys and values: "address", "network" and "all" are BIP-39
         // words.)
         let state = serde_json::to_string(&state).unwrap();
-        assert_eq!(state, serde_json::to_string(&w.state(true)).unwrap());
+        let mut want = w.state(true);
+        want.seller.vault_chain_id = Some(11_155_111);
+        assert_eq!(state, serde_json::to_string(&want).unwrap());
         let log = w.fake.calls().join(" ");
         let env = std::fs::read_to_string(w.fake.dir.join("env.log")).unwrap();
         let phrase = words.join(" ");
@@ -586,6 +669,7 @@ mod tests {
         let w = World::new("key-wrong", false);
         w.fake.answer("seller-vault-list", LIST_EMPTY, 0);
         w.fake.answer("seller-vault-init", INIT, 0);
+        w.fake.answer("seller-chain-list", CHAINS_SEPOLIA, 0);
         let mut answers = vec!["".to_string()];
         for _ in 0..3 {
             answers.extend(["".into(), "nope".into(), "nope".into(), "nope".into()]);
@@ -642,6 +726,7 @@ mod tests {
         let w = World::new("key-keep", true);
         w.fake.answer("seller-vault-list", LIST_EMPTY, 0);
         w.fake.answer("seller-vault-init", INIT, 0);
+        w.fake.answer("seller-chain-list", CHAINS_SEPOLIA, 0);
         let (res, _, _) = ctx_run(&w, Scripted::new(CONFIRM));
         res.unwrap();
         let p = std::fs::read_to_string(w.t.root().path(paths::ERAVON_PASS)).unwrap();
@@ -697,6 +782,7 @@ mod tests {
         let w = World::new("key-unattended", false);
         w.fake.answer("seller-vault-list", LIST_EMPTY, 0);
         w.fake.answer("seller-vault-init", INIT, 0);
+        w.fake.answer("seller-chain-list", CHAINS_SEPOLIA, 0);
         // Even with someone at a terminal, nothing is asked or shown.
         let term = Scripted::new(CONFIRM);
         let seen = term.seen.clone();
@@ -744,6 +830,7 @@ mod tests {
         let w = World::new("key-unattended-there", false);
         w.fake.answer("seller-vault-list", LIST_EMPTY, 0);
         w.fake.answer("seller-vault-init", INIT, 0);
+        w.fake.answer("seller-chain-list", CHAINS_SEPOLIA, 0);
         let path = w.t.root().path(paths::RECOVERY_WORDS);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "older words").unwrap();
@@ -836,7 +923,7 @@ mod tests {
 
     /// Step 4 on `network` with a vault already there whose
     /// `seller-chain-list` answers `chains`.
-    fn reuse_on(tag: &str, network: Network, chains: &str) -> Result<(), String> {
+    fn reuse_on(tag: &str, network: Network, chains: &str) -> Result<Option<u64>, String> {
         let w = World::new(tag, true);
         w.fake.answer("seller-vault-list", LIST_ONE, 0);
         w.fake.answer("seller-chain-list", chains, 0);
@@ -855,16 +942,21 @@ mod tests {
                     .iter()
                     .any(|c| c.starts_with("seller-vault-accounts"))
             );
+            assert_eq!(ctx.state.seller.vault_chain_id, None);
         }
-        res
+        res.map(|()| ctx.state.seller.vault_chain_id)
     }
 
     /// Review E8: a vault left from a Sepolia trial, or one in test mode,
     /// is not reused by a Base install.
     #[test]
     fn an_existing_vault_must_match_the_network() {
-        let base = r#"{"ok":true,"testMode":false,"chains":[{"chainId":8453,"home":true}]}"#;
-        reuse_on("key-reuse-base", Network::Base, base).unwrap();
+        let base = CHAINS_BASE;
+        assert_eq!(
+            reuse_on("key-reuse-base", Network::Base, base).unwrap(),
+            Some(8453),
+            "the reused vault's home chain is recorded"
+        );
 
         let e = reuse_on("key-reuse-sep", Network::Base, CHAINS_SEPOLIA).unwrap_err();
         assert!(e.contains("home on chain 11155111"), "{e}");
