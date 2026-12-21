@@ -1,0 +1,237 @@
+# The settings an operator may change without it counting as a deviation
+# (docs/design/release.md, "Recording a release in Zikaron"; PROPOSAL.md,
+# "Open questions", Q6). Published with each release as
+# changeable-<version>.toml and recorded in Zikaron.
+#
+# `[[changeable]]`: a sulam.toml key (`section.key`, `section[].key` for a
+# list of tables) or an installer flag (`--name`), and what it may be.
+# `[[fixed]]`: what may not change; the value is in defaults-<version>.toml.
+# A service is judged by the release it runs: a later release may change
+# these lists.
+#
+# A test (server/installer/src/release_defaults.rs) checks that every
+# sulam.toml key named here exists, and that every key sulam.toml takes is
+# named here, either as changeable or as fixed.
+format = "sulam.changeable/1"
+
+# The chain and the token.
+
+[[changeable]]
+key = "--network"
+allowed = "one of base, op-mainnet, mainnet (sepolia for tests only); one per install (docs/design/chains.md)"
+
+[[changeable]]
+key = "--token"
+allowed = "usdc or usdt; one per install"
+
+# Domains, names and addresses.
+
+[[changeable]]
+key = "server.name"
+allowed = "one line of 1 to 60 characters, no control characters"
+
+[[changeable]]
+key = "server.domain"
+allowed = "any domain the operator controls"
+
+[[changeable]]
+key = "server.public_ip"
+allowed = "an IP address"
+
+[[changeable]]
+key = "server.ip"
+allowed = "an IP address of this server"
+
+[[changeable]]
+key = "node.ip"
+allowed = "an IP address of this server"
+
+[[changeable]]
+key = "node.ip_check"
+allowed = "off, blacklists or all"
+
+# The node's site.
+
+[[changeable]]
+key = "node.domain"
+allowed = "a domain not under the shop's domain"
+
+[[changeable]]
+key = "node.site"
+allowed = "a folder of static files, or library"
+
+[[changeable]]
+key = "node.site_target"
+allowed = "a loopback host:port"
+
+[[changeable]]
+key = "node.site_name"
+allowed = "any title"
+
+# Plans.
+
+[[changeable]]
+key = "plan"
+allowed = "the older single plan; the same keys as plans[]"
+
+[[changeable]]
+key = "plans[].id"
+allowed = "1 to 32 of a-z, 0-9 and -"
+
+[[changeable]]
+key = "plans[].title"
+allowed = "any title"
+
+[[changeable]]
+key = "plans[].gb"
+allowed = "1 or more"
+
+[[changeable]]
+key = "plans[].days"
+allowed = "1 or more"
+
+[[changeable]]
+key = "plans[].price"
+allowed = "any amount of the token"
+
+[[changeable]]
+key = "plans[].order_limit"
+allowed = "0 (no limit) to 9223372036854775807"
+
+[[changeable]]
+key = "plans[].delivery_hours"
+allowed = "1 to 168"
+
+# Judges and guilds.
+
+[[changeable]]
+key = "judges[].address"
+allowed = "any judge's address"
+
+[[changeable]]
+key = "judges[].guild"
+allowed = "any guild (galeed:guild:<n>:0x...)"
+
+[[changeable]]
+key = "judges[].label"
+allowed = "any text"
+
+# The split: co-owners and their shares. The donation is fixed below.
+
+[[changeable]]
+key = "split.contributors"
+allowed = "any co-owners, with shares that sum with the donation to 10000 bps"
+
+[[changeable]]
+key = "split.address"
+allowed = "a sulam-split of this release, created by `tx`"
+
+[[changeable]]
+key = "split.tx"
+allowed = "the transaction that created split.address"
+
+[[changeable]]
+key = "split.rpc_url"
+allowed = "any http:// or https:// URL"
+
+[[changeable]]
+key = "split.payout_threshold"
+allowed = "any amount of the token"
+
+# RPC endpoints and the operator's own steps.
+
+[[changeable]]
+key = "control.rpc_urls"
+allowed = "any http:// or https:// URLs"
+
+[[changeable]]
+key = "control.sanctions_list"
+allowed = "ignored (still read)"
+
+[[changeable]]
+key = "acme.directory"
+allowed = "production, staging or an ACME directory URL"
+
+[[changeable]]
+key = "acme.accept_terms"
+allowed = "true or false"
+
+[[changeable]]
+key = "install.confirm_transactions"
+allowed = "true or false"
+
+[[changeable]]
+key = "eravon.upgrade"
+allowed = "true or false"
+
+[[changeable]]
+key = "funding.min_eth"
+allowed = "any amount"
+
+[[changeable]]
+key = "funding.min_token"
+allowed = "any amount"
+
+[[changeable]]
+key = "funding.min_usdc"
+allowed = "any amount (the older name of min_token)"
+
+[[changeable]]
+key = "funding.poll_seconds"
+allowed = "any number of seconds"
+
+[[changeable]]
+key = "vault.allowance"
+allowed = "any amount of the token"
+
+# Fixed: changing these is a deviation. `default` names the value in
+# defaults-<version>.toml; `setting`, when there is one, the sulam.toml key
+# that could change it.
+
+[[fixed]]
+default = "donation"
+setting = "split.donations"
+rule = "at least donation.min_bps in all, only to donation.recipients"
+
+[[fixed]]
+default = "terms.confirm_window_secs"
+rule = "exactly this"
+
+[[fixed]]
+default = "terms.refund_levels_percent"
+rule = "the last level is 100"
+
+[[fixed]]
+default = "trial.cap_percent"
+rule = "exactly this"
+
+[[fixed]]
+default = "opening"
+rule = "open_on_payment off; screening before every opening"
+
+[[fixed]]
+default = "logs"
+rule = "access logs off"
+
+[[fixed]]
+default = "network.block_outbound_ports"
+rule = "exactly this"
+
+[[fixed]]
+default = "network.drop_forwarded"
+rule = "exactly this"
+
+[[fixed]]
+default = "network.syn_per_second"
+setting = "limits.syn_per_second"
+rule = "exactly this"
+
+[[fixed]]
+default = "network.syn_burst"
+setting = "limits.syn_burst"
+rule = "exactly this"
+
+[[fixed]]
+default = "network.connections_per_source"
+setting = "limits.connections_per_source"
+rule = "exactly this"

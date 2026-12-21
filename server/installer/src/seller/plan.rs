@@ -113,12 +113,12 @@ use crate::state::{Draft, PlanSettings, PublishedPlan, limit_change};
 use super::{Session, chain, confirm_send, gas, nodes_of, open, said};
 
 /// The confirmation (refund) window: 3 days (G5).
-const CONFIRM_DAYS: u32 = 3;
+pub(crate) const CONFIRM_DAYS: u32 = 3;
 
 /// Refund levels: the buyer's share at each level a judge can rule. 0% and
 /// 100% are G5 (mechanisms.md, "Refund levels: 0% … 100%"); the steps in
 /// between let a judge rule on a partly delivered plan.
-const LADDER: [(&str, &str); 5] = [
+pub(crate) const LADDER: [(&str, &str); 5] = [
     ("No refund", "0"),
     ("Refund 25%", "25"),
     ("Refund 50%", "50"),

@@ -1342,6 +1342,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-rustls",
+ "toml",
  "ureq",
  "x509-parser",
 ]
@@ -1395,6 +1396,16 @@ dependencies = [
  "tokio-rustls",
  "toml",
  "x509-parser",
+]
+
+[[package]]
+name = "sulam-release"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "sha2 0.11.3",
+ "sulam-core",
+ "toml",
 ]
 
 [[package]]

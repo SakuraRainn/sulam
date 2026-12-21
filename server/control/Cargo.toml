@@ -45,3 +45,8 @@ qrcodegen = "=1.8.0"
 # review). The version already in Cargo.lock (through tokio), so no new
 # crate enters it.
 libc = "=0.2.191"
+
+[dev-dependencies]
+# Reads release/defaults.toml in tests/release_defaults.rs. The version the
+# installer and sulam-node already use, so no new crate enters Cargo.lock.
+toml = "=1.2.3"

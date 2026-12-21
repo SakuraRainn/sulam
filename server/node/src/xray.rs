@@ -679,6 +679,26 @@ mod tests {
         check_api_sock(Path::new(&long[..MAX_SOCK_PATH])).unwrap();
     }
 
+    /// release/defaults.toml `[logs] xray_access` is what the config
+    /// writes (docs/design/release.md, "Recording a release in Zikaron").
+    #[test]
+    fn release_defaults() {
+        let d: toml::Table =
+            toml::from_str(include_str!("../../../release/defaults.toml")).unwrap();
+        let key = RealityKey::generate().unwrap();
+        let c = config(
+            &sample(),
+            &key,
+            Path::new(SOCK),
+            &users(),
+            &TestHooks::default(),
+        );
+        assert_eq!(
+            c["log"]["access"].as_str(),
+            d["logs"]["xray_access"].as_str()
+        );
+    }
+
     #[test]
     fn access_log_off() {
         let key = RealityKey::generate().unwrap();
