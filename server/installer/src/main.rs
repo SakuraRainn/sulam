@@ -11,6 +11,8 @@ mod nodesite;
 mod paths;
 mod plans;
 mod preflight;
+#[cfg(test)]
+mod release_defaults;
 mod runner;
 mod secret;
 mod seller;
