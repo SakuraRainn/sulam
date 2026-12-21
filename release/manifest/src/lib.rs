@@ -580,3 +580,37 @@ pub fn check_pins(version: &str, assets: &Path, pins_text: &str) -> Result<(), S
         Err(wrong.join("\n"))
     }
 }
+
+/// The architectures release-pins.toml marks `unavailable` for Sulam's
+/// own programs, with the reason: `(arch, reason)`. sulam-control and
+/// sulam-node must agree, since build.sh builds both or neither.
+pub fn pinned_unavailable(pins_text: &str) -> Result<Vec<(String, String)>, String> {
+    let pins = parse(pins_text, "release-pins.toml")?;
+    let of = |program: &str| -> Vec<(String, String)> {
+        let mut v: Vec<(String, String)> = ARCHES
+            .iter()
+            .filter_map(|(arch, _)| {
+                pins.get(program)
+                    .and_then(|t| t.get("unavailable"))
+                    .and_then(|u| u.get(*arch))
+                    .and_then(Value::as_str)
+                    .map(|why| (arch.to_string(), why.to_string()))
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let control = of(OWN_PINS[0]);
+    let node = of(OWN_PINS[1]);
+    let arches = |v: &[(String, String)]| v.iter().map(|(a, _)| a.clone()).collect::<Vec<_>>();
+    if arches(&control) != arches(&node) {
+        return Err(
+            "release-pins.toml: sulam-control and sulam-node mark other architectures unavailable"
+                .into(),
+        );
+    }
+    if control.iter().any(|(a, _)| a == "x86_64") {
+        return Err("release-pins.toml: x86_64 cannot be unavailable".into());
+    }
+    Ok(control)
+}

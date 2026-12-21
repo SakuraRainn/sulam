@@ -1,0 +1,154 @@
+# Release: builds a tagged release and makes a DRAFT GitHub release of it
+# (docs/design/release.md, "Release workflow", step 3).
+# Runs only when an author pushes a `v<MAJOR.MINOR.PATCH>` tag, or starts it by
+# hand for such a tag that already exists. It never creates tags, holds no
+# key, sends no transaction and publishes nothing: the draft is published by
+# an author after the rebuild (release/rebuild.sh) and the record in Zikaron
+# (release/record.sh, release/verify-record.sh).
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing tag named v<MAJOR.MINOR.PATCH>"
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+
+concurrency:
+  group: release-${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - name: Check the tag name
+        run: |
+          if ! [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$TAG is not v<MAJOR.MINOR.PATCH>"
+            exit 1
+          fi
+
+      - name: Checkout the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+
+      - name: Record the commit
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          github_access_token: ${{ github.token }}
+
+      - name: Format
+        run: nix develop -c cargo fmt --check
+
+      - name: Clippy
+        run: nix develop -c cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: nix develop -c cargo test --workspace --locked
+
+      - name: Test sulam-split
+        run: nix develop -c forge test --root contracts/split
+
+  build:
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the checked commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          github_access_token: ${{ github.token }}
+
+      # Both architectures, unless release-pins.toml marks one unavailable
+      # (then build.sh leaves it out and the manifest says why).
+      - name: Build
+        run: |
+          version=${TAG#v}
+          mapfile -t unavailable < <(nix develop -c cargo run --quiet --release --locked -p sulam-release -- \
+            pinned-unavailable --pins server/installer/release-pins.toml)
+          # The run above leaves only ignored files (target/); build.sh checks the tree.
+          nix develop -c release/build.sh "$version" out/assets "${unavailable[@]}"
+
+      - name: Check sulam-control and sulam-node against the pins
+        run: |
+          nix develop -c target/release-build/release/sulam-release check-pins \
+            --version "${TAG#v}" --assets out/assets --pins server/installer/release-pins.toml
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    needs: [check, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: out
+
+      - name: Check the tag still names the built commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.check.outputs.sha }}
+        run: |
+          now=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          if [ "$now" != "$COMMIT" ]; then
+            echo "::error::$TAG now names $now, not the built commit $COMMIT"
+            exit 1
+          fi
+
+      - name: Verify the hashes
+        working-directory: out/assets
+        run: sha256sum -c SHA256SUMS
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "Draft. Not published until it is rebuilt and recorded in Zikaron"
+            echo "(docs/design/release.md, \"Release workflow\")."
+          } > out/notes.md
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --draft \
+            --latest=false \
+            --title "Sulam ${TAG#v}" \
+            --notes-file out/notes.md \
+            out/assets/*

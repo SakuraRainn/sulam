@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use sulam_release::{
     ARCHES, BUILD_COMMANDS, Inputs, PROGRAMS, assets, check_pins, hex_to_bin, keccak_hex, manifest,
-    program_file, sha256_hex,
+    pinned_unavailable, program_file, sha256_hex,
 };
 use toml::{Table, Value};
 
@@ -382,4 +382,27 @@ fn hex() {
     assert!(hex_to_bin("0x0").is_err());
     assert!(hex_to_bin("zz").is_err());
     assert!(hex_to_bin("").is_err());
+}
+
+#[test]
+fn unavailable_from_the_pins() {
+    let a = release(&["x86_64"]);
+    let pins = pins_for(&a, &["x86_64"]);
+    assert_eq!(
+        pinned_unavailable(&pins).unwrap(),
+        [("aarch64".to_string(), "not reproducible".to_string())]
+    );
+    let b = release(&["x86_64", "aarch64"]);
+    assert!(
+        pinned_unavailable(&pins_for(&b, &["x86_64", "aarch64"]))
+            .unwrap()
+            .is_empty()
+    );
+    // Only one of the two programs: refused.
+    let one = pins.replacen("unavailable = { aarch64 = \"not reproducible\" }\n", "", 1);
+    assert!(pinned_unavailable(&one).is_err());
+    // The repository's placeholder pins: none unavailable.
+    let placeholder =
+        fs::read_to_string(repo().join("server/installer/release-pins.toml")).unwrap();
+    assert!(pinned_unavailable(&placeholder).unwrap().is_empty());
 }

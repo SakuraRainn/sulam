@@ -8,18 +8,22 @@
 //! sulam-release check-pins --version <v> --assets <dir> --pins <release-pins.toml>
 //!     exit 1 if sulam-control or sulam-node differ from the pins
 //! sulam-release hex-to-bin <in.hex> <out.bin>
+//! sulam-release pinned-unavailable --pins <release-pins.toml>
+//!     prints `--unavailable <arch>=<reason>` for each architecture the pins
+//!     mark unavailable, as build.sh takes it
 //! ```
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use sulam_release::{Inputs, check_pins, hex_to_bin, manifest, manifest_file};
+use sulam_release::{Inputs, check_pins, hex_to_bin, manifest, manifest_file, pinned_unavailable};
 
 const USAGE: &str = "usage:
   sulam-release manifest --version <v> --commit <sha> --assets <dir> --repo <dir> \\
       --rustc <text> --cargo <text> --forge <text> [--unavailable <arch>=<reason>]...
   sulam-release check-pins --version <v> --assets <dir> --pins <file>
-  sulam-release hex-to-bin <in.hex> <out.bin>";
+  sulam-release hex-to-bin <in.hex> <out.bin>
+  sulam-release pinned-unavailable --pins <file>";
 
 /// `--flag value` pairs; each flag once, except `--unavailable`.
 fn flags(args: &[String], known: &[&str]) -> Result<Vec<(String, String)>, String> {
@@ -110,6 +114,16 @@ fn run(args: &[String]) -> Result<(), String> {
                 &text,
             )?;
             println!("sulam-control and sulam-node match {pins}");
+            Ok(())
+        }
+        Some("pinned-unavailable") => {
+            let f = flags(&args[1..], &["pins"])?;
+            let pins = one(&f, "pins")?;
+            let text = std::fs::read_to_string(&pins).map_err(|e| format!("{pins}: {e}"))?;
+            for (arch, why) in pinned_unavailable(&text)? {
+                println!("--unavailable");
+                println!("{arch}={why}");
+            }
             Ok(())
         }
         Some("hex-to-bin") if args.len() == 3 => {
