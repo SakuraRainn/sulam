@@ -1,0 +1,90 @@
+# The default configuration conformance is judged by
+# (docs/design/release.md, "Recording a release in Zikaron").
+# Published with each release as defaults-<version>.toml and recorded in
+# Zikaron. sulam-check and level 1 read it.
+#
+# Each value is also in the code. A test in the crate that uses it reads this
+# file (include_str!) and fails if the two differ:
+#   server/installer/src/release_defaults.rs
+#   server/control/tests/release_defaults.rs
+#   server/node/src/xray.rs and server/node/src/hysteria.rs, `release_defaults`
+format = "sulam.defaults/1"
+
+# G2: the donation to the upstream maintainers. At least this many basis
+# points of every released payment, to the maintainer addresses the
+# release's manifest names for the chain (`[[chain]]` `maintainers`).
+[donation]
+min_bps = 300
+recipients = "manifest"
+
+# G5: the Eravon terms of every plan.
+[terms]
+# The delivery window (Eravon `deliveryWindow`), in seconds: 1 hour.
+delivery_window_secs = 3600
+# The confirmation window (Eravon `confirmWindow`), in seconds: 3 days.
+confirm_window_secs = 259200
+# The refund levels a judge can rule, the buyer's share in percent, in order.
+# The last one is 100%.
+refund_levels_percent = [0, 25, 50, 75, 100]
+
+# G5: during the confirmation window.
+[trial]
+# The traffic cap, in percent of the plan.
+cap_percent = 10
+# When the operator marks trial nodes, a subscription lists only them until
+# the payment is released (docs/design/control.md#trial-nodes).
+trial_nodes_only = true
+
+# Opening a paid order.
+[opening]
+# Eravon's "Open on payment" (`seller-payways-set --auto-open`).
+open_on_payment = false
+# The control server screens the payer before it opens any order.
+screen_before_opening = true
+
+# G6: no logs of buyers' traffic.
+[logs]
+# Xray's `log.access`.
+xray_access = "none"
+# Hysteria's `--log-level` (it has no access log; at info and warn it logs
+# client addresses).
+hysteria_log_level = "error"
+
+# The network defaults (docs/proposal/operator-duties.md, "Network defaults").
+[network]
+# Outbound TCP port 25 is refused.
+block_outbound_ports = [25]
+# Port-forwarded (DNAT) packets are dropped.
+drop_forwarded = true
+# `[limits]` in sulam.toml, when not given.
+syn_per_second = 50
+syn_burst = 200
+connections_per_source = 512
+
+# Plans.
+[plans]
+# Orders Eravon opens for a plan before it takes it off sale, when the plan
+# gives no `order_limit`.
+order_limit = 50
+
+# The seller key is reachable only through the seller-key helper, which runs
+# only these Eravon commands, and two of its own for its delivery folders
+# (server/control/src/helper.rs, `FORMS`).
+[seller_key]
+helper_verbs = [
+  "contract",
+  "seller-receipt-paste",
+  "seller-payways-set",
+  "seller-watch",
+  "seller-order-list",
+  "seller-order-show",
+  "seller-advance",
+  "seller-claim",
+  "seller-refund",
+  "seller-confirm-bysig",
+  "seller-payout-show",
+  "seller-candidate-list",
+  "seller-candidate-show",
+  "delivery-list",
+  "delivery-forget",
+]

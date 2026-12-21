@@ -62,7 +62,7 @@ Sepolia 预览版是一组用于 Sepolia 测试网的测试程序。它不是正
 - 构建信息：Rust 和 Cargo 版本、`flake.lock` 中的 nixpkgs 版本、构建命令、solc 以及 sulam-split 的 `foundry.toml` 设置；
 - 表中其他每个文件：文件名、架构（如有）、大小和 SHA-256；
 - sulam-split 的代码哈希（运行时代码的 keccak-256，即 `eth_getCode` 给出的内容）以及其创建代码的 keccak-256。Zikaron 只记录 SHA-256；链上读者要比对的哈希是写在这里的这些；
-- 该版本支持的每条链（以太坊主网、OP Mainnet、Base，以及用于测试的 Sepolia）：G4 允许的代币、维护者的捐赠地址，以及该版本接受的 Eravon 逻辑合约和代理合约代码哈希（Eravon `CODEHASH.md`）；
+- 该版本支持的每条链（以太坊主网、OP Mainnet、Base，以及用于测试的 Sepolia）：G4 允许的代币、维护者的捐赠地址，以及该版本接受的 Eravon 各代合约：逻辑合约地址、其创建代码哈希和代理合约代码哈希（Eravon `CODEHASH.md`）；
 - Eravon、Xray 和 Hysteria 的固定版本，抄自 `release-pins.toml`。
 
 sulam-check 只读清单和 `defaults-<ver>.toml`，从不需要程序文件本身。
@@ -82,8 +82,8 @@ sulam-check 只读清单和 `defaults-<ver>.toml`，从不需要程序文件本�
 
 **可改动的设置。** `release/changeable.toml` 列出每个 `sulam.toml` 键及其允许范围。它为本版本回答了[待决问题](../../PROPOSAL.zh.md#待决问题)第 6 条：
 
-- 可改动：域名和名称；`[server] ip` 和 `[node] ip`；站点选项；链（`chains.md` 中的一条）和代币（USDC 或 USDT，每店一种）；套餐（流量、天数、价格、订单上限）；判官和行会；共同所有人及其份额，捐赠至少 3%；提取门槛；RPC 节点；`ip_check`。
-- 固定：低于 3% 或付给其他接收者的捐赠；3 天窗口和 100% 退款档位；10% 上限；开启前筛查；访问日志；网络默认设置。
+- 可改动：域名和名称；`[server] ip` 和 `[node] ip`；站点选项；链（`chains.md` 中的一条）和代币（USDC 或 USDT，每店一种）；套餐（流量、天数、价格、订单上限）；判官和行会；共同所有人及其份额，捐赠至少 3%；提取门槛；RPC 节点；`ip_check`；每个套餐的交付期限（1 到 168 小时）；运营者自己的步骤（`acme`、`install`、`eravon`、`funding`、`vault`、手动部署的分账合约）。
+- 固定：低于 3% 或付给其他接收者的捐赠；3 天窗口和 100% 退款档位；10% 上限；开启前筛查；访问日志；网络默认设置，包括 sulam.toml 中的 `[limits]`：改动其中的限制即算偏离。
 
 每个版本固定自己的清单。以后的版本可以改动它们（规则在每个版本内固定，Sulam 保留在新版本中修改它们的权利）；一个机场按它运行的版本来判断。
 
@@ -109,8 +109,8 @@ sulam-check 只读清单和 `defaults-<ver>.toml`，从不需要程序文件本�
 
 只有作者能启动一次发布。每一步都可以重新运行；发现自己的工作已完成的步骤会说明，然后继续。
 
-1. **第一次构建。** 在作者的电脑上，从发布提交的全新克隆、在 `nix develop` 中：`release/build.sh` 构建 sulam-control 和 sulam-node（musl，两种架构）并打印它们的 SHA-256。
-2. **固定版本提交。** 作者把这些哈希和发布地址写入 `release-pins.toml` 并合并，然后在该提交上推送标签 `v<ver>`。
+1. **第一次构建。** 在作者的电脑上，从发布提交的全新克隆、在 `nix develop` 中：`release/build.sh` 构建 sulam-control 和 sulam-node（musl，两种架构）并打印它们的 SHA-256。发布提交把 `Cargo.toml` 中的工作区版本号设为 `<ver>`；版本号不同时 `build.sh` 拒绝构建。
+2. **固定版本提交。** 作者把这些哈希和发布地址（每个都以 `/v<ver>/<文件名>` 结尾）写入 `release-pins.toml` 并合并，然后在该提交上推送标签 `v<ver>`。
 3. **CI 构建。** `.github/workflows/release.yml` 只在 `v*` 标签上运行。在 `nix develop` 中：格式检查、Clippy、测试；两种架构的全部程序；用 forge 构建 sulam-split；清单、`SHA256SUMS`、`BUILD-INFO.txt`。sulam-control 或 sulam-node 与固定版本不一致时失败。它生成一个 GitHub **草稿**版本，不持有密钥，不发送交易，什么也不发布。
 4. **重新构建并比对。** `release/rebuild.sh v<ver>` 在另一个全新克隆中再构建一遍全部内容，与草稿的每个文件逐字节比对。有任何不同，发布就停止。
 5. **记录。** 作者在 Zikaron 桌面程序中记录第 4 步的文件。`release/record.sh` 先列出账本已经记录了哪些，因为同一个文件记录两次会产生两个条目。「Put all on chain」：桌面程序的确认卡显示 gas；这就是作者对这笔交易的同意（AGENTS.md，「Do」第 7 条）。

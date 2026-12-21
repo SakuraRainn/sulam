@@ -31,6 +31,10 @@ use crate::install::Ctx;
 
 use super::{confirm_send, open, said, token_address};
 
+/// Eravon's "Open on payment" (`--auto-open`): off, so every paid order
+/// waits for screening. release/defaults.toml `[opening] open_on_payment`.
+pub(crate) const AUTO_OPEN: bool = false;
+
 pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     let network = ctx.state.network();
     let symbol = ctx.state.token().symbol();
@@ -88,7 +92,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     s.call(
         "seller-payways-set",
         &[
-            ("--auto-open", "false"),
+            ("--auto-open", if AUTO_OPEN { "true" } else { "false" }),
             ("--fund-own", "true"),
             ("--open-window", window.as_str()),
         ],

@@ -1,0 +1,23 @@
+[package]
+name = "sulam-release"
+description = "Release tool: the manifest of a release and the check of its pins (docs/design/release.md)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "sulam-release"
+path = "src/main.rs"
+
+[lib]
+name = "sulam_release"
+path = "src/lib.rs"
+
+[dependencies]
+# keccak-256 for sulam-split's code hashes (sulam_core::eth::keccak256).
+sulam-core.workspace = true
+# The versions the installer already uses, so no new crate enters Cargo.lock.
+toml = "=1.2.3"
+sha2 = "=0.11.3"
+serde_json = "=1.0.157"

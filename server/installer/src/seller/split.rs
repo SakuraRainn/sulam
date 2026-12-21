@@ -56,7 +56,7 @@ const RUNTIME_HEX: &str = include_str!("../../assets/sulam-split.runtime.hex");
 
 /// `SulamSplit.MIN_DONATION_BPS`, `TOTAL_BPS` and `MAX_RECIPIENTS`
 /// (contracts/split/src/SulamSplit.sol).
-const MIN_DONATION_BPS: u32 = 300;
+pub(crate) const MIN_DONATION_BPS: u32 = 300;
 const TOTAL_BPS: u32 = 10_000;
 const MAX_RECIPIENTS: usize = 32;
 

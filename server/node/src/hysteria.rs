@@ -384,6 +384,23 @@ mod tests {
     use super::*;
     use crate::settings::tests::sample;
 
+    /// release/defaults.toml `[logs] hysteria_log_level` is the level
+    /// Hysteria runs at, by flag and by environment (docs/design/release.md,
+    /// "Recording a release in Zikaron").
+    #[test]
+    fn release_defaults() {
+        let d: toml::Table =
+            toml::from_str(include_str!("../../../release/defaults.toml")).unwrap();
+        let level = d["logs"]["hysteria_log_level"].as_str().unwrap();
+        let a = args("/x.json");
+        assert!(a.windows(2).any(|w| w == ["--log-level", level]), "{a:?}");
+        assert!(
+            env()
+                .iter()
+                .any(|(k, v)| k == "HYSTERIA_LOG_LEVEL" && v == level)
+        );
+    }
+
     const GEO: GeoFiles = GeoFiles {
         geoip: "/opt/sulam/bin/geoip.dat",
         geosite: "/opt/sulam/bin/geosite.dat",

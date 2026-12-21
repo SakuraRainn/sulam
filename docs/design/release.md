@@ -62,7 +62,7 @@ aarch64 files are in a release only if two independent builds of them match byte
 - the build: Rust and Cargo versions, the nixpkgs revision from `flake.lock`, the build commands, solc and the `foundry.toml` settings of sulam-split;
 - for every other file in the table: name, architecture where it has one, size and SHA-256;
 - sulam-split's code hash (keccak-256 of the runtime code, what `eth_getCode` gives) and the keccak-256 of its creation code. Zikaron records SHA-256 only; the hashes a chain reader compares are the ones written here;
-- per chain the release supports (Ethereum mainnet, OP Mainnet, Base, and Sepolia for tests): the tokens G4 allows, the maintainer donation addresses, and the Eravon logic and proxy code hashes the release accepts (Eravon `CODEHASH.md`);
+- per chain the release supports (Ethereum mainnet, OP Mainnet, Base, and Sepolia for tests): the tokens G4 allows, the maintainer donation addresses, and the Eravon generations the release accepts: the logic address, its creation-code hash and the proxy code hash (Eravon `CODEHASH.md`);
 - the Eravon, Xray and Hysteria pins, copied from `release-pins.toml`.
 
 sulam-check reads the manifest and `defaults-<ver>.toml` only; it never needs the binaries.
@@ -82,8 +82,8 @@ A test in each crate that uses one of these values reads the file (`include_str!
 
 **Changeable settings**. `release/changeable.toml` lists each `sulam.toml` key with its allowed range. It answers [Open questions](../../PROPOSAL.md#open-questions) Q6 for this release:
 
-- Changeable: domains and names; `[server] ip` and `[node] ip`; the site options; the chain (one of those in `chains.md`) and the token (USDC or USDT, one per shop); plans (size, length, price, order limit); judges and guilds; co-owners and their shares, with the donation at least 3%; the payout threshold; RPC endpoints; `ip_check`.
-- Fixed: a donation below 3% or to other recipients; the 3-day window and the 100% refund level; the 10% cap; screening before opening; access logs; the network defaults.
+- Changeable: domains and names; `[server] ip` and `[node] ip`; the site options; the chain (one of those in `chains.md`) and the token (USDC or USDT, one per shop); plans (size, length, price, order limit); judges and guilds; co-owners and their shares, with the donation at least 3%; the payout threshold; RPC endpoints; `ip_check`; the delivery window of each plan (1 to 168 hours); the operator's own steps (`acme`, `install`, `eravon`, `funding`, `vault`, a split deployed by hand).
+- Fixed: a donation below 3% or to other recipients; the 3-day window and the 100% refund level; the 10% cap; screening before opening; access logs; the network defaults, including `[limits]` in sulam.toml: a changed limit counts as a deviation.
 
 Each release fixes its own lists. A later release may change them (the rules are fixed for each release, and Sulam keeps the right to change them in a new one); a service is judged by the release it runs.
 
@@ -109,8 +109,8 @@ Ethereum mainnet, chain id 1, registry `0x36Ea8A857a5FE813429d4D9947000C644A8880
 
 Only the authors start a release. Every step can be run again; a step that finds its work done says so.
 
-1. **First build.** On an author's machine, in a fresh clone of the release commit, in `nix develop`: `release/build.sh` builds sulam-control and sulam-node (musl, both architectures) and prints their SHA-256.
-2. **Pins commit.** The author writes those hashes and the release URLs into `release-pins.toml`, merges it, and pushes the tag `v<ver>` on that commit.
+1. **First build.** On an author's machine, in a fresh clone of the release commit, in `nix develop`: `release/build.sh` builds sulam-control and sulam-node (musl, both architectures) and prints their SHA-256. The release commit sets the workspace version in `Cargo.toml` to `<ver>`; `build.sh` refuses another.
+2. **Pins commit.** The author writes those hashes and the release URLs (each ending in `/v<ver>/<file name>`) into `release-pins.toml`, merges it, and pushes the tag `v<ver>` on that commit.
 3. **CI build.** `.github/workflows/release.yml` runs on `v*` tags only. In `nix develop`: format, Clippy, tests; all programs for both architectures; sulam-split with forge; the manifest, `SHA256SUMS`, `BUILD-INFO.txt`. It fails if sulam-control or sulam-node differ from the pins. It makes a **draft** GitHub release, holds no key, sends no transaction and publishes nothing.
 4. **Rebuild and compare.** `release/rebuild.sh v<ver>` in another fresh clone builds everything again and compares every file with the draft's, byte for byte. Any difference stops the release.
 5. **Record.** In the Zikaron desktop, the author records the files of step 4. `release/record.sh` first lists which ones the ledger already holds, since recording a file twice makes two entries. "Put all on chain": the desktop's card shows the gas; that is the author's yes for this transaction (AGENTS.md, "Do", item 7).
