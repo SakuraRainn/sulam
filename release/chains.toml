@@ -1,0 +1,82 @@
+# Per chain a release supports: the tokens G4 allows, the maintainer
+# donation addresses, and the Eravon generations (logic and proxy code
+# hash) the release accepts. The manifest (`sulam-release-<version>.toml`)
+# copies them in this order (docs/design/release.md, "Recording a release in
+# Zikaron").
+#
+# Sources:
+# - tokens: docs/design/chains.md; Eravon v0.1.5
+#   crates/eravon-literals/src/constants.rs (SETTLEMENT_TOKENS_*). A test in
+#   release/manifest checks them against sulam_core::Token::address.
+# - maintainers: docs/proposal/mechanisms.md#revenue-split-g2. Xray's
+#   address is an account held by a key, the same on every chain. Hysteria
+#   has published no EVM address yet, so the whole donation goes to Xray.
+#   Sepolia lists the same address: test services name it too (as
+#   apps/check/src/core/release.ts does for Sepolia previews).
+# - eravon: Eravon v0.1.5 base/eravon-standard/CODEHASH.md (the current
+#   table: `logic`, `proxyCodeHash`, `logicInitcodeHash`) and
+#   crates/eravon-literals/src/constants.rs (`STANDARD_TABLE`, and on
+#   Sepolia the past generation `TRIAL_SEPOLIA` with `TRIAL_IDENTITY`).
+#   release/check-eravon.sh compares them with a checkout of ../eravon.
+format = "sulam.chains/1"
+
+[[chain]]
+network = "mainnet"
+name = "Ethereum mainnet"
+chain_id = 1
+tokens = [
+  { symbol = "USDC", address = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" },
+  { symbol = "USDT", address = "0xdAC17F958D2ee523a2206206994597C13D831ec7" },
+]
+maintainers = [
+  { name = "Xray (XTLS)", address = "0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee" },
+]
+eravon = [
+  { logic = "0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875", proxy_code_hash = "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", logic_initcode_hash = "0xc20db87ece6f54bbb9bdea43994aeeb7e8ff48dfaf24852626b16d2529f4aa14" },
+]
+
+[[chain]]
+network = "op-mainnet"
+name = "OP Mainnet"
+chain_id = 10
+tokens = [
+  { symbol = "USDC", address = "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85" },
+  { symbol = "USDT", address = "0x94b008aA00579c1307B0EF2c499aD98a8ce58e58" },
+]
+maintainers = [
+  { name = "Xray (XTLS)", address = "0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee" },
+]
+eravon = [
+  { logic = "0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875", proxy_code_hash = "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", logic_initcode_hash = "0xc20db87ece6f54bbb9bdea43994aeeb7e8ff48dfaf24852626b16d2529f4aa14" },
+]
+
+[[chain]]
+network = "base"
+name = "Base"
+chain_id = 8453
+tokens = [
+  { symbol = "USDC", address = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" },
+  { symbol = "USDT", address = "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2" },
+]
+maintainers = [
+  { name = "Xray (XTLS)", address = "0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee" },
+]
+eravon = [
+  { logic = "0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875", proxy_code_hash = "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", logic_initcode_hash = "0xc20db87ece6f54bbb9bdea43994aeeb7e8ff48dfaf24852626b16d2529f4aa14" },
+]
+
+[[chain]]
+network = "sepolia"
+name = "Sepolia"
+chain_id = 11155111
+tokens = [
+  { symbol = "USDC", address = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238" },
+  { symbol = "USDT", address = "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0" },
+]
+maintainers = [
+  { name = "Xray (XTLS)", address = "0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee" },
+]
+eravon = [
+  { logic = "0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875", proxy_code_hash = "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", logic_initcode_hash = "0xc20db87ece6f54bbb9bdea43994aeeb7e8ff48dfaf24852626b16d2529f4aa14" },
+  { logic = "0x092d6f5B8078441958cD165919041e3AeEA01Bca", proxy_code_hash = "0xabf13145f75f09139e0ff2b1ad9f379869ca80fa93451e22ea6dde467938ed47", logic_initcode_hash = "0xce856742d2e7d00a3b4fa13714cdbfbeff4b9109e5c3d0a674efded7bb8d5f16" },
+]

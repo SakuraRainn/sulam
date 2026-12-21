@@ -1399,6 +1399,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sulam-release"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "sha2 0.11.3",
+ "sulam-core",
+ "toml",
+]
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
