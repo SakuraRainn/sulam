@@ -63,6 +63,7 @@ Asked of Eravon's maintainers on 2026-12-13.
 4. `termsHash` in each `seller-order-list` row, to match orders to plans. Answer pending.
 5. A verb that deploys a contract from an initcode file with a seat's key, with the same resend safety as other sends. The installer deploys sulam-split from the seller key ([Setup flow](installer.md#setup-flow)); no verb does this today (`seller-wallet-send` sends tokens only). Asked on 2026-12-14. Answer pending.
 6. A seller verb that reports a published piece's `openWindow` and `expiry`, for example in `seller-product-show`. Until then the installer reads them with `buyer-open --link` on a separate, empty data root, so nothing can be stored in the seller's data whatever keys exist ([Setup flow](installer.md#setup-flow)). Asked on 2026-12-15. Answer pending.
+7. What an order contract still owes the buyer, in `seller-order-show`. Until then the control server reads `owed` itself with JSON-RPC, at the refund address it reads back from `seatOf` ([Refunds](control.md#refunds)). Eravon 0.1.5 has no seller verb that reports it (`seller-sweep` needs `--who`). Not asked yet.
 
 ## Moving to 0.1.5
 
