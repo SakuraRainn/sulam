@@ -1370,6 +1370,7 @@ dependencies = [
  "sha2 0.11.3",
  "sulam-control",
  "sulam-core",
+ "sulam-release",
  "tokio",
  "toml",
  "ureq",

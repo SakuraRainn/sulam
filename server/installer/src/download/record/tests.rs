@@ -10,7 +10,8 @@ fn hex(b: &[u8]) -> String {
 }
 
 fn manifest(version: &str, files: &[(&str, &str)]) -> String {
-    let mut s = format!("version = \"{version}\"\ntag = \"v{version}\"\n");
+    let mut s =
+        format!("format = \"sulam.release/1\"\nversion = \"{version}\"\ntag = \"v{version}\"\n");
     for (name, sha) in files {
         s.push_str(&format!(
             "\n[[file]]\nname = \"{name}\"\nsize = 1\nsha256 = \"{sha}\"\n"
@@ -28,6 +29,8 @@ struct Rec {
     content: String,
     anchored: bool,
     deleted: Option<String>,
+    /// The key that anchored it.
+    by: String,
 }
 
 fn rec(n: u8, name: &str, bytes: &[u8]) -> Rec {
@@ -37,6 +40,7 @@ fn rec(n: u8, name: &str, bytes: &[u8]) -> Rec {
         content: hex(bytes),
         anchored: true,
         deleted: None,
+        by: ROOT.into(),
     }
 }
 
@@ -137,10 +141,13 @@ impl RecordEnv for Fake {
                     let mut l = self.labels.borrow_mut();
                     if l.len() > 1 { l.remove(0) } else { l[0] }
                 };
+                // As zikaron's scan: only senders the basis names are read
+                // (zikaron-v2.md 9.4).
+                let basis = self.basis.borrow().clone().unwrap_or_default();
                 let anchored: Vec<String> = self
                     .recs
                     .iter()
-                    .filter(|r| r.anchored)
+                    .filter(|r| r.anchored && basis.contains(&format!("\"{}\"", r.by)))
                     .map(|r| format!("{{\"anchors\":[],\"entry_id\":\"{}\"}}", r.id))
                     .collect();
                 let code = match label {
@@ -243,8 +250,12 @@ fn release_recs() -> (Vec<Rec>, String) {
     )
 }
 
+fn trusting(root: &'static str, keys: &'static [&'static str], chain: Chain) -> Trust<'static> {
+    Trust { root, keys, chain }
+}
+
 fn read(fake: &Fake, q: &Query) -> Lookup {
-    read_with(fake, q, ROOT, MAINNET)
+    read_with(fake, q, trusting(ROOT, &[ROOT], MAINNET))
 }
 
 #[test]
@@ -279,9 +290,17 @@ fn with_no_root_pinned_nothing_is_read() {
 
 #[test]
 fn the_roots_and_chains_are_the_designs() {
-    assert_eq!(trust(Network::Sepolia), (SEPOLIA_TEST_ROOT, SEPOLIA));
+    assert_eq!(
+        trust(Network::Sepolia),
+        trusting(SEPOLIA_TEST_ROOT, SEPOLIA_TEST_KEYS, SEPOLIA)
+    );
     for n in [Network::Base, Network::OpMainnet, Network::EthereumMainnet] {
-        assert_eq!(trust(n), (RELEASE_ROOT, MAINNET));
+        assert_eq!(trust(n), trusting(RELEASE_ROOT, RELEASE_KEYS, MAINNET));
+    }
+    // Each root's key list holds the root key (today it alone).
+    for t in [trust(Network::Sepolia), trust(Network::Base)] {
+        assert!(t.root.is_empty() || t.keys.contains(&t.root), "{t:?}");
+        assert!(t.keys.iter().all(|k| k.len() == 42 && k.starts_with("0x")));
     }
     assert_eq!(
         (MAINNET.id, MAINNET.registry, MAINNET.from_block),
@@ -298,6 +317,7 @@ fn the_roots_and_chains_are_the_designs() {
     // No release identity exists yet: both roots are empty, so no network
     // but Sepolia installs without --no-record-check.
     assert!(RELEASE_ROOT.is_empty() && SEPOLIA_TEST_ROOT.is_empty());
+    assert!(RELEASE_KEYS.is_empty() && SEPOLIA_TEST_KEYS.is_empty());
     assert_eq!(
         format!("{SITE}{RECORD_PATH}"),
         "https://sulamproject.org/zikaron/sulam-releases.zkit"
@@ -378,8 +398,7 @@ fn a_record_file_and_own_nodes_replace_the_wiki_and_the_built_in_ones() {
     let got = read_with(
         &fake,
         &query(&w, Network::Sepolia, Some(&kit), &rpc),
-        ROOT,
-        SEPOLIA,
+        trusting(ROOT, &[ROOT], SEPOLIA),
     );
     assert!(matches!(got, Lookup::Recorded(_)), "{got:?}");
     assert!(fake.fetches.borrow().is_empty());
@@ -586,26 +605,33 @@ fn a_newer_release_is_named_unless_withdrawn() {
 #[test]
 fn manifests_versions_and_block_numbers_parse() {
     let m = format!(
-        "version = \"{VER}\"\n[build]\nrust = \"1.90\"\n\n[[file]]\nname = \"a\"\nsha256 = \"{}\"\n\n[[file]]\nname = \"bad\"\nsha256 = \"xyz\"\n\n[chains.base.eravon]\nname = \"logic\"\nsha256 = \"{}\"\n",
+        "format = \"sulam.release/1\"\nversion = \"{VER}\"\n[build]\nrustc = \"1.90\"\n\n[[file]]\nname = \"a\"\nkind = \"sulam-node\"\nsha256 = \"{}\"\n\n[[chain]]\nname = \"Base\"\n\n[pins.eravon]\nversion = \"0.1.5\"\nx86_64 = {{ url = \"https://x\", sha256 = \"{}\" }}\n",
         "A".repeat(64),
         "c".repeat(64)
     );
-    let mut r = parse_manifest(m.as_bytes(), VER).unwrap();
-    r.files.sort_by(|a, b| a.name.cmp(&b.name));
+    let r = parse_manifest(m.as_bytes(), VER).unwrap();
+    // Only [[file]] tables are files.
     assert_eq!(
         r.files,
-        [
-            FileHash {
-                name: "a".into(),
-                sha256: "a".repeat(64)
-            },
-            FileHash {
-                name: "logic".into(),
-                sha256: "c".repeat(64)
-            },
-        ]
+        [FileHash {
+            name: "a".into(),
+            sha256: "a".repeat(64)
+        }]
     );
-    assert!(r.has(&"c".repeat(64)) && !r.has("xyz"));
+    assert!(r.has(&"a".repeat(64)) && !r.has(&"c".repeat(64)));
+    let bad_sha = m.replace(&"A".repeat(64), "xyz");
+    assert!(
+        parse_manifest(bad_sha.as_bytes(), VER)
+            .unwrap_err()
+            .contains("64 hex")
+    );
+    let other_format = m.replace("sulam.release/1", "sulam.release/2");
+    assert!(
+        parse_manifest(other_format.as_bytes(), VER)
+            .unwrap_err()
+            .contains("format")
+    );
+    assert!(parse_manifest(b"format = \"sulam.release/1\"\nversion = \"1.2.0\"\n", VER).is_err());
     assert!(parse_manifest(b"version = 1", VER).is_err());
     assert!(parse_manifest(b"\xff", VER).is_err());
     assert!(parse_manifest(b"[[", VER).is_err());
@@ -737,14 +763,32 @@ fn the_real_zikaron_takes_the_flags_and_refuses_a_partial_kit() {
         record_file: Some(&kit),
         rpc_urls: &[],
     };
-    let got = read_with(&env, &q, &root, MAINNET);
+    let keys = [root.as_str()];
+    let got = read_with(
+        &env,
+        &q,
+        Trust {
+            root: &root,
+            keys: &keys,
+            chain: MAINNET,
+        },
+    );
     assert!(
         matches!(&got, Lookup::Refused(w) if w.contains("GAPS")),
         "{got:?}"
     );
     // Under another root, zikaron's audit holds no entry: refused too.
     let other = format!("0x{}", "11".repeat(20));
-    let got = read_with(&env, &q, &other, MAINNET);
+    let keys = [other.as_str()];
+    let got = read_with(
+        &env,
+        &q,
+        Trust {
+            root: &other,
+            keys: &keys,
+            chain: MAINNET,
+        },
+    );
     assert!(
         matches!(&got, Lookup::Refused(w) if w.contains("no entry of the Sulam release root")),
         "{got:?}"
@@ -788,5 +832,129 @@ fn the_real_zikaron_takes_the_flags_and_refuses_a_partial_kit() {
     assert!(
         records.iter().any(|r| r.content == format!("0x{pinned}")),
         "{records:?}"
+    );
+}
+
+#[test]
+fn anchors_count_from_pinned_keys_only() {
+    const KEY2: &str = "0x00000000000000000000000000000000000000cc";
+    const STRANGER: &str = "0x00000000000000000000000000000000000000dd";
+    let w = world("rec-keys");
+    let q = query(&w, Network::Base, None, &[]);
+    // The manifest was anchored by a second key of the root, after a key
+    // change.
+    let (mut recs, _) = release_recs();
+    recs[1].by = KEY2.into();
+    // Pinned: the basis scans both keys, in byte order, and it counts.
+    let fake = Fake::new(recs.clone());
+    let got = read_with(&fake, &q, trusting(ROOT, &[KEY2, ROOT], MAINNET));
+    assert!(matches!(got, Lookup::Recorded(_)), "{got:?}");
+    assert!(
+        fake.basis
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .contains(&format!("\"senders\":[\"{ROOT}\",\"{KEY2}\"]"))
+    );
+    // The audit still names the root.
+    assert_eq!(flag(&fake.calls.borrow()[1], "--root"), Some(ROOT));
+    // Not pinned: its anchor is not read, so the manifest is not anchored.
+    let fake = Fake::new(recs.clone());
+    let got = read_with(&fake, &q, trusting(ROOT, &[ROOT], MAINNET));
+    assert!(
+        matches!(&got, Lookup::NotRecorded(w) if w.contains("not anchored")),
+        "{got:?}"
+    );
+    // Anchored by a key that is no key of the root: never counted.
+    recs[1].by = STRANGER.into();
+    let fake = Fake::new(recs);
+    let got = read_with(&fake, &q, trusting(ROOT, &[KEY2, ROOT], MAINNET));
+    assert!(matches!(got, Lookup::NotRecorded(_)), "{got:?}");
+    // The root key is scanned even if a list leaves it out; repeats go.
+    let (recs, _) = release_recs();
+    let fake = Fake::new(recs);
+    const UPPER: &str = "0x00000000000000000000000000000000000000AA";
+    read_with(&fake, &q, trusting(ROOT, &[KEY2, UPPER], MAINNET));
+    assert!(
+        fake.basis
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .contains(&format!("\"senders\":[\"{ROOT}\",\"{KEY2}\"]"))
+    );
+}
+
+/// The manifest release/manifest writes (`sulam_release::manifest`, built
+/// in-process from a release folder made as its own tests make one) is
+/// read by this reader: its version, the pins file and every program.
+#[test]
+fn the_release_tools_manifest_is_read() {
+    use sulam_release::{Inputs, assets, hex_to_bin, manifest};
+    const V: &str = "0.9.0";
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let t = TestDir::new("rec-a1");
+    let dir = t.0.join("assets");
+    fs::create_dir_all(&dir).unwrap();
+    let mut want = Vec::new();
+    for a in assets(V, &["x86_64", "aarch64"]) {
+        let bytes: Vec<u8> = match a.kind {
+            "split-runtime" => hex_to_bin(
+                &fs::read_to_string(repo.join("server/installer/assets/sulam-split.runtime.hex"))
+                    .unwrap(),
+            )
+            .unwrap(),
+            "split-initcode" => hex_to_bin(
+                &fs::read_to_string(repo.join("server/installer/assets/sulam-split.initcode.hex"))
+                    .unwrap(),
+            )
+            .unwrap(),
+            "release-pins" => crate::download::RELEASE_PINS.as_bytes().to_vec(),
+            "defaults" => fs::read(repo.join("release/defaults.toml")).unwrap(),
+            "changeable" => fs::read(repo.join("release/changeable.toml")).unwrap(),
+            _ => format!("program {} for {:?}", a.kind, a.arch).into_bytes(),
+        };
+        want.push((a.clone(), crate::download::sha256(&bytes)));
+        fs::write(dir.join(&a.name), bytes).unwrap();
+    }
+    let text = manifest(&Inputs {
+        version: V.into(),
+        commit: "0123456789abcdef0123456789abcdef01234567".into(),
+        assets: dir,
+        repo,
+        rustc: "rustc 1.97.1".into(),
+        cargo: "cargo 1.97.1".into(),
+        forge: "forge Version: 1.8.6-dev".into(),
+        unavailable: vec![],
+    })
+    .unwrap();
+    let r = parse_manifest(text.as_bytes(), V).unwrap();
+    assert_eq!(r.version, V);
+    let pins = crate::download::Pins::parse(crate::download::RELEASE_PINS).unwrap();
+    assert_eq!(r.pins_sha256(), Some(pins.file_sha256()));
+    for program in ["sulam", "sulam-control", "sulam-node"] {
+        for arch in ["x86_64", "aarch64"] {
+            let (_, sha) = want
+                .iter()
+                .find(|(a, _)| a.name == format!("{program}-{V}-linux-{arch}"))
+                .unwrap();
+            assert!(r.lists(program, sha), "{program} {arch}");
+            assert!(r.has(sha));
+        }
+    }
+    // Every file the tool lists, and nothing else.
+    assert_eq!(r.files.len(), want.len());
+    for (a, sha) in &want {
+        assert!(
+            r.files.contains(&FileHash {
+                name: a.name.clone(),
+                sha256: sha.clone()
+            }),
+            "{}",
+            a.name
+        );
+    }
+    assert!(
+        text.contains("[pins.zikaron]"),
+        "the pins copied include zikaron"
     );
 }

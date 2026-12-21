@@ -8,8 +8,8 @@
 //! 1. `zikaron scan --basis <file> --endpoint <chain>=<url>` (twice): the
 //!    root's anchors on chain, read from two nodes (`CLI-SCHEMA.md`
 //!    section 5 `scan`, section 8 `--basis`, `--endpoint`). The basis is the
-//!    chain, the registry from its start block, the root as sender and a
-//!    head both nodes have passed (`base/docs/zikaron-v2.md` 9.4).
+//!    chain, the registry from its start block, the root's pinned keys as
+//!    senders and a head both nodes have passed (`base/docs/zikaron-v2.md` 9.4).
 //! 2. `zikaron audit --ledger <copy> --root <root> --fragment <reading>`:
 //!    the copy against that reading must be `COMPLETE` (section 6). `GAPS`
 //!    means the copy lacks an entry anchored on chain, such as a
@@ -25,7 +25,7 @@
 //!
 //! The manifest counts only if its record is one of the ledger entries the
 //! audit lists as anchored (`anchored`): entries of the pinned root's
-//! lineage, anchored on chain from a key of that root. A copy of another
+//! lineage, anchored on chain from one of its pinned keys. A copy of another
 //! root's ledger has none.
 //!
 //! zikaron runs from the downloads folder with `ZIKARON_DATA` set to an
@@ -45,10 +45,21 @@ use sulam_core::Network;
 /// gives `--no-record-check`.
 pub const RELEASE_ROOT: &str = "";
 
+/// The keys of the release root whose anchors the installer reads: the
+/// root key and every key it has handed over to since. zikaron's `scan`
+/// reads only the senders its basis names (`zikaron-v2.md` 9.4), so a key
+/// change needs a new installer release that adds the new key
+/// (docs/design/release.md, "Who signs"). Today the root key alone; empty
+/// until the release identity exists.
+pub const RELEASE_KEYS: &[&str] = &[];
+
 /// The test root of the Sepolia rehearsal, used only with `--network
 /// sepolia`. Empty: Sepolia installs are checked against the pins only, with
 /// a note, as before the record existed.
 pub const SEPOLIA_TEST_ROOT: &str = "";
+
+/// The keys of the Sepolia test root, as [`RELEASE_KEYS`].
+pub const SEPOLIA_TEST_KEYS: &[&str] = &[];
 
 /// Where the record of every release lives: the wiki's copy of the release
 /// ledger (docs/design/release.md, "Release workflow", step 7). The site is
@@ -106,11 +117,28 @@ pub const USED: &[(&str, &[&str])] = &[
     ("show", &["ledger", "entry"]),
 ];
 
-/// The root a network's install checks, and the chain it is anchored on.
-pub fn trust(network: Network) -> (&'static str, Chain) {
+/// What a network's install trusts: the root, its pinned keys, and the
+/// chain the record is anchored on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Trust<'a> {
+    pub root: &'a str,
+    pub keys: &'a [&'a str],
+    pub chain: Chain,
+}
+
+/// The root a network's install checks.
+pub fn trust(network: Network) -> Trust<'static> {
     match network {
-        Network::Sepolia => (SEPOLIA_TEST_ROOT, SEPOLIA),
-        _ => (RELEASE_ROOT, MAINNET),
+        Network::Sepolia => Trust {
+            root: SEPOLIA_TEST_ROOT,
+            keys: SEPOLIA_TEST_KEYS,
+            chain: SEPOLIA,
+        },
+        _ => Trust {
+            root: RELEASE_ROOT,
+            keys: RELEASE_KEYS,
+            chain: MAINNET,
+        },
     }
 }
 
@@ -217,8 +245,7 @@ pub struct ZikaronRecord<E> {
 
 impl<E: RecordEnv> ReleaseRecord for ZikaronRecord<E> {
     fn read(&self, q: &Query) -> Lookup {
-        let (root, chain) = trust(q.network);
-        read_with(&self.env, q, root, chain)
+        read_with(&self.env, q, trust(q.network))
     }
 }
 
@@ -231,9 +258,9 @@ impl Drop for WorkDir {
     }
 }
 
-/// The check, for `root` on `chain`.
-pub fn read_with(env: &dyn RecordEnv, q: &Query, root: &str, chain: Chain) -> Lookup {
-    if root.is_empty() {
+/// The check, for the root, keys and chain of `t`.
+pub fn read_with(env: &dyn RecordEnv, q: &Query, t: Trust) -> Lookup {
+    if t.root.is_empty() {
         return Lookup::NotRecorded(match q.network {
             Network::Sepolia => "Sulam's releases are not recorded in Zikaron yet".into(),
             _ => "no release record yet: this installer has no Sulam release root to check \
@@ -241,8 +268,18 @@ pub fn read_with(env: &dyn RecordEnv, q: &Query, root: &str, chain: Chain) -> Lo
                 .into(),
         });
     }
-    let root = root.to_ascii_lowercase();
-    match Reader::new(env, q, &root, chain).and_then(|r| r.read()) {
+    let root = t.root.to_ascii_lowercase();
+    // The senders scanned: the pinned keys, and the root key in any case,
+    // in byte order without repeats (`zikaron-v2.md` 9.4).
+    let mut senders: Vec<String> = t
+        .keys
+        .iter()
+        .map(|k| k.to_ascii_lowercase())
+        .chain([root.clone()])
+        .collect();
+    senders.sort();
+    senders.dedup();
+    match Reader::new(env, q, &root, &senders, t.chain).and_then(|r| r.read()) {
         Ok(l) | Err(l) => l,
     }
 }
@@ -251,6 +288,7 @@ struct Reader<'a> {
     env: &'a dyn RecordEnv,
     q: &'a Query<'a>,
     root: &'a str,
+    senders: &'a [String],
     chain: Chain,
     work: WorkDir,
     data: PathBuf,
@@ -265,6 +303,7 @@ impl<'a> Reader<'a> {
         env: &'a dyn RecordEnv,
         q: &'a Query<'a>,
         root: &'a str,
+        senders: &'a [String],
         chain: Chain,
     ) -> Result<Reader<'a>, Lookup> {
         let path = q
@@ -280,6 +319,7 @@ impl<'a> Reader<'a> {
             env,
             q,
             root,
+            senders,
             chain,
             work,
             data,
@@ -357,7 +397,7 @@ impl<'a> Reader<'a> {
             )));
         }
         let basis = self.work.0.join("basis.json");
-        fs::write(&basis, basis_json(self.chain, self.root, to))
+        fs::write(&basis, basis_json(self.chain, self.senders, to))
             .map_err(|e| not_recorded(format!("{}: {e}", basis.display())))?;
         let mut args: Vec<OsString> = vec!["scan".into(), "--basis".into(), basis.into()];
         for url in &nodes {
@@ -621,25 +661,36 @@ pub fn manifest_name(version: &str) -> String {
 }
 
 /// The scan basis: one chain from the registry's start block to `to`, the
-/// registry, and the root as the only sender (`zikaron-v2.md` 9.4; members
-/// in byte order, as zikaron spells it).
-pub fn basis_json(chain: Chain, root: &str, to: u64) -> String {
+/// registry, and the root's pinned keys as senders, lower case in byte
+/// order (`zikaron-v2.md` 9.4; members in byte order, as zikaron spells it).
+pub fn basis_json(chain: Chain, senders: &[String], to: u64) -> String {
+    let senders: Vec<String> = senders.iter().map(|k| format!("\"{k}\"")).collect();
     format!(
-        "{{\"chains\":[{{\"chainId\":{},\"fromBlock\":{},\"registries\":[\"{}\"],\"senders\":[\"{}\"],\"toBlock\":{to}}}]}}",
+        "{{\"chains\":[{{\"chainId\":{},\"fromBlock\":{},\"registries\":[\"{}\"],\"senders\":[{}],\"toBlock\":{to}}}]}}",
         chain.id,
         chain.from_block,
         chain.registry,
-        root.to_ascii_lowercase()
+        senders.join(",")
     )
 }
 
-/// The manifest's version and every file it names with a SHA-256: any
-/// table with a `name` and a `sha256`, wherever it is
-/// (docs/design/release.md, "What is recorded for each release").
+/// The manifest's format, as release/manifest writes it.
+pub const MANIFEST_FORMAT: &str = "sulam.release/1";
+
+/// The manifest's version and the files it names: its `[[file]]` tables,
+/// each with `name` and `sha256` (release/manifest, `sulam_release::manifest`;
+/// docs/design/release.md, "What is recorded for each release").
 pub fn parse_manifest(bytes: &[u8], version: &str) -> Result<Release, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "the manifest is not UTF-8".to_string())?;
     let value: toml::Value =
         toml::from_str(text).map_err(|e| format!("the manifest does not parse: {e}"))?;
+    let format = value.get("format").and_then(toml::Value::as_str);
+    if format != Some(MANIFEST_FORMAT) {
+        return Err(format!(
+            "the manifest's format is {}, not {MANIFEST_FORMAT}",
+            format.unwrap_or("not given")
+        ));
+    }
     let got = value.get("version").and_then(toml::Value::as_str);
     if got != Some(version) {
         return Err(format!(
@@ -648,36 +699,32 @@ pub fn parse_manifest(bytes: &[u8], version: &str) -> Result<Release, String> {
         ));
     }
     let mut files = Vec::new();
-    collect_files(&value, &mut files);
+    for f in value
+        .get("file")
+        .and_then(toml::Value::as_array)
+        .ok_or("the manifest names no [[file]]")?
+    {
+        let name = f.get("name").and_then(toml::Value::as_str);
+        let sha = f.get("sha256").and_then(toml::Value::as_str);
+        let (Some(name), Some(sha)) = (name, sha) else {
+            return Err("a [[file]] of the manifest lacks name or sha256".into());
+        };
+        let sha = sha.to_ascii_lowercase();
+        if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!(
+                "the manifest's sha256 of {name} is not 64 hex digits"
+            ));
+        }
+        files.push(FileHash {
+            name: name.into(),
+            sha256: sha,
+        });
+    }
     Ok(Release {
         version: version.into(),
         files,
         newer: None,
     })
-}
-
-fn collect_files(v: &toml::Value, out: &mut Vec<FileHash>) {
-    match v {
-        toml::Value::Table(t) => {
-            if let (Some(name), Some(sha)) = (
-                t.get("name").and_then(toml::Value::as_str),
-                t.get("sha256").and_then(toml::Value::as_str),
-            ) {
-                let sha = sha.to_ascii_lowercase();
-                if sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    out.push(FileHash {
-                        name: name.into(),
-                        sha256: sha,
-                    });
-                }
-            }
-            for v in t.values() {
-                collect_files(v, out);
-            }
-        }
-        toml::Value::Array(a) => a.iter().for_each(|v| collect_files(v, out)),
-        _ => {}
-    }
 }
 
 /// True if version `a` is later than `b`: dotted numbers compared in turn;
