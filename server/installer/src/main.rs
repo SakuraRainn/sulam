@@ -36,9 +36,10 @@ Usage:
   sulam preflight [--role all|control|node]
   sulam install --role all|control|node [--network sepolia|base|op-mainnet|mainnet]
                 [--token usdc|usdt] [--config sulam.toml] [--join <token>]
-                [--binaries <dir>]
+                [--binaries <dir>] [--record <file>] [--no-record-check]
                 [--unattended]
-  sulam install --resume [--join <token>] [--binaries <dir>] [--unattended]
+  sulam install --resume [--join <token>] [--binaries <dir>] [--record <file>]
+                [--no-record-check] [--unattended]
   sudo sulam hand-back
   sulam ip-check [--ip <addr>] [--databases] [--config sulam.toml]
   sulam plan list
@@ -59,6 +60,12 @@ install    Runs preflight, then sets up Sulam (docs/design/installer.md).
            --binaries takes Sulam's own programs (sulam-control,
              sulam-node) from a folder of builds made from source,
              instead of a pinned release. Sepolia only.
+           Step 1 checks the release against its record in Zikaron
+             (docs/design/release.md); --record reads a copy of the
+             release ledger (sulam-releases.zkit) from a file instead of
+             the wiki. Off Sepolia, a release with no record stops step 1;
+             --no-record-check installs it with only the pins checked and
+             says so at the end. A withdrawn release is never installed.
            --unattended asks nothing, terminal or not: every answer comes
              from --config (docs/design/unattended.md). The recovery words
              go to /root/sulam-recovery-words.txt; the shop stays closed
@@ -100,6 +107,8 @@ const OPTIONS: &[&str] = &[
     "--config",
     "--resume",
     "--binaries",
+    "--record",
+    "--no-record-check",
     "--ip",
     "--databases",
     "--unattended",
@@ -116,6 +125,8 @@ enum Cmd {
         start: Start,
         join: Option<String>,
         binaries: Option<PathBuf>,
+        /// `--record <file>` and `--no-record-check` (step 1).
+        record: download::RecordOpts,
         /// `--unattended` (docs/design/unattended.md).
         unattended: bool,
     },
@@ -162,6 +173,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
     let mut config = None;
     let mut resume = false;
     let mut binaries = None;
+    let mut record = download::RecordOpts::default();
     let mut ip = None;
     let mut databases = false;
     let mut unattended = false;
@@ -200,6 +212,8 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
             "--config" => config = Some(PathBuf::from(value()?)),
             "--resume" => resume = true,
             "--binaries" => binaries = Some(PathBuf::from(value()?)),
+            "--record" => record.file = Some(PathBuf::from(value()?)),
+            "--no-record-check" => record.skip = true,
             "--ip" => {
                 let v = value()?;
                 let a: IpAddr = v
@@ -225,6 +239,9 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
     }
     if cmd != "install" && unattended {
         return Err("--unattended is only for install".into());
+    }
+    if cmd != "install" && record != download::RecordOpts::default() {
+        return Err("--record and --no-record-check are only for install".into());
     }
     if cmd != "ip-check" && (ip.is_some() || databases) {
         return Err("--ip and --databases are only for ip-check".into());
@@ -271,6 +288,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                 start: Start::Resume,
                 join,
                 binaries,
+                record,
                 unattended,
             })
         }
@@ -297,6 +315,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                 },
                 join,
                 binaries,
+                record,
                 unattended,
             })
         }
@@ -349,10 +368,11 @@ fn main() -> ExitCode {
             start,
             join,
             binaries,
+            record,
             unattended,
         } => match join_token(join)
             .map_err(Stop::from)
-            .and_then(|join| install(&start, binaries.as_deref(), join, unattended))
+            .and_then(|join| install(&start, binaries.as_deref(), record, join, unattended))
         {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -470,6 +490,7 @@ fn preflight_passes(
 fn install(
     start: &Start,
     binaries: Option<&std::path::Path>,
+    record: download::RecordOpts,
     join: Option<String>,
     unattended: bool,
 ) -> Result<(), Stop> {
@@ -499,6 +520,16 @@ fn install(
     let binaries = binaries
         .map(|dir| install::check_binaries(&state, dir))
         .transpose()?;
+    let record = download::RecordOpts {
+        file: record
+            .file
+            .map(|f| {
+                f.canonicalize()
+                    .map_err(|e| format!("--record: cannot read {}: {e}", f.display()))
+            })
+            .transpose()?,
+        ..record
+    };
     let (role, network) = (state.role(), state.network());
     if join.is_some() && role != Role::Node {
         return Err("--join is only for --role node".into());
@@ -538,7 +569,7 @@ fn install(
         state,
         &root,
         runner,
-        (binaries, join, download::RecordOpts::default()),
+        (binaries, join, record),
         download::refresh,
         system::reapply,
         install::step,
@@ -609,6 +640,7 @@ mod tests {
                 },
                 join: None,
                 binaries: None,
+                record: Default::default(),
                 unattended: false
             })
         );
@@ -623,6 +655,7 @@ mod tests {
                 },
                 join: None,
                 binaries: None,
+                record: Default::default(),
                 unattended: false
             })
         );
@@ -637,6 +670,7 @@ mod tests {
                 },
                 join: None,
                 binaries: None,
+                record: Default::default(),
                 unattended: false
             })
         );
@@ -655,6 +689,7 @@ mod tests {
                 },
                 join: Some("abc".into()),
                 binaries: None,
+                record: Default::default(),
                 unattended: false
             })
         );
@@ -686,6 +721,7 @@ mod tests {
                 },
                 join: None,
                 binaries: None,
+                record: Default::default(),
                 unattended: false
             })
         );
@@ -700,6 +736,7 @@ mod tests {
                 },
                 join: None,
                 binaries: None,
+                record: Default::default(),
                 unattended: false
             })
         );
@@ -707,6 +744,48 @@ mod tests {
             assert_eq!(
                 p(&format!("install --role all --token {bad}")),
                 Err(format!("unknown token {bad:?}; use usdc or usdt"))
+            );
+        }
+    }
+
+    #[test]
+    fn record_options_are_for_install_and_resume_only() {
+        let want = |start: Start| {
+            Ok(Cmd::Install {
+                start,
+                join: None,
+                binaries: None,
+                record: download::RecordOpts {
+                    skip: true,
+                    file: Some("/root/sulam-releases.zkit".into()),
+                },
+                unattended: false,
+            })
+        };
+        assert_eq!(
+            p(
+                "install --role all --network base --record /root/sulam-releases.zkit --no-record-check"
+            ),
+            want(Start::Fresh {
+                role: Role::All,
+                network: Network::Base,
+                token: Token::Usdc,
+                config: None
+            })
+        );
+        assert_eq!(
+            p("install --resume --no-record-check --record /root/sulam-releases.zkit"),
+            want(Start::Resume)
+        );
+        assert_eq!(
+            p("install --role all --record"),
+            Err("--record needs a value".into())
+        );
+        for cmd in ["preflight --no-record-check", "ip-check --record x"] {
+            assert_eq!(
+                p(cmd),
+                Err("--record and --no-record-check are only for install".into()),
+                "{cmd}"
             );
         }
     }
@@ -724,6 +803,7 @@ mod tests {
                 },
                 join: None,
                 binaries: Some("/root/builds".into()),
+                record: Default::default(),
                 unattended: false
             })
         );
@@ -733,6 +813,7 @@ mod tests {
                 start: Start::Resume,
                 join: None,
                 binaries: Some("b".into()),
+                record: Default::default(),
                 unattended: false
             })
         );
@@ -866,6 +947,7 @@ mod tests {
                 },
                 join: None,
                 binaries: None,
+                record: Default::default(),
                 unattended: true
             })
         );
@@ -875,6 +957,7 @@ mod tests {
                 start: Start::Resume,
                 join: None,
                 binaries: None,
+                record: Default::default(),
                 unattended: true
             })
         );
@@ -913,6 +996,7 @@ mod tests {
                 start: Start::Resume,
                 join: None,
                 binaries: None,
+                record: Default::default(),
                 unattended: false
             })
         );
@@ -922,6 +1006,7 @@ mod tests {
                 start: Start::Resume,
                 join: Some("abc".into()),
                 binaries: None,
+                record: Default::default(),
                 unattended: false
             })
         );
