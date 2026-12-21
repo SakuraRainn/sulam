@@ -145,6 +145,10 @@ key = "control.rpc_urls"
 allowed = "any http:// or https:// URLs"
 
 [[changeable]]
+key = "release.rpc_urls"
+allowed = "none, or two or more http:// or https:// URLs"
+
+[[changeable]]
 key = "control.sanctions_list"
 allowed = "ignored (still read)"
 
