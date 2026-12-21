@@ -39,6 +39,19 @@ version = "0.1.5"
 x86_64 = { url = "https://github.com/kaptonia/eravon/releases/download/v0.1.5/eravon-0.1.5-linux-x86_64-musl.tar.gz", sha256 = "129e821de054e665a1719f87e7bc713f7d38eafa716c2f608b6c65ef8bf717f0", archive = "tar.gz", member = "eravon-0.1.5-linux-x86_64-musl/eravon", member_sha256 = "adcc49ad2a1ed46acf1295459d8c63ddf225fb792034a1bb398f614c678a96cf" }
 aarch64 = { url = "https://github.com/kaptonia/eravon/releases/download/v0.1.5/eravon-0.1.5-linux-aarch64-musl.tar.gz", sha256 = "0f19d0877379c0b9e9bc1337d9c5c78aa427c241bf9cf1864c142c4336d5d9b6", archive = "tar.gz", member = "eravon-0.1.5-linux-aarch64-musl/eravon", member_sha256 = "f2c8be2b689340b9b7412fc98c9f70ecedbfbf15578ecf4bf903df126736511d" }
 
+# The zikaron command line: Zikaron's static musl server archives. Step 1
+# runs it from the downloads folder to check the release record
+# (docs/design/release.md, "How the installer checks a release"); it is not
+# installed. Each archive's SHA-256 matches both SHA256SUMS.txt and
+# SHA256SUMS-server-linux.txt of the release, and the digest GitHub lists for
+# the asset; member_sha256 is the hash of the `zikaron` program inside each
+# archive (`tar xzOf <archive> <member> | sha256sum`, checked 2026-12-21).
+# Release: https://github.com/kaptonia/zikaron/releases/tag/v0.2.4
+[zikaron]
+version = "0.2.4"
+x86_64 = { url = "https://github.com/kaptonia/zikaron/releases/download/v0.2.4/zikaron-0.2.4-linux-x86_64-musl.tar.gz", sha256 = "18f93e597ced804c290415de13d8af33b6d3d0b56589adc258a68d49d0db2824", archive = "tar.gz", member = "zikaron-0.2.4-linux-x86_64-musl/zikaron", member_sha256 = "df85f47253b6c7a7bc466232493d0607e0aa3cff7b44f3c0238b69b726f4a170" }
+aarch64 = { url = "https://github.com/kaptonia/zikaron/releases/download/v0.2.4/zikaron-0.2.4-linux-aarch64-musl.tar.gz", sha256 = "2c53057e7afdc20496aca5dd75647b75f9fecd5140b8d0abb55d5b13039a2cc8", archive = "tar.gz", member = "zikaron-0.2.4-linux-aarch64-musl/zikaron", member_sha256 = "f67e6b31aa718f10bab92b92333670c8c93355d3b9b07c3d718152341d0213f7" }
+
 # Xray and Hysteria: approved by the user 2026-12-13. Each archive's or
 # binary's SHA-256 matches the release's own checksum file (.dgst for Xray,
 # hashes.txt for Hysteria); neither project signs its releases, so these are

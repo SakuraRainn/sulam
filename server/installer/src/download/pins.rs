@@ -1,5 +1,5 @@
-//! The release pins (`server/installer/release-pins.toml`) and the release
-//! record they are checked against.
+//! The release pins (`server/installer/release-pins.toml`). The release
+//! record they are checked against is in `record.rs`.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -61,6 +61,11 @@ pub fn programs(role: Role) -> &'static [&'static str] {
         Role::Node => &["sulam-node", "xray", "hysteria"],
     }
 }
+
+/// Programs step 1 downloads and runs from the downloads folder but does
+/// not install: the zikaron command line, which checks the release record
+/// (`record.rs`).
+pub const TOOLS: [&str; 1] = ["zikaron"];
 
 /// Sulam's own programs: the ones `--binaries <dir>` may take from local
 /// builds on Sepolia. Every other program is always downloaded and checked
@@ -152,14 +157,21 @@ pub struct Pin {
     pub archive: Option<Archive>,
 }
 
+/// The parsed pins, and the SHA-256 of the text they were parsed from: the
+/// release manifest names that hash (docs/design/release.md).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pins(BTreeMap<String, Program>);
+pub struct Pins(BTreeMap<String, Program>, String);
 
 impl Pins {
     pub fn parse(text: &str) -> Result<Pins, String> {
         toml::from_str(text)
-            .map(Pins)
+            .map(|p| Pins(p, super::sha256(text.as_bytes())))
             .map_err(|e| format!("release-pins.toml: {e}"))
+    }
+
+    /// SHA-256 of the pins file, lower-case hex.
+    pub fn file_sha256(&self) -> &str {
+        &self.1
     }
 
     /// The pins for `role` on `arch`. Refuses, naming every problem at once,
@@ -297,7 +309,8 @@ fn check_member(m: &str) -> Result<String, String> {
 fn check_asset_name(name: &str) -> Result<String, String> {
     let ok = check_member(name).is_ok_and(|m| m == name)
         && !name.contains('/')
-        && !programs(Role::All).contains(&name);
+        && !programs(Role::All).contains(&name)
+        && !TOOLS.contains(&name);
     if ok {
         Ok(name.to_string())
     } else {
@@ -318,43 +331,6 @@ fn check_url(url: &str) -> Result<(), String> {
         Err("no URL".into())
     } else {
         Err(format!("URL {url:?} must use https://"))
-    }
-}
-
-/// What a release record says about a downloaded file.
-#[allow(
-    dead_code,
-    reason = "Matches and Mismatch come from the Zikaron lookup once releases are recorded"
-)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RecordCheck {
-    /// The record lists this hash for this program and version.
-    Matches,
-    /// The record lists another hash: the download must be refused.
-    Mismatch(String),
-    /// There is no record to check against; the reason is shown.
-    NotRecorded(&'static str),
-}
-
-/// A record of each release kept outside the download server, so the
-/// installer does not have to trust it (docs/design/installer.md, step 1;
-/// docs/design/release.md).
-pub trait ReleaseRecord {
-    fn check(&self, pin: &Pin) -> RecordCheck;
-}
-
-/// Zikaron, once Sulam's releases are recorded there. Until then the only
-/// check is against the pins compiled into this installer, and the installer
-/// says so. Replace this with a real lookup (through the Zikaron command
-/// line or chain reads) when release records exist; do not fake a match.
-pub struct ZikaronRecord;
-
-impl ReleaseRecord for ZikaronRecord {
-    fn check(&self, _pin: &Pin) -> RecordCheck {
-        RecordCheck::NotRecorded(
-            "Sulam's releases are not recorded in Zikaron yet; \
-             hashes were checked against the pins built into this installer only",
-        )
     }
 }
 
@@ -393,7 +369,54 @@ x86_64 = { url = "", sha256 = "" }
                 );
             }
         }
-        assert_eq!(pins.0.len(), programs(Role::All).len());
+        assert_eq!(pins.0.len(), programs(Role::All).len() + TOOLS.len());
+        assert_eq!(
+            pins.file_sha256(),
+            crate::download::sha256(RELEASE_PINS.as_bytes())
+        );
+    }
+
+    #[test]
+    fn zikaron_is_pinned_from_the_0_2_4_musl_archives_on_both_architectures() {
+        let pins = Pins::parse(RELEASE_PINS).unwrap();
+        let want = [
+            (
+                Arch::X86_64,
+                "x86_64",
+                "18f93e597ced804c290415de13d8af33b6d3d0b56589adc258a68d49d0db2824",
+                "df85f47253b6c7a7bc466232493d0607e0aa3cff7b44f3c0238b69b726f4a170",
+            ),
+            (
+                Arch::Aarch64,
+                "aarch64",
+                "2c53057e7afdc20496aca5dd75647b75f9fecd5140b8d0abb55d5b13039a2cc8",
+                "f67e6b31aa718f10bab92b92333670c8c93355d3b9b07c3d718152341d0213f7",
+            ),
+        ];
+        for (arch, name, outer, inner) in want {
+            let p = pins.resolve_one("zikaron", arch).unwrap();
+            assert_eq!(p.version, "0.2.4");
+            assert_eq!(
+                p.url,
+                format!(
+                    "https://github.com/kaptonia/zikaron/releases/download/v0.2.4/zikaron-0.2.4-linux-{name}-musl.tar.gz"
+                )
+            );
+            assert_eq!(p.sha256, outer);
+            assert_eq!(
+                p.archive,
+                Some(Archive {
+                    kind: Kind::TarGz,
+                    member: format!("zikaron-0.2.4-linux-{name}-musl/zikaron"),
+                    sha256: Some(inner.into()),
+                    assets: vec![],
+                })
+            );
+        }
+        // A tool, never one of the programs a role installs.
+        for role in [Role::All, Role::Control, Role::Node] {
+            assert!(!programs(role).contains(&"zikaron"));
+        }
     }
 
     #[test]
@@ -720,17 +743,5 @@ x86_64 = { url = "", sha256 = "" }
         assert_eq!(Arch::from_std("x86_64"), Some(Arch::X86_64));
         assert_eq!(Arch::from_std("aarch64"), Some(Arch::Aarch64));
         assert_eq!(Arch::from_std("riscv64"), None);
-    }
-
-    #[test]
-    fn zikaron_is_not_faked() {
-        let pin = Pins::parse(GOOD)
-            .unwrap()
-            .resolve_one("sulam-node", Arch::X86_64)
-            .unwrap();
-        assert!(matches!(
-            ZikaronRecord.check(&pin),
-            RecordCheck::NotRecorded(_)
-        ));
     }
 }

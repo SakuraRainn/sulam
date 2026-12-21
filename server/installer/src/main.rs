@@ -538,7 +538,7 @@ fn install(
         state,
         &root,
         runner,
-        (binaries, join),
+        (binaries, join, download::RecordOpts::default()),
         download::refresh,
         system::reapply,
         install::step,

@@ -23,6 +23,12 @@
 //! [install]
 //! confirm_transactions = true  # false: send steps 6–9's transactions unasked
 //!
+//! [release]                    # step 1: the release record in Zikaron
+//! rpc_urls = ["https://…", "https://…"]  # two or more nodes of the chain
+//!                              # the record is on (Ethereum mainnet;
+//!                              # Sepolia for --network sepolia); default:
+//!                              # Zikaron's built-in two
+//!
 //! [eravon]
 //! upgrade = true               # step 1: agree that a newer Eravon upgrades
 //!                              # the seller's data root, which the older
@@ -129,6 +135,8 @@ pub struct Config {
     pub install: Install,
     #[serde(default)]
     pub eravon: Eravon,
+    #[serde(default)]
+    pub release: Release,
     #[serde(default)]
     pub funding: Funding,
     #[serde(default)]
@@ -588,6 +596,20 @@ pub(crate) fn check_plan_id(id: &str) -> Result<(), String> {
     }
 }
 
+/// `[release]`: how step 1 reads the release record in Zikaron
+/// (docs/design/release.md, "How the installer checks a release").
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Release {
+    /// JSON-RPC nodes of the chain the record is on, at least two, from
+    /// different providers: zikaron reads the chain from both and needs
+    /// them to agree. Empty: Zikaron's built-in nodes. They learn this
+    /// server's IP and the root it looks up. They may carry an access key:
+    /// never printed.
+    #[serde(default)]
+    pub rpc_urls: Vec<String>,
+}
+
 /// Settings written into the control server's config (step 10).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -808,6 +830,16 @@ impl Config {
         for u in &c.control.rpc_urls {
             check_rpc_url(u).map_err(|e| format!("control.rpc_urls: {e}"))?;
         }
+        for u in &c.release.rpc_urls {
+            check_rpc_url(u).map_err(|e| format!("release.rpc_urls: {e}"))?;
+        }
+        if c.release.rpc_urls.len() == 1 {
+            return Err(
+                "release.rpc_urls: give at least two nodes, from different providers, \
+                        or none for Zikaron's built-in ones"
+                    .into(),
+            );
+        }
         crate::nodesite::check_static(&c.node)?;
         c.check_ips()?;
         Ok(c)
@@ -935,6 +967,27 @@ mod tests {
         assert!(Config::parse("[eravon]\nupgrade = \"yes\"\n").is_err());
         assert!(Config::parse("[eravon]\nupgrad = true\n").is_err());
         assert!(Config::parse("[acme]\naccept_terms = \"yes\"\n").is_err());
+    }
+
+    #[test]
+    fn release_rpc_urls_are_two_or_more_urls_and_never_repeated() {
+        assert!(Config::parse("").unwrap().release.rpc_urls.is_empty());
+        let c = Config::parse(
+            "[release]\nrpc_urls = [\"https://a.example/k1\", \"https://b.example\"]\n",
+        )
+        .unwrap();
+        assert_eq!(c.release.rpc_urls.len(), 2);
+        let e =
+            Config::parse("[release]\nrpc_urls = [\"https://a.example/secret\"]\n").unwrap_err();
+        assert!(e.contains("at least two"), "{e}");
+        assert!(!e.contains("secret"), "{e}");
+        let e = Config::parse(
+            "[release]\nrpc_urls = [\"https://a.example\", \"ftp://b.example/secret\"]\n",
+        )
+        .unwrap_err();
+        assert!(e.starts_with("release.rpc_urls:"), "{e}");
+        assert!(!e.contains("secret"), "{e}");
+        assert!(Config::parse("[release]\nrpc = []\n").is_err());
     }
 
     #[test]
