@@ -108,7 +108,19 @@ if [ "$code" -eq 2 ] || [ "$code" -eq 4 ] || [ ! -s "$work/records.json" ]; then
   exit 1
 fi
 
-mapfile -t files < <(cd "$dir" && LC_ALL=C ls | grep -v -x -e SHA256SUMS -e BUILD-INFO.txt | grep -v '\.zkit$' || true)
+# The release files in folder $1, one a line, in byte order: every file but
+# SHA256SUMS, BUILD-INFO.txt and ledger kits.
+release_files() {
+  local f
+  for f in "$1"/*; do
+    f=${f##*/}
+    case $f in
+      SHA256SUMS | BUILD-INFO.txt | *.zkit) ;;
+      *) [ -f "$1/$f" ] && printf '%s\n' "$f" ;;
+    esac
+  done | LC_ALL=C sort
+}
+mapfile -t files < <(release_files "$dir")
 [ "${#files[@]}" -gt 0 ] || {
   echo "$dir holds no release files" >&2
   exit 2

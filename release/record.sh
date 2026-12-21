@@ -51,7 +51,19 @@ command -v zikaron >/dev/null || {
   exit 2
 }
 
-mapfile -t files < <(cd "$dir" && LC_ALL=C ls | grep -v -x -e SHA256SUMS -e BUILD-INFO.txt | grep -v '\.zkit$' || true)
+# The release files in folder $1, one a line, in byte order: every file but
+# SHA256SUMS, BUILD-INFO.txt and ledger kits.
+release_files() {
+  local f
+  for f in "$1"/*; do
+    f=${f##*/}
+    case $f in
+      SHA256SUMS | BUILD-INFO.txt | *.zkit) ;;
+      *) [ -f "$1/$f" ] && printf '%s\n' "$f" ;;
+    esac
+  done | LC_ALL=C sort
+}
+mapfile -t files < <(release_files "$dir")
 [ "${#files[@]}" -gt 0 ] || {
   echo "$dir holds no release files" >&2
   exit 2
@@ -93,7 +105,7 @@ if [ "${#todo[@]}" -eq 0 ]; then
   exit 0
 fi
 
-version=$(cd "$dir" && LC_ALL=C ls | sed -n 's/^sulam-release-\(.*\)\.toml$/\1/p' | head -n 1)
+version=$(printf '%s\n' "${files[@]}" | sed -n 's/^sulam-release-\(.*\)\.toml$/\1/p' | head -n 1)
 echo
 echo "To record the ${#todo[@]} files not recorded: in the Zikaron desktop, record each one as a"
 echo "file, then \"Put all on chain\" (the card shows the gas; that is your yes). Or, through"

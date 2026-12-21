@@ -152,7 +152,7 @@ nixpkgs=$(node -e '
   echo "Sulam $version. Recorded in Zikaron once published (docs/design/release.md)."
   echo "tag: v$version"
   echo "commit: $commit"
-  echo "targets: $(printf '%s-unknown-linux-musl ' "${arches[@]}")"
+  echo "targets: ${arches[*]/%/-unknown-linux-musl}"
   for u in "${unavailable[@]}"; do
     [ "$u" = --unavailable ] || echo "unavailable: $u"
   done
@@ -163,7 +163,14 @@ nixpkgs=$(node -e '
   echo "build: nix develop -c release/build.sh $version <out-dir>"
 } >"$out/BUILD-INFO.txt"
 
-(cd "$out" && LC_ALL=C ls | grep -v -x -e SHA256SUMS -e BUILD-INFO.txt | xargs sha256sum >SHA256SUMS)
+sums=()
+for f in "$out"/*; do
+  f=${f##*/}
+  [ "$f" = BUILD-INFO.txt ] || sums+=("$f")
+done
+mapfile -t sums < <(printf '%s\n' "${sums[@]}" | LC_ALL=C sort)
+(cd "$out" && sha256sum "${sums[@]}") >"$CARGO_TARGET_DIR/SHA256SUMS"
+mv "$CARGO_TARGET_DIR/SHA256SUMS" "$out/SHA256SUMS"
 
 echo "--- SHA256SUMS"
 cat "$out/SHA256SUMS"

@@ -79,8 +79,18 @@ fi
   exit 2
 }
 
-# The draft may also hold the ledger kit (step 7); it is not built.
-names() { (cd "$1" && LC_ALL=C ls | grep -v '\.zkit$' || true); }
+# Every file of folder $1 but ledger kits: the draft may also hold the kit
+# (step 7), which is not built.
+names() {
+  local f
+  for f in "$1"/*; do
+    f=${f##*/}
+    case $f in
+      *.zkit) ;;
+      *) [ -f "$1/$f" ] && printf '%s\n' "$f" ;;
+    esac
+  done
+}
 differ=0
 while read -r f; do
   if [ ! -f "$built/$f" ]; then
