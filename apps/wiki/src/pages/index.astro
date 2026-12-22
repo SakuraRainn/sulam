@@ -2,23 +2,73 @@
 import MainLayout from '../layouts/MainLayout.astro';
 import { withBase } from '../lib/paths';
 import { pageHref } from '../lib/wiki';
+
+const buy = pageHref('en', 'buy');
+const check = withBase('check/');
 ---
 
 <MainLayout
   lang="en"
-  description="Open-source software for running a transparent proxy subscription service with Eravon escrow, Galeed judges, and public on-chain revenue splits."
->
-  <h1><span class="zk">Sulam</span></h1>
-  <p class="lede">
-    Open-source software for running a transparent proxy subscription service
-    (in Chinese, <em lang="zh-Hans">机场</em>): escrowed payment through{' '}
-    <b class="zk">Eravon</b>, disputes through <b class="zk">Galeed</b> judges,
-    and public on-chain revenue splits.
-  </p>
-
-  <nav class="cards" aria-label="Sulam">
-    <a href={pageHref('en', 'index')}><b>Wiki</b></a>
-    <a href={withBase('check/')}><b>sulam-check</b></a>
-    <a href="https://github.com/SakuraRainn/sulam"><b>Source code</b></a>
-  </nav>
-</MainLayout>
+  status="Sepolia test preview · Mainnet is not live yet"
+  description="Sulam is open-source software for running a proxy subscription service, with payments held in Eravon escrow, disputes heard by Galeed judges, and revenue split publicly on chain."
+  paths={[
+    { icon: "buy", title: "Buy a subscription", label: "Buyer guide", href: buy },
+    { icon: "run", title: "Run a shop", label: "Installation guide", href: pageHref('en', 'install') },
+    { icon: "check", title: "Check a shop", label: "Open sulam-check", href: check },
+  ]}
+  promises={[
+    {
+      name: "Your wallet",
+      text: "Pay from a wallet you control. No shop account needed.",
+      label: "Wallet requirements",
+      href: buy + '#need',
+    },
+    {
+      name: "One token per shop",
+      text: "Each shop accepts either USDC or USDT on one chain.",
+      label: "Check payment terms",
+      href: buy + '#pay',
+    },
+    {
+      name: "Escrow",
+      text: "Eravon holds your payment until the order is settled.",
+      label: "How escrow works",
+      href: pageHref('en', 'features') + '#escrow',
+    },
+    {
+      name: "3-day refund",
+      text: "Get a full refund within 3 days of delivery. Traffic is capped at 10% during that time. Confirming early lifts the cap and ends your refund right.",
+      label: "Refund rules",
+      href: buy + '#refund',
+    },
+    {
+      name: "Public revenue split",
+      text: "3% goes to upstream maintainers. Xray receives the full share until Hysteria publishes a receiving address.",
+      label: "Check the split",
+      href: check,
+    },
+  ]}
+  additional={[
+    {
+      name: "Public accounts",
+      text: "The operator’s transactions and balances are public on chain. Sulam pages omit buyer addresses, which remain visible on chain.",
+    },
+    {
+      name: "Activity logs",
+      text: "At levels 1 and 2, the operator’s claim is unverified. Level 3 requires hardware attestation.",
+    },
+    {
+      name: "Acceptable use",
+      text: "The published policy allows private communication, censorship circumvention and lawful security research. It lists prohibited uses.",
+    },
+    {
+      name: "Legal requests",
+      text: "Operators verify requests under applicable law and disclose only data they hold.",
+    },
+    {
+      name: "Transparency reports",
+      text: "Operators publish quarterly totals without identifying people or wallets and record each report’s hash on chain.",
+    },
+  ]}
+  limits="At level 1, the operator’s claim that it keeps no activity logs is unverified. A judge can make a mistake."
+/>
