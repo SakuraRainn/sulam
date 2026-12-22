@@ -25,12 +25,18 @@
 #      start block and senders (and `--to-block`, if given).
 #   2. zikaron audit --ledger <kit> --root <root> --fragment <reading>
 #      must be labelled COMPLETE, for this root, with entries (section 6);
-#      a kit that hides an anchored entry answers GAPS.
+#      a kit that hides an anchored entry answers GAPS. Its `anchored` is a
+#      list of {entry_id, anchors} rows (base/docs/zikaron-v2.md 8.6); an
+#      answer in another shape is refused, not read as "none anchored".
 #   3. zikaron kit-verify --kit <kit> --fragment <reading>
-#      each record's `content` and `deleted` (section 5).
+#      each record's `content` and `deleted` (section 5). It exits 3
+#      (E_RECORDS) when the kit left originals out, as the programs are:
+#      that is an answer, and each file is hashed here.
 # Then each file's SHA-256 must be the content of a record the audit lists
 # as anchored, and not deleted (`zikaron history --file` records the file's
-# SHA-256; docs/design/release.md, "What Zikaron gives").
+# SHA-256; docs/design/release.md, "What Zikaron gives"). The reading ends
+# 64 blocks before the nodes' head, so an anchor sent in the last minutes is
+# not counted yet: the answer then names the last block read.
 # With --home, each file is also looked up through the running desktop
 # (`kit-verify --home --kit --file`: `fileFound`, `fileEntryId`).
 #
@@ -201,6 +207,9 @@ label=$(node -e '
   if (String(j.root || "").toLowerCase() !== process.argv[2].toLowerCase() || !(j.entries > 0)) {
     console.log("no entry of root " + process.argv[2]); process.exit(0);
   }
+  if (!Array.isArray(j.anchored) || !j.anchored.every((r) => r && typeof r.entry_id === "string")) {
+    console.log("no list of anchored entries"); process.exit(0);
+  }
   console.log("COMPLETE");
 ' "$work/audit.json" "$root")
 if [ "$code" -ne 0 ] || [ "$label" != COMPLETE ]; then
@@ -237,7 +246,13 @@ mapfile -t files < <(release_files "$dir")
   exit 2
 }
 
-bad=0
+# The last block read: --to-block, the nodes' head less the margin, or the
+# recording's own basis.
+last=${to_block:-$(node -e '
+  try { const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(j.fragment.basis.chains[0].toBlock ?? "unknown"); } catch { console.log("unknown"); }
+' "$work/reading.json")}
+
+bad=0 unanchored=0
 for f in "${files[@]}"; do
   path=$(cd "$dir" && pwd)/$f
   sha=$(sha256sum "$path" | cut -d' ' -f1)
@@ -267,8 +282,12 @@ for f in "${files[@]}"; do
   fi
   echo "$state  $sha  $f"
   [[ $state == recorded* ]] || bad=1
+  [ "$state" != "not anchored" ] || unanchored=1
 done
 
+if [ "$unanchored" -ne 0 ]; then
+  echo "The chain was read up to block $last; an anchor is read only once $head_margin blocks have passed it. If the record was just anchored, run again in a few minutes." >&2
+fi
 if [ "$bad" -ne 0 ]; then
   echo "Not every file is recorded, anchored and not withdrawn." >&2
   exit 1

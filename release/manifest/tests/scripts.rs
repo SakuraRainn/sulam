@@ -270,18 +270,33 @@ fn records(v: &[(String, String)], extra: &[(&str, &str)]) -> String {
             )
         })
         .collect();
-    format!(r#"{{"entries":4,"records":[{}]}}"#, rs.join(","))
+    // As zikaron 0.2.4 for a kit whose programs were left out: not every
+    // record holds, so `ok` false, E_RECORDS and exit 3 (good_zikaron).
+    format!(
+        r#"{{"entries":4,"kitId":"0x{}","ok":false,"reason":"E_RECORDS","records":[{}]}}"#,
+        "39".repeat(32),
+        rs.join(",")
+    )
 }
 
 /// audit's answer: `label` for `root`, the entries `0xe0`.. `0xe<n-1>`
-/// anchored.
+/// anchored and `0xe<n>`.. `0xe3` not, in the report's shape
+/// (`base/docs/zikaron-v2.md` 8.6: `anchored` rows `{entry_id, anchors}`,
+/// `unanchored` a list of hex32).
 fn audit(label: &str, root: &str, n: usize) -> String {
     let a: Vec<String> = (0..n)
-        .map(|i| format!(r#"{{"entry_id":"0xE{i}"}}"#))
+        .map(|i| {
+            format!(
+                r#"{{"anchors":[{{"blockNumber":12392498,"blockTimestamp":1797979428,"chainId":1,"sender":"{root}","tx":"0x{}"}}],"entry_id":"0xE{i}"}}"#,
+                "e4".repeat(32)
+            )
+        })
         .collect();
+    let u: Vec<String> = (n..4).map(|i| format!(r#""0xe{i}""#)).collect();
     format!(
-        r#"{{"label":"{label}","root":"{root}","entries":4,"anchored":[{}]}}"#,
-        a.join(",")
+        r#"{{"anchored":[{}],"entries":4,"label":"{label}","root":"{root}","unanchored":[{}]}}"#,
+        a.join(","),
+        u.join(",")
     )
 }
 
@@ -291,6 +306,7 @@ fn good_zikaron(v: &[(String, String)]) -> PathBuf {
     fs::write(bin.join("scan.json"), SCAN_OK).unwrap();
     fs::write(bin.join("audit.json"), audit("COMPLETE", ROOT, v.len())).unwrap();
     fs::write(bin.join("kit-verify.json"), records(v, &[])).unwrap();
+    fs::write(bin.join("kit-verify.exit"), "3").unwrap();
     bin
 }
 
@@ -588,6 +604,31 @@ fn verify_refuses_gaps_withdrawn_and_missing() {
         "{}",
         text(&o)
     );
+    // It names the last block read: an anchor of the last minutes is not
+    // counted yet.
+    assert!(
+        text(&o).contains("read up to block 29999936; an anchor is read only once 64 blocks"),
+        "{}",
+        text(&o)
+    );
+    // An audit whose `anchored` is not a list of rows is refused, never
+    // read as "none anchored".
+    for shape in ["4", r#"["0xe0"]"#, r#"[{"anchors":[]}]"#] {
+        let bin = good_zikaron(&v);
+        fs::write(
+            bin.join("audit.json"),
+            format!(r#"{{"anchored":{shape},"entries":4,"label":"COMPLETE","root":"{ROOT}"}}"#),
+        )
+        .unwrap();
+        let o = verify(&bin, &dir, &ends);
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+        assert!(
+            text(&o).contains("not COMPLETE (no list of anchored entries)"),
+            "{}",
+            text(&o)
+        );
+        assert_eq!(calls(&bin).lines().count(), 2);
+    }
     // One endpoint only; a bad root.
     let bin = fake_zikaron();
     assert_eq!(verify(&bin, &dir, &ends[..4]).status.code(), Some(2));
