@@ -114,8 +114,8 @@ sulam-check 只读清单和 `defaults-<ver>.toml`，从不需要程序文件本�
 3. **CI 构建。** `.github/workflows/release.yml` 只在 `v*` 标签上运行。在 `nix develop` 中：格式检查、Clippy、测试；两种架构的全部程序；用 forge 构建 sulam-split；清单、`SHA256SUMS`、`BUILD-INFO.txt`。sulam-control 或 sulam-node 与固定版本不一致时失败。它生成一个 GitHub **草稿**版本，不持有密钥，不发送交易，什么也不发布。
 4. **重新构建并比对。** `release/rebuild.sh v<ver>` 在另一个全新克隆中再构建一遍全部内容，与草稿的每个文件逐字节比对。有任何不同，发布就停止。
 5. **记录。** 作者在 Zikaron 桌面程序中记录第 4 步的文件。`release/record.sh` 先列出账本已经记录了哪些，因为同一个文件记录两次会产生两个条目。「Put all on chain」：桌面程序的确认卡显示 gas；这就是作者对这笔交易的同意（AGENTS.md，「Do」第 7 条）。
-6. **导出并自检。** 作者把整本账本导出为一个记录包（`sulam-releases.zkit`），小文件附原件，程序文件不附。`release/verify-record.sh` 对照主网运行与安装程序相同的检查，结果必须是 `COMPLETE`。
-7. **发布。** 记录包放到草稿版本和 wiki 的 `/zikaron/sulam-releases.zkit`；然后作者发布该版本。版本说明给出根地址，以及用 `zikaron` 核对下载文件的命令。
+6. **导出并自检。** 作者把整本账本导出为一个记录包（`sulam-releases.zkit`），小文件附原件，程序文件不附。`release/verify-record.sh` 运行与安装程序相同的 `zikaron` 检查，结果必须是 `COMPLETE`。
+7. **发布。** 记录包放到草稿版本和[网站](site.zh.md)的 `/zikaron/sulam-releases.zkit`；然后作者发布该版本。版本说明给出根地址，以及用 `zikaron` 核对下载文件的命令。
 
 版本只有在记录之后才公开。
 
@@ -125,7 +125,7 @@ sulam-check 只读清单和 `defaults-<ver>.toml`，从不需要程序文件本�
 
 - **工具。** `zikaron` 命令行像 Eravon 一样固定在 `release-pins.toml` 中（静态 musl 压缩包，使用前对照其固定哈希检查），运行时 `ZIKARON_DATA` 指向一个为此新建、用后删除的空文件夹。它是每种角色都要多下载的一个程序；理由是 AGENTS.md 的规则：调用兄弟项目的命令行，而不是重写它的检查。
 - **编译进去的常量：** 版本根、链 id 1、登记合约及其起始区块；另有一个测试根和 Sepolia 登记合约，只在 `--network sepolia` 时使用。
-- **账本副本：** 来自 wiki 路径，或 `--record <file>`。它没有固定哈希：由签名和链上数据证明。
+- **账本副本：** 来自[网站](site.zh.md)路径，或 `--record <file>`。它没有固定哈希：由签名和链上数据证明。
 - **链：** 两个以太坊主网 RPC 节点，用 Zikaron 内置的，或 `[release] rpc_urls`。它们会知道这台服务器的 IP 和它查询的根。不会有任何东西发给作者。
 
 每次运行一次，在替换任何程序之前：`zikaron scan`（从两个节点得到链上读数），然后用它 `zikaron audit` 这份副本，结果必须是 `COMPLETE`，再 `zikaron kit-verify`（每条记录的 `anchored`、`deleted`）。安装程序从副本中取出与自己版本对应的清单。确切的参数在 Sepolia 演练中确认。

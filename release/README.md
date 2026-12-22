@@ -55,8 +55,8 @@ Only the authors make a release ([Release workflow](../docs/design/release.md#re
      --endpoint <mainnet RPC> --endpoint <another mainnet RPC>
    ```
 
-   It must end with `COMPLETE`.
-7. **Publish.** Put the kit on the draft and on the wiki, then publish the draft.
+   It runs the same `zikaron` checks as the installer and must end with `COMPLETE`. If the release root has handed over to another key, give the root's keys with `--keys` (the installer's `RELEASE_KEYS`).
+7. **Publish.** Put the kit on the draft and on the [site](../docs/design/site.md) at `/zikaron/sulam-releases.zkit`, then publish the draft.
 
 ## Reproducibility
 

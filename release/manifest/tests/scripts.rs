@@ -58,9 +58,10 @@ fn files() -> (PathBuf, Vec<(String, String)>) {
     (d, v)
 }
 
-/// A fake `zikaron` in a new folder: each call is appended to `calls`, and
-/// it prints `<dir>/<verb>.json` (or `<dir>/<verb>-<file name>.json` for a
-/// call with `--file`) and exits with `<dir>/<verb>.exit`, else 0.
+/// A fake `zikaron` in a new folder: each call is appended to `calls`, a
+/// `--basis` file is copied to `basis-seen.json`, and it prints
+/// `<dir>/<verb>.json` (or `<dir>/<verb>-<file name>.json` for a call with
+/// `--file`) and exits with `<dir>/<verb>.exit`, else 0.
 fn fake_zikaron() -> PathBuf {
     let d = scratch("bin");
     write_exec(
@@ -72,6 +73,7 @@ verb=$1
 file=''
 while [ "$#" -gt 0 ]; do
   [ "$1" = --file ] && file=$(basename "$2")
+  [ "$1" = --basis ] && cp "$2" "$here/basis-seen.json"
   shift
 done
 answer=$here/$verb.json
@@ -239,9 +241,20 @@ fn record_refusals() {
 
 // --- verify-record.sh
 
+/// The root of the installer's record tests
+/// (server/installer/src/download/record/tests.rs), so the bases compare.
 const ROOT: &str = "0x00000000000000000000000000000000000000aa";
+const KEY2: &str = "0x00000000000000000000000000000000000000cc";
 
-/// kit-verify's answer: a record per file, anchored, with `extra` fields.
+/// The basis the installer writes for `ROOT` on mainnet with the nodes'
+/// lower head at 30 000 000: record.rs `basis_json`, as the installer's
+/// test `a_recorded_release_is_read_from_the_wiki_and_two_nodes` spells it
+/// (toBlock 30 000 000 less HEAD_MARGIN 64).
+const INSTALLER_BASIS: &str = "{\"chains\":[{\"chainId\":1,\"fromBlock\":26087229,\"registries\":[\"0x36ea8a857a5fe813429d4d9947000c644a88809a\"],\"senders\":[\"0x00000000000000000000000000000000000000aa\"],\"toBlock\":29999936}]}";
+
+const SCAN_OK: &str = r#"{"ok":true,"singleSource":false,"fragment":{"anchors":[]}}"#;
+
+/// kit-verify's answer: a record per file, with `extra` fields.
 fn records(v: &[(String, String)], extra: &[(&str, &str)]) -> String {
     let rs: Vec<String> = v
         .iter()
@@ -260,6 +273,27 @@ fn records(v: &[(String, String)], extra: &[(&str, &str)]) -> String {
     format!(r#"{{"entries":4,"records":[{}]}}"#, rs.join(","))
 }
 
+/// audit's answer: `label` for `root`, the entries `0xe0`.. `0xe<n-1>`
+/// anchored.
+fn audit(label: &str, root: &str, n: usize) -> String {
+    let a: Vec<String> = (0..n)
+        .map(|i| format!(r#"{{"entry_id":"0xE{i}"}}"#))
+        .collect();
+    format!(
+        r#"{{"label":"{label}","root":"{root}","entries":4,"anchored":[{}]}}"#,
+        a.join(",")
+    )
+}
+
+/// A fake zikaron answering a good scan and audit, and `kit-verify` for `v`.
+fn good_zikaron(v: &[(String, String)]) -> PathBuf {
+    let bin = fake_zikaron();
+    fs::write(bin.join("scan.json"), SCAN_OK).unwrap();
+    fs::write(bin.join("audit.json"), audit("COMPLETE", ROOT, v.len())).unwrap();
+    fs::write(bin.join("kit-verify.json"), records(v, &[])).unwrap();
+    bin
+}
+
 fn verify(bin: &Path, dir: &Path, more: &[&str]) -> Output {
     let mut args = vec![
         "--kit",
@@ -273,30 +307,82 @@ fn verify(bin: &Path, dir: &Path, more: &[&str]) -> Output {
     run("verify-record.sh", Some(bin), &args)
 }
 
+/// A JSON-RPC node on 127.0.0.1 answering `eth_blockNumber` with `head`
+/// (or HTTP 500 for `None`), for `n` requests. Its URL.
+fn node(head: Option<u64>, n: usize) -> String {
+    use std::io::{Read as _, Write as _};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/key-in-path", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for s in l.incoming().take(n) {
+            let mut s = s.unwrap();
+            let mut req = Vec::new();
+            let mut buf = [0u8; 4096];
+            // Headers, then the body by its length.
+            loop {
+                let k = s.read(&mut buf).unwrap();
+                if k == 0 {
+                    break;
+                }
+                req.extend_from_slice(&buf[..k]);
+                let t = String::from_utf8_lossy(&req).to_string();
+                if let Some(end) = t.find("\r\n\r\n") {
+                    let len = t
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if req.len() >= end + 4 + len {
+                        assert!(t.contains("eth_blockNumber"), "{t}");
+                        break;
+                    }
+                }
+            }
+            let (status, body) = match head {
+                Some(h) => (
+                    "200 OK",
+                    format!(r#"{{"jsonrpc":"2.0","id":1,"result":"0x{h:x}"}}"#),
+                ),
+                None => ("500 Internal Server Error", String::new()),
+            };
+            let _ = write!(
+                s,
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    url
+}
+
 #[test]
-fn verify_complete() {
+fn verify_complete_with_the_installers_basis() {
     let (dir, v) = files();
-    let bin = fake_zikaron();
-    fs::write(bin.join("scan.json"), r#"{"fragment":{}}"#).unwrap();
-    fs::write(bin.join("audit.json"), r#"{"label":"COMPLETE"}"#).unwrap();
-    fs::write(bin.join("kit-verify.json"), records(&v, &[])).unwrap();
-    let o = verify(
-        &bin,
-        &dir,
-        &[
-            "--endpoint",
-            "https://a.example",
-            "--endpoint",
-            "https://b.example",
-        ],
-    );
+    let bin = good_zikaron(&v);
+    // Two nodes; the lower head counts, less the margin.
+    let a = node(Some(30_000_100), 1);
+    let b = node(Some(30_000_000), 1);
+    let o = verify(&bin, &dir, &["--endpoint", &a, "--endpoint", &b]);
     let out = text(&o);
     assert!(o.status.success(), "{out}");
+    assert!(out.contains("audit: COMPLETE"), "{out}");
     assert!(out.contains("COMPLETE: every file"), "{out}");
+    assert_eq!(
+        fs::read_to_string(bin.join("basis-seen.json")).unwrap(),
+        INSTALLER_BASIS
+    );
     let c = calls(&bin);
     let lines: Vec<&str> = c.lines().collect();
     assert_eq!(lines.len(), 3, "{c}");
-    assert!(lines[0].starts_with("scan --ledger /k/sulam-releases.zkit --endpoint 1=https://a.example --endpoint 1=https://b.example"), "{c}");
+    assert!(lines[0].starts_with("scan --basis "), "{c}");
+    assert!(
+        lines[0].ends_with(&format!(" --endpoint 1={a} --endpoint 1={b}")),
+        "{c}"
+    );
+    assert!(!lines[0].contains("--ledger"), "{c}");
     assert!(
         lines[1].starts_with(&format!(
             "audit --ledger /k/sulam-releases.zkit --root {ROOT} --fragment "
@@ -310,16 +396,48 @@ fn verify_complete() {
 }
 
 #[test]
-fn verify_sepolia_and_fixtures() {
+fn verify_keys_and_to_block_shape_the_basis() {
     let (dir, v) = files();
-    let bin = fake_zikaron();
-    fs::write(bin.join("kit-verify.json"), records(&v, &[])).unwrap();
+    // As the installer: the root always, the keys lower case, byte order,
+    // no repeats; `--to-block` instead of asking the nodes.
+    let bin = good_zikaron(&v);
+    let upper_root = ROOT.to_uppercase().replacen("0X", "0x", 1);
+    let keys = format!(
+        "{},{upper_root}",
+        KEY2.to_uppercase().replacen("0X", "0x", 1)
+    );
+    let o = verify(
+        &bin,
+        &dir,
+        &[
+            "--keys",
+            &keys,
+            "--to-block",
+            "29999936",
+            "--endpoint",
+            "http://127.0.0.1:9/a",
+            "--endpoint",
+            "http://127.0.0.1:9/b",
+        ],
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(
+        fs::read_to_string(bin.join("basis-seen.json")).unwrap(),
+        INSTALLER_BASIS.replace(
+            &format!("\"senders\":[\"{ROOT}\"]"),
+            &format!("\"senders\":[\"{ROOT}\",\"{KEY2}\"]")
+        )
+    );
+    // Sepolia: its chain, registry and start block.
+    let bin = good_zikaron(&v);
     let o = verify(
         &bin,
         &dir,
         &[
             "--network",
             "sepolia",
+            "--to-block",
+            "11800000",
             "--endpoint",
             "https://a",
             "--endpoint",
@@ -327,42 +445,152 @@ fn verify_sepolia_and_fixtures() {
         ],
     );
     assert!(o.status.success(), "{}", text(&o));
-    assert!(calls(&bin).contains("--endpoint 11155111=https://a"));
-    let bin = fake_zikaron();
-    fs::write(bin.join("kit-verify.json"), records(&v, &[])).unwrap();
-    let o = verify(&bin, &dir, &["--fixture", "/f/rec.json"]);
+    assert!(calls(&bin).contains("--endpoint 11155111=https://a --endpoint 11155111=https://b"));
+    assert_eq!(
+        fs::read_to_string(bin.join("basis-seen.json")).unwrap(),
+        format!(
+            "{{\"chains\":[{{\"chainId\":11155111,\"fromBlock\":11715660,\"registries\":[\"0xc29410b882c4c3b77e33659d2f06ac563e7b08a3\"],\"senders\":[\"{ROOT}\"],\"toBlock\":11800000}}]}}"
+        )
+    );
+    // Bad keys and block numbers are refused before zikaron runs.
+    for bad in [
+        ["--keys", "0x12"],
+        ["--to-block", "-1"],
+        ["--network", "base"],
+    ] {
+        let bin = good_zikaron(&v);
+        let mut more = bad.to_vec();
+        more.extend(["--endpoint", "https://a", "--endpoint", "https://b"]);
+        let o = verify(&bin, &dir, &more);
+        assert_eq!(o.status.code(), Some(2), "{bad:?} {}", text(&o));
+        assert!(calls(&bin).is_empty());
+    }
+}
+
+#[test]
+fn verify_fixtures_carry_their_own_basis() {
+    let (dir, v) = files();
+    let reading = |basis: &str| {
+        format!(r#"{{"ok":true,"singleSource":false,"fragment":{{"anchors":[],"basis":{basis}}}}}"#)
+    };
+    // The recording's basis is this root's on this chain: no --basis.
+    let bin = good_zikaron(&v);
+    fs::write(bin.join("scan.json"), reading(INSTALLER_BASIS)).unwrap();
+    let o = verify(
+        &bin,
+        &dir,
+        &["--fixture", "/f/a.json", "--fixture", "/f/b.json"],
+    );
     assert!(o.status.success(), "{}", text(&o));
-    assert!(calls(&bin).starts_with("scan --ledger /k/sulam-releases.zkit --fixture /f/rec.json"));
+    assert!(calls(&bin).starts_with("scan --fixture /f/a.json --fixture /f/b.json\n"));
+    // And with the block named, it must be the same.
+    let o = verify(
+        &bin,
+        &dir,
+        &["--fixture", "/f/a.json", "--to-block", "29999936"],
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    let o = verify(
+        &bin,
+        &dir,
+        &["--fixture", "/f/a.json", "--to-block", "29999937"],
+    );
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    // Another chain's or another root's recording is refused.
+    for other in [
+        INSTALLER_BASIS.replace("\"chainId\":1,", "\"chainId\":11155111,"),
+        INSTALLER_BASIS.replace(ROOT, KEY2),
+    ] {
+        let bin = good_zikaron(&v);
+        fs::write(bin.join("scan.json"), reading(&other)).unwrap();
+        let o = verify(&bin, &dir, &["--fixture", "/f/a.json"]);
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+        assert!(text(&o).contains("another basis"), "{}", text(&o));
+        assert_eq!(calls(&bin).lines().count(), 1);
+    }
+    // Endpoints and fixtures together: refused.
+    let bin = good_zikaron(&v);
+    let o = verify(
+        &bin,
+        &dir,
+        &["--fixture", "f", "--endpoint", "a", "--endpoint", "b"],
+    );
+    assert_eq!(o.status.code(), Some(2));
+    assert!(calls(&bin).is_empty());
 }
 
 #[test]
 fn verify_refuses_gaps_withdrawn_and_missing() {
     let (dir, v) = files();
-    let ends = ["--endpoint", "https://a", "--endpoint", "https://b"];
-    // The audit is not COMPLETE (GAPS: the copy hides an anchored entry).
-    let bin = fake_zikaron();
-    fs::write(bin.join("audit.json"), r#"{"label":"GAPS"}"#).unwrap();
+    let ends = [
+        "--to-block",
+        "29999936",
+        "--endpoint",
+        "https://a",
+        "--endpoint",
+        "https://b",
+    ];
+    // The audit is GAPS: the copy hides an anchored entry.
+    let bin = good_zikaron(&v);
+    fs::write(bin.join("audit.json"), audit("GAPS", ROOT, 3)).unwrap();
     fs::write(bin.join("audit.exit"), "3").unwrap();
-    fs::write(bin.join("kit-verify.json"), records(&v, &[])).unwrap();
     let o = verify(&bin, &dir, &ends);
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
-    assert!(text(&o).contains("not COMPLETE"));
+    assert!(text(&o).contains("not COMPLETE (GAPS)"), "{}", text(&o));
+    // GAPS even with exit 0 is refused: the label counts, as in record.rs.
+    fs::remove_file(bin.join("audit.exit")).unwrap();
+    let o = verify(&bin, &dir, &ends);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    // COMPLETE, but for another root (or no entry of it).
+    let bin = good_zikaron(&v);
+    fs::write(bin.join("audit.json"), audit("COMPLETE", KEY2, 3)).unwrap();
+    let o = verify(&bin, &dir, &ends);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("no entry of root"), "{}", text(&o));
+    // The scan: not ok, one source, or a failing exit.
+    for (scan, code) in [
+        (r#"{"ok":false,"reason":"E_UNREACHABLE"}"#, "0"),
+        (r#"{"ok":true,"singleSource":true}"#, "0"),
+        (SCAN_OK, "4"),
+    ] {
+        let bin = good_zikaron(&v);
+        fs::write(bin.join("scan.json"), scan).unwrap();
+        fs::write(bin.join("scan.exit"), code).unwrap();
+        let o = verify(&bin, &dir, &ends);
+        assert_eq!(o.status.code(), Some(1), "{scan} {}", text(&o));
+        assert!(
+            text(&o).contains("the chain could not be read"),
+            "{}",
+            text(&o)
+        );
+        assert_eq!(calls(&bin).lines().count(), 1);
+    }
     // A withdrawn file.
-    let bin = fake_zikaron();
+    let bin = good_zikaron(&v);
     let deleted = [(v[2].0.as_str(), r#""deleted":"0xdead""#)];
     fs::write(bin.join("kit-verify.json"), records(&v, &deleted)).unwrap();
     let o = verify(&bin, &dir, &ends);
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     assert!(text(&o).contains("withdrawn by 0xdead"), "{}", text(&o));
     // A file not recorded.
-    let bin = fake_zikaron();
+    let bin = good_zikaron(&v);
     fs::write(bin.join("kit-verify.json"), records(&v[..2], &[])).unwrap();
     let o = verify(&bin, &dir, &ends);
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     assert!(text(&o).contains(&format!("not recorded  {}", v[2].1)));
+    // A record the audit does not list as anchored.
+    let bin = good_zikaron(&v);
+    fs::write(bin.join("audit.json"), audit("COMPLETE", ROOT, 2)).unwrap();
+    let o = verify(&bin, &dir, &ends);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(
+        text(&o).contains(&format!("not anchored  {}", v[2].1)),
+        "{}",
+        text(&o)
+    );
     // One endpoint only; a bad root.
     let bin = fake_zikaron();
-    assert_eq!(verify(&bin, &dir, &ends[..2]).status.code(), Some(2));
+    assert_eq!(verify(&bin, &dir, &ends[..4]).status.code(), Some(2));
     let o = run(
         "verify-record.sh",
         Some(&bin),
@@ -382,10 +610,39 @@ fn verify_refuses_gaps_withdrawn_and_missing() {
 }
 
 #[test]
+fn verify_stops_when_a_node_gives_no_head_and_names_no_url() {
+    let (dir, v) = files();
+    let bin = good_zikaron(&v);
+    let a = node(Some(30_000_000), 1);
+    let b = node(None, 1);
+    let o = verify(&bin, &dir, &["--endpoint", &a, "--endpoint", &b]);
+    let out = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{out}");
+    assert!(
+        out.contains("endpoint 2 of 2 did not give its latest block"),
+        "{out}"
+    );
+    assert!(!out.contains("key-in-path"), "{out}");
+    assert!(calls(&bin).is_empty());
+    // A head before the registry's start block.
+    let bin = good_zikaron(&v);
+    let a = node(Some(1000), 1);
+    let b = node(Some(1000), 1);
+    let o = verify(&bin, &dir, &["--endpoint", &a, "--endpoint", &b]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("before the registry's start block"));
+    assert!(calls(&bin).is_empty());
+}
+
+#[test]
 fn verify_through_the_desktop() {
     let (dir, v) = files();
-    let bin = fake_zikaron();
-    fs::write(bin.join("kit-verify.json"), records(&v, &[])).unwrap();
+    let bin = good_zikaron(&v);
+    fs::write(
+        bin.join("scan.json"),
+        format!(r#"{{"ok":true,"singleSource":false,"fragment":{{"basis":{INSTALLER_BASIS}}}}}"#),
+    )
+    .unwrap();
     // The desktop does not find the second file.
     fs::write(
         bin.join(format!("kit-verify-{}.json", v[0].0)),

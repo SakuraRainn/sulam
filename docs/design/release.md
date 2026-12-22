@@ -114,8 +114,8 @@ Only the authors start a release. Every step can be run again; a step that finds
 3. **CI build.** `.github/workflows/release.yml` runs on `v*` tags only. In `nix develop`: format, Clippy, tests; all programs for both architectures; sulam-split with forge; the manifest, `SHA256SUMS`, `BUILD-INFO.txt`. It fails if sulam-control or sulam-node differ from the pins. It makes a **draft** GitHub release, holds no key, sends no transaction and publishes nothing.
 4. **Rebuild and compare.** `release/rebuild.sh v<ver>` in another fresh clone builds everything again and compares every file with the draft's, byte for byte. Any difference stops the release.
 5. **Record.** In the Zikaron desktop, the author records the files of step 4. `release/record.sh` first lists which ones the ledger already holds, since recording a file twice makes two entries. "Put all on chain": the desktop's card shows the gas; that is the author's yes for this transaction (AGENTS.md, "Do", item 7).
-6. **Export and self-check.** The author exports the whole ledger as one kit (`sulam-releases.zkit`), small files as originals, binaries left out. `release/verify-record.sh` runs the installer's own check against mainnet and must answer `COMPLETE`.
-7. **Publish.** The kit goes on the draft release and on the wiki at `/zikaron/sulam-releases.zkit`; then the author publishes the release. The notes give the root and the commands to check a download with `zikaron`.
+6. **Export and self-check.** The author exports the whole ledger as one kit (`sulam-releases.zkit`), small files as originals, binaries left out. `release/verify-record.sh` runs the same `zikaron` checks as the installer and must answer `COMPLETE`.
+7. **Publish.** The kit goes on the draft release and on the [site](site.md) at `/zikaron/sulam-releases.zkit`; then the author publishes the release. The notes give the root and the commands to check a download with `zikaron`.
 
 The release is public only after it is recorded.
 
@@ -125,7 +125,7 @@ The pins already check each download. The record adds: the files are the ones th
 
 - **Tool.** The `zikaron` command line is pinned in `release-pins.toml` like Eravon (static musl tarballs, checked against their pin before use), and runs with `ZIKARON_DATA` set to an empty folder that is removed afterwards. It is a new download on every role; the reason is AGENTS.md's rule to call a sibling's command line instead of reimplementing its checks.
 - **Constants** compiled in: the release root, chain id 1, the registry and its start block; a separate test root and the Sepolia registry, used only with `--network sepolia`.
-- **Ledger copy:** from the wiki path, or `--record <file>`. It has no pin: signatures and the chain prove it.
+- **Ledger copy:** from the [site](site.md) path, or `--record <file>`. It has no pin: signatures and the chain prove it.
 - **Chain:** two Ethereum mainnet RPC nodes, Zikaron's built-in ones or `[release] rpc_urls`. They learn this server's IP and the root it looks up. Nothing reaches the authors.
 
 Once per run, before any program is replaced: `zikaron scan` (a chain reading from both nodes), then `zikaron audit` of the copy against it, which must be `COMPLETE`, then `zikaron kit-verify` (each record `anchored`, `deleted`). The installer takes the manifest for its own version from the copy. The exact flags are confirmed in the Sepolia rehearsal.

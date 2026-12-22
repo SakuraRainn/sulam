@@ -55,8 +55,8 @@ Sulam 各程序的可复现构建，以及在 Zikaron 中记录每个版本所�
      --endpoint <主网 RPC> --endpoint <另一个主网 RPC>
    ```
 
-   结果必须是 `COMPLETE`。
-7. **发布。** 把记录包放到草稿和 wiki 上，然后发布草稿。
+   它运行与安装程序相同的 `zikaron` 检查，结果必须是 `COMPLETE`。如果发布根已把权限交给另一个密钥，用 `--keys` 给出根的各个密钥（即安装程序的 `RELEASE_KEYS`）。
+7. **发布。** 把记录包放到草稿和[网站](../docs/design/site.zh.md)的 `/zikaron/sulam-releases.zkit`，然后发布草稿。
 
 ## 可复现性
 
