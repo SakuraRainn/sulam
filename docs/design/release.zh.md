@@ -125,14 +125,14 @@ sulam-check 只读清单和 `defaults-<ver>.toml`，从不需要程序文件本�
 
 - **工具。** `zikaron` 命令行像 Eravon 一样固定在 `release-pins.toml` 中（静态 musl 压缩包，使用前对照其固定哈希检查），运行时 `ZIKARON_DATA` 指向一个为此新建、用后删除的空文件夹。它是每种角色都要多下载的一个程序；理由是 AGENTS.md 的规则：调用兄弟项目的命令行，而不是重写它的检查。
 - **编译进去的常量：** 版本根、链 id 1、登记合约及其起始区块；另有一个测试根和 Sepolia 登记合约，只在 `--network sepolia` 时使用。
-- **账本副本：** 来自[网站](site.zh.md)路径，或 `--record <file>`。它没有固定哈希：由签名和链上数据证明。
+- **账本副本：** 来自[网站](site.zh.md)路径，或 `--record <file>`。它没有固定哈希：由签名和链上数据证明。在 Sepolia 上只读取 `--record <file>`，即测试根的账本包：网站上的副本是主网根的账本。
 - **链：** 两个以太坊主网 RPC 节点，用 Zikaron 内置的，或 `[release] rpc_urls`。它们会知道这台服务器的 IP 和它查询的根。不会有任何东西发给作者。
 
 每次运行一次，在替换任何程序之前：`zikaron scan`（从两个节点得到链上读数），然后用它 `zikaron audit` 这份副本，结果必须是 `COMPLETE`，再 `zikaron kit-verify`（每条记录的 `anchored`、`deleted`）。安装程序从副本中取出与自己版本对应的清单。确切的参数在 Sepolia 演练中确认。
 
 - **一致：** 清单已锚定且未撤回，编译进去的 `release-pins.toml` 的哈希与清单相同，每个下载文件的哈希都在其中。Eravon、Xray、Hysteria 和 zikaron 通过固定版本文件一并覆盖。
 - **不一致：** 哈希不同、固定版本文件不同，或版本已撤回（显示其备注）。下载文件被删除，什么也不替换。
-- **无记录：** Sepolia 上使用 `--binaries`，或读不到记录。在 Sepolia 上这只是一条提示。在 Sepolia 以外，它会让第 1 步停下，除非运营者给出 `--no-record-check`；这时本次运行说明一次只检查了固定版本，把这一点记入安装状态，第 11 步再说一遍。
+- **无记录：** Sepolia 上使用 `--binaries` 或没有 `--record`，或读不到记录。在 Sepolia 上这只是一条提示。在 Sepolia 以外，它会让第 1 步停下，除非运营者给出 `--no-record-check`；这时本次运行说明一次只检查了固定版本，把这一点记入安装状态，第 11 步再说一遍。
 
 安装程序自己的 SHA-256 不在清单中时，它会发出警告。这只是警告：被改过的安装程序可以跳过这项检查。对安装程序真正的检查由运营者在运行它之前，用 `zikaron kit-verify` 完成，版本说明里有示例。
 

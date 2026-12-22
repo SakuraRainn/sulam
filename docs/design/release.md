@@ -125,14 +125,14 @@ The pins already check each download. The record adds: the files are the ones th
 
 - **Tool.** The `zikaron` command line is pinned in `release-pins.toml` like Eravon (static musl tarballs, checked against their pin before use), and runs with `ZIKARON_DATA` set to an empty folder that is removed afterwards. It is a new download on every role; the reason is AGENTS.md's rule to call a sibling's command line instead of reimplementing its checks.
 - **Constants** compiled in: the release root, chain id 1, the registry and its start block; a separate test root and the Sepolia registry, used only with `--network sepolia`.
-- **Ledger copy:** from the [site](site.md) path, or `--record <file>`. It has no pin: signatures and the chain prove it.
+- **Ledger copy:** from the [site](site.md) path, or `--record <file>`. It has no pin: signatures and the chain prove it. On Sepolia only `--record <file>` is read, a kit of the test root: the site's copy is the mainnet root's ledger.
 - **Chain:** two Ethereum mainnet RPC nodes, Zikaron's built-in ones or `[release] rpc_urls`. They learn this server's IP and the root it looks up. Nothing reaches the authors.
 
 Once per run, before any program is replaced: `zikaron scan` (a chain reading from both nodes), then `zikaron audit` of the copy against it, which must be `COMPLETE`, then `zikaron kit-verify` (each record `anchored`, `deleted`). The installer takes the manifest for its own version from the copy. The exact flags are confirmed in the Sepolia rehearsal.
 
 - **Matches:** the manifest is anchored and not withdrawn, the compiled-in `release-pins.toml` has the manifest's hash, and each download's hashes are in it. Eravon, Xray, Hysteria and zikaron are covered through the pins file.
 - **Mismatch:** another hash, another pins file, or a withdrawn release (its note shown). The download is deleted and nothing is replaced.
-- **Not recorded:** Sepolia with `--binaries`, or the record cannot be read. On Sepolia this is a note. Off Sepolia it stops step 1 unless the operator gives `--no-record-check`; then the run says once that only the pins were checked, records it in the install state, and step 11 says it again.
+- **Not recorded:** Sepolia with `--binaries` or without `--record`, or the record cannot be read. On Sepolia this is a note. Off Sepolia it stops step 1 unless the operator gives `--no-record-check`; then the run says once that only the pins were checked, records it in the install state, and step 11 says it again.
 
 The installer warns if its own SHA-256 is not in the manifest. Only a warning: a changed installer could skip the check. The real check of the installer is the operator's, before running it, with `zikaron kit-verify`, as the release notes show.
 
