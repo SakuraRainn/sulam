@@ -3,7 +3,7 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "sulam-check: static page that reads the chain (github.io, docs/design/check.md)",
+  "description": "sulam-check: static page that reads the chain (sulamproject.org, docs/design/check.md)",
   "scripts": {
     "dev": "astro dev --host 127.0.0.1",
     "build": "astro build",

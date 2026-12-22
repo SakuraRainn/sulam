@@ -208,7 +208,7 @@ Decided by the user on 2026-12-18.
 | D6 | What is "the 100% refund level"? | The last rung's `buyerBps` is 10000 |
 | D7 | Keep scan results between visits? | No. Memory only in the MVP |
 | D8 | Which libraries? | `@noble/hashes` for keccak-256 and a small ABI decoder of its own |
-| D9 | Where does the page live? | Its own app, `apps/check`, published under `check/` in the wiki's GitHub Pages site |
+| D9 | Where does the page live? | Its own app, `apps/check`, published under `/check/` of the [project site](site.md) |
 | D10 | Link orders to a block explorer? | No. The order address is shown to copy. Splits and recipients may link to an explorer |
 | D11 | What is compared before the first release is recorded? | On Sepolia, the values built from this repository, labelled "Sepolia preview: not a Zikaron record". On the other chains, "could not check" |
 | D12 | Record the check page's own build hash in the release record? | Yes, once releases are recorded, after the MVP |

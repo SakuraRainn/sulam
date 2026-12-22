@@ -12,7 +12,7 @@ Sulam is one monorepo. Its parts fall into five groups by where they run:
 
 | Group | Runs on | Parts |
 |---|---|---|
-| Public static pages | github.io (or any static host) | Wiki, sulam-check |
+| Public static pages | sulamproject.org on GitHub Pages ([site.md](docs/design/site.md)) | Main page, wiki, sulam-check |
 | Operator web app | The operator's control server | Dashboard (buyers), Console (operators) |
 | Checkout | The buyer's device | Eravon app (MVP); Sulam checkout popup later |
 | Servers | The operator's Linux servers | Control server, sulam-node, installer |
@@ -29,8 +29,8 @@ Rust for the core library and everything that runs on servers; TypeScript for th
 ```
 sulam/
 ├── apps/                  # TypeScript
-│   ├── wiki/              # docs, templates, audit checklist (github.io)
-│   ├── check/             # sulam-check: static, reads the chain (github.io)
+│   ├── wiki/              # docs, templates, audit checklist (sulamproject.org, /wiki and /)
+│   ├── check/             # sulam-check: static, reads the chain (sulamproject.org/check)
 │   ├── checkout/          # payment popup (later phase); build hash recorded in Zikaron
 │   └── web/               # buyer dashboard + operator console
 ├── server/                # Rust
@@ -49,6 +49,7 @@ sulam/
 
 Each component has its own design file:
 
+- [Site](docs/design/site.md)
 - [Wiki (`apps/wiki`)](docs/design/wiki.md)
 - [sulam-check (`apps/check`)](docs/design/check.md)
 - [Checkout](docs/design/checkout.md)
