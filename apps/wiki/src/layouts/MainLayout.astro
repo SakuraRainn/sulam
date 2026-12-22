@@ -109,17 +109,6 @@ const alt = languages.find((l) => l.lang !== lang)!;
 
       <section class="guarantees">
         <h2>{isEn ? 'What a Sulam shop promises' : '使用 Sulam 的机场承诺什么'}</h2>
-        <details>
-          <summary>{isEn ? 'All guarantees' : '全部保障'}</summary>
-          <dl>
-            {additional.map(({ name, text }) => (
-              <div>
-                <dt>{name}</dt>
-                <dd>{text}</dd>
-              </div>
-            ))}
-          </dl>
-        </details>
         <dl>
           {promises.map(({ name, text, label, href }) => (
             <div>
@@ -129,6 +118,17 @@ const alt = languages.find((l) => l.lang !== lang)!;
             </div>
           ))}
         </dl>
+        <details>
+          <summary>{isEn ? 'More guarantees' : '更多保障'}</summary>
+          <dl>
+            {additional.map(({ name, text }) => (
+              <div>
+                <dt>{name}</dt>
+                <dd>{text}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
       </section>
 
       <section class="limit">
