@@ -41,7 +41,7 @@ Rules for every agent (and person) that works in this repository.
 1. **No custody.** No Sulam server holds buyers' money or a key that can move revenue.
 2. **No logs of buyers' traffic.** No code records source IPs, connection history, destinations, DNS queries or traffic content (G6), not even in debug logs. Xray and Hysteria run with access logs off.
 3. **No telemetry.** Nothing phones home: no analytics, crash reporting or update pings to the authors.
-4. **No fee to the authors in the split**, and no hidden recipient in it. An author may still earn as a Galeed judge that a seller names in their offers, like any other judge: the fee is quoted in Galeed, shown to the buyer before paying, and paid by Eravon to the judge, outside the split.
+4. **No fee to the authors in the split**, and no hidden recipient in it. An author may still earn as a Galeed judge that a seller names in their offers, like any other judge: the fee is quoted in Galeed, shown to the buyer before paying, and paid by Eravon to the judge, outside the split. An author may also run a guild that audits conformance, under the same rules as any guild: it says openly that an author runs it, publishes every result with its report's hash, failed ones included, and never makes a result depend on a shop naming it as judge.
 5. **No other ways to pay:** no cards, exchanges, hosted wallets, email or social logins; USDC or USDT only in the MVP, one token per shop (G3, G4).
 6. **No buyer addresses** in Sulam's own pages (G1).
 7. **No claim beyond what can be checked.** No-logs is "claimed" or "attested", never a bare "no logs".

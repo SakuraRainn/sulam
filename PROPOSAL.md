@@ -8,7 +8,7 @@ Status: draft · 2026-12-02
 
 Sulam is open-source software for running a **transparent proxy subscription service** (in Chinese, 机场). It runs VLESS and Hysteria 2 nodes, sells subscriptions through Eravon escrow, handles disputes through Galeed judges, and splits revenue automatically and publicly among the people who run the service.
 
-Sulam is a tool, not a service. Its authors publish the code. They do not operate a service or sell subscriptions, and the split pays them nothing. An author may act as a Galeed judge like anyone else; a seller who names them pays that judge's quoted fees, outside the split ([Galeed: judges, guilds and verifiers](#galeed-judges-guilds-and-verifiers)). Anyone who wants to run a service sets it up with Sulam, runs it under their own law, and keeps their share.
+Sulam is a tool, not a service. Its authors publish the code. They do not operate a service or sell subscriptions, and the split pays them nothing. An author may act as a Galeed judge like anyone else; a seller who names them pays that judge's quoted fees, outside the split ([Galeed: judges, guilds and verifiers](#galeed-judges-guilds-and-verifiers)). One author, SakuraRainn, runs Nayotake, a Galeed guild that judges orders and audits conformance. Sulam's software and pages give it no special place. Anyone who wants to run a service sets it up with Sulam, runs it under their own law, and keeps their share.
 
 Every service built with Sulam ships with the same defaults: escrowed payment, a 3-day refund, no activity logs, public accounts, and a fixed donation to the upstream protocols. Each release is recorded in Zikaron, so there is a permanent public record of what the original program is. Anyone can check on chain whether a service has kept the defaults. Independent Galeed guilds test whether its servers run the program as published, and a judge decides whether any deviation breaks Sulam's principles.
 
@@ -28,7 +28,7 @@ Existing panel software for 机场 ([Prior art](#prior-art)) makes running a ser
 
 | Role | Who | What they do |
 |---|---|---|
-| **Authors** | Sulam's developers | Write and publish the software. Operate no service and get nothing from the split. May act as a Galeed judge, paid only that judge's quoted fees. |
+| **Authors** | Sulam's developers | Write and publish the software. Operate no service and get nothing from the split. May act as a Galeed judge or run a guild, paid only the fees it quotes. |
 | **Operator** | Whoever sets up a service | Publishes plans, runs the operator console, handles abuse and legal requests, and is responsible under their own law. |
 | **Contributors** | The operator plus anyone who runs nodes or support for the service | Receive a fixed share of released revenue through the split contract. |
 | **Buyer** | Anyone with a self-custody wallet | Pays, uses the subscription, and can ask for a refund or raise a dispute. |
