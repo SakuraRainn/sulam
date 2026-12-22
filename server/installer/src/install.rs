@@ -331,6 +331,17 @@ pub fn run_with<E: Into<Stop>>(
             )
         })?;
     }
+    // A changed [[judges]] list (docs/design/installer.md#a-changed-judges-list),
+    // before step 9 or `sulam plan add` signs offers with the table.
+    if Step::for_role(ctx.state.role()).contains(&Step::Judges) && ctx.state.is_done(Step::Judges) {
+        seller::judges::recheck(&mut ctx).map_err(|e| {
+            format!(
+                "{} failed while applying the [[judges]] of sulam.toml: {e}\nFix the cause, \
+                 then run `sulam install --resume`.",
+                Step::Judges
+            )
+        })?;
+    }
     for &step in Step::for_role(ctx.state.role()) {
         if ctx.state.is_done(step) {
             sulam_core::outln!("{step}: done earlier.");
@@ -894,8 +905,11 @@ mod tests {
     /// install never reached the control config, as every step was done.
     #[test]
     fn a_changed_rpc_url_runs_steps_10_and_11_again_and_is_recorded() {
-        let was = format!("{P100}{RPC_A}");
-        let now = format!("{P100}{RPC_B}");
+        // An unattended install lists its judges: every run applies them.
+        let judges =
+            "[[judges]]\naddress = \"0x4444444444444444444444444444444444444444\"\nlabel = \"J\"\n";
+        let was = format!("{P100}{RPC_A}{judges}");
+        let now = format!("{P100}{RPC_B}{judges}");
         for unattended in [false, true] {
             let (ran, saved) = rerun_with_settings(
                 &format!("restart-rpc-{unattended}"),
@@ -1301,6 +1315,102 @@ mod tests {
                 assert!(e.contains("checking the payout address again"), "{e}");
                 assert!(e.contains("not to the split"), "{e}");
                 assert!(ran.is_empty(), "{ran:?}");
+            }
+        }
+    }
+
+    /// A changed [[judges]] list is applied before the steps left run, and
+    /// stops the run when it cannot be.
+    #[test]
+    fn a_later_run_applies_a_changed_judges_list_before_any_step() {
+        use crate::seller::testing::{World, runner};
+        const J: &str = "0x4444444444444444444444444444444444444444";
+        const K: &str = "0x6666666666666666666666666666666666666666";
+        let list = |a: &[&str]| {
+            let rows: Vec<String> = a
+                .iter()
+                .map(|a| format!(r#"{{"address":"{a}","kind":"judge","label":"x"}}"#))
+                .collect();
+            format!(
+                r#"{{"ok":true,"candidates":[{}],"rows":[]}}"#,
+                rows.join(",")
+            )
+        };
+        for (tag, add_exit) in [("install-judges-add", 0), ("install-judges-refused", 1)] {
+            let w = World::new(tag, true);
+            let root = w.t.root();
+            let bin = root.path(paths::BIN_DIR);
+            std::fs::create_dir_all(&bin).unwrap();
+            std::os::unix::fs::symlink(&w.fake.seat.bin, bin.join("eravon")).unwrap();
+            let cfg = w.t.0.join("sulam.toml");
+            std::fs::write(
+                &cfg,
+                format!(
+                    "[[judges]]\naddress = \"{J}\"\nlabel = \"A\"\n[[judges]]\naddress = \"{K}\"\nlabel = \"B\"\n"
+                ),
+            )
+            .unwrap();
+            w.fake.answer("seller-candidate-list.1", &list(&[J]), 0);
+            w.fake.answer("seller-candidate-list", &list(&[J, K]), 0);
+            w.fake.answer(
+                "seller-candidate-add",
+                if add_exit == 0 {
+                    r#"{"ok":true}"#
+                } else {
+                    r#"{"ok":false,"reason":"E_V_STATE","detail":"x"}"#
+                },
+                add_exit,
+            );
+            w.fake.answer(
+                "seller-candidate-show",
+                &format!(
+                    r#"{{"ok":true,"address":"{J}","kind":"judge","label":"A","detail":{{"judge":{{"accepting":true,"selectable":true,"needsResign":false,"resignItems":[],"quotes":[{{"token":"{}","usable":true,"cells":{{}}}}],"ledger":{{"ok":true,"inLineage":true,"amanahFound":true,"unadded":[]}}}}}}}}"#,
+                    sulam_core::Token::Usdc.address(Network::Sepolia)
+                ),
+                0,
+            );
+            let mut state = w.state(true);
+            state.config = Some(cfg);
+            for s in [
+                Step::Download,
+                Step::System,
+                Step::Tls,
+                Step::SellerKey,
+                Step::Funding,
+                Step::Split,
+                Step::Opening,
+                Step::Judges,
+            ] {
+                state.mark_done(s);
+            }
+            state.seller.judges = Some(
+                crate::seller::judges::records(
+                    &Config::parse(&format!("[[judges]]\naddress = \"{J}\"\nlabel = \"A\"\n"))
+                        .unwrap()
+                        .judges,
+                )
+                .unwrap(),
+            );
+            let mut r = runner();
+            let mut ran = Vec::new();
+            let res = run(state, &root, &mut r, no_reapply, |s, _| {
+                ran.push(s);
+                Ok(())
+            });
+            let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+            if add_exit == 0 {
+                res.unwrap();
+                assert_eq!(ran.first(), Some(&Step::Plan));
+                assert_eq!(saved.seller.judges.unwrap().len(), 2);
+            } else {
+                let e = res.unwrap_err();
+                assert!(
+                    e.starts_with("Step 8 (Judges) failed while applying"),
+                    "{e}"
+                );
+                assert!(e.contains("seller-candidate-add"), "{e}");
+                assert!(ran.is_empty(), "{ran:?}");
+                assert_eq!(saved.seller.judges.unwrap().len(), 1);
             }
         }
     }

@@ -123,6 +123,12 @@ pub fn missing(state: &State, config: &Config, root: &Root) -> Vec<String> {
     }
     if runs(Step::Judges) && config.judges.is_empty() {
         out.push("[[judges]] (step 8: at least one judge or guild; there is no default)".into());
+    } else if Step::for_role(role).contains(&Step::Judges)
+        && state.is_done(Step::Judges)
+        && config.judges.is_empty()
+    {
+        // Every run applies the file's list (seller::judges::recheck).
+        out.push(crate::seller::judges::EMPTY.into());
     }
     if role != Role::Node
         && runs(Step::Start)
@@ -268,7 +274,16 @@ rpc_urls = [\"https://rpc.example.org/KEY\"]
             m.contains("rpc_urls") && m.contains("confirm_transactions"),
             "{m}"
         );
-        assert!(!m.contains("judges") && !m.contains("accept_terms"), "{m}");
+        assert!(!m.contains("accept_terms"), "{m}");
+        // Step 8 is done, but every run applies the file's [[judges]]: an
+        // empty list is refused, as a shop keeps at least one.
+        assert!(m.contains("step 8 is done"), "{m}");
+        let judged = Config::parse(
+            "[[judges]]\naddress = \"0x00000000000000000000000000000000000000e1\"\nlabel = \"j\"\n",
+        )
+        .unwrap();
+        let m = missing(&s, &judged, &t.root()).join("\n");
+        assert!(!m.contains("judges"), "{m}");
         // Endpoints a former step 10 wrote into the control config count.
         let cfg = t.root().path(paths::CONTROL_CONFIG);
         std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();

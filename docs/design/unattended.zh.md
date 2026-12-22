@@ -16,6 +16,7 @@
 
 - 在第 0 步之前，安装程序按该角色要运行的每一步检查 `sulam.toml`，一次列出所有缺少的回答，然后停止。不做任何改动。
 - 需要的回答：`acme.accept_terms = true`、`[[split.contributors]]`、`[[judges]]`、`[control] rpc_urls`，以及 `install.confirm_transactions = false`。只有服务器上已有旧版卖家主目录时，才需要 `eravon.upgrade`。
+- 第 8 步完成后仍需要 `[[judges]]`：每次运行都会应用文件里的列表（[修改过的判官列表](installer.zh.md#修改过的判官列表)）。列表为空会被拒绝，因为店铺至少要保留一位判官或一个行会。
 - `accept_terms` 和 `confirm_transactions = false` 是所有者本人的同意。安装程序按文件中所写记录它们，与现在相同，从不自己设置。
 - 有终端时也可以用 `--unattended`，它仍然不提问。
 

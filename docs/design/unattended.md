@@ -16,6 +16,7 @@ The installer prints this before step 0, and step 11 prints it again. After the 
 
 - Before step 0, the installer checks `sulam.toml` against every step the role runs and lists every missing answer at once, then stops. Nothing is changed.
 - The answers it needs: `acme.accept_terms = true`, `[[split.contributors]]`, `[[judges]]`, `[control] rpc_urls`, and `install.confirm_transactions = false`. `eravon.upgrade` is needed only on a server with an older seller home.
+- `[[judges]]` stays needed after step 8: every run applies the file's list ([A changed judges list](installer.md#a-changed-judges-list)). An empty one is refused, as a shop keeps at least one judge or guild.
 - `accept_terms` and `confirm_transactions = false` are the owner's own yes. The installer records them as given in the file, as it does today. It never sets them itself.
 - `--unattended` with a terminal is allowed. It still asks nothing.
 
