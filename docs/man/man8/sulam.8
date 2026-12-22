@@ -44,7 +44,7 @@ Off Sepolia, install even when the release record cannot be read. Only the pins 
 .B \-\-resume
 Reuse the recorded role, network, token choice and configuration. Omit these options. A completed install can also refresh system files.
 .IP
-Each run reads sulam.toml again. If a setting that step 10 writes has changed since step 10 last ran, the installer names the table and runs steps 10 and 11 again. Step 10 sends no transaction then, and leaves sending on or off as the operator set it. Changed plans follow their own rule: a published plan cannot change, so it needs a new ID.
+Each run reads sulam.toml again. If a setting that step 10 writes has changed since step 10 last ran, the installer names the table and runs steps 10 and 11 again. Step 10 sends no transaction then, and leaves sending on or off as the operator set it. Changed plans follow their own rule: a published plan cannot change, so it needs a new ID. A changed [[judges]] list is applied: a new judge or guild is added and checked, and one taken out is removed, unless a plan on sale names it. Plans on sale keep the judges they were signed with.
 .IP
 On a control server from before the seller\-key helper, \-\-resume first moves the Eravon data root and machine mark to /var/lib/sulam/eravon and gives them to the sulam\-eravon user. The control server is stopped during the move. If both the old and the new place hold a data root, the run stops and moves nothing.
 .TP
