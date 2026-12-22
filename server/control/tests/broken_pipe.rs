@@ -12,6 +12,34 @@ use common::*;
 use serde_json::json;
 use sulam_control::runas::{self, Action, Kind};
 
+/// The `sulam-control` binary Cargo built for this test. Cargo names it in
+/// `CARGO_BIN_EXE_sulam-control`, when it compiles the test and when it runs it.
+/// A variable whose name holds a `-` can be lost on the way: rustc runs
+/// through .cargo/remap-paths.sh, a `/bin/sh` script, and dash (Ubuntu's
+/// `/bin/sh`) drops such names. So the binary is also looked for where
+/// Cargo puts it: next to this test's `deps` folder. With none, the test
+/// fails; it never passes without running the binary.
+fn bin() -> std::path::PathBuf {
+    if let Some(p) = option_env!("CARGO_BIN_EXE_sulam-control") {
+        return p.into();
+    }
+    if let Some(p) = std::env::var_os("CARGO_BIN_EXE_sulam-control") {
+        return p.into();
+    }
+    let exe = std::env::current_exe().expect("this test's own path");
+    let near = exe
+        .parent()
+        .and_then(std::path::Path::parent)
+        .map(|dir| dir.join("sulam-control"));
+    match near {
+        Some(p) if p.is_file() => p,
+        _ => panic!(
+            "no sulam-control binary: CARGO_BIN_EXE_sulam-control is not set and {near:?} is not a file (next to {})",
+            exe.display()
+        ),
+    }
+}
+
 /// Whether admin commands run in this process here: not on a machine with
 /// a `sulam` user (unless this is it), and not as root (which would start
 /// the command again as `sulam`).
@@ -46,7 +74,7 @@ fn setup(tag: &str) -> (std::path::PathBuf, std::thread::JoinHandle<()>) {
 }
 
 fn queue(config: &std::path::Path) -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_sulam-control"));
+    let mut c = Command::new(bin());
     c.arg("--config")
         .arg(config)
         .arg("queue")

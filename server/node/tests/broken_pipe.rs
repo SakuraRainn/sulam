@@ -4,11 +4,39 @@
 
 use std::process::{Command, Stdio};
 
+/// The `sulam-node` binary Cargo built for this test. Cargo names it in
+/// `CARGO_BIN_EXE_sulam-node`, when it compiles the test and when it runs it.
+/// A variable whose name holds a `-` can be lost on the way: rustc runs
+/// through .cargo/remap-paths.sh, a `/bin/sh` script, and dash (Ubuntu's
+/// `/bin/sh`) drops such names. So the binary is also looked for where
+/// Cargo puts it: next to this test's `deps` folder. With none, the test
+/// fails; it never passes without running the binary.
+fn bin() -> std::path::PathBuf {
+    if let Some(p) = option_env!("CARGO_BIN_EXE_sulam-node") {
+        return p.into();
+    }
+    if let Some(p) = std::env::var_os("CARGO_BIN_EXE_sulam-node") {
+        return p.into();
+    }
+    let exe = std::env::current_exe().expect("this test's own path");
+    let near = exe
+        .parent()
+        .and_then(std::path::Path::parent)
+        .map(|dir| dir.join("sulam-node"));
+    match near {
+        Some(p) if p.is_file() => p,
+        _ => panic!(
+            "no sulam-node binary: CARGO_BIN_EXE_sulam-node is not set and {near:?} is not a file (next to {})",
+            exe.display()
+        ),
+    }
+}
+
 #[test]
 fn version_into_a_closed_pipe_ends_quietly() {
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
-    let out = Command::new(env!("CARGO_BIN_EXE_sulam-node"))
+    let out = Command::new(bin())
         .arg("version")
         .stdin(Stdio::null())
         .stdout(writer)
