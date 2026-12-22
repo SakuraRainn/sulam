@@ -455,18 +455,102 @@ x86_64 = { url = "", sha256 = "" }
                     assets: vec![],
                 })
             );
-            // The control role stops at its own unpinned program only.
-            let e = pins.resolve(Role::Control, arch).unwrap_err();
-            assert!(e.contains("sulam-control: not pinned yet"), "{e}");
-            assert!(!e.contains("eravon"), "{e}");
+            // The control role needs nothing more than sulam-control's pin.
+            match pins.resolve(Role::Control, arch) {
+                Ok(got) => assert!(is_pinned(&pins, "sulam-control"), "{got:?}"),
+                Err(e) => {
+                    assert!(!is_pinned(&pins, "sulam-control"), "{e}");
+                    assert!(e.contains("sulam-control: not pinned yet"), "{e}");
+                    assert!(!e.contains("eravon"), "{e}");
+                }
+            }
+        }
+    }
+
+    /// Whether the pins file gives `name` a version: Sulam's own programs
+    /// are unpinned between releases and pinned when one is built.
+    fn is_pinned(pins: &Pins, name: &str) -> bool {
+        let v = &pins.0[name].version;
+        v != UNPINNED && !v.is_empty()
+    }
+
+    /// The shipped file with Sulam's own programs set back to UNPINNED, as
+    /// it is between releases.
+    fn with_own_unpinned() -> String {
+        let mut t: toml::Table = toml::from_str(RELEASE_PINS).unwrap();
+        for name in OWN {
+            let mut unpinned = toml::Table::new();
+            unpinned.insert("version".into(), UNPINNED.into());
+            let mut empty = toml::Table::new();
+            empty.insert("url".into(), "".into());
+            empty.insert("sha256".into(), "".into());
+            unpinned.insert("x86_64".into(), empty.clone().into());
+            unpinned.insert("aarch64".into(), empty.into());
+            t.insert(name.into(), unpinned.into());
+        }
+        toml::to_string(&t).unwrap()
+    }
+
+    #[test]
+    fn third_party_programs_are_pinned_and_sulams_own_match_this_version() {
+        // Xray, Hysteria and eravon are pinned on both architectures.
+        // Sulam's own programs are pinned when a release is built, to that
+        // release's version; between releases they are unpinned.
+        let pins = Pins::parse(RELEASE_PINS).unwrap();
+        let version = env!("CARGO_PKG_VERSION");
+        for arch in [Arch::X86_64, Arch::Aarch64] {
+            for name in ["xray", "hysteria", "eravon"] {
+                let p = pins.resolve_one(name, arch).unwrap();
+                assert!(p.url.starts_with("https://github.com/"), "{name}");
+            }
+            let mut unpinned = Vec::new();
+            for name in OWN {
+                if !is_pinned(&pins, name) {
+                    unpinned.push(name);
+                    continue;
+                }
+                let p = pins.resolve_one(name, arch).unwrap();
+                assert_eq!(p.version, version, "{name}");
+                assert!(
+                    p.url.starts_with("https://")
+                        && p.url
+                            .ends_with(&format!("/v{version}/{name}-{version}-linux-{arch}")),
+                    "{name}: {}",
+                    p.url
+                );
+                assert_eq!(p.sha256.len(), 64, "{name}");
+                assert!(p.sha256.bytes().all(|b| b.is_ascii_hexdigit()), "{name}");
+                assert_eq!(p.archive, None, "{name}");
+            }
+            match pins.resolve(Role::All, arch) {
+                Ok(got) => {
+                    assert!(unpinned.is_empty(), "{got:?}");
+                    assert_eq!(got.len(), programs(Role::All).len());
+                }
+                Err(e) => {
+                    // Only Sulam's own unpinned programs are refused.
+                    assert!(e.contains(&format!("role all on {arch}")), "{e}");
+                    let problems: Vec<&str> = e.lines().skip(1).map(str::trim).collect();
+                    assert_eq!(problems.len(), unpinned.len(), "{e}");
+                    for name in unpinned {
+                        let w = format!("{name}: not pinned yet");
+                        assert!(
+                            problems.iter().any(|p| p.starts_with(&w)),
+                            "{w} missing: {e}"
+                        );
+                    }
+                }
+            }
         }
     }
 
     #[test]
-    fn only_sulams_own_programs_are_unpinned() {
-        // Xray, Hysteria and eravon are pinned on both architectures;
-        // Sulam's own programs are pinned when a release is built.
-        let pins = Pins::parse(RELEASE_PINS).unwrap();
+    fn unpinned_own_programs_are_refused_and_nothing_else() {
+        // The shipped pins as they are between releases.
+        let pins = Pins::parse(&with_own_unpinned()).unwrap();
+        for name in OWN {
+            assert!(!is_pinned(&pins, name), "{name}");
+        }
         for arch in [Arch::X86_64, Arch::Aarch64] {
             let e = pins.resolve(Role::All, arch).unwrap_err();
             assert!(e.contains(&format!("role all on {arch}")), "{e}");
@@ -482,10 +566,16 @@ x86_64 = { url = "", sha256 = "" }
                     "{w} missing: {e}"
                 );
             }
-            for name in ["xray", "hysteria", "eravon"] {
-                let p = pins.resolve_one(name, arch).unwrap();
-                assert!(p.url.starts_with("https://github.com/"), "{name}");
-            }
+            // The control role stops at its own unpinned program only.
+            let e = pins.resolve(Role::Control, arch).unwrap_err();
+            assert!(e.contains("sulam-control: not pinned yet"), "{e}");
+            assert!(!e.contains("eravon"), "{e}");
+            let e = pins.resolve(Role::Node, arch).unwrap_err();
+            assert_eq!(e.lines().count(), 2, "{e}");
+            assert!(e.contains("sulam-node: not pinned yet"), "{e}");
+            // Without Sulam's own programs the rest still resolves.
+            let got = pins.resolve_except(Role::All, arch, &OWN).unwrap();
+            assert_eq!(got.len(), programs(Role::All).len() - OWN.len());
         }
     }
 

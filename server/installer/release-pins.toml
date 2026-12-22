@@ -19,14 +19,14 @@
 # own programs are pinned when a release is built (docs/design/release.md).
 
 [sulam-control]
-version = "UNPINNED"
-x86_64 = { url = "", sha256 = "" }
-aarch64 = { url = "", sha256 = "" }
+version = "0.0.1"
+x86_64 = { url = "https://github.com/SakuraRainn/sulam/releases/download/v0.0.1/sulam-control-0.0.1-linux-x86_64", sha256 = "26759349270c9886bd59a0916be348cf8ee26b3288470ad6a0e88f0fd47a4827" }
+aarch64 = { url = "https://github.com/SakuraRainn/sulam/releases/download/v0.0.1/sulam-control-0.0.1-linux-aarch64", sha256 = "af41e1950ca0d61a0d4c7b519589f1332ce5ff370f17b365b68654c34375260a" }
 
 [sulam-node]
-version = "UNPINNED"
-x86_64 = { url = "", sha256 = "" }
-aarch64 = { url = "", sha256 = "" }
+version = "0.0.1"
+x86_64 = { url = "https://github.com/SakuraRainn/sulam/releases/download/v0.0.1/sulam-node-0.0.1-linux-x86_64", sha256 = "b0b8bed5350a0d8a13d22c435181a91cb4016d5678e09d781fdd2ba25a648e40" }
+aarch64 = { url = "https://github.com/SakuraRainn/sulam/releases/download/v0.0.1/sulam-node-0.0.1-linux-aarch64", sha256 = "935aaadf9bd195f1dac02a97037333b9e18119b9b800c84802a0819fc4bb28bb" }
 
 # The eravon command line: Eravon's static musl server archives, approved
 # by the user. Each archive's SHA-256 matches the release's SHA256SUMS.txt;
