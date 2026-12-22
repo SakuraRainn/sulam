@@ -128,7 +128,7 @@ sulam-check 只读清单和 `defaults-<ver>.toml`，从不需要程序文件本�
 - **账本副本：** 来自[网站](site.zh.md)路径，或 `--record <file>`。它没有固定哈希：由签名和链上数据证明。在 Sepolia 上只读取 `--record <file>`，即测试根的账本包：网站上的副本是主网根的账本。
 - **链：** 两个以太坊主网 RPC 节点，用 Zikaron 内置的，或 `[release] rpc_urls`。它们会知道这台服务器的 IP 和它查询的根。不会有任何东西发给作者。
 
-每次运行一次，在替换任何程序之前：`zikaron scan`（从两个节点得到链上读数），然后用它 `zikaron audit` 这份副本，结果必须是 `COMPLETE`，再 `zikaron kit-verify`（每条记录的 `anchored`、`deleted`）。安装程序从副本中取出与自己版本对应的清单。确切的参数在 Sepolia 演练中确认。
+每次运行一次，在替换任何程序之前：`zikaron scan`（从两个节点得到链上读数，读到两者最新区块中较低者之前 64 个区块为止），然后用它 `zikaron audit` 这份副本，结果必须是 `COMPLETE`；只有它列为 `anchored` 的条目才算数。再由 `zikaron kit-verify` 给出每条记录的内容和 `deleted`，并取出小文件。安装程序从副本中取出与自己版本对应的清单。不到 64 个区块（约 13 分钟）之前发出的锚定还读不到：回答会写明读到的最后一个区块。确切的参数在 Sepolia 演练中确认。
 
 - **一致：** 清单已锚定且未撤回，编译进去的 `release-pins.toml` 的哈希与清单相同，每个下载文件的哈希都在其中。Eravon、Xray、Hysteria 和 zikaron 通过固定版本文件一并覆盖。
 - **不一致：** 哈希不同、固定版本文件不同，或版本已撤回（显示其备注）。下载文件被删除，什么也不替换。

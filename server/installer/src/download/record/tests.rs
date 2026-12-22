@@ -62,6 +62,8 @@ struct Fake {
     data_empty: RefCell<Vec<bool>>,
     data_dir: RefCell<Option<PathBuf>>,
     asked: RefCell<usize>,
+    /// An audit answer given as is, instead of one built from `recs`.
+    audit_raw: Option<String>,
 }
 
 impl Fake {
@@ -83,6 +85,7 @@ impl Fake {
             data_empty: RefCell::new(vec![]),
             data_dir: RefCell::new(None),
             asked: RefCell::new(0),
+            audit_raw: None,
         }
     }
 
@@ -99,8 +102,16 @@ impl Fake {
                     .deleted
                     .as_ref()
                     .map_or(String::new(), |d| format!(",\"deleted\":\"{d}\""));
+                // As zikaron 0.2.4 (CLI-SCHEMA.md section 7): `anchored` a
+                // word, `original` "missing" for a file the kit left out.
+                let (anchored, first) = if r.anchored {
+                    ("anchored", ",\"firstAt\":1797979428")
+                } else {
+                    ("notAnchored", "")
+                };
+                let original = if r.file.is_some() { "match" } else { "missing" };
                 format!(
-                    "{{\"anchored\":\"anchored\",\"content\":\"{}\",\"entryId\":\"{}\",\"original\":\"match\"{del}}}",
+                    "{{\"anchored\":\"{anchored}\",\"content\":\"{}\",\"entryId\":\"{}\"{first},\"original\":\"{original}\"{del}}}",
                     r.content, r.id
                 )
             })
@@ -111,6 +122,9 @@ impl Fake {
         )
     }
 }
+
+/// One anchor of an `anchored` row, as the Sepolia rehearsal's audit gave it.
+const ANCHOR: &str = r#"{"blockNumber":12392498,"blockTimestamp":1797979428,"chainId":11155111,"sender":"0xf02625a48fcc2ac6586a7c8e8442f9622d9093b7","tx":"0xe490a5b87acd39d82902be4ee9a91273f19af63096f432f548d0bf14f71c2880"}"#;
 
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.iter()
@@ -144,26 +158,32 @@ impl RecordEnv for Fake {
                 // As zikaron's scan: only senders the basis names are read
                 // (zikaron-v2.md 9.4).
                 let basis = self.basis.borrow().clone().unwrap_or_default();
-                let anchored: Vec<String> = self
+                let (held, not): (Vec<&Rec>, Vec<&Rec>) = self
                     .recs
                     .iter()
-                    .filter(|r| r.anchored && basis.contains(&format!("\"{}\"", r.by)))
-                    .map(|r| format!("{{\"anchors\":[],\"entry_id\":\"{}\"}}", r.id))
+                    .partition(|r| r.anchored && basis.contains(&format!("\"{}\"", r.by)));
+                // The report's shape (zikaron-v2.md 8.6): `anchored` rows
+                // `{entry_id, anchors}`, `unanchored` a list of hex32.
+                let anchored: Vec<String> = held
+                    .iter()
+                    .map(|r| format!("{{\"anchors\":[{ANCHOR}],\"entry_id\":\"{}\"}}", r.id))
                     .collect();
+                let unanchored: Vec<String> = not.iter().map(|r| format!("\"{}\"", r.id)).collect();
                 let code = match label {
                     "COMPLETE" => 0,
                     "GAPS" | "UNPROVEN" => 3,
                     _ => 1,
                 };
-                (
-                    code,
+                let report = self.audit_raw.clone().unwrap_or_else(|| {
                     format!(
-                        "{{\"anchored\":[{}],\"entries\":{},\"label\":\"{label}\",\"root\":\"{}\"}}",
+                        "{{\"anchored\":[{}],\"entries\":{},\"label\":\"{label}\",\"root\":\"{}\",\"unanchored\":[{}]}}",
                         anchored.join(","),
                         self.entries,
-                        self.root
-                    ),
-                )
+                        self.root,
+                        unanchored.join(",")
+                    )
+                });
+                (code, report)
             }
             "kit-verify" => {
                 if let Some(dir) = flag(&args, "--originals-to") {
@@ -572,7 +592,15 @@ fn a_manifest_missing_unanchored_or_for_another_version() {
     let (mut recs, _) = release_recs();
     recs[1].anchored = false;
     let fake = Fake::new(recs);
-    assert!(matches!(read(&fake, &q), Lookup::NotRecorded(w) if w.contains("not anchored")));
+    let got = read(&fake, &q);
+    // It names the last block read: an anchor of the last minutes is not
+    // counted yet (heads 30000000 and 30000010, less HEAD_MARGIN).
+    assert!(
+        matches!(&got, Lookup::NotRecorded(w) if w.contains("not anchored")
+            && w.contains("up to block 29999936")
+            && w.contains("once 64 blocks have passed it")),
+        "{got:?}"
+    );
     // The file taken out is not the one recorded.
     let (mut recs, _) = release_recs();
     recs[1].content = hex(b"other");
@@ -1092,4 +1120,126 @@ fn sepolia_with_a_record_kit_is_checked_against_the_test_root() {
     );
     assert!(r.env.fetches.borrow().is_empty());
     assert_eq!(fs::read_dir(&w.downloads).unwrap().count(), 0);
+}
+
+#[test]
+fn the_audits_anchored_rows_are_read_in_zikarons_shape() {
+    // A row of the Sepolia rehearsal's audit report (zikaron 0.2.4).
+    let id = "0x255e79c54c3ec86a645f80ce7d9ef6c58b01fc50e888f5f591804d5712a4f657";
+    let report: Value = serde_json::from_str(&format!(
+        r#"{{"anchored":[{{"anchors":[{ANCHOR}],"entry_id":"{}"}}],"entries":13,"label":"COMPLETE","unanchored":[]}}"#,
+        id.to_ascii_uppercase().replacen("0X", "0x", 1)
+    ))
+    .unwrap();
+    assert_eq!(anchored_ids(&report), Some(vec![id.to_string()]));
+    let none: Value = serde_json::from_str(r#"{"anchored":[]}"#).unwrap();
+    assert_eq!(anchored_ids(&none), Some(vec![]));
+    // Any other shape is not read as "none anchored".
+    for other in [
+        r#"{"anchored":13}"#,
+        r#"{"anchored":["0x01"]}"#,
+        r#"{"anchored":[{"anchors":[]}]}"#,
+        r#"{"label":"COMPLETE"}"#,
+    ] {
+        let v: Value = serde_json::from_str(other).unwrap();
+        assert_eq!(anchored_ids(&v), None, "{other}");
+    }
+
+    // Through the check: an audit whose `anchored` is a count stops it as
+    // an audit not read, never as a release not anchored.
+    let w = world("rec-shape");
+    let q = query(&w, Network::Base, None, &[]);
+    let (recs, _) = release_recs();
+    let mut fake = Fake::new(recs);
+    fake.audit_raw = Some(format!(
+        r#"{{"anchored":2,"entries":5,"label":"COMPLETE","root":"{ROOT}","unanchored":[]}}"#
+    ));
+    let got = read(&fake, &q);
+    assert!(
+        matches!(&got, Lookup::NotRecorded(w) if w.contains("audit could not be read")),
+        "{got:?}"
+    );
+    assert_eq!(fake.verbs(), ["scan", "audit"]);
+}
+
+#[test]
+fn left_out_originals_do_not_stop_the_check() {
+    // As the Sepolia rehearsal's kit: the programs were left out
+    // (`kit-export --leave-out`), so kit-verify exits 3 with E_RECORDS and
+    // their records say `original: "missing"`. The manifest is still read.
+    let w = world("rec-left-out");
+    let q = query(&w, Network::Base, None, &[]);
+    let (mut recs, pins) = release_recs();
+    let mut program = rec(3, &format!("sulam-node-{VER}-linux-x86_64"), b"program");
+    program.file = None;
+    recs.push(program);
+    let fake = Fake::new(recs);
+    assert!(fake.records_json().contains(r#""original":"missing""#));
+    let Lookup::Recorded(release) = read(&fake, &q) else {
+        panic!()
+    };
+    assert_eq!(release.pins_sha256(), Some(pins.as_str()));
+}
+
+/// The real zikaron and two real nodes, for a read-only check of a kit.
+struct LiveNodes {
+    bin: PathBuf,
+    agent: ureq::Agent,
+}
+
+impl RecordEnv for LiveNodes {
+    fn zikaron(&self, args: &[OsString], data: &Path) -> Result<(i32, Vec<u8>), String> {
+        run_zikaron(&self.bin, args, data)
+    }
+    fn head(&self, url: &str) -> Result<u64, String> {
+        node_head(&self.agent, url)
+    }
+    fn fetch(&self, _: &str, _: &Path) -> Result<(), String> {
+        panic!("fetched")
+    }
+}
+
+/// Opt-in, online and read-only: the whole check of a Sepolia rehearsal
+/// kit against the chain, with the real zikaron 0.2.4 (`SULAM_ZIKARON_DIR`,
+/// as above), the kit in `SULAM_SEPOLIA_KIT`, the version it records in
+/// `SULAM_SEPOLIA_VERSION` and two nodes, comma separated, in
+/// `SULAM_SEPOLIA_RPC`. Nothing is installed or sent.
+#[test]
+fn a_sepolia_rehearsal_kit_reads_as_recorded() {
+    let (Some(kit), Some(version), Some(rpc)) = (
+        std::env::var_os("SULAM_SEPOLIA_KIT"),
+        std::env::var("SULAM_SEPOLIA_VERSION").ok(),
+        std::env::var("SULAM_SEPOLIA_RPC").ok(),
+    ) else {
+        return;
+    };
+    let t = TestDir::new("rec-live");
+    let bin = real_zikaron(&t.0).expect("SULAM_ZIKARON_DIR");
+    let rpc: Vec<String> = rpc.split(',').map(str::to_string).collect();
+    assert_eq!(rpc.len(), 2, "SULAM_SEPOLIA_RPC: two nodes");
+    let downloads = t.0.join("downloads");
+    fs::create_dir_all(&downloads).unwrap();
+    let kit = PathBuf::from(kit);
+    let q = Query {
+        network: Network::Sepolia,
+        version: &version,
+        downloads: &downloads,
+        record_file: Some(&kit),
+        rpc_urls: &rpc,
+    };
+    let env = LiveNodes {
+        bin,
+        agent: crate::download::fetch::agent(),
+    };
+    let got = read_with(&env, &q, trust(Network::Sepolia));
+    let Lookup::Recorded(release) = &got else {
+        panic!("{got:?}")
+    };
+    assert_eq!(release.version, version);
+    assert!(release.pins_sha256().is_some(), "{release:?}");
+    eprintln!(
+        "recorded: sulam-release-{version}.toml, {} files, newer {:?}",
+        release.files.len(),
+        release.newer
+    );
 }
