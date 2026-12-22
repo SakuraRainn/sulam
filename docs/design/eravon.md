@@ -44,6 +44,15 @@ During the 3 days the subscription is capped at 10% of the plan's traffic. The c
 - Sending (`--send true`) only after the operator turns it on. Retries are safe because a repeated send first checks the earlier one (Eravon `CLI-SCHEMA.md` §12).
 - Server programs are static (musl), for x86_64 and aarch64. The installer checks each download's SHA-256 against pinned values ([Setup flow](installer.md#setup-flow)). Until Eravon's server build exists, `eravon` comes from its x86_64 `.deb` (same section).
 
+## One writer per data root
+
+- Eravon locks its data root for one run (`E_STORE_LOCKED`, exit 4; Eravon v0.1.5 `CLI-SCHEMA.md:125`), not for a sequence of runs. Sulam adds its own lock, so that a sequence of the installer's runs is not mixed with the control server's.
+- The lock is an exclusive `flock` on `/var/lib/sulam/eravon/eravon.sulam-lock`, beside the data root, in the helper's 0700 folder: only `sulam-eravon` and root can open it. The file is 0600 and holds nothing; the installer gives it to `sulam-eravon` when it makes it. The lock goes with the open file, so it is released when its holder ends, even if it is killed.
+- Whoever starts `eravon` on the data root takes it. The seller-key helper takes it for each run. The installer takes it for each run, and for each sequence that must not be split: step 7's allowance send and settings, after the yes; step 8's candidate read and adds; a plan's draft (judges read, product saved); a plan's publish and the read of its offer, after the yes (step 9, `sulam plan add`, the hand-back); a published plan's new order limit (read, then set); and the revoke of `sulam plan retire`. The hand-back also stops the control server first.
+- It is never held while the operator is asked something: a sequence takes it after the answer. It is not held while step 5 waits for funds.
+- The helper waits at most 30 seconds for it. Then nothing runs, and the step is tried again on the next pass, as with Eravon's own exit 4. The control server waits 30 seconds longer for the helper's answer.
+- The installer waits at most 330 seconds (one run's timeout and 30 seconds), and says it is waiting for the control server's current Eravon step. Then it stops before the sequence, with nothing of it run; running the command again goes on.
+
 ## Judge check
 
 Sulam does not check a judge itself. It asks Eravon: `seller-candidate-show --candidate <address>` reads one candidate on chain and answers whether a buyer can choose it (`selectable`), the judge's ledger (`ledger.ok`, `ledger.inLineage`) and its quotes by token (`quotes[].token`, `usable`) (Eravon v0.1.5 `crates/eravon-cli/src/deskops/candsview.rs`).

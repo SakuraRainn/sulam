@@ -194,6 +194,15 @@ pub struct Seller {
     /// 10 lists no plan for sale.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plans_wait: bool,
+    /// The judges and guilds last applied to Eravon's candidate table from
+    /// `[[judges]]` (step 8, or a later run when the list changed), sorted
+    /// by address, so a later run sees a change
+    /// (docs/design/installer.md#a-changed-judges-list). `None`: not
+    /// recorded (step 8 not done yet, or done by an installer from before
+    /// this field); the next run that needs it records the table as Eravon
+    /// lists it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judges: Option<Vec<JudgeRecord>>,
     /// The control server's management CA fingerprint (step 10).
     #[serde(default)]
     pub control_ca: Option<String>,
@@ -208,6 +217,22 @@ pub struct Seller {
     /// finishes it without sending its transaction again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_op: Option<PlanOp>,
+}
+
+/// A judge or guild on the candidate table, as Sulam applied it from
+/// `[[judges]]` (step 8). Public facts only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JudgeRecord {
+    /// The address that stands for it in a product's `cands`: the judge's,
+    /// or the one at the end of the guild's pointer; lowercase.
+    pub address: String,
+    /// What `seller-candidate-add --candidate` took: the address, or the
+    /// guild's `galeed:guild:…` pointer; lowercase.
+    pub candidate: String,
+    /// `judge` or `guild`.
+    pub kind: String,
+    pub label: String,
 }
 
 /// A `sulam plan` command under way. What is done is read from the other

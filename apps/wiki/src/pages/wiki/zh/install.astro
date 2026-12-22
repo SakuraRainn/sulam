@@ -135,6 +135,10 @@ import { withBase } from '../../../lib/paths';
     <li>
       Sulam 通过 <b class="zk">Eravon</b> 检查每位判官和每个行会：买家必须能选它；判官在 Galeed 的记录必须读得出，且记有它的地址；它必须在你的代币下给出可用的报价。报价中的各项期限不检查。第 8 步遇到未通过的会停下，控制服务器之后每天再检查一次。
     </li>
+    <li>
+      以后要添加或移除判官，改 <code>sulam.toml</code> 里的 <code>[[judges]]</code>，再运行{' '}
+      <code>sudo sulam install --resume</code>。已在出售的套餐保留签署时的判官；被其中某个套餐列有的判官，要等那个套餐下架后才能移除。
+    </li>
   </ul>
 
   <h2 id="build">构建 Sulam</h2>

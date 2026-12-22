@@ -189,6 +189,12 @@ import { withBase } from '../../lib/paths';
       does not check the quote’s time limits. Step 8 stops on one that fails,
       and the control server checks again once a day.
     </li>
+    <li>
+      To add or remove a judge later, change <code>[[judges]]</code> in{' '}
+      <code>sulam.toml</code> and run <code>sudo sulam install --resume</code>.
+      Plans already on sale keep the judges they were signed with. A judge
+      that one of them names is not removed until that plan is retired.
+    </li>
   </ul>
 
   <h2 id="build">Build Sulam</h2>

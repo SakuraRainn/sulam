@@ -56,6 +56,12 @@ pub struct Session {
 }
 
 impl Session {
+    /// The data root's writer lock for a sequence of runs ([`Seat::hold`]).
+    /// Never across a question to the operator.
+    pub fn hold(&self) -> Result<crate::eravon::Hold, String> {
+        self.seat.hold().map_err(|e| e.to_string())
+    }
+
     /// `eravon <verb>` with the passcode file.
     pub fn call(&self, verb: &str, args: &[(&str, &str)]) -> Result<Value, Fail> {
         self.seat
@@ -113,6 +119,10 @@ pub fn seat(ctx: &mut Ctx) -> Result<Seat, String> {
         home: ctx.root.path(paths::ERAVON_HOME),
         user: Some(user),
         timeout: ERAVON_TIMEOUT,
+        lock: Some(sulam_core::writer_lock::path_for(
+            &ctx.root.path(paths::ERAVON_DATA),
+        )),
+        lock_wait: crate::eravon::WRITER_WAIT,
     })
 }
 
@@ -231,6 +241,7 @@ pub fn said_again(verb: &str, e: &Fail, again: &str) -> String {
         Fail::Refused { exit: 4, .. } => {
             "; Eravon could not reach the chain or its data; try again".into()
         }
+        Fail::Busy(_) => format!(" ({again})"),
         _ if e.name() == "E_VAULT_DEAD" => "; the vault took five wrong passcodes and is locked \
              (../eravon/docs/manual.en.md §3.1); restore it from the recovery words"
             .into(),

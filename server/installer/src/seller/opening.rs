@@ -52,6 +52,9 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    // After the yes, the send and the open settings run as one sequence:
+    // the control server's runs wait (Seat::hold).
+    let mut held = None;
     if calls.is_empty() {
         sulam_core::outln!(
             "  The vault already allows {} {symbol}.",
@@ -69,6 +72,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
             sulam_core::outln!("    {}", describe(c));
         }
         confirm_send(ctx, "Send the vault allowance")?;
+        held = Some(s.hold()?);
         let mut send = args.to_vec();
         send.push(("--send", "true"));
         let sent = s
@@ -98,6 +102,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         ],
     )
     .map_err(|e| said("seller-payways-set", &e))?;
+    drop(held);
     sulam_core::outln!("  \"Open on payment\" is off: paid orders wait for screening.");
     sulam_core::outln!(
         "  Open window: {} days after the buyer signs.",

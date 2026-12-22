@@ -18,7 +18,8 @@
 //! [limits]                     # denial-of-service limits in nftables; 0 = off
 //! syn_per_second = 50          # new TCP connections per second, per source
 //! syn_burst = 200              # ... allowed in a burst above that rate
-//! connections_per_source = 512 # open connections to 443/tcp, per source
+//! connections_per_source = 512 # open connections per source, to 443/tcp
+//!                              # and, apart, to the shop's 8443/tcp
 //!
 //! [install]
 //! confirm_transactions = true  # false: send steps 6–9's transactions unasked
@@ -757,11 +758,12 @@ pub struct Eravon {
 /// for many people (a household, carrier-grade NAT), a browser opens dozens
 /// of connections at once, and VLESS without multiplexing opens one TCP
 /// connection per proxied connection. So: 512 open connections to 443/tcp
-/// per source, which a single flooding host reaches quickly but several busy
-/// users behind one address do not; and 50 new TCP connections per second
-/// per source with a burst of 200, enough for page loads, while cutting a
-/// SYN flood from one source. Floods from spoofed addresses are left to the
-/// kernel's SYN cookies, which per-source limits cannot replace.
+/// per source, and 512 more to the shop's 8443/tcp, which a single flooding
+/// host reaches quickly but several busy users behind one address do not;
+/// and 50 new TCP connections per second per source with a burst of 200,
+/// enough for page loads, while cutting a SYN flood from one source. Floods
+/// from spoofed addresses are left to the kernel's SYN cookies, which
+/// per-source limits cannot replace.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Limits {
@@ -769,7 +771,8 @@ pub struct Limits {
     pub syn_per_second: u32,
     /// Packets allowed in a burst above `syn_per_second`.
     pub syn_burst: u32,
-    /// Open connections to 443/tcp per source address; 0 = no limit.
+    /// Open connections per source address to 443/tcp, and separately to the
+    /// shop's 8443/tcp; 0 = no limit.
     pub connections_per_source: u32,
 }
 

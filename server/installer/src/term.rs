@@ -38,6 +38,11 @@ impl Term for Tty {
     }
 
     fn ask(&mut self, prompt: &str) -> Option<String> {
+        // No one waits on the Eravon data root while the operator types.
+        debug_assert!(
+            !crate::eravon::writer_held(),
+            "asked with the Eravon writer lock held: {prompt}"
+        );
         if !io::stdin().is_terminal() {
             return None;
         }
@@ -114,6 +119,10 @@ impl Term for Scripted {
     /// The answer `<word>` stands for the word whose number the prompt asks
     /// ("Word 7: "), taken from the last secret shown (`  7. word`).
     fn ask(&mut self, prompt: &str) -> Option<String> {
+        assert!(
+            !crate::eravon::writer_held(),
+            "asked with the Eravon writer lock held: {prompt}"
+        );
         self.seen.borrow_mut().asked.push(prompt.to_string());
         self.seen.borrow_mut().log.push(format!("ask:{prompt}"));
         if !self.interactive {

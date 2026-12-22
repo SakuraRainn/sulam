@@ -21,7 +21,19 @@
 //! `E_STORE_MACHINE`).
 //! The environment is cleared but for `PATH`, `HOME` and `LC_ALL=C`, so no
 //! secret can reach it that way.
+//!
+//! One Sulam writer per data root (docs/design/eravon.md, "One writer per
+//! data root"; `sulam_core::writer_lock`): every run takes the data root's
+//! writer lock, which the control server (or its seller-key helper) takes
+//! around each of its own runs, and a sequence of runs that must not be
+//! interleaved with the control server's holds it throughout
+//! ([`Seat::hold`]). While the control server holds it, the installer
+//! waits, at most [`WRITER_WAIT`], saying so once; then it stops with
+//! [`Fail::Busy`] and nothing of the sequence run. The lock is never held
+//! while the operator is asked something: a sequence takes it after the
+//! answer.
 
+use std::cell::RefCell;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -29,6 +41,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
+use sulam_core::writer_lock::{self, WriterLock};
 
 /// How `eravon` answered when it did not affirm.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +59,9 @@ pub enum Fail {
     },
     /// The answer did not read as CLI-SCHEMA.md says.
     BadAnswer(String),
+    /// The control server held the data root's writer lock for longer than
+    /// the wait (seconds). Nothing was run.
+    Busy(u64),
 }
 
 impl Fail {
@@ -59,8 +75,12 @@ impl Fail {
     }
 
     /// Exit 4: Eravon could not answer (a node, a lock); try again later.
+    /// So is a writer lock the control server held too long.
     pub fn unanswered(&self) -> bool {
-        matches!(self, Fail::Refused { exit: 4, .. } | Fail::Spawn(_))
+        matches!(
+            self,
+            Fail::Refused { exit: 4, .. } | Fail::Spawn(_) | Fail::Busy(_)
+        )
     }
 }
 
@@ -86,6 +106,11 @@ impl std::fmt::Display for Fail {
                 Ok(())
             }
             Fail::BadAnswer(e) => write!(f, "eravon's answer did not read: {e}"),
+            Fail::Busy(secs) => write!(
+                f,
+                "the control server has used the Eravon data root for {secs} seconds \
+                 (its writer lock); nothing was run. Run the command again"
+            ),
         }
     }
 }
@@ -103,6 +128,52 @@ pub struct Seat {
     pub user: Option<(u32, u32)>,
     /// Seconds one run may take.
     pub timeout: Duration,
+    /// The data root's writer lock (`sulam_core::writer_lock::path_for`);
+    /// `None` for a data root of its own that no other program uses.
+    pub lock: Option<PathBuf>,
+    /// How long to wait for it ([`WRITER_WAIT`]).
+    pub lock_wait: Duration,
+}
+
+/// The longest the installer waits for the control server's current run:
+/// one run's timeout as the installer writes it to control.json
+/// (`eravon.timeout_secs`), and half a minute.
+pub const WRITER_WAIT: Duration =
+    Duration::from_secs(crate::system::units::ERAVON_TIMEOUT_SECS + 30);
+
+thread_local! {
+    /// The writer locks this thread holds: path, how many [`Hold`]s, lock.
+    static HELD: RefCell<Vec<(PathBuf, usize, WriterLock)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether this thread holds a data root's writer lock: no prompt may wait
+/// for typing then.
+pub fn writer_held() -> bool {
+    HELD.with(|h| !h.borrow().is_empty())
+}
+
+/// A held writer lock ([`Seat::hold`]). Holds nest; the lock is released
+/// when the last one is dropped.
+#[must_use = "the lock is released when this is dropped"]
+pub struct Hold {
+    path: Option<PathBuf>,
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let Some(p) = self.path.take() else {
+            return;
+        };
+        HELD.with(|h| {
+            let mut h = h.borrow_mut();
+            if let Some(i) = h.iter().position(|e| e.0 == p) {
+                h[i].1 -= 1;
+                if h[i].1 == 0 {
+                    h.remove(i);
+                }
+            }
+        });
+    }
 }
 
 impl Seat {
@@ -111,8 +182,57 @@ impl Seat {
     pub fn with_data(&self, data: PathBuf) -> Seat {
         Seat {
             data,
+            lock: None,
             ..self.clone()
         }
+    }
+
+    /// Takes the data root's writer lock for a sequence of runs, waiting at
+    /// most [`Seat::lock_wait`] while the control server holds it (saying
+    /// so once). Taken again in the same thread, it nests. Owned by the
+    /// seat's user, 0600, when the installer makes the file.
+    pub fn hold(&self) -> Result<Hold, Fail> {
+        let Some(path) = &self.lock else {
+            return Ok(Hold { path: None });
+        };
+        let nested = HELD.with(|h| {
+            let mut h = h.borrow_mut();
+            h.iter_mut().find(|e| e.0 == *path).map(|e| e.1 += 1)
+        });
+        if nested.is_some() {
+            return Ok(Hold {
+                path: Some(path.clone()),
+            });
+        }
+        let started = Instant::now();
+        let mut said = false;
+        let lock = loop {
+            match writer_lock::try_take(path, self.user) {
+                Ok(Some(l)) => break l,
+                Ok(None) => {}
+                Err(e) => {
+                    return Err(Fail::Spawn(format!(
+                        "the Eravon writer lock {}: {e}",
+                        path.display()
+                    )));
+                }
+            }
+            if started.elapsed() >= self.lock_wait {
+                return Err(Fail::Busy(self.lock_wait.as_secs()));
+            }
+            if !said {
+                sulam_core::outln!(
+                    "  Waiting for the control server's current Eravon step (at most {} s)…",
+                    self.lock_wait.as_secs()
+                );
+                said = true;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        HELD.with(|h| h.borrow_mut().push((path.clone(), 1, lock)));
+        Ok(Hold {
+            path: Some(path.clone()),
+        })
     }
 
     /// Runs `eravon <verb> --data … --now … [--passcode-file …] <args>`.
@@ -153,6 +273,7 @@ impl Seat {
             all.push((*k).into());
             all.push((*v).into());
         }
+        let _held = self.hold()?;
         let (code, stdout, stderr) = self.exec(&all)?;
         answer(verb, code, &stdout, &stderr)
     }
@@ -280,6 +401,10 @@ pub mod testing {
                     home: root.join("var/lib/sulam/eravon"),
                     user: None,
                     timeout: Duration::from_secs(20),
+                    lock: Some(writer_lock::path_for(
+                        &root.join("var/lib/sulam/eravon/eravon"),
+                    )),
+                    lock_wait: Duration::from_secs(20),
                 },
                 dir,
             }
@@ -415,5 +540,114 @@ mod tests {
         );
         assert!(env.contains("LC_ALL=C"), "{env}");
         assert!(!env.contains("CARGO"), "{env}");
+    }
+
+    /// E6 of the pre-mainnet security review: a run waits while the control
+    /// server holds the data root's writer lock, then runs.
+    #[test]
+    fn a_run_waits_for_the_control_servers_run() {
+        let t = TestDir::new("eravon-writer-wait");
+        let f = Fake::new(&t.0);
+        f.answer("seller-vault-list", r#"{"count":0,"ok":true}"#, 0);
+        let path = f.seat.lock.clone().unwrap();
+        assert_eq!(path, f.seat.data.with_file_name("eravon.sulam-lock"));
+        // The control server's run, in another thread with its own file.
+        let held = writer_lock::try_take(&path, None).unwrap().unwrap();
+        let server = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            drop(held);
+        });
+        let started = Instant::now();
+        f.seat.call("seller-vault-list", &[], None).unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(300));
+        server.join().unwrap();
+        // Released after the run.
+        assert!(!writer_held());
+        assert!(writer_lock::try_take(&path, None).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_lock_held_past_the_wait_stops_with_nothing_run() {
+        let t = TestDir::new("eravon-writer-busy");
+        let mut f = Fake::new(&t.0);
+        f.seat.lock_wait = Duration::from_millis(300);
+        f.answer("seller-fund-setup", r#"{"ok":true}"#, 0);
+        let held = writer_lock::try_take(f.seat.lock.as_ref().unwrap(), None)
+            .unwrap()
+            .unwrap();
+        let e = f.seat.call("seller-fund-setup", &[], None).unwrap_err();
+        assert_eq!(e, Fail::Busy(0));
+        assert!(e.unanswered());
+        assert!(e.to_string().contains("nothing was run"), "{e}");
+        let h = f.seat.hold();
+        assert!(matches!(h, Err(Fail::Busy(_))));
+        assert!(!writer_held());
+        assert!(f.calls().is_empty(), "{:?}", f.calls());
+        // A data root of its own (step 9's scratch root) takes no lock.
+        let scratch = t.0.join("scratch");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let other = f.seat.with_data(scratch);
+        assert!(other.lock.is_none());
+        other.call("seller-fund-setup", &[], None).unwrap();
+        drop(held);
+        // Free again: it runs, and a rerun does what was not done.
+        f.seat.call("seller-fund-setup", &[], None).unwrap();
+    }
+
+    #[test]
+    fn a_sequence_holds_the_lock_between_its_runs() {
+        let t = TestDir::new("eravon-writer-seq");
+        let f = Fake::new(&t.0);
+        f.answer("seller-product-show", r#"{"ok":true}"#, 0);
+        f.answer("seller-product-left", r#"{"ok":true}"#, 0);
+        let path = f.seat.lock.clone().unwrap();
+        let free = |p: &Path| {
+            let p = p.to_path_buf();
+            std::thread::spawn(move || writer_lock::try_take(&p, None).unwrap().is_some())
+                .join()
+                .unwrap()
+        };
+        {
+            let _seq = f.seat.hold().unwrap();
+            assert!(writer_held());
+            f.seat.call("seller-product-show", &[], None).unwrap();
+            // Between the two runs the control server cannot start one.
+            assert!(!free(&path));
+            // Holds nest without waiting on themselves.
+            let inner = f.seat.hold().unwrap();
+            f.seat.call("seller-product-left", &[], None).unwrap();
+            drop(inner);
+            assert!(!free(&path));
+        }
+        assert!(!writer_held());
+        assert!(free(&path));
+    }
+
+    #[test]
+    fn the_lock_file_is_the_seat_users_and_private() {
+        use std::os::unix::fs::MetadataExt;
+        let t = TestDir::new("eravon-writer-mode");
+        let mut f = Fake::new(&t.0);
+        // The installer runs as root and gives the file to the helper's
+        // user; here the test's own user stands for it.
+        let me = std::fs::metadata(&t.0).unwrap();
+        f.seat.user = Some((me.uid(), me.gid()));
+        f.answer("seller-vault-list", r#"{"count":0,"ok":true}"#, 0);
+        f.seat.call("seller-vault-list", &[], None).unwrap();
+        let m = std::fs::symlink_metadata(f.seat.lock.as_ref().unwrap()).unwrap();
+        assert!(m.file_type().is_file());
+        assert_eq!(m.mode() & 0o7777, 0o600);
+        assert_eq!((m.uid(), m.gid()), (me.uid(), me.gid()));
+        assert_eq!(m.len(), 0, "it holds nothing");
+    }
+
+    #[test]
+    #[should_panic(expected = "asked with the Eravon writer lock held")]
+    fn no_question_is_asked_with_the_lock_held() {
+        use crate::term::Term as _;
+        let t = TestDir::new("eravon-writer-ask");
+        let f = Fake::new(&t.0);
+        let _seq = f.seat.hold().unwrap();
+        crate::term::Scripted::new(&["y"]).yes("Send it");
     }
 }
