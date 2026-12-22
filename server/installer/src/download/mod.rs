@@ -676,8 +676,8 @@ mod tests {
         }
     }
 
-    /// The real check, which with no root pinned reads nothing: on Sepolia
-    /// a note, elsewhere a stop.
+    /// The real check, which reads nothing here: off Sepolia no root is
+    /// pinned (a stop), and on Sepolia no `--record` kit is given (a note).
     const NO_NET: ZikaronRecord<Untouched> = ZikaronRecord { env: Untouched };
 
     /// A release record whose manifest names this installer's pins and the
@@ -894,6 +894,55 @@ mod tests {
         );
         assert!(e.is_ok());
         assert_eq!(ctx.state.record_unchecked, None);
+    }
+
+    #[test]
+    fn on_sepolia_without_record_the_note_names_the_missing_kit_and_a_kit_is_held() {
+        let t = TestDir::new("dl-sepolia-kit");
+        let root = t.root();
+        let mut ctx = ctx_on(&root, Network::Sepolia);
+        let all = Pins::parse(RELEASE_PINS).unwrap();
+        // No --record: the real check reads nothing (Untouched panics if it
+        // did) and step 1 goes on with the pins only.
+        let got = check_record(&mut ctx, &all, &NO_NET, false, None).unwrap();
+        assert!(matches!(got, Checked::PinsOnly));
+        assert_eq!(ctx.state.record_unchecked, None);
+        // --binaries: pins only, the record not even asked.
+        let got = check_record(&mut ctx, &all, &Says(Lookup::Withdrawn(None)), true, None);
+        assert!(matches!(got, Ok(Checked::PinsOnly)));
+        // With a kit of the test root, what it says holds as on mainnet.
+        ctx.record.file = Some(t.0.join("test.zkit"));
+        let e = check_record(&mut ctx, &all, &Says(Lookup::Withdrawn(None)), false, None)
+            .err()
+            .expect("refused");
+        assert!(
+            e.starts_with(&format!("release {VERSION} was withdrawn")),
+            "{e}"
+        );
+        let e = check_record(
+            &mut ctx,
+            &all,
+            &Says(Lookup::Refused("(zikaron audit: GAPS)".into())),
+            false,
+            None,
+        )
+        .err()
+        .expect("refused");
+        assert!(e.contains("GAPS"), "{e}");
+        let wrong = Release {
+            version: VERSION.into(),
+            files: vec![record::FileHash {
+                name: format!("release-pins-{VERSION}.toml"),
+                sha256: "0".repeat(64),
+            }],
+            newer: None,
+        };
+        let e = check_record(&mut ctx, &all, &Says(Lookup::Recorded(wrong)), false, None)
+            .err()
+            .expect("refused");
+        assert!(e.contains("are not the ones release"), "{e}");
+        let got = check_record(&mut ctx, &all, &Agrees(vec![]), false, None).unwrap();
+        assert!(matches!(got, Checked::Recorded(_)));
     }
 
     #[test]
