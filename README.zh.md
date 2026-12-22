@@ -12,8 +12,8 @@
 
 | 路径 | 内容 | 语言 |
 |---|---|---|
-| `apps/wiki` | 文档和模板（github.io） | TypeScript |
-| `apps/check` | sulam-check（github.io） | TypeScript |
+| `apps/wiki` | 主页、文档和模板（sulamproject.org） | TypeScript |
+| `apps/check` | sulam-check（sulamproject.org/check） | TypeScript |
 | `apps/web` | 买家控制面板与运营者管理后台 | TypeScript |
 | `apps/checkout` | 收银台弹窗（后期阶段） | TypeScript |
 | `server/control` | 控制服务器 | Rust |

@@ -109,8 +109,9 @@ export const WIKI_PAGES: WikiPageMeta[] = [
   },
 ];
 
+// The wiki lives under /wiki/ of the project site (docs/design/site.md).
 export function pageHref(lang: Lang, slug: PageSlug): string {
-  const prefix = lang === 'en' ? '' : 'zh/';
+  const prefix = lang === 'en' ? 'wiki/' : 'wiki/zh/';
   const tail = slug === 'index' ? '' : `${slug}/`;
   return withBase(`${prefix}${tail}`);
 }

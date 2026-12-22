@@ -37,4 +37,4 @@ chmod +x sulam sulam-control sulam-node
 ./sulam install --role all --network sepolia --config sulam.toml --binaries .
 ```
 
-The install guide: https://sakurarainn.github.io/sulam/install/
+The install guide: https://sulamproject.org/wiki/install/

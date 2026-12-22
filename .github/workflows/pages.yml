@@ -1,4 +1,4 @@
-name: Deploy the wiki and sulam-check to GitHub Pages
+name: Deploy the site (main page, wiki, sulam-check) to GitHub Pages
 
 on:
   push:
@@ -45,7 +45,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build wiki
+      # apps/wiki builds the main page at / and the wiki under wiki/
+      # (docs/design/site.md).
+      - name: Build main page and wiki
         env:
           SITE_URL: ${{ vars.WIKI_SITE_URL || steps.pages.outputs.origin }}
           BASE_PATH: ${{ vars.WIKI_BASE_PATH || steps.pages.outputs.base_path || '/' }}

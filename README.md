@@ -12,8 +12,8 @@ Open-source software for running a transparent proxy subscription service: escro
 
 | Path | What | Language |
 |---|---|---|
-| `apps/wiki` | Docs and templates (github.io) | TypeScript |
-| `apps/check` | sulam-check (github.io) | TypeScript |
+| `apps/wiki` | Main page, docs and templates (sulamproject.org) | TypeScript |
+| `apps/check` | sulam-check (sulamproject.org/check) | TypeScript |
 | `apps/web` | Buyer dashboard and operator console | TypeScript |
 | `apps/checkout` | Checkout popup (later phase) | TypeScript |
 | `server/control` | Control server | Rust |

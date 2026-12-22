@@ -12,7 +12,7 @@ Sulam 是一个 monorepo。按运行位置，各部分分为五组：
 
 | 分组 | 运行在 | 组成部分 |
 |---|---|---|
-| 公开静态页面 | github.io（或任何静态托管） | Wiki、sulam-check |
+| 公开静态页面 | sulamproject.org，托管在 GitHub Pages（[site.zh.md](docs/design/site.zh.md)） | 主页、Wiki、sulam-check |
 | 运营者网页应用 | 运营者的控制服务器 | 控制面板（买家）、管理后台（运营者） |
 | 收银台 | 买家的设备 | Eravon 应用（MVP）；Sulam 收银台弹窗日后再做 |
 | 服务器 | 运营者的 Linux 服务器 | 控制服务器、sulam-node、安装程序 |
@@ -29,8 +29,8 @@ Sulam 是一个 monorepo。按运行位置，各部分分为五组：
 ```
 sulam/
 ├── apps/                  # TypeScript
-│   ├── wiki/              # 文档、模板、审计清单（github.io）
-│   ├── check/             # sulam-check：静态页面，读取链上数据（github.io）
+│   ├── wiki/              # 文档、模板、审计清单（sulamproject.org，/wiki 和 /）
+│   ├── check/             # sulam-check：静态页面，读取链上数据（sulamproject.org/check）
 │   ├── checkout/          # 支付弹窗（后期阶段）；构建哈希记录在 Zikaron
 │   └── web/               # 买家控制面板 + 运营者管理后台
 ├── server/                # Rust
@@ -49,6 +49,7 @@ sulam/
 
 每个组件都有自己的设计文件：
 
+- [网站](docs/design/site.zh.md)
 - [Wiki（`apps/wiki`）](docs/design/wiki.zh.md)
 - [sulam-check（`apps/check`）](docs/design/check.zh.md)
 - [收银台](docs/design/checkout.zh.md)
