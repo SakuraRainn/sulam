@@ -11,6 +11,9 @@ on:
       - "pnpm-workspace.yaml"
       - "pnpm-lock.yaml"
       - ".github/workflows/pages.yml"
+      # Files outside apps/ that the tests below read.
+      - "release/defaults.toml"
+      - "server/installer/assets/sulam-split.initcode.hex"
   workflow_dispatch:
 
 permissions:
@@ -44,6 +47,16 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # A failing test stops the build, and so the deploy (it needs build).
+      # The anvil tests of sulam-check skip themselves here: the runner has
+      # no anvil or forge (apps/check/test/anvil.test.ts); they run in
+      # `nix develop`.
+      - name: Test main page and wiki
+        run: pnpm --filter @sulam/wiki test
+
+      - name: Test sulam-check
+        run: pnpm --filter @sulam/check test
 
       # apps/wiki builds the main page at / and the wiki under wiki/
       # (docs/design/site.md).

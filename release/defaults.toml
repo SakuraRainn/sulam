@@ -8,6 +8,9 @@
 #   server/installer/src/release_defaults.rs
 #   server/control/tests/release_defaults.rs
 #   server/node/src/xray.rs and server/node/src/hysteria.rs, `release_defaults`
+# sulam-check's release values are held the same way, by a test that reads
+# this file (no include_str! in TypeScript):
+#   apps/check/test/release-defaults.test.ts
 format = "sulam.defaults/1"
 
 # G2: the donation to the upstream maintainers. At least this many basis
