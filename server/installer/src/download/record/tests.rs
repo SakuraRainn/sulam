@@ -258,24 +258,31 @@ fn read(fake: &Fake, q: &Query) -> Lookup {
     read_with(fake, q, trusting(ROOT, &[ROOT], MAINNET))
 }
 
+/// A world that must not be touched.
+struct Panics;
+
+impl RecordEnv for Panics {
+    fn zikaron(&self, _: &[OsString], _: &Path) -> Result<(i32, Vec<u8>), String> {
+        panic!("ran")
+    }
+    fn head(&self, _: &str) -> Result<u64, String> {
+        panic!("asked")
+    }
+    fn fetch(&self, _: &str, _: &Path) -> Result<(), String> {
+        panic!("fetched")
+    }
+}
+
 #[test]
 fn with_no_root_pinned_nothing_is_read() {
-    struct Panics;
-    impl RecordEnv for Panics {
-        fn zikaron(&self, _: &[OsString], _: &Path) -> Result<(i32, Vec<u8>), String> {
-            panic!("ran")
-        }
-        fn head(&self, _: &str) -> Result<u64, String> {
-            panic!("asked")
-        }
-        fn fetch(&self, _: &str, _: &Path) -> Result<(), String> {
-            panic!("fetched")
-        }
-    }
     let w = world("rec-noroot");
     let z = ZikaronRecord { env: Panics };
     assert_eq!(
-        z.read(&query(&w, Network::Sepolia, None, &[])),
+        read_with(
+            &Panics,
+            &query(&w, Network::Sepolia, None, &[]),
+            trusting("", &[], SEPOLIA)
+        ),
         Lookup::NotRecorded("Sulam's releases are not recorded in Zikaron yet".into())
     );
     for n in [Network::Base, Network::OpMainnet, Network::EthereumMainnet] {
@@ -314,10 +321,17 @@ fn the_roots_and_chains_are_the_designs() {
             11_715_660
         )
     );
-    // No release identity exists yet: both roots are empty, so no network
-    // but Sepolia installs without --no-record-check.
-    assert!(RELEASE_ROOT.is_empty() && SEPOLIA_TEST_ROOT.is_empty());
-    assert!(RELEASE_KEYS.is_empty() && SEPOLIA_TEST_KEYS.is_empty());
+    // No mainnet release identity exists yet: its root is empty, so no
+    // network but Sepolia installs without --no-record-check.
+    assert!(RELEASE_ROOT.is_empty() && RELEASE_KEYS.is_empty());
+    // The Sepolia test root is pinned, lower case, its key history the root
+    // key alone.
+    assert_eq!(
+        SEPOLIA_TEST_ROOT,
+        "0xf02625a48fcc2ac6586a7c8e8442f9622d9093b7"
+    );
+    assert_eq!(SEPOLIA_TEST_KEYS, &[SEPOLIA_TEST_ROOT]);
+    assert_eq!(SEPOLIA_TEST_ROOT, SEPOLIA_TEST_ROOT.to_ascii_lowercase());
     assert_eq!(
         format!("{SITE}{RECORD_PATH}"),
         "https://sulamproject.org/zikaron/sulam-releases.zkit"
@@ -957,4 +971,125 @@ fn the_release_tools_manifest_is_read() {
         text.contains("[pins.zikaron]"),
         "the pins copied include zikaron"
     );
+}
+
+#[test]
+fn sepolia_without_a_record_kit_reads_nothing_and_never_the_wiki() {
+    // The wiki's kit is the mainnet root's ledger: Sepolia must not fetch
+    // it, nor ask the nodes, nor run zikaron.
+    let w = world("rec-sepolia-nokit");
+    let z = ZikaronRecord { env: Panics };
+    assert_eq!(
+        z.read(&query(&w, Network::Sepolia, None, &[])),
+        Lookup::NotRecorded(SEPOLIA_NO_KIT.into())
+    );
+    assert_eq!(
+        SEPOLIA_NO_KIT,
+        "no --record kit given for the Sepolia test root"
+    );
+    // Even with nodes of the operator's own.
+    let rpc = vec!["https://a.example".to_string(), "https://b.example".into()];
+    assert_eq!(
+        z.read(&query(&w, Network::Sepolia, None, &rpc)),
+        Lookup::NotRecorded(SEPOLIA_NO_KIT.into())
+    );
+    // A Fake that would answer with a foreign (mainnet) ledger is never
+    // reached either.
+    let (recs, _) = release_recs();
+    let mut fake = Fake::new(recs);
+    fake.root = ROOT.into();
+    let got = read_with(
+        &fake,
+        &query(&w, Network::Sepolia, None, &[]),
+        trust(Network::Sepolia),
+    );
+    assert_eq!(got, Lookup::NotRecorded(SEPOLIA_NO_KIT.into()));
+    assert!(fake.fetches.borrow().is_empty() && fake.calls.borrow().is_empty());
+    assert_eq!(*fake.asked.borrow(), 0);
+    assert_eq!(fs::read_dir(&w.downloads).unwrap().count(), 0);
+}
+
+/// A fake ledger of the Sepolia test root: every record anchored by it.
+fn sepolia_fake(mut recs: Vec<Rec>) -> Fake {
+    for r in &mut recs {
+        r.by = SEPOLIA_TEST_ROOT.into();
+    }
+    let mut fake = Fake::new(recs);
+    fake.root = SEPOLIA_TEST_ROOT.into();
+    fake
+}
+
+#[test]
+fn sepolia_with_a_record_kit_is_checked_against_the_test_root() {
+    let w = world("rec-sepolia-kit");
+    let kit = w.t.0.join("test.zkit");
+    fs::write(&kit, b"kit").unwrap();
+    let z = |fake: Fake| ZikaronRecord { env: fake };
+
+    // Recorded by the test root: read on the Sepolia chain, from the kit.
+    let (recs, pins) = release_recs();
+    let r = z(sepolia_fake(recs));
+    let got = r.read(&query(&w, Network::Sepolia, Some(&kit), &[]));
+    let Lookup::Recorded(release) = got else {
+        panic!("{got:?}")
+    };
+    assert_eq!(release.pins_sha256(), Some(pins.as_str()));
+    assert!(r.env.fetches.borrow().is_empty());
+    let calls = r.env.calls.borrow();
+    assert_eq!(flag(&calls[1], "--root"), Some(SEPOLIA_TEST_ROOT));
+    assert_eq!(flag(&calls[1], "--ledger"), kit.to_str());
+    assert!(
+        calls[0]
+            .iter()
+            .any(|a| a.starts_with("11155111=https://sepolia."))
+    );
+    let basis = r.env.basis.borrow().clone().unwrap();
+    assert!(basis.contains("\"chainId\":11155111"), "{basis}");
+    assert!(
+        basis.contains(&format!("\"senders\":[\"{SEPOLIA_TEST_ROOT}\"]")),
+        "{basis}"
+    );
+    drop(calls);
+
+    // A kit of another root (the mainnet one, say): refused, as on mainnet.
+    let (recs, _) = release_recs();
+    let mut fake = Fake::new(recs);
+    fake.root = ROOT.into();
+    let got = z(fake).read(&query(&w, Network::Sepolia, Some(&kit), &[]));
+    assert!(
+        matches!(&got, Lookup::Refused(w) if w.contains("no entry of the Sulam release root")),
+        "{got:?}"
+    );
+
+    // Anchored by a key that is not the test root's: not recorded.
+    let (mut recs, _) = release_recs();
+    let mut fake = sepolia_fake(vec![]);
+    for r in &mut recs {
+        r.by = ROOT.into();
+    }
+    fake.recs = recs;
+    let got = z(fake).read(&query(&w, Network::Sepolia, Some(&kit), &[]));
+    assert!(
+        matches!(&got, Lookup::NotRecorded(w) if w.contains("not anchored")),
+        "{got:?}"
+    );
+
+    // Withdrawn: reported, so the install refuses.
+    let (mut recs, _) = release_recs();
+    recs[1].deleted = Some(format!("0x{}", "ee".repeat(32)));
+    let got = z(sepolia_fake(recs)).read(&query(&w, Network::Sepolia, Some(&kit), &[]));
+    assert_eq!(got, Lookup::Withdrawn(None));
+
+    // GAPS: refused at once; a given kit is not fetched again.
+    let (recs, _) = release_recs();
+    let fake = sepolia_fake(recs);
+    *fake.labels.borrow_mut() = vec!["GAPS"];
+    let r = z(fake);
+    let got = r.read(&query(&w, Network::Sepolia, Some(&kit), &[]));
+    assert!(
+        matches!(&got, Lookup::Refused(w) if w.contains("GAPS")),
+        "{got:?}"
+    );
+    assert!(r.env.fetches.borrow().is_empty());
+    assert_eq!(fs::read_dir(&w.downloads).unwrap().count(), 0);
 }

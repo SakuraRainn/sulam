@@ -53,16 +53,23 @@ pub const RELEASE_ROOT: &str = "";
 /// until the release identity exists.
 pub const RELEASE_KEYS: &[&str] = &[];
 
-/// The test root of the Sepolia rehearsal, used only with `--network
-/// sepolia`. Empty: Sepolia installs are checked against the pins only, with
-/// a note, as before the record existed.
-pub const SEPOLIA_TEST_ROOT: &str = "";
+/// The test root of the Sepolia rehearsal (docs/design/release.md, "What
+/// stays on Sepolia"), used only with `--network sepolia`. It is public by
+/// design: anyone may read its ledger. A Sepolia install checks against it
+/// only when the operator gives `--record <kit>`; without one, it checks the
+/// pins only, with a note (see [`read_with`]).
+pub const SEPOLIA_TEST_ROOT: &str = "0xf02625a48fcc2ac6586a7c8e8442f9622d9093b7";
 
-/// The keys of the Sepolia test root, as [`RELEASE_KEYS`].
-pub const SEPOLIA_TEST_KEYS: &[&str] = &[];
+/// The keys of the Sepolia test root, as [`RELEASE_KEYS`]: today the root
+/// key alone.
+pub const SEPOLIA_TEST_KEYS: &[&str] = &["0xf02625a48fcc2ac6586a7c8e8442f9622d9093b7"];
+
+/// Why a Sepolia install without `--record` reads no record.
+pub const SEPOLIA_NO_KIT: &str = "no --record kit given for the Sepolia test root";
 
 /// Where the record of every release lives: the wiki's copy of the release
-/// ledger (docs/design/release.md, "Release workflow", step 7). The site is
+/// ledger (docs/design/release.md, "Release workflow", step 7). It holds the
+/// mainnet release root's ledger, so Sepolia never fetches it. The site is
 /// not live yet.
 pub const SITE: &str = "https://sulamproject.org";
 pub const RECORD_PATH: &str = "/zikaron/sulam-releases.zkit";
@@ -267,6 +274,12 @@ pub fn read_with(env: &dyn RecordEnv, q: &Query, t: Trust) -> Lookup {
                   against"
                 .into(),
         });
+    }
+    // The wiki's kit is the mainnet root's ledger: read against the test
+    // root it would refuse every Sepolia install. Sepolia reads a kit only
+    // from `--record`, and nothing of the network without one.
+    if q.network == Network::Sepolia && q.record_file.is_none() {
+        return Lookup::NotRecorded(SEPOLIA_NO_KIT.into());
     }
     let root = t.root.to_ascii_lowercase();
     // The senders scanned: the pinned keys, and the root key in any case,
