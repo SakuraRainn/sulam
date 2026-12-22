@@ -36,7 +36,7 @@ For a separate node, obtain a token with sudo sulam\-control node add on the con
 Use local builds of the server programs on Sepolia only.
 .TP
 .B \-\-record FILE
-Step 1 checks the release against its record in Zikaron. Read the release ledger from FILE, a copy of sulam\-releases.zkit, instead of the Sulam wiki.
+Step 1 checks the release against its record in Zikaron. Read the release ledger from FILE, a copy of sulam\-releases.zkit, instead of the Sulam wiki. On Sepolia, FILE is a kit of the Sepolia test root and the only record read; without it, only the pins are checked, with a note.
 .TP
 .B \-\-no\-record\-check
 Off Sepolia, install even when the release record cannot be read. Only the pins built into the installer are then checked; the run and step 11 say so. A withdrawn release is never installed.

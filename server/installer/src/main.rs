@@ -65,7 +65,9 @@ install    Runs preflight, then sets up Sulam (docs/design/installer.md).
            Step 1 checks the release against its record in Zikaron
              (docs/design/release.md); --record reads a copy of the
              release ledger (sulam-releases.zkit) from a file instead of
-             the wiki. Off Sepolia, a release with no record stops step 1;
+             the wiki. On Sepolia only --record is read, a kit of the
+             Sepolia test root; without it, the pins only, with a note.
+             Off Sepolia, a release with no record stops step 1;
              --no-record-check installs it with only the pins checked and
              says so at the end. A withdrawn release is never installed.
            --unattended asks nothing, terminal or not: every answer comes
