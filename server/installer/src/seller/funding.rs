@@ -146,7 +146,7 @@ enum ReadError {
 use ReadError::{Halt, Retry};
 
 fn sort(verb: &str, e: Fail) -> ReadError {
-    if matches!(e, Fail::Refused { exit: 4, .. }) {
+    if matches!(e, Fail::Refused { exit: 4, .. } | Fail::Busy(_)) {
         Retry(said(verb, &e))
     } else {
         Halt(said(verb, &e))

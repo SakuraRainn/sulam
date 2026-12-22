@@ -607,6 +607,8 @@ fn revoke_offer(
     rec: &PublishedPlan,
     again: &str,
 ) -> Result<(), String> {
+    // After the yes: the revoke, as one sequence with its record.
+    let _held = s.hold()?;
     let verb = "seller-product-revoke";
     let tx = match s.call(verb, &[("--id", &rec.product), ("--send", "true")]) {
         Ok(out) => {

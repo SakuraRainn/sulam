@@ -6,6 +6,8 @@ pub mod manual;
 pub mod out;
 pub mod payout;
 pub mod protocol;
+#[cfg(unix)]
+pub mod writer_lock;
 
 /// Eravon's open window, in seconds: how long after the buyer signs the
 /// seller may still open the case (`openWindow`,

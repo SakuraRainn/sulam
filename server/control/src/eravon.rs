@@ -77,6 +77,11 @@ pub enum EravonError {
     /// The server is stopping: no new `eravon` run is started
     /// ([`Eravon::stop`]). Nothing was run.
     Stopping,
+    /// Another Sulam program (the installer, `sulam plan`) held the data
+    /// root's writer lock ([`sulam_core::writer_lock`]) for longer than
+    /// [`WRITER_WAIT_SECS`]. Nothing was run; like Eravon's own
+    /// `E_STORE_LOCKED` (exit 4), it is tried again later.
+    Busy,
 }
 
 impl EravonError {
@@ -102,6 +107,7 @@ impl EravonError {
             },
             EravonError::BadAnswer(_) => "eravon_bad_answer".into(),
             EravonError::Stopping => STOPPING.into(),
+            EravonError::Busy => WRITER_BUSY.into(),
         }
     }
 
@@ -114,10 +120,23 @@ impl EravonError {
     pub fn unanswered(&self) -> bool {
         matches!(
             self,
-            EravonError::Refused { exit: 4, .. } | EravonError::Timeout | EravonError::Spawn(_)
+            EravonError::Refused { exit: 4, .. }
+                | EravonError::Timeout
+                | EravonError::Spawn(_)
+                | EravonError::Busy
         )
     }
 }
+
+/// The code of a run not started because another Sulam program held the
+/// data root's writer lock ([`EravonError::Busy`]).
+pub const WRITER_BUSY: &str = "eravon_busy";
+
+/// The longest a run waits for the data root's writer lock
+/// ([`sulam_core::writer_lock`]) before it gives up with
+/// [`EravonError::Busy`]. The installer holds it for one short sequence of
+/// runs at a time; the next pass tries again.
+pub const WRITER_WAIT_SECS: u64 = 30;
 
 /// Every node refused the signed send (Eravon 0.1.5, CLI-SCHEMA.md:27).
 /// Nothing is pending; the next pass sends again.
@@ -169,8 +188,12 @@ pub struct Eravon {
     /// name a file there.
     workdir: PathBuf,
     /// One `eravon` at a time: the data root has one writer
-    /// (CLI-SCHEMA.md §4, `E_STORE_LOCKED`).
+    /// (CLI-SCHEMA.md §4, `E_STORE_LOCKED`). Each run this process starts
+    /// also takes the data root's writer lock, which the installer takes
+    /// too ([`Eravon::writer`]).
     lock: tokio::sync::Mutex<()>,
+    /// How long a run waits for the writer lock ([`WRITER_WAIT_SECS`]).
+    writer_wait: Duration,
     /// Runs of the order flow waiting for [`Eravon::lock`].
     /// A receipt paste waits until there are none (Finding 2 of the
     /// 2026-12-18 review).
@@ -364,11 +387,19 @@ impl Eravon {
             cfg,
             workdir,
             lock: tokio::sync::Mutex::new(()),
+            writer_wait: Duration::from_secs(WRITER_WAIT_SECS),
             flow_waiting: AtomicUsize::new(0),
             paste_turn: tokio::sync::Mutex::new(()),
             stopping: AtomicBool::new(false),
             clock,
         })
+    }
+
+    /// This seat with a shorter wait for the writer lock, for tests.
+    #[cfg(test)]
+    pub(crate) fn with_writer_wait(mut self, wait: Duration) -> Eravon {
+        self.writer_wait = wait;
+        self
     }
 
     pub fn sends(&self) -> bool {
@@ -487,8 +518,13 @@ impl Eravon {
             return crate::helper::call(sock, job.verb, job.args, job.files, wait).await;
         }
         let verb = job.verb;
-        let mut all: Vec<String> = Vec::new();
         // `contract` is the one verb given no data root.
+        let _writer = if verb == "contract" {
+            None
+        } else {
+            Some(self.writer().await?)
+        };
+        let mut all: Vec<String> = Vec::new();
         if verb != "contract" {
             all.extend([
                 "--data".into(),
@@ -551,6 +587,32 @@ impl Eravon {
                 .unwrap_or("")
                 .to_string(),
         })
+    }
+
+    /// Takes the data root's writer lock for one run
+    /// ([`sulam_core::writer_lock`]), waiting at most
+    /// [`Eravon::writer_wait`] while the installer holds it. With a helper
+    /// this runs in the helper, which starts the run.
+    async fn writer(&self) -> Result<sulam_core::writer_lock::WriterLock, EravonError> {
+        let path = sulam_core::writer_lock::path_for(&self.cfg.data);
+        let until = tokio::time::Instant::now() + self.writer_wait;
+        loop {
+            match sulam_core::writer_lock::try_take(&path, None) {
+                Ok(Some(held)) => return Ok(held),
+                Ok(None) => {}
+                Err(e) => return Err(EravonError::Spawn(format!("writer_lock {}", e.kind()))),
+            }
+            if self.stopping.load(Ordering::SeqCst) {
+                return Err(EravonError::Stopping);
+            }
+            if tokio::time::Instant::now() >= until {
+                crate::log::line(
+                    "eravon: the installer holds the Eravon data root; tried again later",
+                );
+                return Err(EravonError::Busy);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 
     /// `eravon contract` (read-only): verbs, flags, exit codes, reasons.
@@ -1154,6 +1216,71 @@ pub(crate) mod tests {
         assert_eq!(v["homeSet"], "yes");
         assert_eq!(v["home"], home.as_str());
         assert!(CHILD_ENV.contains(&"HOME"));
+    }
+
+    /// E6 of the pre-mainnet security review: each run takes the data
+    /// root's writer lock, waits while the installer holds it, and gives up
+    /// after the wait as "try again later" (like `E_STORE_LOCKED`).
+    #[tokio::test]
+    async fn a_run_waits_for_the_writer_lock_then_runs() {
+        use sulam_core::writer_lock;
+        let dir = crate::pki::tests::temp_dir("writer-wait");
+        let cfg = echo_cfg(&dir, None);
+        let lock = writer_lock::path_for(&cfg.data);
+        let e = Eravon::with_credentials(cfg, &dir, Arc::new(Clock::default()), None)
+            .unwrap()
+            .with_writer_wait(Duration::from_secs(10));
+        // The installer holds it, in another thread, for a while.
+        let held = writer_lock::try_take(&lock, None).unwrap().unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            drop(held);
+        });
+        let started = std::time::Instant::now();
+        let v = e.run("seller-order-list", &[]).await.unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(300));
+        assert!(
+            v["args"]
+                .as_str()
+                .unwrap()
+                .starts_with("seller-order-list --data "),
+            "{v}"
+        );
+        release.join().unwrap();
+        // Released after the run: the installer can take it at once.
+        assert!(writer_lock::try_take(&lock, None).unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_run_gives_up_when_the_writer_lock_stays_held() {
+        use sulam_core::writer_lock;
+        let dir = crate::pki::tests::temp_dir("writer-busy");
+        let cfg = echo_cfg(&dir, None);
+        let lock = writer_lock::path_for(&cfg.data);
+        let e = Eravon::with_credentials(cfg, &dir, Arc::new(Clock::default()), None)
+            .unwrap()
+            .with_writer_wait(Duration::from_millis(300));
+        let held = writer_lock::try_take(&lock, None).unwrap().unwrap();
+        let err = e.run("seller-order-list", &[]).await.unwrap_err();
+        assert_eq!(err, EravonError::Busy);
+        assert!(err.unanswered() && !err.partial());
+        assert_eq!(err.code(), WRITER_BUSY);
+        // `contract` names no data root and takes no lock.
+        e.contract().await.unwrap();
+        // Stopping while waiting: no run, at once.
+        let e = Arc::new(e.with_writer_wait(Duration::from_secs(30)));
+        let waiting = tokio::spawn({
+            let e = e.clone();
+            async move { e.run("seller-order-list", &[]).await }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        e.stop();
+        let r = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("stops waiting")
+            .unwrap();
+        assert_eq!(r.unwrap_err(), EravonError::Stopping);
+        drop(held);
     }
 
     #[test]

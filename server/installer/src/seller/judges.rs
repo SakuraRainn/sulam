@@ -36,6 +36,9 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         j.candidate()?;
     }
     let s = open(ctx)?;
+    // The table read and the adds as one sequence (Seat::hold); the checks
+    // after it only read.
+    let held = s.hold()?;
     let listed = s
         .call("seller-candidate-list", &[])
         .map_err(|e| said("seller-candidate-list", &e))?;
@@ -64,6 +67,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
         .map_err(|e| said("seller-candidate-add", &e))?;
         sulam_core::outln!("  added {kind} {cand} ({}).", j.label);
     }
+    drop(held);
     check_all(ctx, &s, &judges)
 }
 

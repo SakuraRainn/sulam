@@ -18,7 +18,8 @@
 //! `{"verb", "args": [[flag, value], …], "files": [[name, text], …]}`, and
 //! `{"exit", "stdout", "stderr"}` (the run's exit code, its stdout, the
 //! first line of its stderr), or `{"error": "refused" | "timeout" | "spawn"
-//! | "stopping", "why"}`. Nothing of a request is logged but its verb.
+//! | "stopping" | "busy", "why"}`. `busy`: the installer held the data
+//! root's writer lock (`sulam_core::writer_lock`) too long; nothing ran. Nothing of a request is logged but its verb.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,8 +35,9 @@ use crate::eravon::{Eravon, EravonError, Raw};
 /// Where the helper listens (its unit's `RuntimeDirectory=sulam-eravon`).
 pub const SOCKET: &str = "/run/sulam-eravon/eravon.sock";
 
-/// How long the server waits for an answer beyond one run's own timeout.
-pub const REPLY_MARGIN_SECS: u64 = 30;
+/// How long the server waits for an answer beyond one run's own timeout:
+/// the helper's wait for the data root's writer lock, and 30 s.
+pub const REPLY_MARGIN_SECS: u64 = crate::eravon::WRITER_WAIT_SECS + 30;
 
 /// The longest request line taken: a receipt is at most 16 KiB.
 pub const LINE_MAX: u64 = 128 * 1024;
@@ -366,6 +368,7 @@ impl Helper {
             }),
             Err(EravonError::Timeout) => json!({"error": "timeout"}),
             Err(EravonError::Stopping) => json!({"error": "stopping"}),
+            Err(EravonError::Busy) => json!({"error": "busy"}),
             Err(e) => json!({"error": "spawn", "why": e.code()}),
         }
     }
@@ -523,6 +526,7 @@ pub async fn call(
         Some("timeout") => Err(EravonError::Timeout),
         Some("refused") => Err(EravonError::Misuse(format!("E_HELPER_REFUSED {}", why()))),
         Some("stopping") => Err(EravonError::Spawn("helper_stopping".into())),
+        Some("busy") => Err(EravonError::Busy),
         Some(_) => Err(EravonError::Spawn(why())),
     }
 }
@@ -735,6 +739,70 @@ mod tests {
                 "delivery-forget",
             ]
         );
+    }
+
+    /// The helper answers `busy` when the installer holds the writer lock
+    /// past the wait, and the server reads it as [`EravonError::Busy`].
+    #[tokio::test]
+    async fn a_held_writer_lock_comes_back_as_busy() {
+        let dir = crate::pki::tests::temp_dir("helper-busy");
+        let cfg = crate::config::EravonConfig {
+            bin: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/echo-eravon"),
+            data: dir.join("data"),
+            passcode_file: None,
+            send: false,
+            timeout_secs: 10,
+            helper_socket: None,
+        };
+        let lock = sulam_core::writer_lock::path_for(&cfg.data);
+        let h = Arc::new(Helper {
+            eravon: Eravon::with_credentials(
+                cfg,
+                &dir.join("state"),
+                Arc::new(crate::util::Clock::default()),
+                None,
+            )
+            .unwrap()
+            .with_writer_wait(Duration::from_millis(200)),
+            deliveries: dir.join("deliveries"),
+            peers: vec![crate::runas::euid().unwrap()],
+        });
+        let sock = dir.join("helper.sock");
+        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        let served = tokio::spawn({
+            let (h, sock) = (h.clone(), sock.clone());
+            async move { serve(h, &sock, stop_rx).await }
+        });
+        for _ in 0..100 {
+            if sock.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let held = sulam_core::writer_lock::try_take(&lock, None)
+            .unwrap()
+            .unwrap();
+        let r = call(
+            &sock,
+            "seller-order-list",
+            &[],
+            &[],
+            Duration::from_secs(10),
+        )
+        .await;
+        assert_eq!(r.unwrap_err(), EravonError::Busy);
+        drop(held);
+        let r = call(
+            &sock,
+            "seller-order-list",
+            &[],
+            &[],
+            Duration::from_secs(10),
+        )
+        .await;
+        assert_eq!(r.unwrap().code, 0);
+        stop_tx.send(true).unwrap();
+        served.await.unwrap().unwrap();
     }
 
     #[test]

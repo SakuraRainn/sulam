@@ -59,6 +59,7 @@ The seller key is in Eravon's vault. Whoever can run `eravon` with the vault pas
 - For `seller-claim`, the helper writes the delivery file itself (one file, at most 4 KiB) in its own folder for the order. It deletes that folder when the control server deletes its own copy (at expiry, at a refund, or when the order ends). Two verbs of its own, `delivery-list` and `delivery-forget`, do this; they run no `eravon`. A folder whose order the control server no longer has is deleted on the next pass.
 - For a refused request the log gives its verb and the reason (at most a flag's name), never a value.
 - The installer runs its own `eravon` commands (steps 4 to 9, `sulam plan`, the hand-back) as `sulam-eravon` too, on the same data root.
+- Each run of the helper takes the data root's writer lock, which the installer takes too, for its runs and for sequences that must not be split ([One writer per data root](eravon.md#one-writer-per-data-root)). While the installer holds it, the helper waits at most 30 seconds, then answers "busy" without running anything, and the control server tries the step again on the next pass.
 - This limits what someone who takes over the control server can do with the key: run the order steps (deliver, refund, confirm), not take the vault's money. It does not protect against root, who can read the passcode ([Unattended install](unattended.md)).
 - An install from before the helper is moved by `sulam install --resume` ([Setup flow](installer.md#setup-flow)).
 

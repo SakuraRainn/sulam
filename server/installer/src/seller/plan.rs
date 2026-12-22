@@ -320,6 +320,8 @@ fn limit_words(n: u64) -> String {
 /// left. A plan Eravon has taken off sale is recorded as revoked; a limit
 /// at or below the orders taken stops the step.
 fn set_limit(ctx: &mut Ctx, s: &Session, rec: &PublishedPlan, limit: u64) -> Result<(), String> {
+    // What is left, read and then set, as one sequence (Seat::hold).
+    let _held = s.hold()?;
     let shown = s
         .call("seller-product-show", &[("--id", &rec.product)])
         .map_err(|e| said("seller-product-show", &e))?;
@@ -709,6 +711,9 @@ pub(crate) fn publish(
     again: &str,
 ) -> Result<(), String> {
     let settings = PlanSettings::of(p);
+    // With the yes given already, the whole publish is one sequence
+    // (Seat::hold); else from the yes on.
+    let mut held = if asked { Some(s.hold()?) } else { None };
     // A product saved by an earlier run is used again, unless the plan's
     // settings changed since: then it is drafted afresh.
     let saved = ctx
@@ -738,6 +743,9 @@ pub(crate) fn publish(
         show(ctx, p, Some(&id));
         warn_price(ctx, p, again)?;
         confirm_send(ctx, &format!("Publish plan {} on the chain", p.id))?;
+    }
+    if held.is_none() {
+        held = Some(s.hold()?);
     }
 
     // Eravon 0.1.5 refuses a piece that was not posted (a cell missing, a
@@ -794,6 +802,7 @@ pub(crate) fn publish(
         "  open window: {} after the buyer signs.",
         span(found.window)
     );
+    drop(held);
     if found.expired {
         expired_note(&p.id);
     }
@@ -837,6 +846,8 @@ pub(crate) fn show(ctx: &Ctx, p: &Plan, product: Option<&str>) {
 
 /// Saves the plan's draft; answers the product id.
 fn save(ctx: &Ctx, s: &Session, p: &Plan) -> Result<String, String> {
+    // The judges read and the draft saved from them, as one sequence.
+    let _held = s.hold()?;
     let listed = s
         .call("seller-candidate-list", &[])
         .map_err(|e| said("seller-candidate-list", &e))?;
