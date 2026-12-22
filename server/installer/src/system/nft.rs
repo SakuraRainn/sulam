@@ -21,8 +21,11 @@
 //! connection limit (`ct count`) keeps, per source, the number of its open
 //! connections, which the kernel already holds in conntrack; an element is
 //! removed when its count drops to zero (the kernel does not allow a timeout
-//! on such sets). Both sets are capped in size, and loading the script again
-//! empties them.
+//! on such sets). The limit applies to the node's 443/tcp and to the shop's
+//! 8443/tcp, each with sets of its own: a set element holds one count, so a
+//! shared set would count both ports together, and a source busy on one
+//! port (many buyers behind one carrier-grade NAT) would lose the other.
+//! Every set is capped in size, and loading the script again empties them.
 //!
 //! **Buyers' traffic does not reach this server.** Xray and Hysteria are
 //! child processes of sulam-node, in its unit's cgroup and with its user, so
@@ -50,7 +53,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use crate::config::Limits;
 use crate::preflight::{Proto, Role};
-use crate::service::MGMT_PORT;
+use crate::service::{MGMT_PORT, WEB_PORT as SHOP_PORT};
 
 /// The group sulam-node.service, and so Xray and Hysteria, run as.
 pub const NODE_GROUP: &str = "sulam-node";
@@ -127,11 +130,13 @@ table inet sulam {
     );
     let tcp = ports(Proto::Tcp);
     let syn_limit = limits.syn_per_second > 0 && !tcp.is_empty();
-    let conn_limit = limits.connections_per_source > 0
-        && role
-            .ports()
+    let has_tcp = |port: u16| {
+        role.ports()
             .iter()
-            .any(|p| p.num == 443 && p.proto == Proto::Tcp);
+            .any(|p| p.num == port && p.proto == Proto::Tcp)
+    };
+    let conn_limit = limits.connections_per_source > 0 && has_tcp(443);
+    let shop_limit = limits.connections_per_source > 0 && has_tcp(SHOP_PORT);
     for (on, prefix, extra) in [
         (
             syn_limit,
@@ -139,6 +144,7 @@ table inet sulam {
             format!("flags dynamic, timeout; timeout {SYN_STATE_SECONDS}s; "),
         ),
         (conn_limit, "conn", "flags dynamic; ".to_string()),
+        (shop_limit, "shop_conn", "flags dynamic; ".to_string()),
     ] {
         if on {
             for (v, ty) in [("v4", "ipv4_addr"), ("v6", "ipv6_addr")] {
@@ -149,7 +155,7 @@ table inet sulam {
             }
         }
     }
-    if syn_limit || conn_limit {
+    if syn_limit || conn_limit || shop_limit {
         s.push('\n');
     }
     s.push_str(
@@ -187,6 +193,21 @@ table inet sulam {
             let _ = writeln!(
                 s,
                 "\t\ttcp dport 443 ct state new add @conn_{v} {{ {saddr} ct count over {} }} drop",
+                limits.connections_per_source
+            );
+        }
+    }
+    if shop_limit {
+        let _ = writeln!(
+            s,
+            "\t\t# At most {} open connections to the shop ({SHOP_PORT}/tcp) per source,
+\t\t# counted apart from 443/tcp.",
+            limits.connections_per_source
+        );
+        for (v, saddr) in [("v4", "ip saddr"), ("v6", "ip6 saddr")] {
+            let _ = writeln!(
+                s,
+                "\t\ttcp dport {SHOP_PORT} ct state new add @shop_conn_{v} {{ {saddr} ct count over {} }} drop",
                 limits.connections_per_source
             );
         }
@@ -475,12 +496,98 @@ mod tests {
             all.find("@conn_v6").unwrap() < all.find("tcp dport { 80, 443, 8443 } accept").unwrap()
         );
 
-        // A control server has no 443/tcp: no connection limit, but SYN limits.
+        // The shop's port has a cap of its own, counted in sets of its own,
+        // also before the accepts.
+        for (v, saddr) in [("v4", "ip saddr"), ("v6", "ip6 saddr")] {
+            let rule = format!(
+                "tcp dport 8443 ct state new add @shop_conn_{v} {{ {saddr} ct count over 512 }} drop"
+            );
+            assert!(all.contains(&rule), "{all}");
+            assert!(
+                all.contains(&format!(
+                    "set shop_conn_{v} {{ type {}_addr; flags dynamic; size 65536; }}",
+                    if v == "v4" { "ipv4" } else { "ipv6" }
+                )),
+                "{all}"
+            );
+        }
+        assert!(
+            all.find("@shop_conn_v6").unwrap()
+                < all.find("tcp dport { 80, 443, 8443 } accept").unwrap()
+        );
+        // The node's sets count 443/tcp only, the shop's 8443/tcp only.
+        for line in code(&all) {
+            if line.contains("@conn_") {
+                assert!(line.starts_with("tcp dport 443 "), "{line}");
+            }
+            if line.contains("@shop_conn_") {
+                assert!(line.starts_with("tcp dport 8443 "), "{line}");
+            }
+        }
+
+        // A control server has no 443/tcp: only the shop's connection limit,
+        // and SYN limits.
         let control = script(Role::Control, &Limits::default(), site(), Listen::default());
-        assert!(!control.contains("ct count"), "{control}");
+        assert!(!control.contains("@conn_"), "{control}");
+        assert!(!control.contains("set conn_"), "{control}");
+        for v in ["v4", "v6"] {
+            assert!(
+                control.contains(&format!("tcp dport 8443 ct state new add @shop_conn_{v} ")),
+                "{control}"
+            );
+        }
+        assert!(
+            control.find("@shop_conn_v6").unwrap()
+                < control.find("tcp dport { 80, 8443 } accept").unwrap()
+        );
         assert!(
             control.contains("tcp dport { 80, 8443 } tcp flags"),
             "{control}"
+        );
+
+        // A node alone does not open 8443: no shop limit there, and its own
+        // limit is unchanged.
+        let node = script(Role::Node, &Limits::default(), site(), Listen::default());
+        assert!(
+            !node.contains("8443") && !node.contains("shop_conn"),
+            "{node}"
+        );
+        assert!(
+            node.contains(
+                "tcp dport 443 ct state new add @conn_v4 { ip saddr ct count over 512 } drop"
+            ),
+            "{node}"
+        );
+
+        // With two addresses the cap still keys on the source only.
+        let two = Listen {
+            shop: Some("45.77.10.5".parse().unwrap()),
+            node: Some("2a01:4f8::7".parse().unwrap()),
+        };
+        let split = script(Role::All, &Limits::default(), site(), two);
+        assert!(
+            split.contains(
+                "tcp dport 8443 ct state new add @shop_conn_v4 { ip saddr ct count over 512 } drop"
+            ),
+            "{split}"
+        );
+        assert!(
+            split.find("@shop_conn_v6").unwrap()
+                < split
+                    .find("ip daddr 45.77.10.5 tcp dport { 80, 8443 } accept")
+                    .unwrap()
+        );
+
+        // The limit follows the config, on both ports.
+        let small = Limits {
+            connections_per_source: 64,
+            ..Limits::default()
+        };
+        let all64 = script(Role::All, &small, site(), Listen::default());
+        assert!(
+            all64.contains("add @conn_v4 { ip saddr ct count over 64 } drop")
+                && all64.contains("add @shop_conn_v4 { ip saddr ct count over 64 } drop"),
+            "{all64}"
         );
 
         let custom = Limits {
@@ -496,6 +603,11 @@ mod tests {
         assert!(
             !node.contains("ct count") && !node.contains("set conn_"),
             "{node}"
+        );
+        let control = script(Role::Control, &custom, site(), Listen::default());
+        assert!(
+            !control.contains("ct count") && !control.contains("set shop_conn_"),
+            "{control}"
         );
 
         let off = Limits {
