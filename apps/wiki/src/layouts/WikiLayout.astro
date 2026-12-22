@@ -38,7 +38,7 @@ const fullTitle = slug === 'index' ? 'Sulam · Wiki' : `${pageTitle} · Sulam Wi
 const groupLabel = GROUP_LABELS[meta.group][lang];
 const kicker = `Wiki · ${groupLabel}`;
 
-const homeHref = pageHref(lang, 'index');
+const homeHref = withBase(isEn ? '' : 'zh/');
 const altHref = pageHref(altLang, slug);
 const faviconHref = withBase('favicon.svg');
 

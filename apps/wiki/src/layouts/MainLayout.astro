@@ -2,15 +2,38 @@
 // The site's main page (docs/design/site.md): the wiki's look and rules,
 // with no sidebar, table of contents or script.
 import '../styles/global.css';
+import '../styles/main.css';
+import Ridge from '../components/Ridge.astro';
+import { existsSync } from 'node:fs';
 import { withBase } from '../lib/paths';
-import type { Lang } from '../lib/wiki';
+import { pageHref, type Lang } from '../lib/wiki';
+
+const icons = {
+  buy: 'M4 8h16l1 13H3zM8 10V6a4 4 0 1 1 8 0v4',
+  run: 'M3 4h18v7H3zM3 14h18v7H3zM6 7.5h1m-1 10h1m7-10h4m-4 10h4',
+  check: 'M12 2 3 6v5q0 7 9 11 9-4 9-11V6zM8 12l3 3 5-6',
+};
+
+interface Term {
+  name: string;
+  text: string;
+}
 
 interface Props {
+  status: string;
+  paths: { icon: keyof typeof icons; title: string; label: string; href: string }[];
+  promises: (Term & { label: string; href: string })[];
+  additional: Term[];
+  limits: string;
   lang: Lang;
   description: string;
 }
 
-const { lang, description } = Astro.props;
+const { lang, description, status, paths, promises, additional, limits } = Astro.props;
+const wiki = pageHref(lang, 'index');
+const record = 'zikaron/sulam-releases.zkit';
+// The preview may precede the first published release.
+const recordHref = existsSync('public/' + record) ? withBase(record) : wiki + '#authoritative';
 
 const isEn = lang === 'en';
 const htmlLang = isEn ? 'en' : 'zh-Hans';
@@ -39,31 +62,88 @@ const alt = languages.find((l) => l.lang !== lang)!;
   <body>
     <a class="skip" href="#main">{isEn ? 'Skip to content' : '跳到正文'}</a>
 
-    <header class="top">
-      <a class="brand" href={homeOf(lang)}>
-        <img src={faviconHref} width="34" height="34" alt="" />
-        <span class="brand-name">Sulam</span>
-      </a>
-      <nav class="langs" aria-label={isEn ? 'Language' : '语言'}>
-        {
-          languages.map((l) => (
-            <a
-              href={homeOf(l.lang)}
-              lang={l.code}
-              hreflang={l.code}
-              aria-current={l.lang === lang ? 'page' : undefined}
-            >
-              {l.label}
-            </a>
-          ))
-        }
-      </nav>
+    <header>
+      <div class="wrap">
+        <a class="brand" href={homeOf(lang)}>
+          <img src={faviconHref} width="34" height="34" alt="" />
+          <span class="brand-name">Sulam</span>
+        </a>
+        <a href={wiki}>Wiki</a>
+        <nav class="langs" aria-label={isEn ? 'Language' : '语言'}>
+          {
+            languages.map((l) => (
+              <a
+                href={homeOf(l.lang)}
+                lang={l.code}
+                hreflang={l.code}
+                aria-current={l.lang === lang ? 'page' : undefined}
+              >
+                {l.label}
+              </a>
+            ))
+          }
+        </nav>
+      </div>
     </header>
 
-    <div class="shell home">
-      <main class="art overview" id="main">
-        <slot />
-      </main>
-    </div>
+    <main class="wrap" id="main">
+      <section class="hero">
+        <div class="status">{status}</div>
+        <h1>Sulam</h1>
+        <p>{description}</p>
+        <Ridge />
+      </section>
+
+      <nav class="paths" aria-label="Sulam">
+        {paths.map(({ icon, title, label, href }) => (
+          <a href={href}>
+            <svg viewBox="0 0 24 24" width="26" height="26" stroke="currentColor"
+              stroke-width="1.6" fill="none" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+              <path d={icons[icon]} />
+            </svg>
+            <strong>{title}</strong>
+            <span>{label}</span>
+          </a>
+        ))}
+      </nav>
+
+      <section class="guarantees">
+        <h2>{isEn ? 'What a Sulam shop promises' : '使用 Sulam 的机场承诺什么'}</h2>
+        <dl>
+          {promises.map(({ name, text, label, href }) => (
+            <div>
+              <dt>{name}</dt>
+              <dd>{text}</dd>
+              <dd><a href={href}>{label}</a></dd>
+            </div>
+          ))}
+        </dl>
+        <details>
+          <summary>{isEn ? 'More guarantees' : '更多保障'}</summary>
+          <dl>
+            {additional.map(({ name, text }) => (
+              <div>
+                <dt>{name}</dt>
+                <dd>{text}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      </section>
+
+      <section class="limit">
+        <h2>{isEn ? 'What Sulam cannot promise' : 'Sulam 无法保证什么'}</h2>
+        <p>{limits}</p>
+        <a href={pageHref(lang, 'limits')}>{isEn ? 'Read about limits' : '了解局限'}</a>
+      </section>
+    </main>
+    <footer>
+      <nav class="wrap" aria-label={isEn ? 'Resources' : '资源'}>
+        <a href={wiki}>Wiki</a>
+        <a href={withBase(isEn ? 'check/' : 'check/zh/')}>sulam-check</a>
+        <a href="https://github.com/SakuraRainn/sulam">{isEn ? 'Source code' : '源代码'}</a>
+        <a href={recordHref}>{isEn ? 'Release record' : '发布记录'}</a>
+      </nav>
+    </footer>
   </body>
 </html>

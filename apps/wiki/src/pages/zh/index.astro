@@ -2,22 +2,73 @@
 import MainLayout from '../../layouts/MainLayout.astro';
 import { withBase } from '../../lib/paths';
 import { pageHref } from '../../lib/wiki';
+
+const buy = pageHref('zh', 'buy');
+const check = withBase('check/zh/');
 ---
 
 <MainLayout
   lang="zh"
-  description="Sulam 是一套开源软件，用来经营公开透明的机场：经 Eravon 托管付款，经 Galeed 判官处理争议，收入在链上公开分账。"
->
-  <h1><span class="zk">Sulam</span></h1>
-  <p class="lede">
-    一套用来经营<strong>公开透明的机场</strong>（代理订阅服务）的开源软件：经{' '}
-    <b class="zk">Eravon</b> 托管付款，经 <b class="zk">Galeed</b>{' '}
-    判官处理争议，收入在链上自动、公开分账。
-  </p>
-
-  <nav class="cards" aria-label="Sulam">
-    <a href={pageHref('zh', 'index')}><b>Wiki</b></a>
-    <a href={withBase('check/zh/')}><b>sulam-check</b></a>
-    <a href="https://github.com/SakuraRainn/sulam"><b>源代码</b></a>
-  </nav>
-</MainLayout>
+  status="Sepolia 测试预览 · 主网尚未上线"
+  description="Sulam 是一套用于搭建机场的开源软件。付款由 Eravon 托管，争议由 Galeed 判官裁决，收入在链上公开分账。"
+  paths={[
+    { icon: "buy", title: "购买订阅", label: "买家指南", href: buy },
+    { icon: "run", title: "搭建机场", label: "安装指南", href: pageHref('zh', 'install') },
+    { icon: "check", title: "核验机场", label: "打开 sulam-check", href: check },
+  ]}
+  promises={[
+    {
+      name: "自己的钱包",
+      text: "用自己控制的钱包付款，无需注册机场账号。",
+      label: "钱包要求",
+      href: buy + '#need',
+    },
+    {
+      name: "一种代币",
+      text: "每个机场只在一条链上收款，只收 USDC 或 USDT 中的一种。",
+      label: "核对付款条款",
+      href: buy + '#pay',
+    },
+    {
+      name: "资金托管",
+      text: "付款由 Eravon 托管，直到订单结算。",
+      label: "托管机制",
+      href: pageHref('zh', 'features') + '#escrow',
+    },
+    {
+      name: "3 天退款",
+      text: "交付后 3 天内可全额退款。期间最多可用套餐流量的 10%。提前确认可解除上限，同时放弃退款权。",
+      label: "退款规则",
+      href: buy + '#refund',
+    },
+    {
+      name: "公开分账",
+      text: "收入的 3% 分给上游维护者。在 Hysteria 公布收款地址前，这 3% 全部分给 Xray。",
+      label: "核验分账",
+      href: check,
+    },
+  ]}
+  additional={[
+    {
+      name: "账目公开",
+      text: "运营者的交易和余额在链上公开。Sulam 页面不显示买家地址，但链上仍可查到。",
+    },
+    {
+      name: "活动日志",
+      text: "Sulam 的节点软件不记录用户活动。运营者是否用其他软件记录，在等级 1 和等级 2 只是运营者自称。等级 3（硬件证明）在首个正式版本之后推出。",
+    },
+    {
+      name: "使用政策",
+      text: "公开的政策允许私密通信、翻墙和合法的安全研究，并列出禁止的用途。",
+    },
+    {
+      name: "司法请求",
+      text: "运营者依据适用法律核实请求，只交出实际持有的数据。",
+    },
+    {
+      name: "透明度报告",
+      text: "运营者每季度公布汇总数字，不披露个人身份或钱包地址，并将每份报告的哈希记录在链上。",
+    },
+  ]}
+  limits="在等级 1 和等级 2，不记录用户活动只是运营者自称，未经核验。判官也可能误判。"
+/>
