@@ -133,10 +133,12 @@ Even level 3 has a limit. It proves the software inside the VM keeps no logs, bu
 **When a deviation is found**
 
 1. **Evidence:** a failed level-1 check, a failed level-2 test, or a level-3 report that doesn't match Zikaron.
-2. **Judgment:** a Galeed judge decides whether the deviation breaks Sulam's principles. Not every deviation does: an urgent security patch the authors haven't released yet, or a setting on the published list of changeable settings, does not. A plain hash comparison can't tell these apart; a judge can.
+2. **Judgment:** a Galeed judge decides whether the deviation breaks Sulam's published text: the audit checklist, the list of changeable settings (`release/changeable.toml`) and the release recorded in Zikaron. A setting on the changeable list is not a deviation. Nor is a security fix the operator applies before the authors release it, if the ruling names the fix and the advisory it answers. Where the published text does not settle a case, the ruling says so, and the gap is closed by a public change to Sulam's text, not by the judge's reading of the authors' intent. A plain hash comparison can't tell these cases apart; a judge can.
 3. **Consequence:** the operator loses that conformance level and the guild's listing. This is not an Eravon refund case, since no buyer order is involved.
 
-The authors write the software and the audit checklist. They do not decide who is conformant: guilds do, by evidence anyone can check.
+The authors write the software and the audit checklist. A conformance result counts because anyone can repeat it from the published checklist and report, not because of who ran it. A guild run by an author has no more weight than any other, and says that an author runs it. No result depends on whether the shop names that guild as its judge.
+
+A published result names the shop and holds the hash of the full test report, but never node addresses, subscription links or buyer data: a censor could collect them ("Harvesting node addresses" in [Plans, delivery and refunds (G5)](#plans-delivery-and-refunds-g5)). The full report is shown to a judge or another guild on request.
 
 ## Disputes about quality
 
