@@ -260,6 +260,16 @@ em:lang(zh) {
   grid-area: foot;
 }
 
+/* The main page (src/pages/index.astro): one column, no sidebar or contents. */
+.shell.home {
+  grid-template-columns: minmax(0, var(--col));
+  grid-template-areas: "main";
+}
+
+.home .cards {
+  margin-top: 2rem;
+}
+
 /* ---------- Sidebar ---------- */
 
 .side {

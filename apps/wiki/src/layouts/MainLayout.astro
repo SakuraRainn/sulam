@@ -1,0 +1,69 @@
+---
+// The site's main page (docs/design/site.md): the wiki's look and rules,
+// with no sidebar, table of contents or script.
+import '../styles/global.css';
+import { withBase } from '../lib/paths';
+import type { Lang } from '../lib/wiki';
+
+interface Props {
+  lang: Lang;
+  description: string;
+}
+
+const { lang, description } = Astro.props;
+
+const isEn = lang === 'en';
+const htmlLang = isEn ? 'en' : 'zh-Hans';
+const faviconHref = withBase('favicon.svg');
+const homeOf = (l: Lang) => withBase(l === 'en' ? '' : 'zh/');
+
+// Each language is named in its own script.
+const languages = [
+  { lang: 'en' as Lang, code: 'en', label: 'English' },
+  { lang: 'zh' as Lang, code: 'zh-Hans', label: '中文' },
+];
+const alt = languages.find((l) => l.lang !== lang)!;
+---
+
+<!doctype html>
+<html lang={htmlLang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Sulam</title>
+    <meta name="description" content={description} />
+    <link rel="icon" type="image/svg+xml" href={faviconHref} />
+    <link rel="alternate" hreflang={alt.code} href={homeOf(alt.lang)} />
+  </head>
+  <body>
+    <a class="skip" href="#main">{isEn ? 'Skip to content' : '跳到正文'}</a>
+
+    <header class="top">
+      <a class="brand" href={homeOf(lang)}>
+        <img src={faviconHref} width="34" height="34" alt="" />
+        <span class="brand-name">Sulam</span>
+      </a>
+      <nav class="langs" aria-label={isEn ? 'Language' : '语言'}>
+        {
+          languages.map((l) => (
+            <a
+              href={homeOf(l.lang)}
+              lang={l.code}
+              hreflang={l.code}
+              aria-current={l.lang === lang ? 'page' : undefined}
+            >
+              {l.label}
+            </a>
+          ))
+        }
+      </nav>
+    </header>
+
+    <div class="shell home">
+      <main class="art overview" id="main">
+        <slot />
+      </main>
+    </div>
+  </body>
+</html>
