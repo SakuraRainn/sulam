@@ -26,7 +26,12 @@
 //! The manifest counts only if its record is one of the ledger entries the
 //! audit lists as anchored (`anchored`): entries of the pinned root's
 //! lineage, anchored on chain from one of its pinned keys. A copy of another
-//! root's ledger has none.
+//! root's ledger has none. The report's `anchored` is a list of
+//! `{entry_id, anchors}` rows (`base/docs/zikaron-v2.md` 8.6, "Report and label");
+//! an answer in any other shape is not read as "none anchored" but as an
+//! audit that could not be read. The reading ends [`HEAD_MARGIN`] blocks
+//! before the nodes' head, so an anchor sent in the last minutes is not
+//! counted yet: the answer then names the last block read.
 //!
 //! zikaron runs from the downloads folder with `ZIKARON_DATA` set to an
 //! empty folder that is removed afterwards (`CLI-SCHEMA.md` section 9), so
@@ -369,7 +374,7 @@ impl<'a> Reader<'a> {
     }
 
     fn read(self) -> Result<Lookup, Lookup> {
-        let reading = self.scan()?;
+        let (reading, to) = self.scan()?;
         let mut copy = self.copy(0)?;
         let anchored = match self.audit(&copy, &reading)? {
             Audit::Complete(a) => a,
@@ -385,11 +390,12 @@ impl<'a> Reader<'a> {
         };
         let records = self.records(&copy, &reading)?;
         let originals = self.originals(&copy, &reading)?;
-        self.decide(&copy, &anchored, &records, &originals)
+        self.decide(&copy, &anchored, &records, &originals, to)
     }
 
-    /// The chain's reading, written to a file for `audit` and `kit-verify`.
-    fn scan(&self) -> Result<PathBuf, Lookup> {
+    /// The chain's reading, written to a file for `audit` and `kit-verify`,
+    /// and the last block it reads.
+    fn scan(&self) -> Result<(PathBuf, u64), Lookup> {
         let nodes = self.nodes();
         let mut head = u64::MAX;
         for (i, url) in nodes.iter().enumerate() {
@@ -432,7 +438,7 @@ impl<'a> Reader<'a> {
         }
         let path = self.work.0.join("reading.json");
         fs::write(&path, out).map_err(|e| not_recorded(format!("{}: {e}", path.display())))?;
-        Ok(path)
+        Ok((path, to))
     }
 
     fn audit(&self, copy: &Path, reading: &Path) -> Result<Audit, Lookup> {
@@ -475,15 +481,9 @@ impl<'a> Reader<'a> {
                 "the record copy holds no entry of the Sulam release root".into(),
             ));
         }
-        let anchored = json["anchored"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|r| r["entry_id"].as_str())
-                    .map(str::to_ascii_lowercase)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let anchored = anchored_ids(&json).ok_or_else(|| {
+            not_recorded("the release ledger's audit could not be read (zikaron audit: no list of anchored entries)")
+        })?;
         Ok(Audit::Complete(anchored))
     }
 
@@ -530,6 +530,7 @@ impl<'a> Reader<'a> {
         anchored: &[String],
         records: &[Record],
         originals: &Path,
+        to: u64,
     ) -> Result<Lookup, Lookup> {
         let version = self.q.version;
         let name = manifest_name(version);
@@ -547,7 +548,8 @@ impl<'a> Reader<'a> {
         let mine = held(&format!("0x{}", super::sha256(&bytes)));
         if mine.is_empty() {
             return Ok(not_recorded(format!(
-                "{name} is not anchored on chain by the Sulam release root"
+                "{name} is not anchored on chain by the Sulam release root up to block {to}; \
+                 an anchor is read only once {HEAD_MARGIN} blocks have passed it"
             )));
         }
         if let Some(gone) = mine.iter().find_map(|r| r.deleted.as_deref())
@@ -597,9 +599,20 @@ impl<'a> Reader<'a> {
 }
 
 enum Audit {
-    /// The entry ids the audit lists as anchored.
+    /// COMPLETE: the entry ids the audit lists as anchored, lower case.
     Complete(Vec<String>),
     Gaps,
+}
+
+/// The entry ids of an audit report's `anchored` rows, lower case; `None`
+/// unless `anchored` is a list whose every row has a string `entry_id`
+/// (`zikaron-v2.md` 8.6: an `ANCHORED` row is `{entry_id, anchors}`).
+fn anchored_ids(report: &Value) -> Option<Vec<String>> {
+    report["anchored"]
+        .as_array()?
+        .iter()
+        .map(|r| r["entry_id"].as_str().map(str::to_ascii_lowercase))
+        .collect()
 }
 
 fn gaps() -> Lookup {
@@ -811,30 +824,34 @@ impl RecordEnv for Live<'_> {
     }
 
     fn head(&self, url: &str) -> Result<u64, String> {
-        let body = br#"{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}"#;
-        let mut resp = self
-            .agent
-            .post(url)
-            .header("content-type", "application/json")
-            .send(&body[..])
-            .map_err(|e| format!("no answer ({})", error_kind(&e)))?;
-        let status = resp.status().as_u16();
-        if status != 200 {
-            return Err(format!("HTTP {status}"));
-        }
-        let text = resp
-            .body_mut()
-            .with_config()
-            .limit(64 * 1024)
-            .read_to_string()
-            .map_err(|_| "an unreadable answer".to_string())?;
-        parse_block_number(&text)
+        node_head(self.agent, url)
     }
 
     fn fetch(&self, url: &str, dest: &Path) -> Result<(), String> {
         let _ = fs::remove_file(dest);
         super::fetch::fetch(self.agent, url, dest)
     }
+}
+
+/// A node's latest block number (`eth_blockNumber`).
+fn node_head(agent: &ureq::Agent, url: &str) -> Result<u64, String> {
+    let body = br#"{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}"#;
+    let mut resp = agent
+        .post(url)
+        .header("content-type", "application/json")
+        .send(&body[..])
+        .map_err(|e| format!("no answer ({})", error_kind(&e)))?;
+    let status = resp.status().as_u16();
+    if status != 200 {
+        return Err(format!("HTTP {status}"));
+    }
+    let text = resp
+        .body_mut()
+        .with_config()
+        .limit(64 * 1024)
+        .read_to_string()
+        .map_err(|_| "an unreadable answer".to_string())?;
+    parse_block_number(&text)
 }
 
 /// The kind of a failed request, without the URL it names.
