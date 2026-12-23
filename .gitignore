@@ -16,3 +16,6 @@ Thumbs.db
 
 # Agent worktrees and local settings
 .claude/
+
+# Forge invariant failure records (forge test --root contracts/split)
+/cache/
