@@ -21,3 +21,13 @@ Part of [DESIGN.md](../../DESIGN.md).
 - A split is proved by the transaction that created it. That transaction must be a plain creation (no `to`) that succeeded. Its receipt must name the split as `contractAddress`, and the split's address must follow from its sender and nonce. Its input must be exactly sulam-split's creation code followed by the ABI-encoded constructor arguments, with nothing after them. The arguments must be the service's token and the listed shares.
 - The constructor writes only the token, the shares and the recipient lists. It writes nothing owed, for any address (`test_constructor_writesOnlyTheSharesAndToken` in `contracts/split`). So a split proved this way starts with nothing owed.
 - The installer does this check for a split the operator deployed (`split.address`, `split.tx`; [Setup flow](installer.md#setup-flow), step 6). sulam-check needs the same check before it calls a split conformant ([sulam-check](check.md)).
+
+## Audit status
+
+SulamSplit has not had an external audit. What was checked:
+
+- Unit and fuzz tests (`contracts/split/test/SulamSplit.t.sol`): constructor checks, distribution, rounding and carry, withdrawal, frozen and blocked recipients, tokens that return nothing or false, reentrancy, ETH refusal, other tokens, and the code hash.
+- Invariant tests (`contracts/split/test/SulamSplit.invariants.t.sol`): random recipient sets of 2 to 32, random shares, a donation of at least 300 bps, and random sequences of payments, distributions, withdrawals, freezes, reentrant calls, ETH and other tokens. After every call they check that no money is created or lost, what is owed adds up, rounding loses less than one unit per recipient and keeps it for the next distribution, a frozen recipient blocks no one, a withdrawal pays only its recipient, and the recipients, shares, donation and code hash never change. 128 runs of 64 calls each run in the release check.
+- Static analysis with Slither 0.11.6 (`contracts/split/analyze.sh`). It found six results: three false positives, one intended low-level call, and two suggestions to use `immutable`, rejected because they would change the code hash. The verdicts are in the script.
+
+Not covered: a token that takes a fee on transfer. USDT can turn one on; its fee is 0 today. These checks cover only the behaviour listed. They do not replace an audit.
