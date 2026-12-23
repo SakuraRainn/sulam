@@ -8,6 +8,8 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 
+import { RELEASE } from '../src/lib/release.ts';
+
 const app = fileURLToPath(new URL('..', import.meta.url));
 const astro = join(app, 'node_modules', '.bin', 'astro');
 // Inside the app: Astro moves files by rename, which fails across file systems.
@@ -82,6 +84,26 @@ for (const [name, base, prefix] of [
     const rootPages = htmlFiles(out).filter((f) => !f.startsWith('wiki/') && !f.startsWith('check/'));
     const expected = ['index.html', 'zh/index.html', ...OLD_PATHS.map((p) => `${p}index.html`)].sort();
     assert.deepEqual(rootPages, expected);
+  });
+
+  test(`${name}: every release download URL is the guide's release`, () => {
+    for (const page of htmlFiles(out)) {
+      for (const m of read(out, page).matchAll(/releases\/download\/([^/"'\s<]+)\//g)) {
+        assert.equal(m[1], RELEASE.tag, `${page}: another release, ${m[1]}`);
+      }
+    }
+    for (const page of ['wiki/install/index.html', 'wiki/zh/install/index.html']) {
+      const html = read(out, page);
+      assert.ok(html.includes(RELEASE.download), `${page}: lacks the release URL`);
+      for (const i of Object.values(RELEASE.installers)) {
+        assert.ok(html.includes(i.sha256), `${page}: lacks ${i.name}'s SHA-256`);
+      }
+      assert.ok(html.includes(`--record ~/${RELEASE.record}`), `${page}: lacks --record`);
+      // Building from source is the optional last section, the only place for --binaries.
+      const build = html.indexOf('id="build"');
+      assert.ok(build > 0, `${page}: lacks the build-from-source section`);
+      assert.ok(!html.slice(0, build).includes('--binaries'), `${page}: --binaries before the build section`);
+    }
   });
 
   test(`${name}: every same-site link points at a built page or file`, () => {

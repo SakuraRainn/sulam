@@ -2,17 +2,38 @@
 import WikiLayout from '../../../layouts/WikiLayout.astro';
 import { pageHref } from '../../../lib/wiki';
 import { withBase } from '../../../lib/paths';
+import { RELEASE } from '../../../lib/release';
+
+const record = `~/${RELEASE.record}`;
+const download = `sudo apt-get update
+sudo apt-get install -y --no-install-recommends ca-certificates curl nftables
+cd ~
+R=${RELEASE.download}
+A=$(uname -m)
+curl -fsSLO "$R/${RELEASE.installerPattern}$A"
+curl -fsSLO "$R/${RELEASE.sums}"
+curl -fsSLO "$R/${RELEASE.record}"
+sha256sum -c --ignore-missing ${RELEASE.sums}
+sudo install -m 0755 "${RELEASE.installerPattern}$A" /usr/local/bin/sulam`;
+const nix = `sudo apt-get install -y --no-install-recommends ca-certificates curl xz-utils git
+curl --proto '=https' --tlsv1.2 -fsSLo nix-install https://releases.nixos.org/nix/nix-2.35.6/install
+echo "6f7bf206efb54cd4941fb274930dbc74fdfc16fcb06757ef261c8d7d69cfd60e  nix-install" | sha256sum -c -
+sh nix-install --daemon --yes
+. /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh`;
+const clone = `git clone --branch ${RELEASE.tag} ${RELEASE.repo}.git && cd sulam`;
+const resume = `sudo sulam install --resume --record ${record}`;
 ---
 
 <WikiLayout
   lang="zh"
   slug="install"
-  description="如何在 Sepolia 上开设 Sulam 机场：控制服务器和代理节点分装在两台服务器上，从构建 Sulam 到第一笔测试订单，逐步说明。"
+  description="如何在 Sepolia 上开设 Sulam 机场：下载固定的发布版本，再把控制服务器和代理节点分装在两台服务器上，逐步说明，直到第一笔测试订单。"
   toc={[
     { id: 'status', label: '目前进展' },
     { id: 'need', label: '需要准备什么' },
+    { id: 'keys', label: '钱包和密钥' },
     { id: 'judge', label: '判官' },
-    { id: 'build', label: '构建 Sulam' },
+    { id: 'download', label: '下载发布版本' },
     { id: 'config-a', label: '服务器 A 的设置' },
     { id: 'install-a', label: '安装服务器 A' },
     { id: 'split', label: '部署分账合约' },
@@ -22,24 +43,25 @@ import { withBase } from '../../../lib/paths';
     { id: 'check', label: '检查能否正常工作' },
     { id: 'daily', label: '日常命令' },
     { id: 'trouble', label: '出了问题怎么办' },
+    { id: 'build', label: '从源代码构建（可选）' },
   ]}
 >
   <h1>安装指南</h1>
   <p class="lede">
     如何用两台全新的服务器在 Sepolia 测试网上搭建 Sulam 机场：服务器 A
-    运行控制服务器（商店），服务器 B 运行一个代理节点。文末有单台服务器的做法。
+    运行控制服务器（商店），服务器 B 运行一个代理节点。接近文末有单台服务器的做法。
   </p>
 
   <h2 id="status">目前进展</h2>
   <div class="call">
     <p>
-      <strong>目前只支持 Sepolia。</strong>Sulam 自己的程序（<code>sulam</code>、<code>sulam-control</code>、<code>sulam-node</code>）还没有固定的发布版本。你需要从源代码构建，并用{' '}
-      <code>--binaries</code> 交给安装程序，而安装程序只在 Sepolia 上接受这样做。所以在 Base、OP
-      Mainnet 或以太坊主网上的安装目前还无法完成。
+      <strong>本指南安装 Sulam {RELEASE.version}</strong>（{RELEASE.status.zh}）。这是一个固定的发布版本：安装程序按自带的哈希核对每个下载，这个版本也由
+      Sulam 的 Sepolia 测试根记录在 <b class="zk">Zikaron</b> 中。它不用于 Base、OP Mainnet 或以太坊主网。第一个用于主网的版本将是{' '}
+      {RELEASE.mainnetFrom}；它发布后，本指南会给出主网的命令。
     </p>
     <p>
       <strong>分账合约由你自己部署。</strong>安装程序还不能用卖家密钥部署分账合约。你用{' '}
-      <code>forge</code> 自行部署（任何网络都可以），再把合约地址和创建它的交易哈希交给安装程序。安装程序会先核验这两项，再使用这个分账合约。
+      <code>forge</code> 自行部署，再把合约地址和创建它的交易哈希交给安装程序。安装程序会先核验这两项，再使用这个分账合约。
     </p>
   </div>
 
@@ -48,10 +70,9 @@ import { withBase } from '../../../lib/paths';
     <div>
       <dt>两台服务器</dt>
       <dd>
-        全新的 Linux VPS（x86_64 或 aarch64），使用 systemd，内核 5.10 或更新，有 root
-        权限，各有一个公网 IP。优先测试的是 Ubuntu 和 Debian。两台都装上{' '}
-        <code>nftables</code>（<code>nft</code> 命令），这是安装程序唯一需要的发行版软件包。下限是暂定值：512 MiB
-        内存，<code>/var</code> 下 2 GiB 可用空间。
+        全新的 Linux VPS（x86_64 或 aarch64），使用 systemd，内核 5.10 或更新，有一个能用{' '}
+        <code>sudo</code> 的用户（或 root），各有一个公网 IP。优先测试的是 Ubuntu 和 Debian。安装程序只需要一个发行版软件包：<code>nftables</code>（<code>nft</code>{' '}
+        命令）；下面的下载步骤会装上它。下限是暂定值：512 MiB 内存，<code>/var</code> 下 2 GiB 可用空间。
       </dd>
     </div>
     <div>
@@ -82,9 +103,7 @@ import { withBase } from '../../../lib/paths';
     <div>
       <dt>钱包和密钥</dt>
       <dd>
-        你自己的钱包地址，用于收你那一份收入；以及共同所有人的地址和份额。一把你自己的 Sepolia
-        密钥，里面有一点测试 ETH，用来部署分账合约（绝不能用卖家密钥）。卖家地址需要的测试 ETH
-        和测试 USDC；安装程序会列出水龙头。安装程序从不要求你自己的钱包签署任何东西。
+        你自己的钱包、一把用来部署分账合约的一次性密钥，以及测试 ETH 和测试 USDC。见<a href="#keys">钱包和密钥</a>。
       </dd>
     </div>
     <div>
@@ -96,8 +115,8 @@ import { withBase } from '../../../lib/paths';
     <div>
       <dt>RPC 地址</dt>
       <dd>
-        一个或多个 Sepolia 的 JSON-RPC 地址。控制服务器通过它们读出每笔订单是谁付的款，用来把每个付款人与制裁名单比对。它们必须能回答至少 7
-        天前的区块的 <code>eth_getLogs</code>。有些公共节点保存的历史更短，或者拒绝这类请求，所以请多列几个。节点服务商给的地址里可能带有访问密钥；安装程序从不打印它。
+        两个或更多 Sepolia 的 JSON-RPC 地址。控制服务器通过它们读出每笔订单是谁付的款，用来把每个付款人与制裁名单比对。它们必须能以每次
+        10 000 个区块的范围回答 <code>eth_getLogs</code>，并能查到至少 7 天前的区块。下面的模板列出了两个能做到的公共节点。有些免费套餐允许的范围小得多，不应列入。节点服务商给的地址里可能带有访问密钥；安装程序从不打印它。
       </dd>
     </div>
     <div>
@@ -108,6 +127,49 @@ import { withBase } from '../../../lib/paths';
       </dd>
     </div>
   </dl>
+
+  <h2 id="keys">钱包和密钥</h2>
+  <div class="tw">
+    <table>
+      <thead>
+        <tr>
+          <th>密钥或钱包</th>
+          <th>由谁生成</th>
+          <th>保存在哪里</th>
+          <th>你要做什么</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>卖家密钥</td>
+          <td data-label="由谁生成">安装程序，在第 4 步。</td>
+          <td data-label="保存在哪里">在服务器 A 上，<b class="zk">Eravon</b> 的保险库里。它的 12 个助记词抄在纸上。</td>
+          <td data-label="你要做什么">只需在第 5 步给它充值：用于 gas 的 Sepolia ETH，以及用于判官费用和押金的测试 USDC。</td>
+        </tr>
+        <tr>
+          <td>你自己的钱包</td>
+          <td data-label="由谁生成">你自己，用任何你信任的钱包应用。</td>
+          <td data-label="保存在哪里">在你手里。绝不放在服务器上。</td>
+          <td data-label="你要做什么">把它的地址写在 <code>[[split.contributors]]</code> 下。分账合约把你那一份付给它。它从不为 Sulam 签署任何东西。</td>
+        </tr>
+        <tr>
+          <td>部署密钥</td>
+          <td data-label="由谁生成">你自己：任何一把一次性的 Sepolia 密钥，例如用 <code>cast wallet new</code> 生成。</td>
+          <td data-label="保存在哪里">在你运行 <code>forge</code> 的地方。绝不能用卖家密钥。</td>
+          <td data-label="你要做什么">往里转约 0.01 Sepolia ETH，用它部署一次分账合约（第 6 步）。</td>
+        </tr>
+        <tr>
+          <td>提取密钥</td>
+          <td data-label="由谁生成">安装程序，在第 6 步。</td>
+          <td data-label="保存在哪里">在服务器 A 上，只有 root 能读。</td>
+          <td data-label="你要做什么">往里转一点 Sepolia ETH 作为 gas。见<a href="#payout">为提取密钥充值</a>。</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    Sulam 特意不替你生成你自己的钱包。放在服务器上的密钥可能随服务器一起被盗。Sulam 服务器上的任何密钥都只能把收入转给分账合约固定的收款人，你那一份付到只有你持有的钱包。
+  </p>
 
   <h2 id="judge">判官</h2>
   <p>
@@ -137,84 +199,104 @@ import { withBase } from '../../../lib/paths';
     </li>
     <li>
       以后要添加或移除判官，改 <code>sulam.toml</code> 里的 <code>[[judges]]</code>，再运行{' '}
-      <code>sudo sulam install --resume</code>。已在出售的套餐保留签署时的判官；被其中某个套餐列有的判官，要等那个套餐下架后才能移除。
+      <code>{resume}</code>。已在出售的套餐保留签署时的判官；被其中某个套餐列有的判官，要等那个套餐下架后才能移除。
     </li>
   </ul>
 
-  <h2 id="build">构建 Sulam</h2>
+  <h2 id="download">下载发布版本</h2>
   <p>
-    三个程序构建一次，再复制到两台服务器上。任何一台有数 GB 可用空间的 x86_64 Linux
-    机器都可以，包括服务器 A。在一次测试中，固定版本的 Nix 工具约占 2.3 GB，Rust 依赖包和构建另占约 1 GB。构建使用 Nix：它固定了 Rust 工具链，也带有部署分账合约所需的{' '}
-    <code>forge</code>。以 root 身份（Debian 或 Ubuntu）运行：
+    在每台服务器上，以你的 sudo 用户身份，下载适合该服务器架构的安装程序、发布版本的 <code>{RELEASE.sums}</code>{' '}
+    和发布记录，核验安装程序，再把它放到命令路径上：
   </p>
   <div class="cmd">
-    <code>{`apt-get update
-apt-get install -y --no-install-recommends ca-certificates curl xz-utils git
-curl --proto '=https' --tlsv1.2 -fsSLo nix-install https://releases.nixos.org/nix/nix-2.35.6/install
-echo "6f7bf206efb54cd4941fb274930dbc74fdfc16fcb06757ef261c8d7d69cfd60e  nix-install" | sha256sum -c -
-sh nix-install --daemon --yes
-. /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
-git clone https://github.com/SakuraRainn/sulam.git && cd sulam
-nix --extra-experimental-features 'nix-command flakes' develop -c \\
-  cargo build --release --locked --target x86_64-unknown-linux-musl \\
-  -p sulam-installer -p sulam-control -p sulam-node`}</code>
+    <code>{download}</code>
   </div>
   <p>
-    程序在 <code>target/x86_64-unknown-linux-musl/release/</code> 中：<code>sulam</code>、<code>sulam-control</code>{' '}
-    和 <code>sulam-node</code>。aarch64 服务器请用 <code>--target aarch64-unknown-linux-musl</code>。在每台服务器上，把它们放进同一个文件夹，并把安装程序放到
-    root 的命令路径上：
+    <code>sha256sum</code> 必须对安装程序打印 <code>OK</code>。它的 SHA-256 还必须与本页列出的一致：
   </p>
-  <div class="cmd">
-    <code>{`mkdir -p /root/sulam-bin
-# 把 sulam、sulam-control 和 sulam-node 复制到 /root/sulam-bin（scp 或 rsync）
-install -m 0755 /root/sulam-bin/sulam /usr/local/bin/sulam`}</code>
-  </div>
+  <ul>
+    <li>
+      <code>{RELEASE.installers.x86_64.name}</code>：<code>{RELEASE.installers.x86_64.sha256}</code>
+    </li>
+    <li>
+      <code>{RELEASE.installers.aarch64.name}</code>：<code>{RELEASE.installers.aarch64.sha256}</code>
+    </li>
+  </ul>
   <p>
-    这些构建不是固定的发布版本，也没有记录在 <b class="zk">Zikaron</b> 中；安装程序会说明这一点。<b class="zk">Eravon</b>{' '}
-    的命令行、Xray 和 Hysteria 仍由安装程序自己下载，并逐个与固定的哈希核对。
+    <code>sulam-control</code>、<code>sulam-node</code>、<b class="zk">Eravon</b> 的命令行、Xray、Hysteria 和{' '}
+    <b class="zk">Zikaron</b> 的命令行由安装程序自己下载，并逐个与它自带的哈希核对。
+  </p>
+  <p>
+    <strong>为什么要记录文件。</strong><code>{RELEASE.record}</code> 是记录这个发布版本的账本的副本。带上{' '}
+    <code>--record</code>，第 1 步会对照链上的这份记录核验发布版本：确认它就是被记录的那个，且没有被撤回。在 Sepolia 上，安装程序只从{' '}
+    <code>--record</code> 读取记录，因为本站上的那份副本将是主网的账本。不带它，Sepolia 上的安装只核对哈希，并会说明这一点。每次运行都要带上{' '}
+    <code>--record</code>，<code>--resume</code> 也一样。在主网上，从 {RELEASE.mainnetFrom} 起不需要{' '}
+    <code>--record</code>：安装程序从本站取得记录。记录文件不在 <code>{RELEASE.sums}</code> 中：它的签名和链上数据就能证明它。
   </p>
 
   <h2 id="config-a">服务器 A 的设置</h2>
   <p>
-    安装程序问的每个问题都可以在文件里回答。在服务器 A 上写好 <code>/root/sulam.toml</code>。之后的每次运行都会重新读取它。Sepolia 测试可以这样写：
+    安装程序问的每个问题都可以在文件里回答。在服务器 A 上写好 <code>~/sulam.toml</code>（例如用{' '}
+    <code>nano ~/sulam.toml</code>）。安装程序会一直使用第一次运行时给出的路径：之后的每次运行都会重新读取同一个文件，<code>--resume</code>{' '}
+    不需要 <code>--config</code>。Sepolia 测试可以这样写：
   </p>
   <div class="cmd">
     <code>{`[server]
-domain = "<商店域名>"           # 省略则用 <ip>.sslip.io
-# name = "我的机场"             # 显示在买家页面上；默认为域名
+domain = "FILL_IN_SHOP_DOMAIN"     # 或删掉这一行，改用 <ip>.sslip.io
+# name = "我的机场"                 # 显示在买家页面上；默认为域名
 
 [acme]
-accept_terms = true            # 你同意 Let's Encrypt 的订户协议
+accept_terms = true                # 你同意 Let's Encrypt 的订户协议
 
-[[split.donations]]            # 上游维护者：合计至少 3%（300 bps）
-address = "<捐赠地址>"
+[split]                            # 在第 6 步部署之后填写
+# address = "0x…"                  # forge 的 "Deployed to"
+# tx = "0x…"                       # forge 的 "Transaction hash"
+
+[[split.donations]]                # 上游维护者：合计至少 3%（300 bps）
+address = "0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee"
 bps = 300
 label = "Xray (XTLS)"
 
-[[split.contributors]]         # 你和共同所有人；全部份额合计 10000
-address = "<你的钱包>"
+[[split.contributors]]             # 你和共同所有人；全部份额合计 10000
+address = "FILL_IN_YOUR_WALLET"    # 你自己的钱包，绝不是这台服务器上的
 bps = 9700
 
-[[judges]]                     # 至少一位；没有默认值
-address = "<判官地址>"          # 或：guild = "galeed:guild:1:0x…"
+[[judges]]                         # 至少一位；没有默认值
+address = "FILL_IN_JUDGE_ADDRESS"  # 或：guild = "galeed:guild:1:0x…"
 label = "Judge"
 
-[[plans]]                      # 你自己的套餐和价格；Sulam 没有默认套餐
-id = "basic-30"                # a-z、0-9 和 -；永不重复使用
+[[plans]]                          # 你自己的套餐和价格；Sulam 没有默认套餐
+id = "basic-30"                    # a-z、0-9 和 -；永不重复使用
 title = "100 GB / 30 days"
 gb = 100
 days = 30
-price = "5"                    # 以 --token 选定的代币计
-# order_limit = 50             # Eravon 开出这么多订单后，套餐即下架；
-                               # 默认 50，0 为不限
+price = "5"                        # 以 --token 选定的代币计
+# order_limit = 50                 # Eravon 开出这么多订单后，套餐即下架；
+                                   # 默认 50，0 为不限
 
 [control]
-rpc_urls = ["<sepolia-rpc-1>", "<sepolia-rpc-2>"]`}</code>
+rpc_urls = [
+  "https://rpc.sepolia.ethpandaops.io",
+  "https://ethereum-sepolia-rpc.publicnode.com",
+]`}</code>
   </div>
+  <p>第一次运行之前，填好这三项：</p>
+  <ul>
+    <li><code>FILL_IN_SHOP_DOMAIN</code>：商店的域名，指向服务器 A。或者删掉 <code>domain</code> 这一行，改用 <code>&lt;ip&gt;.sslip.io</code>。</li>
+    <li>
+      <code>FILL_IN_YOUR_WALLET</code>：你自己的钱包地址（见<a href="#keys">钱包和密钥</a>）。每个共同所有人加一段{' '}
+      <code>[[split.contributors]]</code>；包括捐赠在内，全部份额合计 10000。
+    </li>
+    <li><code>FILL_IN_JUDGE_ADDRESS</code>：你的判官的地址，或把这一行换成一个行会（见<a href="#judge">判官</a>）。</li>
+  </ul>
+  <p>
+    <code>[split]</code> 留在原处，即 <code>[[split.donations]]</code> 之上：它的 <code>address</code> 和 <code>tx</code>{' '}
+    在第 6 步填写。
+  </p>
   <ul>
     <li>
-      <strong>捐赠地址。</strong>维护者的地址列在提案中（收入分账）。目前只有 Xray 公布了地址：<code>0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee</code>。在
-      Sepolia 上代币没有价值。用这个地址，sulam-check 的 L1.2 会通过；用你自己的地址，安装照样能完成，但 L1.2 不通过。
+      <strong>捐赠地址。</strong>维护者的地址列在提案中（收入分账）。目前只有 Xray 公布了地址，已写在模板里。在 Sepolia
+      上代币没有价值。用这个地址，sulam-check 的 L1.2 会通过；用你自己的地址，安装照样能完成，但 L1.2 不通过。
     </li>
     <li>
       <strong>套餐。</strong>上面的套餐只是示例，不是默认值。套餐一经发布就不能修改：要修改，就下架它，再用新 id 添加一个。确认期（3
@@ -228,21 +310,21 @@ rpc_urls = ["<sepolia-rpc-1>", "<sepolia-rpc-2>"]`}</code>
   </ul>
 
   <h2 id="install-a">安装服务器 A</h2>
-  <p>在服务器 A 上以 root 身份先检查服务器。这一步不做任何改动：</p>
+  <p>在服务器 A 上先检查服务器。这一步不做任何改动：</p>
   <div class="cmd">
-    <code>sulam preflight --role control</code>
+    <code>sudo sulam preflight --role control</code>
   </div>
   <p>然后开始安装：</p>
   <div class="cmd">
-    <code>sulam install --role control --network sepolia --token usdc --config /root/sulam.toml --binaries /root/sulam-bin</code>
+    <code>{`sudo sulam install --role control --network sepolia --token usdc --config ~/sulam.toml --record ${record}`}</code>
   </div>
   <p>
     <code>--token usdc</code> 或 <code>usdt</code> 是买家付款用的代币，之后不能更改。每一步都把进度记录在{' '}
-    <code>/var/lib/sulam/install-state.json</code>。某一步停下时，排除原因后运行 <code>sulam install --resume</code>；它会用同一个设置文件从该步继续。每笔链上交易（第
+    <code>/var/lib/sulam/install-state.json</code>。某一步停下时，排除原因后运行 <code>{resume}</code>；它会用同一个设置文件从该步继续。每笔链上交易（第
     7、9 步）发送之前，安装程序都会先显示内容，并请你回答是或否。
   </p>
   <ol>
-    <li><strong>下载并核验。</strong>从 <code>--binaries</code> 取 <code>sulam-control</code> 和 <code>sulam-node</code>，下载 <code>eravon</code> 命令行、Xray 和 Hysteria，并核对每个文件的 SHA-256。</li>
+    <li><strong>下载并核验。</strong>对照记录核验发布版本，下载 <code>sulam-control</code>、<code>sulam-node</code>、<code>eravon</code> 命令行、Xray 和 Hysteria，并核对每个文件的 SHA-256。</li>
     <li><strong>系统。</strong>创建 <code>sulam</code> 用户、systemd 单元和 Sulam 的 nftables 表：封锁出站 25 端口，丢弃端口转发的流量（所以 <code>docker run -p</code> 的端口无效），按来源限制连接数。你自己的规则会保留。它还创建两个独立的用户：<code>sulam-eravon</code>，只有它持有 <b class="zk">Eravon</b> 数据和保险库密码；<code>sulam-payout</code>，只有它能拿到提取密钥。它把 <code>sulam-control</code> 链接到 <code>/usr/local/bin</code>。</li>
     <li><strong>域名与 TLS。</strong>为商店的域名申请 Let’s Encrypt 证书。不发送联系邮箱。</li>
     <li><strong>卖家密钥。</strong>在服务器上创建 <b class="zk">Eravon</b> 卖家密钥。它的 12 个助记词只显示<strong>一次</strong>。请抄在纸上；安装程序会请你输回其中三个。它们不会保存在任何地方。拿到它们的人就能控制卖家密钥。保险库密码保存在 <code>/etc/sulam/control/eravon.pass</code>，只有 root 能读。只有卖家密钥助手（<code>sulam-eravon.service</code>）能拿到它。面向互联网的控制服务器只能请助手运行订单所需的少数几条 <b class="zk">Eravon</b> 命令，不能运行其他命令：它不能更改收款地址、发布套餐或转走保险库里的钱。</li>
@@ -261,70 +343,102 @@ rpc_urls = ["<sepolia-rpc-1>", "<sepolia-rpc-2>"]`}</code>
 
   <h2 id="split">部署分账合约</h2>
   <p>
-    分账合约接收放款，并把捐赠份额和每个共同所有人的份额付给他们。它没有所有者，所以用哪把密钥部署都一样。请用一把你自己的、有约 0.01 Sepolia ETH 的
-    Sepolia 密钥。绝不能用卖家密钥。
+    分账合约接收放款，并把捐赠份额和每个共同所有人的份额付给他们。它没有所有者，所以用哪把密钥部署都一样。请用一把有约 0.01 Sepolia ETH
+    的一次性 Sepolia 密钥（<a href="#keys">钱包和密钥</a>中的部署密钥）。绝不能用卖家密钥。在计划中的分账合约工厂取代这一步之前，按下面的步骤手动部署。
   </p>
   <ol>
     <li>第 6 步停下时，会打印一条已填好你的代币和份额的 <code>forge create</code> 命令。复制它。</li>
     <li>
-      在你构建 Sulam 的那台机器上，进入同一个克隆：
+      <p>
+        在你自己的电脑上，或在服务器 A 上，取得这个发布版本的源代码，并进入一个带有 <code>forge</code>{' '}
+        的环境。最好用你自己的电脑：这样部署密钥就不会碰到服务器。如果已经装了 Nix，跳过前五行（它们适用于 Debian 或 Ubuntu）：
+      </p>
       <div class="cmd">
-        <code>{`cd sulam
-nix --extra-experimental-features 'nix-command flakes' develop
-cd contracts/split
-# 粘贴第 6 步打印的 forge create 命令，并填入你的 RPC 地址`}</code>
+        <code>{`${nix}
+${clone}
+nix --extra-experimental-features 'nix-command flakes' shell --inputs-from . nixpkgs#foundry
+cd contracts/split`}</code>
       </div>
       <p>
-        <code>forge</code> 随固定版本的 Nix 环境提供。它第一次运行时会下载 Solidity 编译器 0.8.28。命令带有{' '}
-        <code>--interactive</code>：forge 会询问私钥，所以私钥不会出现在命令行或 shell 历史中。
+        这个环境只有 Foundry，版本由这个发布版本固定。这里不要用 <code>nix develop</code>：它还会构建 Rust 工具，在 1 GB
+        内存的服务器上会内存不足。如果这个环境仍被杀掉，加 2 GB 交换空间后再试：
+      </p>
+      <div class="cmd">
+        <code>{`sudo fallocate -l 2G /swapfile
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile`}</code>
+      </div>
+    </li>
+    <li>
+      如果还没有部署密钥，在同一个环境里生成一把：
+      <div class="cmd">
+        <code>cast wallet new</code>
+      </div>
+      <p>它会打印一个地址和一把私钥。往这个地址转约 0.01 Sepolia ETH。这把密钥只在这次部署时需要。</p>
+    </li>
+    <li>
+      把 <code>R</code> 设为一个 Sepolia RPC 地址，然后粘贴第 6 步打印的命令，并把其中每个{' '}
+      <code>&lt;a Sepolia RPC URL&gt;</code> 换成 <code>"$R"</code>：
+      <div class="cmd">
+        <code>R=https://ethereum-sepolia-rpc.publicnode.com</code>
+      </div>
+      <p>
+        部署在 Sepolia 上约用 550 万 gas；密钥需要约 0.01 Sepolia ETH。forge 第一次运行时会下载 Solidity 编译器
+        0.8.28。命令带有 <code>--interactive</code>：forge 会询问私钥，所以私钥不会出现在命令行或 shell 历史中。
       </p>
     </li>
     <li>
-      forge 打印 <code>Deployed to: 0x…</code> 和 <code>Transaction hash: 0x…</code>。把两者写进服务器 A 的{' '}
-      <code>/root/sulam.toml</code>，放在 <code>[split]</code> 下：
+      forge 打印 <code>Deployed to: 0x…</code> 和 <code>Transaction hash: 0x…</code>。在服务器 A 上，把两者写进{' '}
+      <code>~/sulam.toml</code>，放在 <code>[[split.donations]]</code> 之上的 <code>[split]</code> 表里：
       <div class="cmd">
         <code>{`[split]
-address = "<Deployed to>"
-tx = "<Transaction hash>"`}</code>
+address = "0x…"   # forge 的 "Deployed to"
+tx = "0x…"        # forge 的 "Transaction hash"`}</code>
       </div>
       <p>两项都需要。<code>[[split.donations]]</code> 和 <code>[[split.contributors]]</code> 要保持与部署时完全一致。</p>
     </li>
     <li>
-      运行 <code>sulam install --resume</code>。安装程序核对分账合约的代码哈希，从那笔交易证明它是由 sulam-split 自己的创建代码、用你的代币和份额创建的，并把这些读回来。这一步它不发送任何交易。
+      在服务器 A 上运行：
+      <div class="cmd">
+        <code>{resume}</code>
+      </div>
+      <p>安装程序核对分账合约的代码哈希，从那笔交易证明它是由 sulam-split 自己的创建代码、用你的代币和份额创建的，并把这些读回来。这一步它不发送任何交易。</p>
     </li>
   </ol>
 
   <h2 id="node">把服务器 B 加为节点</h2>
   <p>服务器 B 用一次性令牌加入控制服务器。请在服务器 A 安装完成之后再做。</p>
   <ol>
+    <li>在服务器 B 上，按<a href="#download">下载发布版本</a>下载。</li>
     <li>
       在服务器 A 上生成加入令牌：
       <div class="cmd">
-        <code>sulam-control node add --name &lt;名称&gt;</code>
+        <code>sudo sulam-control node add --name node-b</code>
       </div>
       <p>
-        它打印一行，就是令牌。令牌只能用一次，有效 1 小时。加上 <code>--trial</code> 可把它标为试用节点，加上{' '}
-        <code>--region "&lt;文字&gt;"</code> 可向买家说明它的位置（见<a href="#daily">日常命令</a>）。
+        <code>node-b</code> 是你自己取的名称。它打印一行，就是令牌。令牌只能用一次，有效 1 小时。加上 <code>--trial</code>{' '}
+        可把它标为试用节点，加上 <code>--region</code> 和一段简短文字可向买家说明它的位置（见<a href="#daily">日常命令</a>）。
       </p>
     </li>
     <li>
-      在服务器 B 上写好 <code>/root/sulam.toml</code>：
+      在服务器 B 上写好 <code>~/sulam.toml</code>：
       <div class="cmd">
         <code>{`[acme]
-accept_terms = true            # Let's Encrypt，用于节点自己的证书
+accept_terms = true              # Let's Encrypt，用于节点自己的证书
 
 [node]
-domain = "<节点域名>"           # 在 Sepolia 上省略则用 <ip>.sslip.io
-# site = "library"             # 免费文档的镜像，或你自己网页的文件夹；
-                               # 两者都没设时，Sepolia 显示一个占位页
-ip_check = "blacklists"        # 第 0 步用 DNS 黑名单检查这个 IP`}</code>
+domain = "FILL_IN_NODE_DOMAIN"   # 在 Sepolia 上可删掉这一行，改用 <ip>.sslip.io
+# site = "library"               # 免费文档的镜像，或你自己网页的文件夹；
+                                 # 两者都没设时，Sepolia 显示一个占位页
+ip_check = "blacklists"          # 第 0 步用 DNS 黑名单检查这个 IP`}</code>
       </div>
     </li>
     <li>
       在服务器 B 上先检查，再安装：
       <div class="cmd">
-        <code>{`sulam preflight --role node
-sulam install --role node --network sepolia --join - --config /root/sulam.toml --binaries /root/sulam-bin`}</code>
+        <code>{`sudo sulam preflight --role node
+sudo sulam install --role node --network sepolia --join - --config ~/sulam.toml --record ${record}`}</code>
       </div>
       <p>带 <code>--join -</code> 时，安装程序等你在第一行输入令牌：粘贴后按回车。这样令牌不会出现在进程列表和 shell 历史中。</p>
     </li>
@@ -332,10 +446,11 @@ sulam install --role node --network sepolia --join - --config /root/sulam.toml -
   <p>
     节点执行第 0–2、10、11 步。第 10 步把它加入控制服务器、启动它，并最多等 3 分钟让它拿到 Let’s Encrypt
     证书：拿到证书后 Xray 和 Hysteria 才会启动。然后检查 443/tcp 和 443/udp 在监听、它的网站能响应、80 端口跳转到{' '}
-    <code>https://&lt;节点域名&gt;/</code>。之后在服务器 A 上，<code>sulam-control node list</code> 会列出这个节点，订阅也会包含它。
+    <code>https://&lt;节点域名&gt;/</code>。之后在服务器 A 上，<code>sudo sulam-control node list</code> 会列出这个节点，订阅也会包含它。
   </p>
   <p>
-    令牌过期了，就在服务器 A 上再生成一个，然后在服务器 B 上运行 <code>sulam install --resume --join -</code>。已加入的节点不再需要令牌。
+    令牌过期了，就在服务器 A 上再生成一个，然后在服务器 B 上运行{' '}
+    <code>{`sudo sulam install --resume --join - --record ${record}`}</code>。已加入的节点不再需要令牌。
   </p>
 
   <h2 id="one">改用一台服务器</h2>
@@ -345,7 +460,7 @@ sulam install --role node --network sepolia --join - --config /root/sulam.toml -
     需要服务器有两个公网 IP：<code>[server] ip</code> 给商店，<code>[node] ip</code> 给节点；只有一个时会被拒绝。
   </p>
   <div class="cmd">
-    <code>sulam install --role all --network sepolia --token usdc --config /root/sulam.toml --binaries /root/sulam-bin</code>
+    <code>{`sudo sulam install --role all --network sepolia --token usdc --config ~/sulam.toml --record ${record}`}</code>
   </div>
 
   <h2 id="payout">为提取密钥充值</h2>
@@ -367,29 +482,43 @@ sulam install --role node --network sepolia --join - --config /root/sulam.toml -
     应用把整个流程走一遍（见<a href={pageHref('zh', 'buy')}>买家指南</a>）：
   </p>
   <ol>
-    <li>在商店页面购买一个套餐。判官接单、订单交付之后，订单页会显示订阅链接。若一直在等，见<a href="#trouble">出了问题怎么办</a>。</li>
+    <li>在商店页面购买一个套餐。判官接单、订单交付之后，订单页会显示订阅链接。若一直在等，见下文。</li>
     <li>把链接加入 Clash、sing-box 或 v2rayN，确认能用。</li>
     <li>在 3 天窗口内，确认流量在套餐的 10% 处停止。</li>
     <li>在订单页按“退款”，确认链接失效。</li>
     <li>再买一单。等 3 天过去，或在订单页按<strong>“保留并解锁”</strong>。确认付款已放给分账合约，整个套餐已开放。</li>
-    <li>运行 <code>sulam-control queue</code>，确认制裁名单是新的，提取密钥有 gas。</li>
+    <li>运行 <code>sudo sulam-control queue</code>，确认制裁名单是新的，提取密钥有 gas。</li>
   </ol>
   <p>
-    然后像买家一样，用 <a href={withBase('check/')}>sulam-check</a> 检查这个商店。它只读取链上数据。在命令行上，于你构建 Sulam 的那个克隆中运行：
+    <strong>已付款的订单在等待时。</strong>订单页会显示它在等运营者处理。在服务器 A 上运行 <code>sudo sulam-control queue</code>{' '}
+    查看原因。测试中常见两种：
+  </p>
+  <ul>
+    <li>判官还没有接这个案件。请确认判官的应用在线。</li>
+    <li>
+      订单带有 <code>payer_unread</code> 标记和 <code>"rescreen": true</code>：公共 RPC 节点拒绝读取付款人。订单每 5
+      分钟重新筛查一次，有一个节点回答时就会自动开启。等待期间不会丢失任何东西。若一直在等，见<a href="#trouble">出了问题怎么办</a>。
+    </li>
+  </ul>
+  <p>
+    然后像买家一样，用 <a href={withBase('check/')}>sulam-check</a> 检查这个商店。它只读取链上数据。它也能在命令行上运行：在你自己的电脑上，于第 6
+    步的那个克隆中运行（<code>nix develop</code> 需要的内存比小服务器多）。把 <code>LINK</code> 设为第 11 步为该套餐打印的{' '}
+    <b class="zk">Eravon</b> 链接：
   </p>
   <div class="cmd">
-    <code>{`nix --extra-experimental-features 'nix-command flakes' develop
+    <code>{`LINK='…'
+nix --extra-experimental-features 'nix-command flakes' develop
 pnpm install
-node apps/check/src/cli.ts --chain sepolia --link '<eravon 链接>' --lang zh`}</code>
+node apps/check/src/cli.ts --chain sepolia --link "$LINK" --lang zh`}</code>
   </div>
   <p>
-    <b class="zk">Eravon</b> 链接就是第 11 步为某个套餐打印的那个。全部检查通过时退出码为 0，有一项不通过为 1，无法检查为 2。在
-    Sepolia 上，它与用本仓库构建出的值比对，并标注“Sepolia 预览版：不是 Zikaron 记录”。<strong>L1.2</strong>{' '}
+    全部检查通过时退出码为 0，有一项不通过为 1，无法检查为 2。在 Sepolia 上，它与用本仓库构建出的值比对，并说明这些值不是{' '}
+    <b class="zk">Zikaron</b> 记录。<strong>L1.2</strong>{' '}
     检查捐赠至少为 3%，并付给维护者公布的地址。若你的测试分账合约把捐赠付给你自己的地址，L1.2 不通过。测试时这是预料之中的；真正的机场必须通过。
   </p>
 
   <h2 id="daily">日常命令</h2>
-  <p>在服务器 A 上以 root 身份运行。<code>sulam-control</code> 以 JSON 回答；任何回答都不含买家的地址。</p>
+  <p>在服务器 A 上用 <code>sudo</code> 运行。<code>sulam-control</code> 以 JSON 回答；任何回答都不含买家的地址。</p>
   <dl>
     <div>
       <dt><code>sulam-control queue</code></dt>
@@ -450,35 +579,35 @@ node apps/check/src/cli.ts --chain sepolia --link '<eravon 链接>' --lang zh`}<
   <dl>
     <div>
       <dt>安装程序停下了</dt>
-      <dd>它会说明哪一步失败、为什么。排除原因后运行 <code>sulam install --resume</code>（若重新构建过，加上 <code>--binaries /root/sulam-bin</code>）。已完成的步骤不会重做，交易也不会发送两次。</dd>
+      <dd>它会说明哪一步失败、为什么。排除原因后运行 <code>{resume}</code>。已完成的步骤不会重做，交易也不会发送两次。</dd>
     </div>
     <div>
       <dt>你修改了 sulam.toml</dt>
       <dd>
-        运行 <code>sulam install --resume</code>。新套餐会被发布；修改过的 <code>[control] rpc_urls</code>、<code>[server] name</code>、<code>[split] payout_threshold</code>{' '}
+        运行 <code>{resume}</code>。新套餐会被发布；修改过的 <code>[control] rpc_urls</code>、<code>[server] name</code>、<code>[split] payout_threshold</code>{' '}
         或 <code>[node]</code> 会重新写入：安装程序会指出改了什么，并重新执行第 10 和第 11 步。只添加或下架一个套餐时，用 <code>sulam plan</code> 更快。
       </dd>
     </div>
     <div>
       <dt>订单带着 <code>payer_unread</code> 等待</dt>
       <dd>
-        没有 RPC 地址能读出付款人。检查 <code>[control] rpc_urls</code> 列出的 Sepolia 地址是否可用、能否回答 7 天前的{' '}
-        <code>eth_getLogs</code>，再加一个，然后运行 <code>sulam install --resume</code>。这些订单每 5 分钟重新筛查一次。你也可以用{' '}
-        <code>approve</code> 或 <code>reject</code> 手动处理。
+        没有 RPC 地址能读出付款人。这些订单每 5 分钟重新筛查一次，有地址回答后就会自动开启。若一直在等，检查 <code>[control] rpc_urls</code>{' '}
+        列出的 Sepolia 地址是否可用、能否以 10 000 个区块的范围回答 7 天前的 <code>eth_getLogs</code>；再加一个，然后运行{' '}
+        <code>{resume}</code>。你也可以用 <code>approve</code> 或 <code>reject</code> 手动处理。
       </dd>
     </div>
     <div>
       <dt>判官不接单</dt>
       <dd>
         判官没有接受案件时，订单一直不会交付。若判官始终不接单，订单会全额退款，退款发出之前 <code>queue</code> 显示{' '}
-        <code>judge_not_accepted</code>。请确认你的判官在线。第 8 步只把 <code>sulam.toml</code> 中的判官添加一次：安装之后，Sulam 目前没有添加其他判官的命令。
+        <code>judge_not_accepted</code>。请确认你的判官在线。要指定另一位判官，见<a href="#judge">判官</a>。
       </dd>
     </div>
     <div>
       <dt>套餐需要重新签署</dt>
       <dd>
-        判官在套餐签署后发布了新条款；<code>queue</code> 和 <code>sulam plan list</code> 会显示 <code>needs_resign</code>。Sulam 无法在命令行里重新签署。请下架该套餐，再用新 id 添加：<code>sulam plan retire &lt;id&gt;</code>，然后{' '}
-        <code>sulam plan add --id &lt;新 id&gt; …</code>。
+        判官在套餐签署后发布了新条款；<code>queue</code> 和 <code>sulam plan list</code> 会显示 <code>needs_resign</code>。Sulam 无法在命令行里重新签署。请下架该套餐，再用新 id 添加：用它的 id 运行{' '}
+        <code>sulam plan retire</code>，再用新 id 运行 <code>sulam plan add</code>。
       </dd>
     </div>
     <div>
@@ -496,17 +625,46 @@ node apps/check/src/cli.ts --chain sepolia --link '<eravon 链接>' --lang zh`}<
     <div>
       <dt>用较早版本安装的服务器</dt>
       <dd>
-        用新版本运行 <code>sulam install --resume</code>，会把它迁移到卖家密钥助手：停止控制服务器，把 <b class="zk">Eravon</b> 数据从{' '}
-        <code>/var/lib/sulam/control/eravon</code> 移到 <code>/var/lib/sulam/eravon/eravon</code>（连同 <b class="zk">Eravon</b> 的本机标记，所以仍算同一台机器），交给{' '}
-        <code>sulam-eravon</code>，把提取的状态文件移到 <code>/var/lib/sulam/payout</code>，再启动助手和服务器。在它完成之前，<code>sulam plan add</code> 和 <code>retire</code> 会拒绝运行。若中途被打断，再运行一次即可。若它说两个位置都有 <b class="zk">Eravon</b> 数据，就什么也没有移动：保留装有你卖家密钥的那一份，把另一份手动移走。
+        按<a href="#download">下载发布版本</a>下载新的安装程序，再运行 <code>{resume}</code>。若服务器装于卖家密钥助手出现之前，它会把服务器迁移到助手：停止控制服务器，把{' '}
+        <b class="zk">Eravon</b> 数据从 <code>/var/lib/sulam/control/eravon</code> 移到 <code>/var/lib/sulam/eravon/eravon</code>（连同{' '}
+        <b class="zk">Eravon</b> 的本机标记，所以仍算同一台机器），交给 <code>sulam-eravon</code>，把提取的状态文件移到{' '}
+        <code>/var/lib/sulam/payout</code>，再启动助手和服务器。在它完成之前，<code>sulam plan add</code> 和 <code>retire</code> 会拒绝运行。若中途被打断，再运行一次即可。若它说两个位置都有{' '}
+        <b class="zk">Eravon</b> 数据，就什么也没有移动：保留装有你卖家密钥的那一份，把另一份手动移走。
       </dd>
     </div>
     <div>
       <dt>节点一直在等证书</dt>
       <dd>
         检查节点的域名是否指向服务器 B，服务商防火墙是否放行 80/tcp。<code>systemctl status sulam-node</code>{' '}
-        会说明它在等什么。然后在服务器 B 上运行 <code>sulam install --resume</code>。
+        会说明它在等什么。然后在服务器 B 上运行 <code>{resume}</code>。
       </dd>
     </div>
   </dl>
+
+  <h2 id="build">从源代码构建（可选）</h2>
+  <p>
+    只用于测试你自己对 Sulam 的修改。正常安装用上面的发布版本。构建需要数 GB 可用磁盘空间（在一次测试中，固定版本的 Nix 工具约占 2.3
+    GB，Rust 依赖包和构建另占约 1 GB），以及超过 1 GB 的内存，所以请在你自己的电脑或更大的服务器上构建。在仓库的克隆中，按<a
+    href="#split">部署分账合约</a>装好 Nix 后运行：
+  </p>
+  <div class="cmd">
+    <code>{`nix --extra-experimental-features 'nix-command flakes' develop -c \\
+  cargo build --release --locked --target x86_64-unknown-linux-musl \\
+  -p sulam-installer -p sulam-control -p sulam-node`}</code>
+  </div>
+  <p>
+    程序在 <code>target/x86_64-unknown-linux-musl/release/</code> 中：<code>sulam</code>、<code>sulam-control</code>{' '}
+    和 <code>sulam-node</code>。aarch64 服务器请用 <code>--target aarch64-unknown-linux-musl</code>。在每台服务器上，把这三个程序复制到{' '}
+    <code>~/sulam-bin</code>（scp 或 rsync），然后运行：
+  </p>
+  <div class="cmd">
+    <code>{`sudo install -m 0755 ~/sulam-bin/sulam /usr/local/bin/sulam
+sudo sulam install --role control --network sepolia --token usdc --config ~/sulam.toml --binaries ~/sulam-bin`}</code>
+  </div>
+  <p>
+    角色按那台服务器来定。<code>--binaries</code> 从这个文件夹取 <code>sulam-control</code> 和 <code>sulam-node</code>{' '}
+    来代替发布版本，只限 Sepolia；它也可以和 <code>--resume</code> 一起用，哈希变了的构建会重新安装。之后不带{' '}
+    <code>--binaries</code> 的运行会保留本地构建。这些构建不是发布版本，也没有记录在 <b class="zk">Zikaron</b>{' '}
+    中；安装程序会说明这一点。<b class="zk">Eravon</b> 的命令行、Xray 和 Hysteria 仍由安装程序自己下载，并逐个与固定的哈希核对。
+  </p>
 </WikiLayout>
