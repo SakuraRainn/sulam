@@ -285,6 +285,7 @@ fn receipt_why(e: &FlowError) -> Msg {
             "This payment is on another chain than this shop's.",
             "这笔付款不在本机场使用的链上。",
         ),
+        FlowError::BadRequest(orders::SEVERAL_ORDERS) => page::SEVERAL_ORDERS_PASTED,
         FlowError::BadRequest("order_mismatch") => (
             "The order Eravon returned does not match this receipt.",
             "Eravon 返回的订单与这张回执不符。",
@@ -329,6 +330,23 @@ async fn paid(app: &App, req: &Req) -> Resp {
     let Some(receipt) = req.q("eravon_receipt") else {
         return Resp::redirect(&back);
     };
+    // Several orders in one payment (Eravon 0.1.5.1 Quantity): none is bound,
+    // Eravon is not called, nothing is stored or logged
+    // (docs/design/checkout.md#several-orders-in-one-payment).
+    if crate::eravon::several_orders(receipt, req.q("eravon_count")) {
+        let s = site(app, req_lang(req));
+        let chain = req
+            .q("eravon_chain")
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(app.cfg.chain_id);
+        let listed = order_list(req.q("eravon_orders").unwrap_or(""));
+        let title = s.lang.t("One order per checkout", "每次结账一个订单");
+        let here = format!("/paid?c={c}");
+        return html(
+            400,
+            s.doc(title, &here, false, &s.several_orders(c, chain, &listed)),
+        );
+    }
     match orders::accept_receipt(
         app,
         Some(c),
@@ -350,6 +368,22 @@ async fn paid(app: &App, req: &Req) -> Resp {
             )
         }
     }
+}
+
+/// The order addresses of `eravon_orders`: at most 10, each `0x` and 40
+/// hex digits, lower-cased; anything else is left out. Order contracts,
+/// public on chain, never a buyer's address (G1).
+fn order_list(v: &str) -> Vec<String> {
+    v.split(',')
+        .map(str::trim)
+        .filter(|a| {
+            a.len() == 42
+                && a.as_bytes()[..2].eq_ignore_ascii_case(b"0x")
+                && a.as_bytes()[2..].iter().all(u8::is_ascii_hexdigit)
+        })
+        .map(str::to_ascii_lowercase)
+        .take(10)
+        .collect()
 }
 
 #[derive(Deserialize)]

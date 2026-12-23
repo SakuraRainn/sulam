@@ -73,6 +73,7 @@ Asked of Eravon's maintainers on 2026-12-13.
 5. A verb that deploys a contract from an initcode file with a seat's key, with the same resend safety as other sends. The installer deploys sulam-split from the seller key ([Setup flow](installer.md#setup-flow)); no verb does this today (`seller-wallet-send` sends tokens only). Asked on 2026-12-14. Answer pending.
 6. A seller verb that reports a published piece's `openWindow` and `expiry`, for example in `seller-product-show`. Until then the installer reads them with `buyer-open --link` on a separate, empty data root, so nothing can be stored in the seller's data whatever keys exist ([Setup flow](installer.md#setup-flow)). Asked on 2026-12-15. Answer pending.
 7. What an order contract still owes the buyer, in `seller-order-show`. Until then the control server reads `owed` itself with JSON-RPC, at the refund address it reads back from `seatOf` ([Refunds](control.md#refunds)). Eravon 0.1.5 has no seller verb that reports it (`seller-sweep` needs `--who`). Not asked yet.
+8. A per-product maximum quantity on the pay page, so a seller can set 1. In 0.1.5.1 the buyer can raise Quantity to 10 on any product that is not a series, and the order limit does not stop payment: paid orders over it stay unopened ([Several orders in one payment](checkout.md#several-orders-in-one-payment)). Asked on 2026-12-23 (kaptonia/eravon#8). Answer pending.
 
 ## Moving to 0.1.5
 
