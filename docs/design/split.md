@@ -21,6 +21,7 @@ Part of [DESIGN.md](../../DESIGN.md).
 - A split is proved by the transaction that created it. That transaction must be a plain creation (no `to`) that succeeded. Its receipt must name the split as `contractAddress`, and the split's address must follow from its sender and nonce. Its input must be exactly sulam-split's creation code followed by the ABI-encoded constructor arguments, with nothing after them. The arguments must be the service's token and the listed shares.
 - The constructor writes only the token, the shares and the recipient lists. It writes nothing owed, for any address (`test_constructor_writesOnlyTheSharesAndToken` in `contracts/split`). So a split proved this way starts with nothing owed.
 - The installer does this check for a split the operator deployed (`split.address`, `split.tx`; [Setup flow](installer.md#setup-flow), step 6). sulam-check needs the same check before it calls a split conformant ([sulam-check](check.md)).
+- A split created by the planned [split factory](split-factory.md) is proved from its CREATE2 address instead, with no transaction to find ([Proving a split made by the factory](split-factory.md#proving-a-split-made-by-the-factory)).
 
 ## Audit status
 

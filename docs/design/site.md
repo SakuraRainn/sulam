@@ -5,10 +5,11 @@ English | [中文](site.zh.md)
 Part of [DESIGN.md](../../DESIGN.md).
 
 - The project's site is `sulamproject.org`, served by GitHub Pages from `.github/workflows/pages.yml`. The domain belongs to the project. The old `github.io` address redirects to it.
-- One site, four parts:
+- One site, five parts:
   - `/`: the main page. What Sulam is, in a few lines, with links to the other parts. English at `/`, Chinese at `/zh/`.
   - `/wiki/`: the [wiki](wiki.md). Chinese at `/wiki/zh/`.
   - `/check/`: [sulam-check](check.md). Chinese at `/check/zh/`.
+  - `/split/`: the [split page](split-factory.md#the-split-page), for creating a shop's split with the operator's wallet (planned). Chinese at `/split/zh/`.
   - `/zikaron/sulam-releases.zkit`: the release record ([release.md](release.md#recording-a-release-in-zikaron)).
 - No list of shops or sellers. Shops link to `/check/` to let buyers check them.
 - Pages that moved keep a redirect from their old address.
