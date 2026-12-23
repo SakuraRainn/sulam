@@ -1325,7 +1325,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sulam-control"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "base64 0.22.1",
  "http-body-util",
@@ -1349,7 +1349,7 @@ dependencies = [
 
 [[package]]
 name = "sulam-core"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "base64 0.22.1",
  "k256",
@@ -1359,7 +1359,7 @@ dependencies = [
 
 [[package]]
 name = "sulam-installer"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "flate2",
  "getrandom 0.4.4",
@@ -1380,7 +1380,7 @@ dependencies = [
 
 [[package]]
 name = "sulam-node"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -1401,7 +1401,7 @@ dependencies = [
 
 [[package]]
 name = "sulam-release"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "serde_json",
  "sha2 0.11.3",
