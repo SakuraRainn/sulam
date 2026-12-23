@@ -60,7 +60,7 @@ Sulam 不自己检查判官，而是问 Eravon：`seller-candidate-show --candid
 - 不检查：报价的各个期限和期满时的默认处理。Eravon 只以中文文字显示它们，Sulam 不解析；每个结果都写明这一点。
 - 安装程序第 8 步在加入候选之后运行这项检查。有候选未通过，或 Eravon 此刻读不到它，这一步就停下并说明哪一项未通过。这一步不询问任何事，无人值守时也一样，可以安全地重新运行。
 - 控制服务器在启动时和每天一次，对候选表（`seller-candidate-list`）的每一行运行这项检查。`sulam-control queue` 显示 `judges`：每个候选的名称、`pass`、`fail` 或 `unread`、未通过的项目，以及未检查的项目。未通过的候选只是警告：运营者在签下一批要约之前换掉它。套餐照常在售。
-- **判官的新文件。** 套餐签署之后判官重新发布了文件，套餐的要约就仍指向旧文件，Eravon 在 `resignItems` 里列出这些商品。Eravon 命令行没有按商品重新签署的命令（`seller-product-resign` 需要条款块文件；只有桌面应用会自己重新签署）。所以 `queue` 显示 `needs_resign`，列出套餐和处理办法：下架该套餐，再用新的 id 重新加入（先 `sulam plan retire <id>`，再 `sulam plan add …`）。`sulam plan list` 在该套餐那一行也会显示。
+- **判官的新约法。** 套餐签署之后判官提供了新的约法条目，套餐的要约就仍指向旧条目（`amanahHash`），Eravon 在 `resignItems` 里列出这些商品。判官重新发布文件但约法条目不变（例如只改名称），对套餐没有影响（Eravon v0.1.5 `crates/eravon-goods/src/resign.rs`，`due_with`；`crates/eravon-cands/src/judge.rs`，`resign_due`）。Eravon 命令行没有按商品重新签署的命令（`seller-product-resign` 需要条款块文件；只有桌面应用会自己重新签署）。所以 `queue` 显示 `needs_resign`，列出套餐和处理办法：下架该套餐，再用新的 id 重新加入（先 `sulam plan retire <id>`，再 `sulam plan add …`）。`sulam plan list` 在该套餐那一行也会显示。
 
 ## Sulam 需要 Eravon 提供的
 
