@@ -1,5 +1,6 @@
 ---
 import MainLayout from '../../layouts/MainLayout.astro';
+import { RELEASE } from '../../lib/release';
 import { withBase } from '../../lib/paths';
 import { pageHref } from '../../lib/wiki';
 
@@ -9,7 +10,7 @@ const check = withBase('check/zh/');
 
 <MainLayout
   lang="zh"
-  status="Sepolia 测试预览 · 主网尚未上线"
+  status={`Sepolia 演练：Sulam ${RELEASE.version} · 主网尚未上线`}
   description="Sulam 是一套用于搭建机场的开源软件。付款由 Eravon 托管，争议由 Galeed 判官裁决，收入在链上公开分账。"
   paths={[
     { icon: "buy", title: "购买订阅", label: "买家指南", href: buy },
