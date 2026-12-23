@@ -1026,6 +1026,30 @@ pub const RECEIPT_PREFIX: &str = "eravon-receipt:";
 /// Largest receipt text taken.
 pub const RECEIPT_MAX: usize = 16 * 1024;
 
+/// The prefix of a combined receipt, several orders paid at once (../eravon
+/// crates/eravon-literals/src/literals.rs `PREFIX_RECEIPTS`; manual.en.md
+/// §5.13, Quantity).
+pub const RECEIPTS_PREFIX: &str = "eravon-receipts:";
+
+/// Whether a return or paste carries several orders
+/// (docs/design/checkout.md#several-orders-in-one-payment): the receipt
+/// starts with `eravon-receipts:` (case ignored), or `eravon_count` is a
+/// whole number above 1. Such a receipt is never passed to Eravon: Eravon 0.1.5.1
+/// would record every order in it. Only the prefix is read; the receipt is
+/// not split or checked.
+pub fn several_orders(receipt: &str, count: Option<&str>) -> bool {
+    let r = receipt.trim().as_bytes();
+    let p = RECEIPTS_PREFIX.as_bytes();
+    if r.len() >= p.len() && r[..p.len()].eq_ignore_ascii_case(p) {
+        return true;
+    }
+    // Digits only, so a count too large for an integer still counts.
+    count.map(str::trim).is_some_and(|c| {
+        let n = c.trim_start_matches('0');
+        !c.is_empty() && c.bytes().all(|b| b.is_ascii_digit()) && !n.is_empty() && n != "1"
+    })
+}
+
 impl ReceiptPeek {
     /// Accepts only `eravon-receipt:` followed by base64url characters, so
     /// the text can never be read by `eravon` as a path (`--receipt` takes
@@ -1149,6 +1173,32 @@ impl Drop for Cut<'_> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn several_orders_by_prefix_or_count() {
+        assert!(several_orders("eravon-receipts:abc", None));
+        assert!(several_orders("  ERAVON-RECEIPTS:abc\n", None));
+        assert!(several_orders("eravon-receipts:", Some("1")));
+        assert!(several_orders("eravon-receipt:abc", Some("3")));
+        assert!(several_orders("eravon-receipt:abc", Some(" 10 ")));
+        assert!(several_orders("eravon-receipt:abc", Some("02")));
+        assert!(several_orders("x", Some("99999999999999999999999999")));
+        for c in [
+            None,
+            Some("1"),
+            Some("01"),
+            Some("0"),
+            Some(""),
+            Some("-3"),
+            Some("+3"),
+            Some("3x"),
+            Some("two"),
+        ] {
+            assert!(!several_orders("eravon-receipt:abc", c), "{c:?}");
+        }
+        assert!(!several_orders("eravon-receipt:eravon-receipts:", None));
+        assert!(!several_orders("eravon-receipts", None));
+    }
 
     /// An `eravon` stand-in that answers with its arguments and HOME. It is
     /// a checked-in file, not one a test writes: a script written and then

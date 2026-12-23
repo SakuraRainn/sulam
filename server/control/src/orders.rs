@@ -45,6 +45,9 @@ use crate::util;
 /// Orders waiting for payment read in one pass of the watcher.
 pub const AWAITING_PER_PASS: usize = 20;
 
+/// The error code of a return or receipt with several orders.
+pub const SEVERAL_ORDERS: &str = "several_orders";
+
 /// How long the dashboard link of an ended order (refunded, rejected…) still shows its outcome.
 const ENDED_CHECKOUT_SECS: i64 = 7 * 86_400;
 
@@ -88,6 +91,13 @@ pub async fn accept_receipt(
     chain: Option<&str>,
     order_addr: Option<&str>,
 ) -> Result<String, FlowError> {
+    // Several orders in one payment bind none, before anything else: no
+    // Eravon call, no paste slot, nothing stored
+    // (docs/design/checkout.md#several-orders-in-one-payment). The return
+    // page checks `eravon_count` itself first.
+    if crate::eravon::several_orders(receipt_text, None) {
+        return Err(FlowError::BadRequest(SEVERAL_ORDERS));
+    }
     if let Some(c) = chain
         && c != app.cfg.chain_id.to_string()
     {

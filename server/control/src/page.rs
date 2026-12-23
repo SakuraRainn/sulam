@@ -562,6 +562,10 @@ impl Site<'_> {
                     "付款后，Eravon 会带你回到这里。"
                 )
             ));
+            b.push_str(&format!(
+                "<p class=\"mut\">{}</p>\n",
+                self.t(ONE_PER_CHECKOUT.0, ONE_PER_CHECKOUT.1)
+            ));
         }
         b.push_str(&self.bookmark());
         // The plan's open window plus a day; whole days, else hours (at
@@ -1208,6 +1212,49 @@ impl Site<'_> {
         )
     }
 
+    /// The return page of a payment with several orders: none is bound.
+    /// `orders`: order contract addresses already checked for form
+    /// (`0x` + 40 hex), shown as order numbers; never a buyer's address
+    /// (G1).
+    pub fn several_orders(&self, c: &str, chain_id: u64, orders: &[String]) -> String {
+        let href = order_href(c, self.lang);
+        let mut b = format!(
+            "<h1 class=\"s-stop\">{}</h1>\n<p class=\"lead\">{}</p>\n<p>{}</p>\n<p>{}</p>\n",
+            self.t("Several orders paid", "付了多个订单"),
+            self.t(
+                "This shop takes one order per checkout, so none of the orders you paid is bound to this order page yet.",
+                "本机场每次结账只收一个订单，所以你付的订单还没有一个绑定到这个订单页。"
+            ),
+            match self.lang {
+                Lang::En => format!(
+                    "To bind one: in the Eravon app, open <strong>Orders</strong>, pick one of these orders, press <strong>Copy receipt</strong> on its <strong>Overview</strong>, and paste it on <a href=\"{href}\">your order page</a>."
+                ),
+                Lang::Zh => format!(
+                    "要绑定其中一个：在 Eravon 应用中打开<strong>订单</strong>，选其中一个订单，在<strong>概况</strong>里按<strong>复制回执</strong>，把它粘贴到<a href=\"{href}\">你的订单页</a>。"
+                ),
+            },
+            self.t(
+                "The other orders are never opened. Once each one's opening window has passed, take it back in the Eravon app with <strong>Refund unopened order</strong>.",
+                "其余订单永远不会开启。各自的开案期限过后，在 Eravon 应用中按<strong>未开案退款</strong>逐个取回。"
+            ),
+        );
+        if !orders.is_empty() {
+            b.push_str(&format!(
+                "<h2>{}</h2>\n<ul>\n",
+                self.t("Orders paid", "已付的订单")
+            ));
+            for o in orders {
+                b.push_str(&format!(
+                    "<li class=\"num\">{}</li>\n",
+                    esc(&order_number(chain_id, o))
+                ));
+            }
+            b.push_str("</ul>\n");
+        }
+        b.push_str(&format!("<p>{}</p>", self.back(c)));
+        b
+    }
+
     pub fn no_order(&self) -> String {
         format!(
             "<h1 class=\"s-off\">{}</h1>\n<p>{}</p>",
@@ -1236,6 +1283,19 @@ pub type Msg = (&'static str, &'static str);
 pub const RECEIPT_WHERE: Msg = (
     "in the Eravon app, open <strong>Orders</strong>, click this order, and press <strong>Copy receipt</strong> on its <strong>Overview</strong>.",
     "在 Eravon 应用中打开<strong>订单</strong>，点开这笔订单，在<strong>概况</strong>里按<strong>复制回执</strong>。",
+);
+
+/// A pasted receipt with several orders
+/// (docs/design/checkout.md#several-orders-in-one-payment).
+pub const SEVERAL_ORDERS_PASTED: Msg = (
+    "This receipt holds several orders. This shop takes one order per checkout. In the Eravon app, open <strong>Orders</strong>, pick one of them, press <strong>Copy receipt</strong> and paste that receipt here. The other orders are never opened: once each one's opening window has passed, take it back with <strong>Refund unopened order</strong>.",
+    "这张回执包含多个订单。本机场每次结账只收一个订单。请在 Eravon 应用中打开<strong>订单</strong>，选其中一个，按<strong>复制回执</strong>，把那张回执粘贴到这里。其余订单永远不会开启：各自的开案期限过后，按<strong>未开案退款</strong>逐个取回。",
+);
+
+/// What the checkout says before paying: one subscription per checkout.
+pub const ONE_PER_CHECKOUT: Msg = (
+    "Buy one subscription per checkout: leave <strong>Quantity</strong> at 1 in the Eravon app. For a second subscription, start a second checkout.",
+    "每次结账买一份订阅：在 Eravon 应用中保持<strong>件数</strong>为 1。要第二份订阅，请再结账一次。",
 );
 
 pub const REFUND_TRY_AGAIN: Msg = (
