@@ -267,8 +267,8 @@ const resume = `sudo sulam install --resume --record ${record}`;
       automatically, and the order page says the judge did not take the case.
     </li>
     <li>
-      Your plans are signed with the judge’s terms. If the judge publishes new
-      terms after a plan is published, the plan needs re-signing:{' '}
+      Your plans are signed with the judge’s terms. If the judge publishes a new
+      covenant after a plan is published, the plan needs re-signing:{' '}
       <code>sulam-control queue</code> and <code>sulam plan list</code> show{' '}
       <code>needs_resign</code> for it. Sulam cannot re-sign a plan from the
       command line. Retire it and publish it again under a new id (see{' '}
@@ -975,7 +975,7 @@ node apps/check/src/cli.ts --chain sepolia --link "$LINK"`}</code>
     <div>
       <dt>A plan needs re-signing</dt>
       <dd>
-        The judge published new terms after the plan was signed;{' '}
+        The judge published a new covenant after the plan was signed;{' '}
         <code>queue</code> and <code>sulam plan list</code> show{' '}
         <code>needs_resign</code>. Sulam cannot re-sign it from the command
         line. Retire the plan and add it again under a new id:{' '}

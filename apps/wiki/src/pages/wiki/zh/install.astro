@@ -190,7 +190,7 @@ const resume = `sudo sulam install --resume --record ${record}`;
       判官必须在线，才能接受每笔订单的案件。判官接单之前，订单不会交付。若判官在其报价允许的时间内始终没有接单，控制服务器会自动全额退款给买家，订单页会说明判官没有接这个案件。
     </li>
     <li>
-      你的套餐是带着判官的条款签署的。若判官在套餐发布后又发布了新条款，该套餐就需要重新签署：<code>sulam-control queue</code>{' '}
+      你的套餐是带着判官的条款签署的。若判官在套餐发布后又发布了新的约法，该套餐就需要重新签署：<code>sulam-control queue</code>{' '}
       和 <code>sulam plan list</code> 会为它显示 <code>needs_resign</code>。Sulam 无法在命令行里重新签署套餐。请下架它，再用新的 id 重新发布（见<a
       href="#trouble">出了问题怎么办</a>）。
     </li>
@@ -606,7 +606,7 @@ node apps/check/src/cli.ts --chain sepolia --link "$LINK" --lang zh`}</code>
     <div>
       <dt>套餐需要重新签署</dt>
       <dd>
-        判官在套餐签署后发布了新条款；<code>queue</code> 和 <code>sulam plan list</code> 会显示 <code>needs_resign</code>。Sulam 无法在命令行里重新签署。请下架该套餐，再用新 id 添加：用它的 id 运行{' '}
+        判官在套餐签署后发布了新的约法；<code>queue</code> 和 <code>sulam plan list</code> 会显示 <code>needs_resign</code>。Sulam 无法在命令行里重新签署。请下架该套餐，再用新 id 添加：用它的 id 运行{' '}
         <code>sulam plan retire</code>，再用新 id 运行 <code>sulam plan add</code>。
       </dd>
     </div>

@@ -115,7 +115,7 @@ Only the authors start a release. Every step can be run again; a step that finds
 4. **Rebuild and compare.** `release/rebuild.sh v<ver>` in another fresh clone builds everything again and compares every file with the draft's, byte for byte. Any difference stops the release.
 5. **Record.** In the Zikaron desktop, the author records the files of step 4. `release/record.sh` first lists which ones the ledger already holds, since recording a file twice makes two entries. "Put all on chain": the desktop's card shows the gas; that is the author's yes for this transaction (AGENTS.md, "Do", item 7).
 6. **Export and self-check.** The author exports the whole ledger as one kit (`sulam-releases.zkit`), small files as originals, binaries left out. `release/verify-record.sh` runs the same `zikaron` checks as the installer and must answer `COMPLETE`.
-7. **Publish.** The kit goes on the draft release and on the [site](site.md) at `/zikaron/sulam-releases.zkit`; then the author publishes the release. The notes give the root and the commands to check a download with `zikaron`.
+7. **Publish.** The kit goes on the draft release and on the [site](site.md) at `/zikaron/sulam-releases.zkit`; then the author publishes the release. The notes give the root and the commands to check a download with `zikaron`. In the same publish, `apps/wiki/src/lib/release.ts` is updated to the new version and the installers' SHA-256 from `SHA256SUMS`, so the install guide installs the new release.
 
 The release is public only after it is recorded.
 
