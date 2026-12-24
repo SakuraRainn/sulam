@@ -49,6 +49,7 @@ The code hash alone is not enough. It covers only the runtime code, and other cr
 - The split's address must be the last 20 bytes of keccak-256(rlp([sender, nonce])).
 - Its input must be exactly sulam-split's creation code, followed by the ABI encoding of the token and the shares that the split's views return, with nothing after them. The release record lists the creation code. For the Sepolia preview it is `server/installer/assets/sulam-split.initcode.hex`.
 - The transaction and the receipt are read on both endpoints, and the two must agree (D3).
+- A split created by the planned [split factory](split-factory.md) is proved from its CREATE2 address instead: the getters' token and shares, the recorded factory and the released creation code must give the split's address ([Proving a split made by the factory](split-factory.md#proving-a-split-made-by-the-factory)).
 
 A creation that is not found, or a read that fails, is "could not check". A creation that breaks any of these rules fails L1.1. L1.2 still reads the shares from the views. A proved creation means the views return the arguments the constructor was given.
 

@@ -63,6 +63,7 @@ sulam/
 - [安装程序（`server/installer`）](docs/design/installer.zh.md)
 - [无人值守安装](docs/design/unattended.zh.md)：没有终端时的安装，供脚本或代理使用。
 - [sulam-split（`contracts/split`）](docs/design/split.zh.md)
+- [分账工厂](docs/design/split-factory.zh.md)：用一笔钱包交易创建机场的分账合约（提议中）。
 - [核心库（`packages/core`）](docs/design/core.zh.md)
 - [发布（`release/`）](docs/design/release.zh.md)
 
