@@ -115,7 +115,7 @@ sulam-check 只读清单和 `defaults-<ver>.toml`，从不需要程序文件本�
 4. **重新构建并比对。** `release/rebuild.sh v<ver>` 在另一个全新克隆中再构建一遍全部内容，与草稿的每个文件逐字节比对。有任何不同，发布就停止。
 5. **记录。** 作者在 Zikaron 桌面程序中记录第 4 步的文件。`release/record.sh` 先列出账本已经记录了哪些，因为同一个文件记录两次会产生两个条目。「Put all on chain」：桌面程序的确认卡显示 gas；这就是作者对这笔交易的同意（AGENTS.md，「Do」第 7 条）。
 6. **导出并自检。** 作者把整本账本导出为一个记录包（`sulam-releases.zkit`），小文件附原件，程序文件不附。`release/verify-record.sh` 运行与安装程序相同的 `zikaron` 检查，结果必须是 `COMPLETE`。
-7. **发布。** 记录包放到草稿版本和[网站](site.zh.md)的 `/zikaron/sulam-releases.zkit`；然后作者发布该版本。版本说明给出根地址，以及用 `zikaron` 核对下载文件的命令。
+7. **发布。** 记录包放到草稿版本和[网站](site.zh.md)的 `/zikaron/sulam-releases.zkit`；然后作者发布该版本。版本说明给出根地址，以及用 `zikaron` 核对下载文件的命令。同一次发布中，把 `apps/wiki/src/lib/release.ts` 更新为新版本号和 `SHA256SUMS` 中安装程序的 SHA-256，使安装指南安装新版本。
 
 版本只有在记录之后才公开。
 

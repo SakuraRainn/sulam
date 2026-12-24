@@ -1,5 +1,6 @@
 ---
 import MainLayout from '../layouts/MainLayout.astro';
+import { RELEASE } from '../lib/release';
 import { withBase } from '../lib/paths';
 import { pageHref } from '../lib/wiki';
 
@@ -9,7 +10,7 @@ const check = withBase('check/');
 
 <MainLayout
   lang="en"
-  status="Sepolia test preview · Mainnet is not live yet"
+  status={`Sepolia rehearsal: Sulam ${RELEASE.version} · Mainnet is not live yet`}
   description="Sulam is open-source software for running a proxy subscription service, with payments held in Eravon escrow, disputes heard by Galeed judges, and revenue split publicly on chain."
   paths={[
     { icon: "buy", title: "Buy a subscription", label: "Buyer guide", href: buy },
