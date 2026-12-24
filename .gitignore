@@ -19,3 +19,6 @@ Thumbs.db
 
 # Forge invariant failure records (forge test --root contracts/split)
 /cache/
+
+# Obsidian vault settings (local editor state)
+.obsidian/
