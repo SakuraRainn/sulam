@@ -1,14 +1,14 @@
 //! Sulam's own programs from local builds: `sulam install --binaries <dir>`
 //! (docs/design/installer.md#setup-flow, step 1). Sepolia only.
 //!
-//! No Sulam release is pinned yet, so step 1 cannot download Sulam's own
-//! programs. For tests on Sepolia an operator may build them from source
-//! and name the folder. Each file is checked as far as a file with no pin
-//! can be (a regular, executable ELF program for this server's
-//! architecture), its SHA-256 is shown and recorded, and it is marked as a
-//! local build in the install state. The Eravon command line, Xray and
-//! Hysteria never come from that folder: they are downloaded and checked
-//! against their pins as always.
+//! For tests on Sepolia an operator may build Sulam's own programs from
+//! source and name the folder, instead of the pinned release. Each file
+//! is checked as far as a file with no pin can be (a regular,
+//! executable ELF program for this server's architecture), its SHA-256
+//! is shown and recorded, and it is marked as a local build in the
+//! install state. The Eravon command line, Xray and Hysteria never come
+//! from that folder: they are downloaded and checked against their pins
+//! as always.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
