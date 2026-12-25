@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { makePlan, percent, setupFor, MAX_RECIPIENTS } from '../src/core/plan.ts';
-import { BASE, GOOD, MAINTAINER, OTHER, SEPOLIA, STRANGER, USDC, XRAY, testLookup } from './fixtures.ts';
+import { BASE, GOOD, MAINTAINER, OTHER, SEPOLIA, STRANGER, USDC, XRAY, testLookup, testSetup } from './fixtures.ts';
 import { FACTORY_ADDRESS, FACTORY_CODE_HASH } from '../../check/src/core/factory.ts';
 
 const plan = (over: Partial<typeof GOOD> = {}) => makePlan({ ...GOOD, ...over }, testLookup());
@@ -67,4 +67,28 @@ test('this build: the factory is recorded on Sepolia, no release on the other ch
 
 test('percent', () => {
   assert.deepEqual([300, 250, 1, 10_000, 9_705, 0].map(percent), ['3%', '2.5%', '0.01%', '100%', '97.05%', '0%']);
+});
+
+test('off Sepolia, a donation to an address the release does not list blocks sending; on Sepolia it is a warning only', () => {
+  // A Base release that lists Xray, as a future record would (this build records none for Base).
+  const baseLookup = (c: { key: string }) => (c.key === 'base'
+    ? { ok: true as const, setup: testSetup({ maintainers: [{ address: XRAY, name: 'Xray (XTLS)' }] }) }
+    : { ok: false as const, reason: 'no-release-recorded' as const });
+  const onBase = (donation: typeof GOOD.donation) =>
+    makePlan({ ...GOOD, chainId: BASE.id, token: BASE.tokens[0]!.address, donation }, baseLookup);
+
+  const unlisted = onBase([{ address: MAINTAINER, shareBps: 300 }]);
+  assert.deepEqual(unlisted.problems, ['not-maintainer']);
+  assert.deepEqual(unlisted.notMaintainer, [MAINTAINER]);
+
+  const listed = onBase([{ address: XRAY, shareBps: 300 }]);
+  assert.deepEqual(listed.problems, []);
+  assert.deepEqual(listed.notMaintainer, []);
+
+  const mixed = onBase([{ address: XRAY, shareBps: 300 }, { address: STRANGER, shareBps: 100 }]);
+  assert.ok(mixed.problems.includes('not-maintainer'));
+
+  const sepolia = plan({ donation: [{ address: MAINTAINER, shareBps: 300 }] });
+  assert.deepEqual(sepolia.problems, [], 'Sepolia: not a problem');
+  assert.deepEqual(sepolia.notMaintainer, [MAINTAINER], 'Sepolia: still shown as a warning');
 });

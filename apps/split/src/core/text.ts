@@ -118,6 +118,10 @@ export const REASONS: Words = {
   duplicate: { en: 'an address appears twice', zh: '有地址出现了两次' },
   'shares-not-whole': { en: 'all shares must add up to 10000 basis points (100%)', zh: '全部份额之和必须是 10000 基点（100%）' },
   'donation-low': { en: 'the donation must be at least 300 basis points (3%)', zh: '捐赠至少 300 基点（3%）' },
+  'not-maintainer': {
+    en: 'every donation recipient must be a maintainer the release lists (sulam-check L1.2)',
+    zh: '每个捐赠对象都必须是发布记录列出的维护者（sulam-check L1.2）',
+  },
   // checks and sending (onchain.ts)
   'wrong-chain': { en: 'the node is on another chain', zh: '节点在另一条链上' },
   'factory-absent': {
@@ -162,6 +166,13 @@ export const REASONS: Words = {
 
 export function t(lang: Lang, key: Key): string {
   return W[key][lang];
+}
+
+/** The 'not-maintainer' problem, for one address: it names the chain and the address. */
+export function notMaintainerText(lang: Lang, chain: string, address: string): string {
+  return lang === 'en'
+    ? `On ${chain}, every donation recipient must be a maintainer the release lists (sulam-check L1.2). ${address} is not one.`
+    : `在 ${chain} 上，每个捐赠对象都必须是发布记录列出的维护者（sulam-check L1.2）。${address} 不是。`;
 }
 
 /** "line 3" / "第 3 行". */

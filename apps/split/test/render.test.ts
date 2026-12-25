@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { makePlan } from '../src/core/plan.ts';
 import { renderChecks, renderCreated, renderSummary, type MiniDocument, type MiniElement } from '../src/scripts/render.ts';
-import { GOOD, MAINTAINER, OTHER, XRAY, testLookup } from './fixtures.ts';
+import { BASE, GOOD, MAINTAINER, OTHER, XRAY, testLookup, testSetup } from './fixtures.ts';
 
 class El implements MiniElement {
   attrs = new Map<string, string>();
@@ -38,4 +38,19 @@ test('checks and the created split', () => {
 test('Chinese checks use Chinese punctuation', () => {
   const t = (renderChecks(doc, 'zh', { checks: [{ id: 'predict', ok: false, reason: 'predict-differs' }], at: null, canSend: false }) as El).text();
   assert.equal(t, '分账工厂的 predict 给出同一个地址：未通过（分账工厂的 predict 给出了另一个地址）');
+});
+
+test('off Sepolia, the not-maintainer problem names the chain and the address, in English and Chinese', () => {
+  const lookup = (c: { key: string }) => (c.key === 'base'
+    ? { ok: true as const, setup: testSetup({ maintainers: [{ address: XRAY, name: 'Xray (XTLS)' }] }) }
+    : { ok: false as const, reason: 'no-release-recorded' as const });
+  const p = makePlan({ ...GOOD, chainId: BASE.id, token: BASE.tokens[0]!.address, donation: [{ address: MAINTAINER, shareBps: 300 }] }, lookup);
+  const en = (renderSummary(doc, 'en', p, []) as El).text();
+  assert.ok(en.includes(`On Base, every donation recipient must be a maintainer the release lists (sulam-check L1.2). ${MAINTAINER} is not one.`), en);
+  assert.ok(en.includes('Not ready to send'));
+  const zh = (renderSummary(doc, 'zh', p, []) as El).text();
+  assert.ok(zh.includes(`在 Base 上，每个捐赠对象都必须是发布记录列出的维护者（sulam-check L1.2）。${MAINTAINER} 不是。`), zh);
+  // On Sepolia: the row warning only, no blocking problem.
+  const sep = (renderSummary(doc, 'en', makePlan({ ...GOOD, donation: [{ address: MAINTAINER, shareBps: 300 }], contributors: [{ address: OTHER, shareBps: 9700 }] }, testLookup()), []) as El).text();
+  assert.ok(sep.includes('not a maintainer address in the release record') && !sep.includes('Not ready to send'), sep);
 });

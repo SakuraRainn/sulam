@@ -5,7 +5,7 @@
 import { toChecksum } from '../core/fragment.ts';
 import type { Preflight } from '../core/onchain.ts';
 import { percent, type Plan } from '../core/plan.ts';
-import { lineOf, reason, t, type Key, type Lang } from '../core/text.ts';
+import { lineOf, notMaintainerText, reason, t, type Key, type Lang } from '../core/text.ts';
 
 export interface MiniElement {
   setAttribute(name: string, value: string): void;
@@ -56,7 +56,9 @@ export function renderSummary(doc: MiniDocument, lang: Lang, plan: Plan, lineErr
       const field = e.field === 'donations' ? w('donationsField') : w('coOwnersField');
       return lang === 'zh' ? `${field}，${lineOf(lang, e.line)}：${reason(lang, e.code)}` : `${field}, ${lineOf(lang, e.line)}: ${reason(lang, e.code)}`;
     }),
-    ...plan.problems.map((p) => reason(lang, p)),
+    ...plan.problems.flatMap((p) => (p === 'not-maintainer' && plan.chain
+      ? plan.notMaintainer.map((a) => notMaintainerText(lang, plan.chain!.name[lang], sum(a)))
+      : [reason(lang, p)])),
   ];
   return el('div', {},
     el('dl', {},

@@ -56,7 +56,8 @@ export function setupFor(chain: Chain): SetupLookup {
 
 export type Problem =
   | 'unknown-chain' | 'no-release-recorded' | 'factory-not-recorded' | 'unknown-token' | 'no-donation'
-  | 'too-many' | 'zero-address' | 'zero-share' | 'token-recipient' | 'duplicate' | 'shares-not-whole' | 'donation-low';
+  | 'too-many' | 'zero-address' | 'zero-share' | 'token-recipient' | 'duplicate' | 'shares-not-whole' | 'donation-low'
+  | 'not-maintainer';
 
 export interface Row extends Recipient {
   readonly kind: 'donation' | 'co-owner';
@@ -73,7 +74,7 @@ export interface Plan {
   readonly totalBps: number;
   /** Every rule that fails, in a fixed order. Empty: the plan may be sent. */
   readonly problems: readonly Problem[];
-  /** Donation rows paid to an address the release record does not list as a maintainer's: L1.2 would fail. */
+  /** Donation rows paid to an address the release record does not list as a maintainer's: L1.2 would fail. A problem off Sepolia, a warning on it. */
   readonly notMaintainer: readonly string[];
   /** The split's address by the factory rule, or null when there is no setup or the input is unusable. */
   readonly predicted: string | null;
@@ -117,6 +118,10 @@ export function makePlan(input: SplitInput, lookup: (c: Chain) => SetupLookup = 
     ...input.contributors.map((r) => ({ ...r, kind: 'co-owner' as const, maintainer: null })),
   ];
   const notMaintainer = rows.filter((r) => r.kind === 'donation' && !r.maintainer).map((r) => r.address);
+  // Off Sepolia, a donation to an address the release does not list as a
+  // maintainer's blocks sending (sulam-check L1.2 would fail). On Sepolia it
+  // is a warning only (decided by the user, 2026-12-24).
+  if (chain && chain.key !== 'sepolia' && notMaintainer.length) problems.push('not-maintainer');
 
   let predicted: string | null = null;
   if (setup && token) {

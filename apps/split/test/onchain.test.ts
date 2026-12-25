@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { createCalldata } from '../../check/src/core/factory.ts';
 import { ensureChain, preflight, rpcReader, sendCreate, waitForSplit } from '../src/core/onchain.ts';
 import { makePlan } from '../src/core/plan.ts';
-import { BASE, FakeNode, GOOD, OTHER, SENDER, SPLIT_CODE, XRAY, testLookup } from './fixtures.ts';
+import { BASE, FakeNode, GOOD, MAINTAINER, OTHER, SENDER, SPLIT_CODE, XRAY, testLookup, testSetup } from './fixtures.ts';
 
 const plan = makePlan(GOOD, testLookup());
 const ids = (pf: Awaited<ReturnType<typeof preflight>>) => pf.checks.map((c) => [c.id, c.ok, c.reason ?? null]);
@@ -164,4 +164,16 @@ test('wallet refusals and a reverted transaction', async () => {
   const s2 = await sendCreate(slow.provider(), plan, null);
   assert.ok(s2.ok);
   assert.deepEqual(await waitForSplit(slow.reader(), s2.tx, plan, { ...noSleep, tries: 5 }), { ok: false, reason: 'timeout' });
+});
+
+test('off Sepolia, an unlisted donation recipient: nothing is read or sent', async () => {
+  const lookup = (c: { key: string }) => (c.key === 'base'
+    ? { ok: true as const, setup: testSetup({ maintainers: [{ address: XRAY, name: 'Xray (XTLS)' }] }) }
+    : { ok: false as const, reason: 'no-release-recorded' as const });
+  const p = makePlan({ ...GOOD, chainId: BASE.id, token: BASE.tokens[0]!.address, donation: [{ address: MAINTAINER, shareBps: 300 }] }, lookup);
+  const node = new FakeNode();
+  node.chainId = BASE.id;
+  node.walletChainId = BASE.id;
+  assert.deepEqual(await sendCreate(node.provider(), p, null), { ok: false, reason: 'plan-not-ready' });
+  assert.equal(node.log.length, 0);
 });
