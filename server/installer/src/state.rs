@@ -160,6 +160,11 @@ pub struct Seller {
     /// it (step 6, `split.tx`): what the creation check read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_tx: Option<String>,
+    /// The split factory that made the split, when step 6 proved it as a
+    /// factory split (docs/design/split-factory.md, "Proving a split made
+    /// by the factory"): proved without a transaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_factory: Option<String>,
     /// The payout key's address (step 6); the key itself is in
     /// `/etc/sulam/control/payout.key`, never here.
     #[serde(default)]

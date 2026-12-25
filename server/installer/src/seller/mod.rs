@@ -13,6 +13,7 @@
 //! `install.confirm_transactions = false`.
 
 pub mod chain;
+pub mod factory;
 pub mod funding;
 pub mod gas;
 pub mod judges;

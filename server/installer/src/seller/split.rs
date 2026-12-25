@@ -28,6 +28,17 @@
 //! it, and goes on as above. Without it, the step prints how to deploy one.
 //! The installer sends no transaction for this: the operator deploys.
 //!
+//! With the split factory (`factory`; docs/design/split-factory.md,
+//! "Installer step 6"), on every network: the step computes the split's
+//! address from sulam.toml, checks it against the factory's `predict`,
+//! takes a factory split already there, or prints how to create it (the
+//! split page, the explorer, `cast send`) and waits until it is there. The
+//! operator types back no address or transaction. `split.address` and
+//! `split.tx` stay accepted for a split deployed directly; `split.address`
+//! alone is taken if it proves as a factory split. While this build's
+//! factory asset holds the zero placeholder, the step works as above,
+//! without the factory.
+//!
 //! Once the split is the payout address, the step makes the payout key
 //! (`payout_key`; docs/design/split.md, "Payout"), or keeps the one an
 //! earlier run made, and shows its address.
@@ -41,10 +52,15 @@
 
 use sulam_core::payout::{PAYOUT_SHOW, check_payout_is_split};
 
+use std::time::Duration;
+
+use sulam_core::Network;
+
 use crate::config::{Share, check_address};
-use crate::install::Ctx;
+use crate::install::{Ctx, Stop};
 
 use super::chain::MakeReader;
+use super::factory::{self, Factory};
 use super::{open, said, seller_address, token_address};
 use super::{payout_key, split_check};
 
@@ -60,23 +76,48 @@ pub(crate) const MIN_DONATION_BPS: u32 = 300;
 const TOTAL_BPS: u32 = 10_000;
 const MAX_RECIPIENTS: usize = 32;
 
-pub fn run(ctx: &mut Ctx) -> Result<(), String> {
-    run_on(ctx, &split_check::rpc)
+pub fn run(ctx: &mut Ctx) -> Result<(), Stop> {
+    run_on(
+        ctx,
+        &split_check::rpc,
+        Factory::released().as_ref(),
+        factory::POLL,
+    )
 }
 
-/// [`run`], with the chain reader made by `reader` from the endpoints, so
-/// tests can answer without a network.
-pub fn run_on(ctx: &mut Ctx, reader: &MakeReader) -> Result<(), String> {
+/// What sulam.toml gives of a split made earlier.
+enum Given {
+    /// `split.address` and `split.tx`: deployed directly, proved from its
+    /// creation transaction.
+    Tx(String, String),
+    /// `split.address` alone: made by the factory.
+    Factory(String),
+}
+
+/// [`run`], with the chain reader made by `reader` from the endpoints, the
+/// split factory (`None`: this build has none, and step 6 works as before
+/// it) and how often to look for the split while waiting, so tests can
+/// answer without a network.
+pub fn run_on(
+    ctx: &mut Ctx,
+    reader: &MakeReader,
+    factory: Option<&Factory>,
+    every: Duration,
+) -> Result<(), Stop> {
     let seller = seller_address(ctx)?;
     if let Some(split) = ctx.state.seller.split.clone() {
-        return payout(ctx, &split);
+        return Ok(payout(ctx, &split)?);
     }
     let network = ctx.state.network();
     let given = match (&ctx.config.split.address, &ctx.config.split.tx) {
         (Some(a), Some(t)) => {
             check_address(a).map_err(|e| format!("split.address: {e}"))?;
             split_check::check_tx_hash(t)?;
-            Some((a.clone(), t.clone()))
+            Some(Given::Tx(a.clone(), t.clone()))
+        }
+        (Some(a), None) if factory.is_some() => {
+            check_address(a).map_err(|e| format!("split.address: {e}"))?;
+            Some(Given::Factory(a.clone()))
         }
         (Some(_), None) => {
             return Err(
@@ -102,7 +143,9 @@ pub fn run_on(ctx: &mut Ctx, reader: &MakeReader) -> Result<(), String> {
                 .into(),
         );
     }
-    let contributors = if !ctx.config.split.contributors.is_empty() {
+    check_maintainers(ctx, &donations)?;
+    let asked = ctx.config.split.contributors.is_empty();
+    let contributors = if !asked {
         ctx.config.split.contributors.clone()
     } else if given.is_some() {
         return Err(
@@ -124,52 +167,166 @@ pub fn run_on(ctx: &mut Ctx, reader: &MakeReader) -> Result<(), String> {
     );
     show("donation", &donations);
     show("co-owner", &contributors);
+    sulam_core::outln!("  {}", source(ctx, asked));
 
-    if let Some((split, tx)) = given {
-        sulam_core::outln!(
-            "  Checking the split you deployed at {split} on {}, created by {tx}.",
-            split_check::chain_name(network)
-        );
-        let endpoints = split_check::endpoints(ctx)?;
-        let chain = reader(ctx, endpoints);
-        split_check::verify(
-            &*chain,
-            (&split, &tx),
-            (symbol, token),
-            &donations,
-            &contributors,
-        )?;
-        sulam_core::outln!(
-            "  The code hash matches, that transaction made the split from SulamSplit's \
-             creation code, and the token and the shares match."
-        );
-        ctx.state.seller.split = Some(split.clone());
-        ctx.state.seller.split_tx = Some(tx);
-        ctx.save()?;
-        return payout(ctx, &split);
+    match (given, factory) {
+        (Some(Given::Tx(split, tx)), _) => {
+            sulam_core::outln!(
+                "  Checking the split you deployed at {split} on {}, created by {tx}.",
+                split_check::chain_name(network)
+            );
+            let endpoints = split_check::endpoints(ctx)?;
+            let chain = reader(ctx, endpoints);
+            split_check::verify(
+                &*chain,
+                (&split, &tx),
+                (symbol, token),
+                &donations,
+                &contributors,
+            )?;
+            sulam_core::outln!(
+                "  The code hash matches, that transaction made the split from SulamSplit's \
+                 creation code, and the token and the shares match."
+            );
+            ctx.state.seller.split = Some(split.clone());
+            ctx.state.seller.split_tx = Some(tx);
+            ctx.save()?;
+            Ok(payout(ctx, &split)?)
+        }
+        (Some(Given::Factory(split)), Some(f)) => {
+            sulam_core::outln!(
+                "  Checking the split at {split} on {}, made by the split factory {}.",
+                split_check::chain_name(network),
+                f.address
+            );
+            let endpoints = split_check::endpoints(ctx)?;
+            let chain = reader(ctx, endpoints);
+            factory::given(ctx, &*chain, f, &split, (&donations, &contributors))?;
+            sulam_core::outln!(
+                "  The code hash matches, the factory made the split, and the token and \
+                 the shares match."
+            );
+            record_factory(ctx, f, &split)
+        }
+        (Some(Given::Factory(_)), None) => unreachable!("only given with a factory"),
+        (None, Some(f)) => {
+            let endpoints = split_check::endpoints(ctx)?;
+            let chain = reader(ctx, endpoints);
+            let split = factory::find_or_wait(ctx, &*chain, f, every, (&donations, &contributors))?;
+            drop(chain);
+            record_factory(ctx, f, &split)
+        }
+        (None, None) => {
+            let (initcode, _) = artifact()?;
+            let deploy = deployment(&initcode, token, &donations, &contributors)?;
+            sulam_core::outln!(
+                "  Deployment: {} bytes, keccak-256 {}; runtime code hash {RUNTIME_HASH}.",
+                deploy.len(),
+                hex(&keccak256(&deploy))
+            );
+            sulam_core::outln!("  It would be sent from the seller key {seller}.");
+            sulam_core::out!(
+                "{}",
+                split_check::instructions(network, token, &donations, &contributors)
+            );
+            Err(
+                "deploying the split is not available yet: Eravon has no command that signs a \
+                 contract deployment with the seller key in its vault, and the installer does \
+                 not take the key out of the vault. Nothing was sent. Steps 7–11 need the \
+                 split as the payout address and wait for this. You may deploy it yourself and \
+                 give its address and transaction as split.address and split.tx in sulam.toml \
+                 (see above)."
+                    .into(),
+            )
+        }
     }
+}
 
-    let (initcode, _) = artifact()?;
-    let deploy = deployment(&initcode, token, &donations, &contributors)?;
-    sulam_core::outln!(
-        "  Deployment: {} bytes, keccak-256 {}; runtime code hash {RUNTIME_HASH}.",
-        deploy.len(),
-        hex(&keccak256(&deploy))
-    );
-    sulam_core::outln!("  It would be sent from the seller key {seller}.");
-    sulam_core::out!(
-        "{}",
-        split_check::instructions(network, token, &donations, &contributors)
-    );
-    Err(
-        "deploying the split is not available yet: Eravon has no command that signs a \
-         contract deployment with the seller key in its vault, and the installer does \
-         not take the key out of the vault. Nothing was sent. Steps 7–11 need the \
-         split as the payout address and wait for this. You may deploy it yourself and \
-         give its address and transaction as split.address and split.tx in sulam.toml \
-         (see above)."
-            .into(),
-    )
+/// release/chains.toml: per chain, the maintainers' donation addresses
+/// this release lists (docs/proposal/mechanisms.md#revenue-split-g2).
+const CHAINS_TOML: &str = include_str!("../../../../release/chains.toml");
+
+/// The maintainers' addresses release/chains.toml lists for the chain
+/// with id `chain_id`, lowercase.
+pub fn maintainers(chain_id: u64) -> Vec<String> {
+    let t: toml::Table = toml::from_str(CHAINS_TOML).expect("release/chains.toml parses");
+    t.get("chain")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|c| {
+            c.get("chain_id").and_then(toml::Value::as_integer) == i64::try_from(chain_id).ok()
+        })
+        .flat_map(|c| {
+            c.get("maintainers")
+                .and_then(toml::Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        })
+        .filter_map(|m| m.get("address")?.as_str().map(str::to_ascii_lowercase))
+        .collect()
+}
+
+/// Off Sepolia, every donation recipient must be a maintainer address of
+/// this release for the chain; on Sepolia another one is allowed, with a
+/// note. Checked before anything is printed or recorded; a split already
+/// recorded is not checked again.
+fn check_maintainers(ctx: &Ctx, donations: &[Share]) -> Result<(), String> {
+    let network = ctx.state.network();
+    let listed = maintainers(network.chain_id());
+    let chain = split_check::chain_name(network);
+    for d in donations {
+        if listed.contains(&d.address.to_ascii_lowercase()) {
+            continue;
+        }
+        if network == Network::Sepolia {
+            sulam_core::outln!(
+                "  Note: {} is not a maintainer address of this release. Allowed on \
+                 Sepolia, but sulam-check's L1.2 will fail.",
+                d.address
+            );
+            continue;
+        }
+        return Err(format!(
+            "{} is not a maintainer address of this release for {chain}. On {chain} \
+             every recipient in [[split.donations]] in {} must be one of the release's \
+             maintainers. Nothing was changed.",
+            d.address,
+            config_file(ctx)
+        ));
+    }
+    Ok(())
+}
+
+/// The `--config` file's path, or "sulam.toml".
+fn config_file(ctx: &Ctx) -> String {
+    ctx.state
+        .config
+        .as_ref()
+        .map_or("sulam.toml".to_string(), |p| p.display().to_string())
+}
+
+/// Where the shares came from: the `--config` file, or the prompt.
+fn source(ctx: &Ctx, asked: bool) -> String {
+    let file = config_file(ctx);
+    if asked {
+        format!(
+            "The donations are from {file}; the co-owners were typed here and are not \
+             saved: add them as [[split.contributors]] to {file}, so a later run finds \
+             the same split."
+        )
+    } else {
+        format!("The shares are from {file}.")
+    }
+}
+
+/// Records a split the factory made (proved without a transaction), then
+/// goes on as for any split.
+fn record_factory(ctx: &mut Ctx, f: &Factory, split: &str) -> Result<(), Stop> {
+    ctx.state.seller.split = Some(split.to_string());
+    ctx.state.seller.split_factory = Some(f.address.clone());
+    ctx.save()?;
+    Ok(payout(ctx, split)?)
 }
 
 /// On every later run, once step 6 has recorded the split: Eravon's payout
@@ -408,6 +565,25 @@ mod tests {
             label: None,
         }
     }
+    /// A donation recipient step 6 takes on `network`: off Sepolia, the
+    /// release's first maintainer address for it (release/chains.toml).
+    fn donor(network: Network) -> String {
+        if network == Network::Sepolia {
+            A.into()
+        } else {
+            maintainers(network.chain_id())[0].clone()
+        }
+    }
+
+    /// Step 6 as in a build without the factory.
+    fn old(ctx: &mut Ctx) -> Result<(), String> {
+        old_on(ctx, &split_check::rpc)
+    }
+
+    fn old_on(ctx: &mut Ctx, reader: &MakeReader) -> Result<(), String> {
+        run_on(ctx, reader, None, Duration::ZERO).map_err(|e| e.to_string())
+    }
+
     const A: &str = "0x1111111111111111111111111111111111111111";
     const B: &str = "0x2222222222222222222222222222222222222222";
     const C: &str = "0x3333333333333333333333333333333333333333";
@@ -488,7 +664,7 @@ mod tests {
         let mut ctx = Ctx::for_test(&root, w.state(true), &mut r);
         ctx.eravon_bin = Some(w.fake.seat.bin.clone());
         f(&mut ctx);
-        run(&mut ctx)
+        old(&mut ctx)
     }
 
     #[test]
@@ -510,9 +686,9 @@ mod tests {
         let mut st = State::new(Role::All, Network::OpMainnet, None);
         st.seller.address = Some(SELLER.into());
         let mut ctx = Ctx::for_test(&root, st, &mut r);
-        ctx.config.split.donations = vec![share(A, 300)];
+        ctx.config.split.donations = vec![share(&donor(Network::OpMainnet), 300)];
         ctx.config.split.contributors = vec![share(B, 9700)];
-        let e = run(&mut ctx).unwrap_err();
+        let e = old(&mut ctx).unwrap_err();
         assert!(e.contains("not available yet"), "{e}");
         assert!(e.contains("split.address and split.tx"), "{e}");
     }
@@ -572,7 +748,7 @@ mod tests {
         token: &str,
         tweak: impl FnOnce(&mut FakeChain),
     ) -> (Result<(), String>, Vec<String>, Option<String>) {
-        let donations = vec![share(A, 300)];
+        let donations = vec![share(&donor(state.network()), 300)];
         let contributors = vec![share(B, 9700)];
         let mut chain = FakeChain::matching(token, &donations, &contributors);
         tweak(&mut chain);
@@ -591,7 +767,7 @@ mod tests {
         ctx.config.split.address = Some(split_address());
         ctx.config.split.tx = Some(TX.into());
         ctx.config.split.rpc_url = rpc_url.map(str::to_string);
-        let res = run_on(&mut ctx, &reader);
+        let res = old_on(&mut ctx, &reader);
         let split = ctx.state.seller.split.clone();
         if split.is_some() {
             assert_eq!(ctx.state.seller.split_tx.as_deref(), Some(TX));
@@ -680,13 +856,13 @@ mod tests {
         ctx.config.split.donations = vec![share(A, 300)];
         ctx.config.split.contributors = vec![share(B, 9700)];
         ctx.config.split.address = Some(split_address());
-        let e = run_on(&mut ctx, &|_, _| panic!("no chain read")).unwrap_err();
+        let e = old_on(&mut ctx, &|_, _| panic!("no chain read")).unwrap_err();
         assert!(e.contains("without split.tx"), "{e}");
         ctx.config.split.tx = Some("0xabc".into());
-        let e = run_on(&mut ctx, &|_, _| panic!("no chain read")).unwrap_err();
+        let e = old_on(&mut ctx, &|_, _| panic!("no chain read")).unwrap_err();
         assert!(e.contains("not a transaction hash"), "{e}");
         ctx.config.split.address = None;
-        let e = run_on(&mut ctx, &|_, _| panic!("no chain read")).unwrap_err();
+        let e = old_on(&mut ctx, &|_, _| panic!("no chain read")).unwrap_err();
         assert!(e.contains("without split.address"), "{e}");
         assert!(w.fake.calls().is_empty());
         assert_eq!(ctx.state.seller.split, None);
@@ -759,7 +935,7 @@ mod tests {
         ctx.config.split.contributors = vec![share(B, 9700)];
         let token = super::super::token_address(&ctx);
         assert_eq!(token, USDT);
-        let e = run(&mut ctx).unwrap_err();
+        let e = old(&mut ctx).unwrap_err();
         assert!(e.contains("not available yet"), "{e}");
         // The constructor's token is the install's.
         let (initcode, _) = artifact().unwrap();
@@ -817,7 +993,7 @@ mod tests {
         ctx.config.split.address = Some(split_address());
         ctx.config.split.tx = Some(TX.into());
         ctx.term = Box::new(Scripted::new(&[B, ""]));
-        let e = run_on(&mut ctx, &|_, _| panic!("no chain read")).unwrap_err();
+        let e = old_on(&mut ctx, &|_, _| panic!("no chain read")).unwrap_err();
         assert!(e.contains("split.contributors"), "{e}");
         assert!(w.fake.calls().is_empty());
     }
@@ -846,7 +1022,7 @@ mod tests {
         let mut ctx = Ctx::for_test(&root, st, &mut r);
         ctx.eravon_bin = Some(w.fake.seat.bin.clone());
         ctx.config.split.address = Some(s);
-        run_on(&mut ctx, &|_, _| panic!("checked again")).unwrap();
+        old_on(&mut ctx, &|_, _| panic!("checked again")).unwrap();
         let calls = w.fake.calls();
         let count = |v: &str| calls.iter().filter(|c| c.starts_with(v)).count();
         assert_eq!(count("seller-chain-list"), 1, "{calls:?}");
@@ -894,7 +1070,7 @@ mod tests {
             let mut ctx = Ctx::for_test(&root, w.state(true), &mut r);
             ctx.eravon_bin = Some(w.fake.seat.bin.clone());
             ctx.state.seller.split = Some(C.into());
-            run(&mut ctx).unwrap();
+            old(&mut ctx).unwrap();
             seen.push(ctx.state.seller.payout_key_address.clone().unwrap());
         }
         assert_eq!(seen[0], seen[1], "a rerun keeps the key");
@@ -974,5 +1150,500 @@ mod tests {
             .answer("seller-payout-show", r#"{"ok":false,"reason":"E_X"}"#, 4);
         let e = recheck_with(&w, Some(C)).unwrap_err();
         assert!(e.contains("seller-payout-show"), "{e}");
+    }
+
+    // Step 6 through the split factory (docs/design/split-factory.md,
+    // "Installer step 6").
+
+    use super::super::factory::testing::{FACTORY, FactoryChain, factory};
+
+    /// The made-up shop of these tests: two donations, two co-owners.
+    fn shop() -> (Vec<Share>, Vec<Share>) {
+        let l = |s: &str| Some(s.to_string());
+        (
+            vec![
+                Share {
+                    address: A.into(),
+                    bps: 150,
+                    label: l("example maintainer one"),
+                },
+                Share {
+                    address: B.into(),
+                    bps: 150,
+                    label: l("example maintainer two"),
+                },
+            ],
+            vec![
+                Share {
+                    address: C.into(),
+                    bps: 9000,
+                    label: l("example operator"),
+                },
+                share("0x4444444444444444444444444444444444444444", 700),
+            ],
+        )
+    }
+
+    /// Step 6 with the made-up factory, the shop of [`shop`] in
+    /// `/root/example-sulam.toml`, on a chain the factory made its split on
+    /// (changed by `tweak`); `config` changes sulam.toml. Gives the result,
+    /// the chain's reads and the saved state.
+    fn through_factory(
+        w: &World,
+        mut state: State,
+        every: Duration,
+        config: impl FnOnce(&mut crate::config::Split, &FactoryChain),
+        tweak: impl FnOnce(&mut FactoryChain),
+    ) -> (Result<(), Stop>, Vec<String>, State) {
+        let (d, c) = shop();
+        let mut chain = FactoryChain::made(USDC, &d, &c);
+        tweak(&mut chain);
+        let chain = std::rc::Rc::new(chain);
+        let reader = |_: &Ctx, e: Vec<String>| -> Box<dyn ChainRead> {
+            assert_eq!(e, ["https://n1", "https://n2"]);
+            Box::new(Shared(chain.clone()))
+        };
+        state.config = Some("/root/example-sulam.toml".into());
+        let root = w.t.root();
+        let mut r = runner();
+        let mut ctx = Ctx::for_test(&root, state, &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        ctx.config.split.donations = d;
+        ctx.config.split.contributors = c;
+        config(&mut ctx.config.split, &chain);
+        let res = run_on(&mut ctx, &reader, Some(&factory()), every);
+        let reads = chain.reads.borrow().clone();
+        let saved = State::load(&root.path(crate::paths::STATE))
+            .unwrap()
+            .unwrap_or_else(|| ctx.state.clone());
+        (res, reads, saved)
+    }
+
+    /// One fake chain behind several readers.
+    struct Shared(std::rc::Rc<FactoryChain>);
+
+    impl ChainRead for Shared {
+        fn balance(&self, a: &str) -> Result<u128, String> {
+            self.0.balance(a)
+        }
+        fn code(&self, a: &str) -> Result<Vec<u8>, String> {
+            self.0.code(a)
+        }
+        fn call(&self, to: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+            self.0.call(to, data)
+        }
+        fn creation(&self, h: &str) -> Result<Option<super::super::chain::Creation>, String> {
+            self.0.creation(h)
+        }
+    }
+
+    fn factory_world(tag: &str) -> World {
+        let w = World::new(tag, true);
+        w.fake.answer("seller-chain-list", CHAINS, 0);
+        w.fake.answer("seller-payout-set", PAYOUT, 0);
+        w
+    }
+
+    fn the_split() -> String {
+        let (d, c) = shop();
+        FactoryChain::made(USDC, &d, &c).split
+    }
+
+    fn split_reads(reads: &[String]) -> usize {
+        let s = format!("code {}", the_split());
+        reads.iter().filter(|r| **r == s).count()
+    }
+
+    fn no_payout_set(w: &World) {
+        let calls = w.fake.calls();
+        assert!(
+            calls.iter().all(|c| !c.starts_with("seller-payout-set")),
+            "{calls:?}"
+        );
+    }
+
+    /// The split is already there: taken at once, nothing waited for or
+    /// sent. (An hour between reads: a wait would hang the test.)
+    #[test]
+    fn a_factory_split_already_there_is_taken_without_waiting() {
+        let w = factory_world("factory-there");
+        let (res, reads, saved) = through_factory(
+            &w,
+            w.state(true),
+            Duration::from_secs(3600),
+            |_, _| {},
+            |_| {},
+        );
+        res.unwrap();
+        assert_eq!(split_reads(&reads), 2, "{reads:?}");
+        let s = the_split();
+        assert!(
+            saved
+                .seller
+                .split
+                .as_deref()
+                .unwrap()
+                .eq_ignore_ascii_case(&s)
+        );
+        assert_eq!(saved.seller.split_factory.as_deref(), Some(FACTORY));
+        assert_eq!(saved.seller.split_tx, None);
+        let calls = w.fake.calls();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert!(calls[0].starts_with("seller-chain-list"), "{calls:?}");
+        assert!(calls[1].starts_with("seller-payout-set"), "{calls:?}");
+        // The factory was checked: its code, then its predict.
+        let f = FACTORY.to_ascii_lowercase();
+        assert_eq!(reads[0], format!("code {f}"));
+        assert_eq!(reads[1], format!("call {f} 0x62297450"));
+    }
+
+    #[test]
+    fn a_factory_split_that_appears_later_is_taken() {
+        let w = factory_world("factory-later");
+        let (res, reads, saved) = through_factory(
+            &w,
+            w.state(true),
+            Duration::ZERO,
+            |_, _| {},
+            |c| c.appears.set(4),
+        );
+        res.unwrap();
+        // The first look, three empty polls, then the split.
+        assert_eq!(split_reads(&reads), 6, "{reads:?}");
+        assert_eq!(saved.seller.split_factory.as_deref(), Some(FACTORY));
+        assert!(saved.seller.split.is_some());
+        assert!(w.fake.calls()[1].starts_with("seller-payout-set"));
+    }
+
+    #[test]
+    fn other_code_at_the_predicted_address_is_refused() {
+        let w = factory_world("factory-wrongcode");
+        let (res, _, saved) = through_factory(
+            &w,
+            w.state(true),
+            Duration::ZERO,
+            |_, _| {},
+            |c| c.split_code = vec![0x60, 0x00],
+        );
+        let e = res.unwrap_err().to_string();
+        assert!(
+            e.contains("not proved to be made by the split factory"),
+            "{e}"
+        );
+        assert!(e.contains("Nothing was changed"), "{e}");
+        assert_eq!(saved.seller.split, None);
+        no_payout_set(&w);
+    }
+
+    #[test]
+    fn a_factory_that_predicts_another_address_stops_the_step() {
+        let w = factory_world("factory-predict");
+        let (res, _, saved) = through_factory(
+            &w,
+            w.state(true),
+            Duration::ZERO,
+            |_, _| {},
+            |c| c.predict = A.into(),
+        );
+        let e = res.unwrap_err().to_string();
+        assert!(e.contains(&format!("predicts the split at {A}")), "{e}");
+        assert!(e.contains("wrong factory or the wrong chain"), "{e}");
+        assert_eq!(saved.seller.split, None);
+        no_payout_set(&w);
+
+        // No factory on this chain, or other code there.
+        for (tag, code, says) in [
+            ("factory-none", vec![], "has no code"),
+            ("factory-other", vec![0x60, 0x00], "not the recorded"),
+        ] {
+            let w = factory_world(tag);
+            let (res, reads, _) = through_factory(
+                &w,
+                w.state(true),
+                Duration::ZERO,
+                |_, _| {},
+                |c| c.factory_code = code,
+            );
+            let e = res.unwrap_err().to_string();
+            assert!(e.contains(says), "{e}");
+            assert_eq!(split_reads(&reads), 0, "{reads:?}");
+        }
+    }
+
+    /// While the asset holds the zero placeholder, step 6 is as before:
+    /// it prints the direct deployment and stops.
+    #[test]
+    fn the_placeholder_factory_keeps_the_old_step() {
+        let zero = Factory::parse("0x0000000000000000000000000000000000000000\n", "00\n");
+        assert_eq!(zero, None);
+        let w = World::new("factory-placeholder", true);
+        let root = w.t.root();
+        let mut r = runner();
+        let mut ctx = Ctx::for_test(&root, w.state(true), &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        let (d, c) = shop();
+        ctx.config.split.donations = d;
+        ctx.config.split.contributors = c;
+        let e = run_on(
+            &mut ctx,
+            &|_, _| panic!("no chain read"),
+            zero.as_ref(),
+            Duration::ZERO,
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("not available yet"), "{e}");
+        assert!(w.fake.calls().is_empty());
+        // And split.address alone still needs split.tx.
+        ctx.config.split.address = Some(C.into());
+        let e = run_on(
+            &mut ctx,
+            &|_, _| panic!("no chain read"),
+            zero.as_ref(),
+            Duration::ZERO,
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("without split.tx"), "{e}");
+    }
+
+    /// Unattended: prints the same, does not wait, stops with exit code 3.
+    #[test]
+    fn an_unattended_install_does_not_wait_for_the_split() {
+        let w = factory_world("factory-unattended");
+        let mut st = w.state(true);
+        st.unattended = true;
+        let (res, reads, saved) = through_factory(
+            &w,
+            st,
+            Duration::from_secs(3600),
+            |_, _| {},
+            |c| c.appears.set(usize::MAX),
+        );
+        let e = res.unwrap_err();
+        assert_eq!(e.exit_code(), 3, "{e:?}");
+        assert!(matches!(e, Stop::Waiting(_)), "{e:?}");
+        let m = e.to_string();
+        let lower = m.to_ascii_lowercase();
+        assert!(
+            lower.contains(&format!("no split at {}", the_split())),
+            "{m}"
+        );
+        assert!(m.contains("sulam install --resume --unattended"), "{m}");
+        assert_eq!(split_reads(&reads), 1, "{reads:?}");
+        assert_eq!(saved.seller.split, None);
+        no_payout_set(&w);
+    }
+
+    /// split.address and split.tx: proved from the transaction, as before,
+    /// even with a factory in the build.
+    #[test]
+    fn a_split_with_its_transaction_is_proved_as_before() {
+        let w = factory_world("factory-oldtx");
+        let donations = vec![share(A, 300)];
+        let contributors = vec![share(B, 9700)];
+        let chain = RefCell::new(Some(FakeChain::matching(USDC, &donations, &contributors)));
+        let reader = |_: &Ctx, _: Vec<String>| -> Box<dyn ChainRead> {
+            Box::new(chain.borrow_mut().take().expect("one reader per run"))
+        };
+        let root = w.t.root();
+        let mut r = runner();
+        let mut ctx = Ctx::for_test(&root, w.state(true), &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        ctx.config.split.donations = donations;
+        ctx.config.split.contributors = contributors;
+        ctx.config.split.address = Some(split_address());
+        ctx.config.split.tx = Some(TX.into());
+        run_on(&mut ctx, &reader, Some(&factory()), Duration::ZERO).unwrap();
+        assert_eq!(ctx.state.seller.split, Some(split_address()));
+        assert_eq!(ctx.state.seller.split_tx.as_deref(), Some(TX));
+        assert_eq!(ctx.state.seller.split_factory, None);
+    }
+
+    /// split.address alone: taken if it proves as a factory split.
+    #[test]
+    fn a_given_factory_split_needs_no_transaction() {
+        let w = factory_world("factory-given");
+        let (res, reads, saved) = through_factory(
+            &w,
+            w.state(true),
+            Duration::from_secs(3600),
+            |s, c| s.address = Some(c.split.clone()),
+            |_| {},
+        );
+        res.unwrap();
+        assert!(reads.iter().all(|r| !r.contains("0x62297450")), "{reads:?}");
+        assert_eq!(saved.seller.split, Some(the_split()));
+        assert_eq!(saved.seller.split_factory.as_deref(), Some(FACTORY));
+
+        // A split the factory did not make, given without split.tx.
+        let w = factory_world("factory-given-not");
+        let (res, _, saved) = through_factory(
+            &w,
+            w.state(true),
+            Duration::ZERO,
+            |s, c| s.address = Some(c.split.clone()),
+            |c| c.contributors = vec![(C.into(), 9700)],
+        );
+        let e = res.unwrap_err().to_string();
+        assert!(e.contains("give the factory address"), "{e}");
+        assert!(e.contains("needs the hash of the transaction"), "{e}");
+        assert_eq!(saved.seller.split, None);
+        no_payout_set(&w);
+
+        // The factory made it, but for other shares than sulam.toml's.
+        let w = factory_world("factory-given-other");
+        let (res, _, _) = through_factory(
+            &w,
+            w.state(true),
+            Duration::ZERO,
+            |s, c| {
+                s.address = Some(c.split.clone());
+                s.contributors = vec![share(C, 9700)];
+            },
+            |_| {},
+        );
+        let e = res.unwrap_err().to_string();
+        assert!(e.contains("co-owners: expected"), "{e}");
+    }
+
+    /// An install state as Sulam 0.0.2 wrote it, with a split deployed
+    /// directly: `--resume` takes the recorded split, reads no chain, and
+    /// the state keeps it as it was.
+    #[test]
+    fn a_0_0_2_state_with_a_direct_split_resumes_unchanged() {
+        let w = factory_world("factory-resume-002");
+        let root = w.t.root();
+        let s = split_address();
+        let json = format!(
+            r#"{{"schema":1,"role":"all","network":"sepolia","config":"/root/example-sulam.toml",
+                "done":["download","system","tls","seller-key","funding"],
+                "seller":{{"address":"{SELLER}","split":"{s}","split_tx":"{TX}",
+                           "payout_key_address":null,"drafts":{{}},"plans":[]}}}}"#
+        );
+        let path = root.path(crate::paths::STATE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, json).unwrap();
+        let st = State::load(&path).unwrap().unwrap();
+        let mut r = runner();
+        let mut ctx = Ctx::for_test(&root, st, &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        let (d, c) = shop();
+        ctx.config.split.donations = d;
+        ctx.config.split.contributors = c;
+        run_on(
+            &mut ctx,
+            &|_, _| panic!("no chain read on resume"),
+            Some(&factory()),
+            Duration::ZERO,
+        )
+        .unwrap();
+        let calls = w.fake.calls();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(calls[0].contains(&format!("--address {s} --again {s}")));
+        let saved = State::load(&path).unwrap().unwrap();
+        assert_eq!(saved.seller.split, Some(s));
+        assert_eq!(saved.seller.split_tx.as_deref(), Some(TX));
+        assert_eq!(saved.seller.split_factory, None);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("split_factory"), "{text}");
+    }
+
+    /// Off Sepolia, a donation recipient the release does not list as a
+    /// maintainer is refused before anything is read or recorded; a listed
+    /// one is taken. On Sepolia it is allowed.
+    #[test]
+    fn off_sepolia_donations_go_to_the_release_maintainers_only() {
+        for (n, name) in [
+            (Network::EthereumMainnet, "Ethereum mainnet"),
+            (Network::Base, "Base"),
+            (Network::OpMainnet, "OP Mainnet"),
+        ] {
+            assert!(!maintainers(n.chain_id()).is_empty(), "{name}");
+            for given in [None, Some(false), Some(true)] {
+                let w = World::new(&format!("maint-{}-{given:?}", n.chain_id()), true);
+                let root = w.t.root();
+                let mut r = runner();
+                let mut st = State::new(Role::All, n, None);
+                st.seller.address = Some(SELLER.into());
+                st.config = Some("/root/example-sulam.toml".into());
+                let mut ctx = Ctx::for_test(&root, st, &mut r);
+                ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+                ctx.config.split.donations = vec![share(&donor(n), 150), share(A, 150)];
+                ctx.config.split.contributors = vec![share(B, 9700)];
+                if let Some(tx) = given {
+                    ctx.config.split.address = Some(C.into());
+                    ctx.config.split.tx = tx.then(|| TX.to_string());
+                }
+                let e = run_on(
+                    &mut ctx,
+                    &|_, _| panic!("no chain read"),
+                    Some(&factory()),
+                    Duration::ZERO,
+                )
+                .unwrap_err()
+                .to_string();
+                assert_eq!(
+                    e,
+                    format!(
+                        "{A} is not a maintainer address of this release for {name}. On \
+                         {name} every recipient in [[split.donations]] in \
+                         /root/example-sulam.toml must be one of the release's \
+                         maintainers. Nothing was changed."
+                    )
+                );
+                assert!(w.fake.calls().is_empty());
+                assert_eq!(ctx.state.seller.split, None);
+            }
+        }
+
+        // Listed: taken (here through a split already made by the factory).
+        let w = factory_world("maint-listed");
+        w.fake.answer("seller-chain-list", CHAINS, 0);
+        let mut st = State::new(Role::All, Network::EthereumMainnet, None);
+        st.seller.address = Some(SELLER.into());
+        let token = sulam_core::Token::Usdc.address(Network::EthereumMainnet);
+        let d = vec![share(&donor(Network::EthereumMainnet), 300)];
+        let c = vec![share(B, 9700)];
+        let chain = FactoryChain::made(token, &d, &c);
+        let root = w.t.root();
+        let mut r = runner();
+        let mut ctx = Ctx::for_test(&root, st, &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        ctx.config.split.donations = d;
+        ctx.config.split.contributors = c;
+        let chain = std::rc::Rc::new(chain);
+        let reader =
+            |_: &Ctx, _: Vec<String>| -> Box<dyn ChainRead> { Box::new(Shared(chain.clone())) };
+        run_on(&mut ctx, &reader, Some(&factory()), Duration::ZERO).unwrap();
+        assert!(ctx.state.seller.split.is_some());
+
+        // Sepolia: allowed, with a note.
+        let w = factory_world("maint-sepolia");
+        let (res, _, saved) = through_factory(&w, w.state(true), Duration::ZERO, |_, _| {}, |_| {});
+        assert!(!maintainers(Network::Sepolia.chain_id()).contains(&A.to_string()));
+        res.unwrap();
+        assert!(saved.seller.split.is_some());
+    }
+
+    /// A split recorded before the check is not checked again.
+    #[test]
+    fn a_recorded_split_is_not_checked_against_the_maintainers() {
+        let w = World::new("maint-recorded", true);
+        w.fake.answer("seller-payout-set", PAYOUT, 0);
+        let root = w.t.root();
+        let mut r = runner();
+        let mut st = State::new(Role::All, Network::Base, None);
+        st.seller.address = Some(SELLER.into());
+        st.seller.split = Some(C.into());
+        let mut ctx = Ctx::for_test(&root, st, &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        ctx.config.split.donations = vec![share(A, 300)];
+        ctx.config.split.contributors = vec![share(B, 9700)];
+        run_on(
+            &mut ctx,
+            &|_, _| panic!("no chain read"),
+            Some(&factory()),
+            Duration::ZERO,
+        )
+        .unwrap();
     }
 }

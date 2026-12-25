@@ -71,7 +71,7 @@ pub fn endpoints(ctx: &mut Ctx) -> Result<Vec<String>, String> {
         Err(e) => said("seller-chain-list", e),
     };
     Err(format!(
-        "cannot check split.address: {why}. Set split.rpc_url in sulam.toml to a \
+        "cannot read the chain: {why}. Set split.rpc_url in sulam.toml to a \
          {} JSON-RPC URL, then run `sulam install --resume`.",
         chain_name(network)
     ))
@@ -334,20 +334,8 @@ pub fn instructions(
     };
     let name = chain_name(network);
     let rpc = format!("<a {name} RPC URL>");
-    // docs/design/chains.md#gas-per-order: Sepolia's Glamsterdam upgrade
-    // (EIP-8037) charges more for new code and storage.
-    let gas = if network == Network::Sepolia {
-        "about 5.5 million gas on Sepolia, which charges more for new code and storage \
-         since its Glamsterdam upgrade (EIP-8037; about 0.9 to 1.15 million gas on Base, \
-         OP Mainnet and Ethereum mainnet, which have not made that upgrade)"
-    } else {
-        "about 0.9 to 1.15 million gas (1 to 5 recipients)"
-    };
-    let eth = if network == Network::Sepolia {
-        "the key needs about 0.01 Sepolia ETH".to_string()
-    } else {
-        format!("the key needs ETH on {name} for it: check the cost at today's gas price first")
-    };
+    let gas = gas(network);
+    let eth = eth(network);
     format!(
         "  You may deploy the split yourself on {name}, from a key of your own; the \
          split has no owner, so the key does not matter. Deploy it with a plain \
@@ -378,8 +366,34 @@ pub fn instructions(
     )
 }
 
+/// The gas a split's creation uses on `network`, directly or through the
+/// factory (docs/design/split-factory.md, "Costs").
+pub(super) fn gas(network: Network) -> &'static str {
+    // docs/design/chains.md#gas-per-order: Sepolia's Glamsterdam upgrade
+    // (EIP-8037) charges more for new code and storage.
+    if network == Network::Sepolia {
+        "about 5.5 million gas on Sepolia, which charges more for new code and storage \
+         since its Glamsterdam upgrade (EIP-8037; about 0.9 to 1.15 million gas on Base, \
+         OP Mainnet and Ethereum mainnet, which have not made that upgrade)"
+    } else {
+        "about 0.9 to 1.15 million gas (1 to 5 recipients)"
+    }
+}
+
+/// What the sending key needs in ETH for [`gas`].
+pub(super) fn eth(network: Network) -> String {
+    if network == Network::Sepolia {
+        "the key needs about 0.01 Sepolia ETH".to_string()
+    } else {
+        format!(
+            "the key needs ETH on {} for it: check the cost at today's gas price first",
+            chain_name(network)
+        )
+    }
+}
+
 /// The 4-byte selector of a function signature.
-fn selector(sig: &str) -> Vec<u8> {
+pub(super) fn selector(sig: &str) -> Vec<u8> {
     keccak256(sig.as_bytes())[..4].to_vec()
 }
 
@@ -397,7 +411,7 @@ fn word_uint(data: &[u8], at: usize) -> Option<u128> {
 }
 
 /// An address word, lowercase `0x…`.
-fn word_address(data: &[u8], at: usize) -> Option<String> {
+pub(super) fn word_address(data: &[u8], at: usize) -> Option<String> {
     let w = word(data, at)?;
     if w[..12].iter().any(|&b| b != 0) {
         return None;
@@ -407,7 +421,7 @@ fn word_address(data: &[u8], at: usize) -> Option<String> {
 
 /// `(address[], uint256[])` as returned by `donationRecipients()` and
 /// `contributors()`, paired up; `None` if the two lengths differ.
-fn shares(data: &[u8]) -> Option<Vec<(String, u128)>> {
+pub(super) fn shares(data: &[u8]) -> Option<Vec<(String, u128)>> {
     let array = |head: usize| -> Option<(usize, usize)> {
         let off = usize::try_from(word_uint(data, head)?).ok()?;
         let len = usize::try_from(word_uint(data, off)?).ok()?;
@@ -433,13 +447,13 @@ fn shares(data: &[u8]) -> Option<Vec<(String, u128)>> {
         .collect()
 }
 
-fn sorted(it: impl Iterator<Item = (String, u128)>) -> Vec<(String, u128)> {
+pub(super) fn sorted(it: impl Iterator<Item = (String, u128)>) -> Vec<(String, u128)> {
     let mut v: Vec<_> = it.collect();
     v.sort();
     v
 }
 
-fn show(v: &[(String, u128)]) -> String {
+pub(super) fn show(v: &[(String, u128)]) -> String {
     let items: Vec<String> = v.iter().map(|(a, b)| format!("{a} {b} bps")).collect();
     format!("[{}]", items.join(", "))
 }
