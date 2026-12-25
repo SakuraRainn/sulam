@@ -30,7 +30,7 @@ use crate::install::{Ctx, Stop};
 
 use super::chain::ChainRead;
 use super::split::{RUNTIME_HASH, artifact, deployment, hex, keccak256, unhex};
-use super::split_check::{self, Args, chain_name, selector, shares, show, sorted, word_address};
+use super::split_check::{Args, chain_name, selector, shares, show, sorted, word_address};
 
 // The factory: server/installer/assets/sulam-split-factory.address and .runtime.hex.
 const ADDRESS_FILE: &str = include_str!("../../assets/sulam-split-factory.address");
@@ -171,7 +171,7 @@ pub fn instructions(
     format!(
         "  Create it with one call to the split factory, from any wallet of yours with a \
          little ETH on {name}. Not the seller key: the split has no owner, so the wallet \
-         does not matter. It uses {gas}; {eth}. One of:\n\
+         does not matter. {cost} One of:\n\
          \x20   1. The split page, with these shares filled in. It asks your browser wallet \
          to send the call:\n\
          \x20        {link}\n\
@@ -190,10 +190,18 @@ pub fn instructions(
          \x20          --gas-price \"$(cast gas-price --rpc-url \"$R\")\"\n\
          \x20 The installer finds the split by itself: you do not need to copy its address \
          or the transaction into sulam.toml.\n",
-        gas = split_check::gas(network),
-        eth = split_check::eth(network),
+        cost = cost(network),
         link = link(network.chain_id(), &token, donations, contributors),
     )
+}
+
+/// What the `create` call costs (docs/design/split-factory.md, "Costs").
+fn cost(network: Network) -> &'static str {
+    if network == Network::Sepolia {
+        "It uses about 5.5 million gas on Sepolia; the wallet needs about 0.01 Sepolia ETH."
+    } else {
+        "It uses about 1.2 million gas."
+    }
 }
 
 /// Proves that the split at `address` was made by `factory`: answers the
@@ -693,7 +701,19 @@ mod tests {
             &[share(A, 150), share(B, 150)],
             &[share(D, 9700)]
         )));
-        assert!(t.contains("5.5 million gas on Sepolia"), "{t}");
+        assert!(
+            t.contains(
+                "It uses about 5.5 million gas on Sepolia; the wallet needs about 0.01 \
+                 Sepolia ETH. One of:"
+            ),
+            "{t}"
+        );
+        let base = instructions(&f, Network::Base, USDC, &[share(A, 300)], &[share(D, 9700)]);
+        assert!(
+            base.contains("does not matter. It uses about 1.2 million gas. One of:"),
+            "{base}"
+        );
+        assert!(!base.contains("ETH."), "{base}");
         assert!(!t.contains("split.tx") && !t.contains("tx = "), "{t}");
     }
 
