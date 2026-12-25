@@ -49,8 +49,10 @@
 //! contributors = [             # co-owners; asked at a prompt when absent
 //!   { address = "0x…", bps = 9700, label = "operator" },
 //! ]
-//! address = "0x…"              # a split you deployed yourself (any network)
-//! tx = "0x…"                   # the transaction that created it; needed with address
+//! address = "0x…"              # not needed for a split made by the factory;
+//!                              # a split you deployed yourself (any network)
+//! tx = "0x…"                   # the transaction that created it; needed with
+//!                              # address for a split deployed directly
 //! rpc_url = "https://…"        # a node for checking it, if Eravon has none
 //! payout_threshold = "50"      # in the token: the daily payout runs from this much
 //!
@@ -314,14 +316,16 @@ pub struct Split {
     /// The co-owners. Asked at a prompt when absent.
     #[serde(default)]
     pub contributors: Vec<Share>,
-    /// A split the operator deployed themselves, until Eravon can deploy
-    /// from the vault (docs/design/installer.md, "Setup flow", step 6);
-    /// checked on chain before it is used.
+    /// A split made earlier, checked on chain before it is used
+    /// (docs/design/installer.md, "Setup flow", step 6): one the operator
+    /// deployed directly (with `tx`), or one the split factory made (alone).
+    /// Not needed for a factory split: step 6 finds it from the shares.
     #[serde(default)]
     pub address: Option<String>,
-    /// The hash of the transaction that created `address`. Needed with it:
-    /// the check proves the split was made by SulamSplit's creation code
-    /// and these arguments (docs/design/split.md, "Proving a split").
+    /// The hash of the transaction that created `address`. Needed with it
+    /// for a split deployed directly: the check proves the split was made
+    /// by SulamSplit's creation code and these arguments
+    /// (docs/design/split.md, "Proving a split").
     #[serde(default)]
     pub tx: Option<String>,
     /// A JSON-RPC endpoint of the install's chain for that check, used only
