@@ -21,7 +21,7 @@ Part of [DESIGN.md](../../DESIGN.md).
 
 | Action | How often | Signed by |
 |---|---|---|
-| Deploy split | Once | Seller key on the server, in the installer (the split has no owner, so any key can deploy it) |
+| Create the split | Once | Any wallet of the operator, through the [split factory](split-factory.md#who-deploys-what); never the seller key (the split has no owner, so any other key can create it) |
 | Publish or change plans | Rarely | Seller key on the control server, started from the console |
 | Open a paid order (after screening) | Every order | Seller key on the control server (Eravon requires the seller to open) |
 | Issue a refund | When a buyer asks within the window ([What runs automatically](#what-runs-automatically)) | Seller key on the control server |

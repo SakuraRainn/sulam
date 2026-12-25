@@ -309,8 +309,9 @@ pub struct Share {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Split {
-    /// The upstream maintainers. No default: their addresses are not
-    /// confirmed yet (mechanisms.md, "Open").
+    /// The upstream maintainers. No default: the operator lists them. Off
+    /// Sepolia only the release's maintainers are taken
+    /// (release/chains.toml).
     #[serde(default)]
     pub donations: Vec<Share>,
     /// The co-owners. Asked at a prompt when absent.

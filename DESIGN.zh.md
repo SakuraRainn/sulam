@@ -12,11 +12,11 @@ Sulam 是一个 monorepo。按运行位置，各部分分为五组：
 
 | 分组 | 运行在 | 组成部分 |
 |---|---|---|
-| 公开静态页面 | sulamproject.org，托管在 GitHub Pages（[site.zh.md](docs/design/site.zh.md)） | 主页、Wiki、sulam-check |
+| 公开静态页面 | sulamproject.org，托管在 GitHub Pages（[site.zh.md](docs/design/site.zh.md)） | 主页、Wiki、sulam-check、分账页面 |
 | 运营者网页应用 | 运营者的控制服务器 | 控制面板（买家）、管理后台（运营者） |
 | 收银台 | 买家的设备 | Eravon 应用（MVP）；Sulam 收银台弹窗日后再做 |
 | 服务器 | 运营者的 Linux 服务器 | 控制服务器、sulam-node、安装程序 |
-| 链上 | Base（默认）、OP Mainnet 或以太坊主网（测试用 Sepolia） | sulam-split |
+| 链上 | Base（默认）、OP Mainnet 或以太坊主网（测试用 Sepolia） | sulam-split、分账工厂 |
 
 作者只托管公开静态页面。其余部分都由各运营者自行部署。
 
@@ -31,6 +31,7 @@ sulam/
 ├── apps/                  # TypeScript
 │   ├── wiki/              # 文档、模板、审计清单（sulamproject.org，/wiki 和 /）
 │   ├── check/             # sulam-check：静态页面，读取链上数据（sulamproject.org/check）
+│   ├── split/             # 分账页面：用运营者的钱包创建机场的分账合约（sulamproject.org/split）
 │   ├── checkout/          # 支付弹窗（后期阶段）；构建哈希记录在 Zikaron
 │   └── web/               # 买家控制面板 + 运营者管理后台
 ├── server/                # Rust
@@ -38,7 +39,7 @@ sulam/
 │   ├── node/              # sulam-node：Xray（VLESS）+ Hysteria 2
 │   └── installer/         # Linux 安装程序：--role all | control | node
 ├── contracts/
-│   └── split/             # sulam-split
+│   └── split/             # sulam-split 及其工厂
 ├── packages/
 │   └── core/              # Rust：链客户端、共享类型
 ├── docs/                  # proposal/、design/：提案与设计的细节
@@ -63,7 +64,7 @@ sulam/
 - [安装程序（`server/installer`）](docs/design/installer.zh.md)
 - [无人值守安装](docs/design/unattended.zh.md)：没有终端时的安装，供脚本或代理使用。
 - [sulam-split（`contracts/split`）](docs/design/split.zh.md)
-- [分账工厂](docs/design/split-factory.zh.md)：用一笔钱包交易创建机场的分账合约（提议中）。
+- [分账工厂](docs/design/split-factory.zh.md)：用一笔钱包交易创建机场的分账合约（已实现，尚未部署）。
 - [核心库（`packages/core`）](docs/design/core.zh.md)
 - [发布（`release/`）](docs/design/release.zh.md)
 

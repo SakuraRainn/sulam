@@ -14,13 +14,14 @@ Open-source software for running a transparent proxy subscription service: escro
 |---|---|---|
 | `apps/wiki` | Main page, docs and templates (sulamproject.org) | TypeScript |
 | `apps/check` | sulam-check (sulamproject.org/check) | TypeScript |
+| `apps/split` | Split page (sulamproject.org/split) | TypeScript |
 | `apps/web` | Buyer dashboard and operator console | TypeScript |
 | `apps/checkout` | Checkout popup (later phase) | TypeScript |
 | `server/control` | Control server | Rust |
 | `server/node` | sulam-node | Rust |
 | `server/installer` | `sulam install` | Rust |
 | `packages/core` | Chain client, shared types | Rust |
-| `contracts/split` | sulam-split | Solidity (Foundry) |
+| `contracts/split` | sulam-split and its factory | Solidity (Foundry) |
 | `release` | Reproducible builds, Zikaron signing | |
 
 ## Build
