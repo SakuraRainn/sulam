@@ -5,13 +5,16 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { T, encode } from '../src/core/abi.ts';
+import { T, decode, encode } from '../src/core/abi.ts';
 import { chainByKey } from '../src/core/chains.ts';
+import { createCalldata, predictCalldata, predictSplit, proveByFactory } from '../src/core/factory.ts';
 import { checkL11, checkL12, crossChecked } from '../src/core/level1.ts';
 import { releaseFor } from '../src/core/release.ts';
 import { Rpc } from '../src/core/rpc.ts';
+import { SPLIT_INITCODE } from '../src/core/split-initcode.ts';
 import { proveCreation, readViews, sameViews } from '../src/core/split.ts';
 import { K, USDC, XRAY } from './fixtures/chain.ts';
 
@@ -119,4 +122,50 @@ test('anvil: a split created with bytes after the arguments is not proved (L1.1)
 test('anvil: whether the public CREATE2 deployer is present (reported, not required)', { skip }, async () => {
   const code = (await raw('eth_getCode', ['0x4e59b44847b379578588920cA78FbF26c0B4956C', 'latest'])) as string;
   console.log(`CREATE2 deployer on anvil: ${code.length > 2 ? 'present' : 'absent'}`);
+});
+
+// The split factory (docs/design/split-factory.md), end to end on anvil:
+// deploy it from contracts/split, compare its predict with the address
+// computed here, create a split through it, and prove that split by the
+// factory rule. Skipped until the factory's source is in contracts/split.
+const SPLIT_DIR = fileURLToPath(new URL('../../../contracts/split', import.meta.url));
+const noFactory = skip || (!existsSync(`${SPLIT_DIR}/src/SulamSplitFactory.sol`) ? 'contracts/split/src/SulamSplitFactory.sol not present' : false);
+
+async function mined(tx: unknown): Promise<{ status: string; contractAddress: string | null }> {
+  for (let i = 0; i < 100; i++) {
+    const r = (await raw('eth_getTransactionReceipt', [tx])) as { status: string; contractAddress: string | null } | null;
+    if (r) return r;
+    await new Promise((res) => setTimeout(res, 50));
+  }
+  throw new Error('no receipt');
+}
+
+test('anvil: a split created by the factory is at predict’s address and passes L1.1 by the factory rule', { skip: noFactory }, async () => {
+  await raw('anvil_setCode', [USDC, '0x00']);
+  const [from] = (await raw('eth_accounts', [])) as string[];
+  const bytecode = execFileSync('forge', ['inspect', 'SulamSplitFactory', 'bytecode'], { cwd: SPLIT_DIR, encoding: 'utf8' }).trim();
+  const deployed = await mined(await raw('eth_sendTransaction', [{ from, data: bytecode, gas: '0x1c9c380' }]));
+  assert.equal(deployed.status, '0x1');
+  const factory = deployed.contractAddress!;
+  const shares = { token: USDC, donation: [{ address: XRAY, shareBps: 300 }], contributors: [{ address: K.other!, shareBps: 9700 }] };
+  const local = predictSplit(factory, SPLIT_INITCODE, shares);
+  const predicted = decode([T.address], (await raw('eth_call', [{ to: factory, data: predictCalldata(shares) }, 'latest'])) as string)[0];
+  assert.equal(predicted, local, 'predict equals the address computed here');
+
+  const created = await mined(await raw('eth_sendTransaction', [{ from, to: factory, data: createCalldata(shares), gas: '0x1c9c380' }]));
+  assert.equal(created.status, '0x1');
+  const rpc = new Rpc([URL_A, URL_B]);
+  const ev = crossChecked(await readViews(rpc.main, local), await readViews(rpc.crossCheck!, local), sameViews);
+  assert.equal(ev.kind, 'read');
+  if (ev.kind !== 'read' || !release.ok) return;
+  const proof = proveByFactory(local, ev.views, [factory], release.release.splitCreationCodes);
+  assert.deepEqual(proof, { ok: true, factory });
+  const withFactory = { ok: true as const, release: { ...release.release, splitFactories: [factory] } };
+  assert.deepEqual([checkL11(ev, withFactory, proof), checkL12(ev, withFactory, sepolia, USDC)].map((i) => [i.status, i.reason ?? null]), [['pass', null], ['pass', null]]);
+  // Without the factory recorded, the same split is not proved: its creation was a call, not a plain creation.
+  assert.deepEqual(await level1(local), [['fail', 'creation-not-proved'], ['pass', null]]);
+
+  // A second create with the same shares reverts: the address is taken.
+  const again = await mined(await raw('eth_sendTransaction', [{ from, to: factory, data: createCalldata(shares), gas: '0x1c9c380' }]));
+  assert.equal(again.status, '0x0');
 });
