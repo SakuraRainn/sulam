@@ -144,7 +144,7 @@ export function createAddress(sender: string, nonce: bigint): string {
 }
 
 /** The one ABI encoding of the constructor's arguments for these views. */
-export function constructorArgs(v: SplitViews): string {
+export function constructorArgs(v: Pick<SplitViews, 'token' | 'donation' | 'contributors'>): string {
   return encode(
     [T.address, T.array(T.address), T.array(T.uint(256)), T.array(T.address), T.array(T.uint(256))],
     [v.token, v.donation.map((d) => d.address), v.donation.map((d) => BigInt(d.shareBps)), v.contributors.map((d) => d.address), v.contributors.map((d) => BigInt(d.shareBps))],
@@ -153,6 +153,7 @@ export function constructorArgs(v: SplitViews): string {
 
 export type Proof =
   | { ok: true; tx: string }
+  | { ok: true; factory: string }
   | { ok: false; status: 'fail' | 'unknown'; reason: string };
 
 interface CreationFacts {

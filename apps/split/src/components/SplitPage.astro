@@ -1,0 +1,109 @@
+---
+// The split page, in one language (docs/design/split-factory.md#the-split-page).
+// The form, a summary computed in the page, and the reads and the one call,
+// which src/scripts/app.ts runs only when the operator presses a button.
+import '../../../check/src/styles/check.css';
+import '../styles/split.css';
+import { CHAINS } from '../../../check/src/core/chains.ts';
+import { t, type Lang } from '../core/text.ts';
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const base = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+const other: Lang = lang === 'en' ? 'zh' : 'en';
+const hrefOf = (l: Lang) => (l === 'en' ? base : `${base}zh/`);
+const w = (k: Parameters<typeof t>[1]) => t(lang, k);
+const first = CHAINS[0]!;
+// Reads go to the wallet (no network request from the page) or to the one
+// RPC URL the operator types: https, or http to this machine. No inline
+// script or style: everything comes from the site itself.
+const csp = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self'",
+  'connect-src https: http://127.0.0.1:* http://localhost:*',
+  "base-uri 'none'",
+  "form-action 'none'",
+].join('; ');
+---
+
+<!doctype html>
+<html lang={lang === 'en' ? 'en' : 'zh-Hans'}>
+  <head>
+    <meta charset="utf-8" />
+    {import.meta.env.PROD && <meta http-equiv="Content-Security-Policy" content={csp} />}
+    <meta name="referrer" content="no-referrer" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>{lang === 'en' ? 'Sulam: create a split' : 'Sulam：创建分账合约'}</title>
+    <link rel="icon" type="image/svg+xml" href={`${base}favicon.svg`} />
+  </head>
+  <body data-lang={lang}>
+    <header class="top">
+      <span class="brand">Sulam</span>
+      <nav aria-label={lang === 'en' ? 'Language' : '语言'}>
+        <a href={hrefOf(other)} lang={other === 'en' ? 'en' : 'zh-Hans'}>{other === 'en' ? 'English' : '中文'}</a>
+      </nav>
+    </header>
+    <main id="main">
+      <h1>{w('title')}</h1>
+      <p class="lede">{w('lede')}</p>
+      <noscript><p class="callout">{w('noscript')}</p></noscript>
+      <p class="note">{w('neverKey')}</p>
+
+      <form id="split-form" class="form" novalidate>
+        <fieldset>
+          <legend>{w('split')}</legend>
+          <p class="note">{w('fragmentNote')}</p>
+          <p id="fragment-error" class="bad" role="alert"></p>
+          <label>{w('chain')}
+            <select name="chain" id="f-chain">
+              {CHAINS.map((c) => <option value={String(c.id)}>{c.name[lang]}</option>)}
+            </select>
+          </label>
+          <label>{w('token')}
+            <select name="token" id="f-token">
+              {first.tokens.map((tk) => <option value={tk.address}>{`${tk.symbol} ${tk.address}`}</option>)}
+            </select>
+          </label>
+          <label>{w('donations')}
+            <textarea name="donations" id="f-donations" rows="3" spellcheck="false" autocomplete="off" placeholder="0x… 300"></textarea>
+          </label>
+          <label>{w('coOwners')}
+            <textarea name="coowners" id="f-coowners" rows="4" spellcheck="false" autocomplete="off" placeholder="0x… 9700"></textarea>
+          </label>
+        </fieldset>
+
+        <section aria-labelledby="h-summary">
+          <h2 id="h-summary">{w('summary')}</h2>
+          <div id="summary"></div>
+        </section>
+
+        <section class="notice" aria-labelledby="h-reads">
+          <h2 id="h-reads">{w('reads')}</h2>
+          <p>{w('readsNote')}</p>
+          <label>{w('rpc')}
+            <input name="rpc" id="f-rpc" autocomplete="off" spellcheck="false" placeholder="https://…" />
+          </label>
+        </section>
+
+        <p class="buttons">
+          <button type="button" id="b-check">{w('checkBtn')}</button>
+          <button type="button" id="b-create" disabled>{w('createBtn')}</button>
+        </p>
+        <p id="status" role="status" aria-live="polite"></p>
+        <div id="checks"></div>
+        <div id="result"></div>
+      </form>
+    </main>
+    <footer class="foot">
+      <p>{w('proveNote')}</p>
+    </footer>
+    <script>
+      import '../scripts/app.ts';
+    </script>
+  </body>
+</html>

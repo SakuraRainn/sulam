@@ -1,0 +1,16 @@
+{
+  "name": "@sulam/split",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "The split page: creates a shop's split through the split factory with the operator's own wallet (sulamproject.org/split/, docs/design/split-factory.md#the-split-page)",
+  "scripts": {
+    "dev": "astro dev --host 127.0.0.1",
+    "build": "astro build",
+    "preview": "astro preview --host 127.0.0.1",
+    "test": "node --test --test-concurrency=1 \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "astro": "7.4.14"
+  }
+}

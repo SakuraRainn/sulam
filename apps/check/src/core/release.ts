@@ -13,6 +13,7 @@
 // changes: every other module sees only the `Release` type below.
 
 import type { Chain } from './chains.ts';
+import { FACTORY_ADDRESS, factoryRecorded } from './factory.ts';
 import { SPLIT_INITCODE } from './split-initcode.ts';
 
 export interface Maintainer {
@@ -29,6 +30,8 @@ export interface Release {
   readonly splitCodeHashes: readonly string[];
   /** Accepted creation codes of sulam-split, without constructor arguments (L1.1, docs/design/split.md#proving-a-split). */
   readonly splitCreationCodes: readonly string[];
+  /** Recorded split factories: a split they created is proved by its CREATE2 address (docs/design/split-factory.md). */
+  readonly splitFactories: readonly string[];
   /** The least donation share, in basis points (L1.2). */
   readonly minDonationBps: number;
   /** The maintainers' addresses on this chain (L1.2). */
@@ -62,6 +65,8 @@ function sepoliaPreview(chain: Chain): Release {
     kind: 'sepolia-preview',
     splitCodeHashes: [SPLIT_CODE_HASH_PREVIEW],
     splitCreationCodes: [SPLIT_INITCODE],
+    // None until the factory is merged and recorded (factory.ts).
+    splitFactories: factoryRecorded() ? [FACTORY_ADDRESS] : [],
     minDonationBps: 300,
     // Hysteria (apernet) has published no EVM address yet; until it does the
     // whole donation goes to Xray (docs/proposal/mechanisms.md).

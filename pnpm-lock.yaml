@@ -175,6 +175,12 @@ importers:
         specifier: 7.4.14
         version: 7.4.14(yaml@2.9.1)
 
+  apps/split:
+    dependencies:
+      astro:
+        specifier: 7.4.14
+        version: 7.4.14(yaml@2.9.1)
+
   apps/web: {}
 
   apps/wiki:
