@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Static analysis of SulamSplit with Slither.
+# Static analysis of SulamSplit and SulamSplitFactory with Slither.
 #
 # Usage, from anywhere: contracts/split/analyze.sh
 #
@@ -42,6 +42,9 @@ low-level-calls src/SulamSplit.sol#L206-L212
 # code hash (see the comment in SulamSplit.sol and README.md, "Code hash").
 immutable-states src/SulamSplit.sol#L45
 immutable-states src/SulamSplit.sol#L43
+# False positive: the "literal" is `type(SulamSplit).creationCode`, the
+# split's creation code the factory deploys, not a number written by hand.
+too-many-digits src/SulamSplitFactory.sol#L80-L85
 EOF
 )
 expected=$(grep -v '^#' <<<"$expected" | sort)

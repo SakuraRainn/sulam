@@ -49,6 +49,8 @@ Sepolia 预览版是一组用于 Sepolia 测试网的测试程序。它不是正
 | `sulam-node-<ver>-linux-<arch>` | sulam-node。 |
 | `sulam-split-<ver>.runtime.bin` | sulam-split 的运行时代码，按字节存放。 |
 | `sulam-split-<ver>.initcode.bin` | sulam-split 的创建代码，按字节存放：安装程序和 sulam-check 用它证明分账合约的创建交易（[证明一个分账合约](split.zh.md#证明一个分账合约)）。 |
+| `sulam-split-factory-<ver>.runtime.bin` | 分账工厂的运行时代码，按字节存放。 |
+| `sulam-split-factory-<ver>.initcode.bin` | 分账工厂的创建代码，按字节存放。通过确定性 CREATE2 部署合约用盐值 0 部署它，就得到工厂在每条链上的地址（[分账工厂](split-factory.zh.md)）。 |
 | `release-pins-<ver>.toml` | 编译进安装程序的固定版本：Eravon、Xray、Hysteria、zikaron 以及 Sulam 自己的程序。 |
 | `defaults-<ver>.toml` | 规范符合性据以判断的默认配置。 |
 | `changeable-<ver>.toml` | 运营者可以改动、且不算偏离的设置。 |
@@ -62,6 +64,7 @@ Sepolia 预览版是一组用于 Sepolia 测试网的测试程序。它不是正
 - 构建信息：Rust 和 Cargo 版本、`flake.lock` 中的 nixpkgs 版本、构建命令、solc 以及 sulam-split 的 `foundry.toml` 设置；
 - 表中其他每个文件：文件名、架构（如有）、大小和 SHA-256；
 - sulam-split 的代码哈希（运行时代码的 keccak-256，即 `eth_getCode` 给出的内容）以及其创建代码的 keccak-256。Zikaron 只记录 SHA-256；链上读者要比对的哈希是写在这里的这些；
+- 分账工厂的地址（由 `0x4e59b44847b379578588920cA78FbF26c0B4956C` 以盐值 0 经 CREATE2 得到）以及其运行时代码和创建代码的 keccak-256；
 - 该版本支持的每条链（以太坊主网、OP Mainnet、Base，以及用于测试的 Sepolia）：G4 允许的代币、维护者的捐赠地址，以及该版本接受的 Eravon 各代合约：逻辑合约地址、其创建代码哈希和代理合约代码哈希（Eravon `CODEHASH.md`）；
 - Eravon、Xray 和 Hysteria 的固定版本，抄自 `release-pins.toml`。
 

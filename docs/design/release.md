@@ -49,6 +49,8 @@ One `history` entry per file, all anchored in one transaction:
 | `sulam-node-<ver>-linux-<arch>` | sulam-node. |
 | `sulam-split-<ver>.runtime.bin` | sulam-split's runtime code, as bytes. |
 | `sulam-split-<ver>.initcode.bin` | sulam-split's creation code, as bytes: what the installer and sulam-check use to prove a split's creation transaction ([Proving a split](split.md#proving-a-split)). |
+| `sulam-split-factory-<ver>.runtime.bin` | The split factory's runtime code, as bytes. |
+| `sulam-split-factory-<ver>.initcode.bin` | The split factory's creation code, as bytes. Deployed through the deterministic CREATE2 deployer with salt 0, it gives the factory's address on every chain ([Split factory](split-factory.md)). |
 | `release-pins-<ver>.toml` | The pins compiled into the installer: Eravon, Xray, Hysteria, zikaron and Sulam's own programs. |
 | `defaults-<ver>.toml` | The default configuration conformance is judged by. |
 | `changeable-<ver>.toml` | The settings an operator may change without it counting as a deviation. |
@@ -62,6 +64,7 @@ aarch64 files are in a release only if two independent builds of them match byte
 - the build: Rust and Cargo versions, the nixpkgs revision from `flake.lock`, the build commands, solc and the `foundry.toml` settings of sulam-split;
 - for every other file in the table: name, architecture where it has one, size and SHA-256;
 - sulam-split's code hash (keccak-256 of the runtime code, what `eth_getCode` gives) and the keccak-256 of its creation code. Zikaron records SHA-256 only; the hashes a chain reader compares are the ones written here;
+- the split factory's address (CREATE2 by `0x4e59b44847b379578588920cA78FbF26c0B4956C`, salt 0) and the keccak-256 of its runtime and creation code;
 - per chain the release supports (Ethereum mainnet, OP Mainnet, Base, and Sepolia for tests): the tokens G4 allows, the maintainer donation addresses, and the Eravon generations the release accepts: the logic address, its creation-code hash and the proxy code hash (Eravon `CODEHASH.md`);
 - the Eravon, Xray and Hysteria pins, copied from `release-pins.toml`.
 

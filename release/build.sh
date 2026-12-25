@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds a Sulam release (docs/design/release.md, "Release workflow", steps 1
 # and 3): sulam, sulam-control and sulam-node for x86_64 and aarch64 (static
-# musl), sulam-split's runtime and creation code, the release's pins,
+# musl), the runtime and creation code of sulam-split and of its factory,
+# the release's pins,
 # defaults and changeable settings, the manifest, SHA256SUMS and
 # BUILD-INFO.txt. Then it prints the SHA-256 of every file.
 #
@@ -89,17 +90,21 @@ for arch in "${arches[@]}"; do
   cargo build --release --locked --target "$target" -p sulam-installer -p sulam-control -p sulam-node
 done
 
-echo "--- building sulam-split"
+echo "--- building sulam-split and its factory"
 forge build --root contracts/split
 split=$CARGO_TARGET_DIR/split
 mkdir -p "$split"
-forge inspect --root contracts/split SulamSplit deployedBytecode >"$split/runtime.hex"
-forge inspect --root contracts/split SulamSplit bytecode >"$split/initcode.hex"
+forge inspect --root contracts/split SulamSplit deployedBytecode >"$split/sulam-split.runtime.hex"
+forge inspect --root contracts/split SulamSplit bytecode >"$split/sulam-split.initcode.hex"
+forge inspect --root contracts/split SulamSplitFactory deployedBytecode >"$split/sulam-split-factory.runtime.hex"
+forge inspect --root contracts/split SulamSplitFactory bytecode >"$split/sulam-split-factory.initcode.hex"
 # The installer carries the checked-in bytecode: it must be what forge builds.
-for part in runtime initcode; do
-  if [ "$(tr -d '[:space:]' <"$split/$part.hex")" != "$(tr -d '[:space:]' <"server/installer/assets/sulam-split.$part.hex")" ]; then
-    fail "sulam-split's $part code differs from server/installer/assets/sulam-split.$part.hex"
-  fi
+for name in sulam-split sulam-split-factory; do
+  for part in runtime initcode; do
+    if [ "$(tr -d '[:space:]' <"$split/$name.$part.hex")" != "$(tr -d '[:space:]' <"server/installer/assets/$name.$part.hex")" ]; then
+      fail "$name's $part code differs from server/installer/assets/$name.$part.hex"
+    fi
+  done
 done
 
 # The release tool, for the build machine.
@@ -128,8 +133,11 @@ done
 if [ "$(uname -m)" = x86_64 ]; then
   "$out/sulam-$version-linux-x86_64" --help >/dev/null
 fi
-"$tool" hex-to-bin "$split/runtime.hex" "$out/sulam-split-$version.runtime.bin"
-"$tool" hex-to-bin "$split/initcode.hex" "$out/sulam-split-$version.initcode.bin"
+for name in sulam-split sulam-split-factory; do
+  for part in runtime initcode; do
+    "$tool" hex-to-bin "$split/$name.$part.hex" "$out/$name-$version.$part.bin"
+  done
+done
 install -m 0644 server/installer/release-pins.toml "$out/release-pins-$version.toml"
 install -m 0644 release/defaults.toml "$out/defaults-$version.toml"
 install -m 0644 release/changeable.toml "$out/changeable-$version.toml"
@@ -139,6 +147,11 @@ cargo_v=$(cargo -V)
 forge_v=$(forge --version | head -n 1)
 "$tool" manifest --version "$version" --commit "$commit" --assets "$out" --repo "$root" \
   --rustc "$rustc_v" --cargo "$cargo_v" --forge "$forge_v" "${unavailable[@]}"
+# The factory's address in the manifest (CREATE2 of its creation code by the
+# deterministic deployer, salt 0) is the one the installer carries.
+factory=$(sed -n 's/^factory = "\(0x[0-9a-fA-F]*\)"$/\1/p' "$out/sulam-release-$version.toml")
+[ "$factory" = "$(tr -d '[:space:]' <server/installer/assets/sulam-split-factory.address)" ] ||
+  fail "the factory's address $factory differs from server/installer/assets/sulam-split-factory.address"
 
 # The nixpkgs the dev shell was built from, as flake.lock pins it.
 # shellcheck disable=SC2016 # `${…}` below is JavaScript, not shell.

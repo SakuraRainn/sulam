@@ -4,6 +4,8 @@ test = "test"
 out = "out"
 # forge-std is vendored (copied, pinned at 1.16.2), as in Galeed's base contracts.
 libs = ["vendor"]
+# The tests compare the code with the checked-in assets of the installer.
+fs_permissions = [{ access = "read", path = "../../server/installer/assets" }]
 
 # Pinned so the deployed runtime bytecode is reproducible to an exact
 # code hash (recorded in Zikaron). Any change to the source or to these

@@ -6,6 +6,7 @@ import {CommonBase} from "forge-std/Base.sol";
 import {StdCheats} from "forge-std/StdCheats.sol";
 import {StdUtils} from "forge-std/StdUtils.sol";
 import {SulamSplit} from "../src/SulamSplit.sol";
+import {SulamSplitFactory} from "../src/SulamSplitFactory.sol";
 import {MockUSDC, NoReturnToken, ITransferHook} from "./mocks/MockUSDC.sol";
 
 /// Invariant tests of SulamSplit. A handler deploys splits with random
@@ -13,7 +14,9 @@ import {MockUSDC, NoReturnToken, ITransferHook} from "./mocks/MockUSDC.sol";
 /// donation at least 300 bps) on a USDC-like token (returns true, freeze
 /// list, transfer hook) or a USDT-like token (returns nothing, block list),
 /// and drives random sequences of payments, distributions, withdrawals,
-/// freezes, reentrancy attempts, ETH sends and foreign-token sends.
+/// freezes, reentrancy attempts, ETH sends and foreign-token sends. Every
+/// second split is created through SulamSplitFactory, the others directly,
+/// so both kinds go through every check below.
 ///
 /// Checks that need the state just before and after one call (exact credits
 /// of a distribution, who a withdrawal pays, a frozen recipient blocking no
@@ -88,6 +91,7 @@ contract SplitHandler is CommonBase, StdCheats, StdUtils {
     NoReturnToken public usdt;
     MockUSDC public foreign;
     InvariantReenterer public reenterer;
+    SulamSplitFactory public factory;
 
     S[] internal _splits;
 
@@ -102,18 +106,21 @@ contract SplitHandler is CommonBase, StdCheats, StdUtils {
     uint256 public reentryNotBlocked; // a reentrant call was not refused
     uint256 public ethAccepted; // the split took ETH
     uint256 public foreignChangedAccounting; // a foreign token changed the split's books
+    uint256 public factoryAddressWrong; // a factory split is not at factory.predict(...)
 
     // Coverage counters, to show the run did something.
     uint256 public nDistribute;
     uint256 public nWithdraw;
     uint256 public nWithdrawFrozen;
     uint256 public nReentry;
+    uint256 public nViaFactory;
 
     constructor() {
         usdc = new MockUSDC();
         usdt = new NoReturnToken();
         foreign = new MockUSDC();
         reenterer = new InvariantReenterer();
+        factory = new SulamSplitFactory();
         usdc.setHook(address(reenterer));
         _deployMax();
     }
@@ -370,7 +377,15 @@ contract SplitHandler is CommonBase, StdCheats, StdUtils {
             c[i] = _addr(id, nd + i);
         }
         address tok = onUsdt ? address(usdt) : address(usdc);
-        SulamSplit split = new SulamSplit(tok, d, ds, c, cs);
+        SulamSplit split;
+        if (id % 2 == 0) {
+            split = new SulamSplit(tok, d, ds, c, cs);
+        } else {
+            address predicted = factory.predict(tok, d, ds, c, cs);
+            split = SulamSplit(factory.create(tok, d, ds, c, cs));
+            if (address(split) != predicted) ++factoryAddressWrong;
+            ++nViaFactory;
+        }
 
         S storage s = _splits.push();
         s.split = split;
@@ -577,6 +592,7 @@ contract SulamSplitInvariants is Test {
     /// stays in the split.
     function invariant_ethRefusedForeignIgnored() public view {
         assertEq(handler.ethAccepted(), 0, "eth accepted");
+        assertEq(address(handler.factory()).balance, 0, "factory eth balance");
         assertEq(handler.foreignChangedAccounting(), 0, "foreign token changed accounting");
         for (uint256 i; i < handler.splitCount(); ++i) {
             SulamSplit split = handler.splitAt(i);
@@ -584,6 +600,13 @@ contract SulamSplitInvariants is Test {
             (, uint256 foreignReceived,,,,,) = handler.books(i);
             assertEq(handler.foreign().balanceOf(address(split)), foreignReceived, "foreign balance");
         }
+    }
+
+    /// Every split created through the factory is at the address its
+    /// `predict` gave for the same arguments.
+    function invariant_factorySplitAtPredictedAddress() public view {
+        assertEq(handler.factoryAddressWrong(), 0, "factory split not at predict()");
+        assertEq(handler.nViaFactory(), handler.splitCount() / 2, "every second split via the factory");
     }
 
     /// One more distribution, then the state is put back: the remainder is
