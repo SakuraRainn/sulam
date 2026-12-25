@@ -1,0 +1,9 @@
+/* The split page: sulam-check's look (apps/check/src/styles/check.css) plus these. */
+
+.bad { color: var(--bad); }
+.ok { color: var(--good); }
+.caution { color: var(--caution); }
+#fragment-error:empty { display: none; }
+.buttons { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+#b-create { background: var(--good); }
+.checks li { margin: 0.2rem 0; }
