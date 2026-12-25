@@ -13,11 +13,11 @@ import type { Proof, SplitViews } from './split.ts';
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 const ZERO_HASH = `0x${'00'.repeat(32)}`;
 
-// replaced by assets/sulam-split-factory.address once the factory is merged
-export const FACTORY_ADDRESS = ZERO_ADDRESS;
+// server/installer/assets/sulam-split-factory.address
+export const FACTORY_ADDRESS = '0x779d8e7A67897cF81494f46B3BCaf34683274088';
 
-// keccak-256 of assets/sulam-split-factory.runtime.hex; replaced once the factory is merged
-export const FACTORY_CODE_HASH = ZERO_HASH;
+// keccak-256 of server/installer/assets/sulam-split-factory.runtime.hex
+export const FACTORY_CODE_HASH = '0x7a16526ed281cc49aae777b8bfd57f4c432239d885fef7c6625e9d2c295a3c0a';
 
 /** Whether this build knows a factory. Until it does, nothing is proved or sent through one. */
 export function factoryRecorded(address = FACTORY_ADDRESS, codeHash = FACTORY_CODE_HASH): boolean {
