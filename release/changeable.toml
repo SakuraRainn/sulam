@@ -124,11 +124,11 @@ allowed = "any co-owners, with shares that sum with the donation to 10000 bps"
 
 [[changeable]]
 key = "split.address"
-allowed = "a sulam-split of this release, created by `tx`"
+allowed = "a sulam-split of this release, created by `tx` or by the split factory"
 
 [[changeable]]
 key = "split.tx"
-allowed = "the transaction that created split.address"
+allowed = "the transaction that created split.address; not needed for a split made by the split factory"
 
 [[changeable]]
 key = "split.rpc_url"
