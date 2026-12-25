@@ -54,6 +54,8 @@ use sulam_core::payout::{PAYOUT_SHOW, check_payout_is_split};
 
 use std::time::Duration;
 
+use sulam_core::Network;
+
 use crate::config::{Share, check_address};
 use crate::install::{Ctx, Stop};
 
@@ -141,6 +143,7 @@ pub fn run_on(
                 .into(),
         );
     }
+    check_maintainers(ctx, &donations)?;
     let asked = ctx.config.split.contributors.is_empty();
     let contributors = if !asked {
         ctx.config.split.contributors.clone()
@@ -239,13 +242,73 @@ pub fn run_on(
     }
 }
 
-/// Where the shares came from: the `--config` file, or the prompt.
-fn source(ctx: &Ctx, asked: bool) -> String {
-    let file = ctx
-        .state
+/// release/chains.toml: per chain, the maintainers' donation addresses
+/// this release lists (docs/proposal/mechanisms.md#revenue-split-g2).
+const CHAINS_TOML: &str = include_str!("../../../../release/chains.toml");
+
+/// The maintainers' addresses release/chains.toml lists for the chain
+/// with id `chain_id`, lowercase.
+pub fn maintainers(chain_id: u64) -> Vec<String> {
+    let t: toml::Table = toml::from_str(CHAINS_TOML).expect("release/chains.toml parses");
+    t.get("chain")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|c| {
+            c.get("chain_id").and_then(toml::Value::as_integer) == i64::try_from(chain_id).ok()
+        })
+        .flat_map(|c| {
+            c.get("maintainers")
+                .and_then(toml::Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        })
+        .filter_map(|m| m.get("address")?.as_str().map(str::to_ascii_lowercase))
+        .collect()
+}
+
+/// Off Sepolia, every donation recipient must be a maintainer address of
+/// this release for the chain; on Sepolia another one is allowed, with a
+/// note. Checked before anything is printed or recorded; a split already
+/// recorded is not checked again.
+fn check_maintainers(ctx: &Ctx, donations: &[Share]) -> Result<(), String> {
+    let network = ctx.state.network();
+    let listed = maintainers(network.chain_id());
+    let chain = split_check::chain_name(network);
+    for d in donations {
+        if listed.contains(&d.address.to_ascii_lowercase()) {
+            continue;
+        }
+        if network == Network::Sepolia {
+            sulam_core::outln!(
+                "  Note: {} is not a maintainer address of this release. Allowed on \
+                 Sepolia, but sulam-check's L1.2 will fail.",
+                d.address
+            );
+            continue;
+        }
+        return Err(format!(
+            "{} is not a maintainer address of this release for {chain}. On {chain} \
+             every recipient in [[split.donations]] in {} must be one of the release's \
+             maintainers. Nothing was changed.",
+            d.address,
+            config_file(ctx)
+        ));
+    }
+    Ok(())
+}
+
+/// The `--config` file's path, or "sulam.toml".
+fn config_file(ctx: &Ctx) -> String {
+    ctx.state
         .config
         .as_ref()
-        .map_or("sulam.toml".to_string(), |p| p.display().to_string());
+        .map_or("sulam.toml".to_string(), |p| p.display().to_string())
+}
+
+/// Where the shares came from: the `--config` file, or the prompt.
+fn source(ctx: &Ctx, asked: bool) -> String {
+    let file = config_file(ctx);
     if asked {
         format!(
             "The donations are from {file}; the co-owners were typed here and are not \
@@ -502,6 +565,16 @@ mod tests {
             label: None,
         }
     }
+    /// A donation recipient step 6 takes on `network`: off Sepolia, the
+    /// release's first maintainer address for it (release/chains.toml).
+    fn donor(network: Network) -> String {
+        if network == Network::Sepolia {
+            A.into()
+        } else {
+            maintainers(network.chain_id())[0].clone()
+        }
+    }
+
     /// Step 6 as in a build without the factory.
     fn old(ctx: &mut Ctx) -> Result<(), String> {
         old_on(ctx, &split_check::rpc)
@@ -613,7 +686,7 @@ mod tests {
         let mut st = State::new(Role::All, Network::OpMainnet, None);
         st.seller.address = Some(SELLER.into());
         let mut ctx = Ctx::for_test(&root, st, &mut r);
-        ctx.config.split.donations = vec![share(A, 300)];
+        ctx.config.split.donations = vec![share(&donor(Network::OpMainnet), 300)];
         ctx.config.split.contributors = vec![share(B, 9700)];
         let e = old(&mut ctx).unwrap_err();
         assert!(e.contains("not available yet"), "{e}");
@@ -675,7 +748,7 @@ mod tests {
         token: &str,
         tweak: impl FnOnce(&mut FakeChain),
     ) -> (Result<(), String>, Vec<String>, Option<String>) {
-        let donations = vec![share(A, 300)];
+        let donations = vec![share(&donor(state.network()), 300)];
         let contributors = vec![share(B, 9700)];
         let mut chain = FakeChain::matching(token, &donations, &contributors);
         tweak(&mut chain);
@@ -1472,5 +1545,105 @@ mod tests {
         assert_eq!(saved.seller.split_factory, None);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("split_factory"), "{text}");
+    }
+
+    /// Off Sepolia, a donation recipient the release does not list as a
+    /// maintainer is refused before anything is read or recorded; a listed
+    /// one is taken. On Sepolia it is allowed.
+    #[test]
+    fn off_sepolia_donations_go_to_the_release_maintainers_only() {
+        for (n, name) in [
+            (Network::EthereumMainnet, "Ethereum mainnet"),
+            (Network::Base, "Base"),
+            (Network::OpMainnet, "OP Mainnet"),
+        ] {
+            assert!(!maintainers(n.chain_id()).is_empty(), "{name}");
+            for given in [None, Some(false), Some(true)] {
+                let w = World::new(&format!("maint-{}-{given:?}", n.chain_id()), true);
+                let root = w.t.root();
+                let mut r = runner();
+                let mut st = State::new(Role::All, n, None);
+                st.seller.address = Some(SELLER.into());
+                st.config = Some("/root/example-sulam.toml".into());
+                let mut ctx = Ctx::for_test(&root, st, &mut r);
+                ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+                ctx.config.split.donations = vec![share(&donor(n), 150), share(A, 150)];
+                ctx.config.split.contributors = vec![share(B, 9700)];
+                if let Some(tx) = given {
+                    ctx.config.split.address = Some(C.into());
+                    ctx.config.split.tx = tx.then(|| TX.to_string());
+                }
+                let e = run_on(
+                    &mut ctx,
+                    &|_, _| panic!("no chain read"),
+                    Some(&factory()),
+                    Duration::ZERO,
+                )
+                .unwrap_err()
+                .to_string();
+                assert_eq!(
+                    e,
+                    format!(
+                        "{A} is not a maintainer address of this release for {name}. On \
+                         {name} every recipient in [[split.donations]] in \
+                         /root/example-sulam.toml must be one of the release's \
+                         maintainers. Nothing was changed."
+                    )
+                );
+                assert!(w.fake.calls().is_empty());
+                assert_eq!(ctx.state.seller.split, None);
+            }
+        }
+
+        // Listed: taken (here through a split already made by the factory).
+        let w = factory_world("maint-listed");
+        w.fake.answer("seller-chain-list", CHAINS, 0);
+        let mut st = State::new(Role::All, Network::EthereumMainnet, None);
+        st.seller.address = Some(SELLER.into());
+        let token = sulam_core::Token::Usdc.address(Network::EthereumMainnet);
+        let d = vec![share(&donor(Network::EthereumMainnet), 300)];
+        let c = vec![share(B, 9700)];
+        let chain = FactoryChain::made(token, &d, &c);
+        let root = w.t.root();
+        let mut r = runner();
+        let mut ctx = Ctx::for_test(&root, st, &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        ctx.config.split.donations = d;
+        ctx.config.split.contributors = c;
+        let chain = std::rc::Rc::new(chain);
+        let reader =
+            |_: &Ctx, _: Vec<String>| -> Box<dyn ChainRead> { Box::new(Shared(chain.clone())) };
+        run_on(&mut ctx, &reader, Some(&factory()), Duration::ZERO).unwrap();
+        assert!(ctx.state.seller.split.is_some());
+
+        // Sepolia: allowed, with a note.
+        let w = factory_world("maint-sepolia");
+        let (res, _, saved) = through_factory(&w, w.state(true), Duration::ZERO, |_, _| {}, |_| {});
+        assert!(!maintainers(Network::Sepolia.chain_id()).contains(&A.to_string()));
+        res.unwrap();
+        assert!(saved.seller.split.is_some());
+    }
+
+    /// A split recorded before the check is not checked again.
+    #[test]
+    fn a_recorded_split_is_not_checked_against_the_maintainers() {
+        let w = World::new("maint-recorded", true);
+        w.fake.answer("seller-payout-set", PAYOUT, 0);
+        let root = w.t.root();
+        let mut r = runner();
+        let mut st = State::new(Role::All, Network::Base, None);
+        st.seller.address = Some(SELLER.into());
+        st.seller.split = Some(C.into());
+        let mut ctx = Ctx::for_test(&root, st, &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        ctx.config.split.donations = vec![share(A, 300)];
+        ctx.config.split.contributors = vec![share(B, 9700)];
+        run_on(
+            &mut ctx,
+            &|_, _| panic!("no chain read"),
+            Some(&factory()),
+            Duration::ZERO,
+        )
+        .unwrap();
     }
 }
