@@ -80,7 +80,8 @@ pub const OLD_ERAVON_LOCAL: &str = "/var/lib/sulam/control/.local";
 /// Set while the move from the old place is not finished: the services it
 /// stopped are started again once it is (root only).
 pub const ERAVON_MOVE_MARK: &str = "/var/lib/sulam/eravon-move-pending";
-/// The helper's socket (sulam-control `helper::SOCKET`).
+/// Where the seller-key helper listens (its unit's
+/// `RuntimeDirectory=sulam-eravon`).
 pub const ERAVON_SOCKET: &str = "/run/sulam-eravon/eravon.sock";
 /// The control server's management CA and listener certificate. In its
 /// state directory: the server checks the folder's mode and renews the

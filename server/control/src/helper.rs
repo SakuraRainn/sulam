@@ -32,9 +32,6 @@ use tokio::net::{UnixListener, UnixStream};
 
 use crate::eravon::{Eravon, EravonError, Raw};
 
-/// Where the helper listens (its unit's `RuntimeDirectory=sulam-eravon`).
-pub const SOCKET: &str = "/run/sulam-eravon/eravon.sock";
-
 /// How long the server waits for an answer beyond one run's own timeout:
 /// the helper's wait for the data root's writer lock, and 30 s.
 pub const REPLY_MARGIN_SECS: u64 = crate::eravon::WRITER_WAIT_SECS + 30;
