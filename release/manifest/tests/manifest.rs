@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use sulam_release::{
-    ARCHES, BUILD_COMMANDS, Inputs, PROGRAMS, assets, check_pins, hex_to_bin, keccak_hex, manifest,
-    pinned_unavailable, program_file, sha256_hex,
+    ARCHES, BUILD_COMMANDS, Inputs, PROGRAMS, assets, check_pins, factory_address, hex_to_bin,
+    keccak_hex, manifest, pinned_unavailable, program_file, sha256_hex,
 };
 use toml::{Table, Value};
 
@@ -32,24 +32,23 @@ fn scratch(name: &str) -> PathBuf {
     d
 }
 
-/// A release folder with made-up programs for `arches`, the split's
-/// checked-in bytecode and the repository's pins, defaults and changeable.
+/// The bytes of a checked-in hex file of server/installer/assets.
+fn asset(name: &str) -> Vec<u8> {
+    hex_to_bin(&fs::read_to_string(repo().join("server/installer/assets").join(name)).unwrap())
+        .unwrap()
+}
+
+/// A release folder with made-up programs for `arches`, the checked-in
+/// bytecode of the split and its factory, and the repository's pins,
+/// defaults and changeable.
 fn release(arches: &[&'static str]) -> PathBuf {
     let d = scratch("assets");
     for a in assets(V, arches) {
         let bytes: Vec<u8> = match a.kind {
-            "split-runtime" => hex_to_bin(
-                &fs::read_to_string(repo().join("server/installer/assets/sulam-split.runtime.hex"))
-                    .unwrap(),
-            )
-            .unwrap(),
-            "split-initcode" => hex_to_bin(
-                &fs::read_to_string(
-                    repo().join("server/installer/assets/sulam-split.initcode.hex"),
-                )
-                .unwrap(),
-            )
-            .unwrap(),
+            "split-runtime" => asset("sulam-split.runtime.hex"),
+            "split-initcode" => asset("sulam-split.initcode.hex"),
+            "split-factory-runtime" => asset("sulam-split-factory.runtime.hex"),
+            "split-factory-initcode" => asset("sulam-split-factory.initcode.hex"),
             "release-pins" => fs::read(repo().join("server/installer/release-pins.toml")).unwrap(),
             "defaults" => fs::read(repo().join("release/defaults.toml")).unwrap(),
             "changeable" => fs::read(repo().join("release/changeable.toml")).unwrap(),
@@ -114,12 +113,17 @@ fn fields_in_order() {
         "name = \"sulam-node-0.1.0-linux-aarch64\"",
         "name = \"sulam-split-0.1.0.runtime.bin\"",
         "name = \"sulam-split-0.1.0.initcode.bin\"",
+        "name = \"sulam-split-factory-0.1.0.runtime.bin\"",
+        "name = \"sulam-split-factory-0.1.0.initcode.bin\"",
         "name = \"release-pins-0.1.0.toml\"",
         "name = \"defaults-0.1.0.toml\"",
         "name = \"changeable-0.1.0.toml\"",
         "[split]",
         "\ncode_hash = ",
         "\ninitcode_keccak = ",
+        "\nfactory = ",
+        "\nfactory_runtime_hash = ",
+        "\nfactory_initcode_hash = ",
         "network = \"mainnet\"",
         "network = \"op-mainnet\"",
         "network = \"base\"",
@@ -156,7 +160,7 @@ fn values() {
     assert_eq!(m["commit"].as_str(), Some(COMMIT));
     // Every file but the manifest, each with its size and SHA-256.
     let files = m["file"].as_array().unwrap();
-    assert_eq!(files.len(), 3 * 2 + 5);
+    assert_eq!(files.len(), 3 * 2 + 7);
     for f in files {
         let name = f["name"].as_str().unwrap();
         let bytes = fs::read(a.join(name)).unwrap();
@@ -177,6 +181,27 @@ fn values() {
     assert_eq!(
         m["split"]["initcode_keccak"].as_str(),
         Some(keccak_hex(&init).as_str())
+    );
+    // The factory: the address the installer carries, the hashes of its
+    // code.
+    let address =
+        fs::read_to_string(repo().join("server/installer/assets/sulam-split-factory.address"))
+            .unwrap();
+    assert_eq!(m["split"]["factory"].as_str(), Some(address.trim_end()));
+    let factory_init = fs::read(a.join("sulam-split-factory-0.1.0.initcode.bin")).unwrap();
+    assert_eq!(
+        m["split"]["factory_initcode_hash"].as_str(),
+        Some(keccak_hex(&factory_init).as_str())
+    );
+    let factory_runtime = fs::read(a.join("sulam-split-factory-0.1.0.runtime.bin")).unwrap();
+    assert_eq!(
+        m["split"]["factory_runtime_hash"].as_str(),
+        Some(keccak_hex(&factory_runtime).as_str())
+    );
+    // The values contracts/split/README.md names.
+    assert_eq!(
+        m["split"]["factory_runtime_hash"].as_str(),
+        Some("0x7a16526ed281cc49aae777b8bfd57f4c432239d885fef7c6625e9d2c295a3c0a")
     );
     // The pins of Eravon, Xray and Hysteria, as release-pins.toml has them;
     // Sulam's own programs are files of the manifest instead.
@@ -263,7 +288,7 @@ fn aarch64_unavailable() {
         m["unavailable"]["aarch64"].as_str(),
         Some("the two builds differ")
     );
-    assert_eq!(m["file"].as_array().unwrap().len(), 3 + 5);
+    assert_eq!(m["file"].as_array().unwrap().len(), 3 + 7);
     let targets = m["build"]["targets"].as_array().unwrap();
     assert_eq!(targets, &[Value::from("x86_64-unknown-linux-musl")]);
     let cmds = m["build"]["commands"].as_array().unwrap();
@@ -291,6 +316,14 @@ fn refusals() {
     fs::write(c.join("SHA256SUMS"), b"x").unwrap();
     fs::write(c.join("BUILD-INFO.txt"), b"x").unwrap();
     assert_eq!(manifest(&inputs(&c)).unwrap(), before);
+    // No factory creation code.
+    let e = release(&["x86_64", "aarch64"]);
+    fs::remove_file(e.join("sulam-split-factory-0.1.0.initcode.bin")).unwrap();
+    assert!(
+        manifest(&inputs(&e))
+            .unwrap_err()
+            .contains("sulam-split-factory-0.1.0.initcode.bin")
+    );
     // A short commit, a bad version.
     let mut i = inputs(&c);
     i.commit = "0123456".into();
@@ -373,6 +406,27 @@ fn build_sh_runs_the_commands_the_manifest_names() {
     for p in PROGRAMS {
         assert!(sh.contains(p), "{p}");
     }
+}
+
+/// The factory's address is CREATE2 of its creation code by the
+/// deterministic deployer with salt 0: the checked-in address, checksummed,
+/// and another creation code gives another address.
+#[test]
+fn factory_address_is_create2_by_the_deployer() {
+    let init = asset("sulam-split-factory.initcode.hex");
+    let file =
+        fs::read_to_string(repo().join("server/installer/assets/sulam-split-factory.address"))
+            .unwrap();
+    assert_eq!(format!("{}\n", factory_address(&init)), file);
+    assert_eq!(
+        factory_address(&init),
+        "0x779d8e7A67897cF81494f46B3BCaf34683274088"
+    );
+    // contracts/split/test/SulamSplitFactory.t.sol deploys the same bytes
+    // through the deployer's own code and finds the same address.
+    let mut other = init.clone();
+    other.push(0);
+    assert_ne!(factory_address(&other), factory_address(&init));
 }
 
 #[test]

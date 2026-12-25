@@ -3,7 +3,8 @@
 //! Zikaron").
 //!
 //! The manifest names every other file of the release with its size and
-//! SHA-256, sulam-split's code hashes, what the release accepts per chain,
+//! SHA-256, the code hashes of sulam-split and its factory, the factory's
+//! address, what the release accepts per chain,
 //! and the upstream pins. It is written in a fixed order, with no time and
 //! no path of the machine that wrote it: the same inputs give the same
 //! bytes.
@@ -26,13 +27,34 @@ pub const ARCHES: [(&str, &str); 2] = [
 
 /// The commands release/build.sh runs to make the files (a test checks that
 /// build.sh holds each of them).
-pub const BUILD_COMMANDS: [&str; 5] = [
+pub const BUILD_COMMANDS: [&str; 7] = [
     "cargo build --release --locked --target x86_64-unknown-linux-musl -p sulam-installer -p sulam-control -p sulam-node",
     "cargo build --release --locked --target aarch64-unknown-linux-musl -p sulam-installer -p sulam-control -p sulam-node",
     "forge build --root contracts/split",
     "forge inspect --root contracts/split SulamSplit deployedBytecode",
     "forge inspect --root contracts/split SulamSplit bytecode",
+    "forge inspect --root contracts/split SulamSplitFactory deployedBytecode",
+    "forge inspect --root contracts/split SulamSplitFactory bytecode",
 ];
+
+/// The deterministic CREATE2 deployer the factory is deployed through, with
+/// the salt 0, so it has the same address on every chain
+/// (docs/design/split-factory.md, "What the factory is").
+pub const CREATE2_DEPLOYER: &str = "0x4e59b44847b379578588920cA78FbF26c0B4956C";
+
+/// The address CREATE2 gives `initcode` deployed by [`CREATE2_DEPLOYER`]
+/// with the salt 0, checksummed (EIP-55).
+pub fn factory_address(initcode: &[u8]) -> String {
+    let mut pre = Vec::with_capacity(85);
+    pre.push(0xff);
+    pre.extend_from_slice(&sulam_core::eth::parse_address(CREATE2_DEPLOYER).expect("an address"));
+    pre.extend_from_slice(&[0; 32]);
+    pre.extend_from_slice(&sulam_core::eth::keccak256(initcode));
+    let h = sulam_core::eth::keccak256(&pre);
+    let mut a = [0; 20];
+    a.copy_from_slice(&h[12..]);
+    sulam_core::eth::checksum(&a)
+}
 
 /// Programs whose pins the manifest copies: every table of
 /// release-pins.toml but Sulam's own, whose files the manifest lists.
@@ -57,7 +79,7 @@ const NOT_LISTED: [&str; 2] = ["SHA256SUMS", "BUILD-INFO.txt"];
 pub struct Asset {
     pub name: String,
     /// What it is: a program's name, `split-runtime`, `split-initcode`,
-    /// `release-pins`, `defaults` or `changeable`.
+    /// `split-factory-runtime`, `split-factory-initcode`, `release-pins`, `defaults` or `changeable`.
     pub kind: &'static str,
     pub arch: Option<&'static str>,
 }
@@ -93,6 +115,14 @@ pub fn assets(version: &str, arches: &[&'static str]) -> Vec<Asset> {
         (
             "split-initcode",
             format!("sulam-split-{version}.initcode.bin"),
+        ),
+        (
+            "split-factory-runtime",
+            format!("sulam-split-factory-{version}.runtime.bin"),
+        ),
+        (
+            "split-factory-initcode",
+            format!("sulam-split-factory-{version}.initcode.bin"),
         ),
         ("release-pins", format!("release-pins-{version}.toml")),
         ("defaults", format!("defaults-{version}.toml")),
@@ -478,6 +508,8 @@ pub fn manifest(i: &Inputs) -> Result<String, String> {
 
     let mut runtime = None;
     let mut initcode = None;
+    let mut factory_runtime = None;
+    let mut factory_initcode = None;
     let mut pins_table = None;
     for a in &listed {
         let bytes = read(&i.assets.join(&a.name))?;
@@ -492,6 +524,10 @@ pub fn manifest(i: &Inputs) -> Result<String, String> {
         match a.kind {
             "split-runtime" => runtime = Some(keccak_hex(&bytes)),
             "split-initcode" => initcode = Some(keccak_hex(&bytes)),
+            "split-factory-runtime" => factory_runtime = Some(keccak_hex(&bytes)),
+            "split-factory-initcode" => {
+                factory_initcode = Some((keccak_hex(&bytes), factory_address(&bytes)));
+            }
             "release-pins" => {
                 let text = String::from_utf8(bytes).map_err(|_| "release-pins: not UTF-8")?;
                 pins_table = Some(parse(&text, &a.name)?);
@@ -519,6 +555,18 @@ pub fn manifest(i: &Inputs) -> Result<String, String> {
         "initcode_keccak",
         &q(&initcode.ok_or("no split initcode")?),
     );
+    let (factory_init_hash, factory) = factory_initcode.ok_or("no split factory initcode")?;
+    out.push_str(
+        "# The factory: its address (CREATE2 by 0x4e59b44847b379578588920cA78FbF26c0B4956C, salt 0)\n\
+         # and the keccak-256 of its runtime and creation code.\n",
+    );
+    line(&mut out, "factory", &q(&factory));
+    line(
+        &mut out,
+        "factory_runtime_hash",
+        &q(&factory_runtime.ok_or("no split factory runtime")?),
+    );
+    line(&mut out, "factory_initcode_hash", &q(&factory_init_hash));
 
     chains(&mut out, &read_text(&i.repo.join("release/chains.toml"))?)?;
     pins(&mut out, &pins_table.ok_or("no release pins")?)?;

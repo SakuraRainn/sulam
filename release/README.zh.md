@@ -29,9 +29,9 @@ Sulam 各程序的可复现构建，以及在 Zikaron 中记录每个版本所�
    nix develop -c release/build.sh 0.1.0 out
    ```
 
-   它为 x86_64 和 aarch64 构建 `sulam`、`sulam-control` 和 `sulam-node`（静态 musl），构建 sulam-split，并写入 `out/`：各程序、`sulam-split-<ver>.runtime.bin` 和 `.initcode.bin`、`release-pins-<ver>.toml`、`defaults-<ver>.toml`、`changeable-<ver>.toml`、清单 `sulam-release-<ver>.toml`、`SHA256SUMS` 和 `BUILD-INFO.txt`。它打印每个文件的 SHA-256。
+   它为 x86_64 和 aarch64 构建 `sulam`、`sulam-control` 和 `sulam-node`（静态 musl），构建 sulam-split 及其工厂，并写入 `out/`：各程序、`sulam-split-<ver>.runtime.bin` 和 `.initcode.bin`、`sulam-split-factory-<ver>.runtime.bin` 和 `.initcode.bin`、`release-pins-<ver>.toml`、`defaults-<ver>.toml`、`changeable-<ver>.toml`、清单 `sulam-release-<ver>.toml`、`SHA256SUMS` 和 `BUILD-INFO.txt`。它打印每个文件的 SHA-256。
 
-   以下情况它拒绝运行：工作树有改动或未跟踪的文件；设置了 `RUSTC_WRAPPER`、`RUSTFLAGS` 或 `CARGO_TARGET_DIR`；版本号不符；`out/` 不是空的。它在 `target/release-build` 中构建，并先把它清空。aarch64 构建失败时它就停下。`--unavailable aarch64=<原因>` 不构建 aarch64，并在清单中写明原因。
+   以下情况它拒绝运行：工作树有改动或未跟踪的文件；设置了 `RUSTC_WRAPPER`、`RUSTFLAGS` 或 `CARGO_TARGET_DIR`；版本号不符；`out/` 不是空的。如果 sulam-split 或其工厂的字节码与 `server/installer/assets` 中的文件不同，或清单中工厂的地址与 `sulam-split-factory.address` 不同，它就停下。它在 `target/release-build` 中构建，并先把它清空。aarch64 构建失败时它就停下。`--unavailable aarch64=<原因>` 不构建 aarch64，并在清单中写明原因。
 2. **固定版本提交。** 把 `sulam-control` 和 `sulam-node` 的哈希和网址写入 `server/installer/release-pins.toml`（或写 `unavailable = { aarch64 = "<原因>" }`），合并，再推送标签 `v<ver>`。
 3. **CI 构建。** `.github/workflows/release.yml` 在该标签上运行：检查格式、Clippy、测试、`forge test`、`build.sh`，以及 `sulam-release check-pins`：`sulam-control` 或 `sulam-node` 与固定版本不一致时失败。它创建一个**草稿**版本。它不持有密钥，也不发布任何东西。
 4. **重新构建并比对。** 在另一台机器或另一个路径上：
