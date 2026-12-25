@@ -38,7 +38,7 @@ Level 1 has three items ([Transparency and conformance (G1)](../proposal/mechani
 
 | # | Item | How it is read | Passes when |
 |---|---|---|---|
-| L1.1 | The split is sulam-split as released | `eth_getCode(split)`, then keccak-256 of the code; the transaction that created the split (below) | The hash is one the release record lists (today `0xcd2645…daab`, `contracts/split/README.md`), and the split's creation is proved |
+| L1.1 | The split is sulam-split as released | `eth_getCode(split)`, then keccak-256 of the code; the transaction that created the split (below); or the split's CREATE2 address from the recorded factory | The hash is one the release record lists (today `0xcd2645…daab`, `contracts/split/README.md`), and the split's creation is proved |
 | L1.2 | The donation is at least 3% and goes to the maintainers | `donationBps()`, `donationRecipients()`, `contributors()`, `token()` on the split | `donationBps` ≥ 300 and equals the sum of the donation shares; all shares sum to 10000; every donation recipient is a maintainer address in the release record; no address appears twice; `token()` is the order's token and a token G4 allows on this chain ([Chains](chains.md)) |
 | L1.3 | Each order has the 3-day window and the 100% refund level | The order's own terms, decoded from the calldata of the transaction that emitted its `Opened` event (`init(OrderTerms,…)`; Eravon v0.1.5 `Eravon.sol`, "the terms are in the init calldata and the Opened event") | `confirmWindow` = 259200 seconds (D5); the last rung's `buyerBps` = 10000 (D6); `sellerPayout` is a split that passes L1.1 and L1.2; `token` is the shop's token |
 
@@ -49,7 +49,7 @@ The code hash alone is not enough. It covers only the runtime code, and other cr
 - The split's address must be the last 20 bytes of keccak-256(rlp([sender, nonce])).
 - Its input must be exactly sulam-split's creation code, followed by the ABI encoding of the token and the shares that the split's views return, with nothing after them. The release record lists the creation code. For the Sepolia preview it is `server/installer/assets/sulam-split.initcode.hex`.
 - The transaction and the receipt are read on both endpoints, and the two must agree (D3).
-- A split created by the planned [split factory](split-factory.md) is proved from its CREATE2 address instead: the getters' token and shares, the recorded factory and the released creation code must give the split's address ([Proving a split made by the factory](split-factory.md#proving-a-split-made-by-the-factory)).
+- A split created by the [split factory](split-factory.md) is proved from its CREATE2 address: the getters' token and shares, the recorded factory and the released creation code must give the split's address ([Proving a split made by the factory](split-factory.md#proving-a-split-made-by-the-factory)). The page tries this first and needs no transaction for it. A split at an address that does not match is proved only by its creation transaction, as above.
 
 A creation that is not found, or a read that fails, is "could not check". A creation that breaks any of these rules fails L1.1. L1.2 still reads the shares from the views. A proved creation means the views return the arguments the constructor was given.
 

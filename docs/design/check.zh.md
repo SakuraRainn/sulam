@@ -38,7 +38,7 @@
 
 | # | 检查项 | 怎样读取 | 何时通过 |
 |---|---|---|---|
-| L1.1 | 分账合约就是发布的 sulam-split | `eth_getCode(分账合约)`，再算 keccak-256；以及创建分账合约的那笔交易（见下文） | 哈希是发布记录列出的值之一（目前为 `0xcd2645…daab`，`contracts/split/README.md`），并且分账合约的创建已被证明 |
+| L1.1 | 分账合约就是发布的 sulam-split | `eth_getCode(分账合约)`，再算 keccak-256；以及创建分账合约的那笔交易（见下文）；或由记录的工厂算出的分账合约 CREATE2 地址 | 哈希是发布记录列出的值之一（目前为 `0xcd2645…daab`，`contracts/split/README.md`），并且分账合约的创建已被证明 |
 | L1.2 | 捐赠不低于 3%，且给维护者 | 分账合约上的 `donationBps()`、`donationRecipients()`、`contributors()`、`token()` | `donationBps` ≥ 300 且等于各捐赠份额之和；全部份额之和为 10000；每个捐赠接收方都是发布记录中的维护者地址；没有地址重复；`token()` 是订单的代币，并且是 G4 在这条链上允许的代币（[链](chains.zh.md)） |
 | L1.3 | 每笔订单都有 3 天期限和 100% 退款档位 | 订单自己的条款，从发出其 `Opened` 事件的那笔交易的 calldata 解码（`init(OrderTerms,…)`；Eravon v0.1.5 `Eravon.sol`：“the terms are in the init calldata and the Opened event”） | `confirmWindow` = 259200 秒（D5）；最后一档的 `buyerBps` = 10000（D6）；`sellerPayout` 是通过 L1.1 和 L1.2 的分账合约；`token` 是这个机场的代币 |
 
@@ -49,7 +49,7 @@
 - 分账合约的地址必须是 keccak-256(rlp([发送者, nonce])) 的最后 20 个字节。
 - 它的输入必须正好是 sulam-split 的创建代码，后面跟着分账合约视图所返回的代币和份额的 ABI 编码，之后没有别的内容。创建代码由发布记录列出。Sepolia 预览版用的是 `server/installer/assets/sulam-split.initcode.hex`。
 - 交易和回执在两个节点上都读取，两者必须一致（D3）。
-- 由计划中的[分账工厂](split-factory.zh.md)创建的分账合约，改由其 CREATE2 地址证明：读取函数返回的代币和份额、记录的工厂和已发布的创建代码，必须算出这个分账合约的地址（[证明由工厂创建的分账合约](split-factory.zh.md#证明由工厂创建的分账合约)）。
+- 由[分账工厂](split-factory.zh.md)创建的分账合约，由其 CREATE2 地址证明：读取函数返回的代币和份额、记录的工厂和已发布的创建代码，必须算出这个分账合约的地址（[证明由工厂创建的分账合约](split-factory.zh.md#证明由工厂创建的分账合约)）。页面先尝试这种证明，它不需要任何交易。地址不符的分账合约只能如上用创建交易证明。
 
 找不到创建交易或读取失败，结果是“无法检查”。创建交易违反其中任何一条，L1.1 不通过。L1.2 仍从视图读取份额。创建已被证明，就说明视图返回的正是构造函数收到的参数。
 

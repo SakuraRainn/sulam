@@ -34,7 +34,7 @@ Eravon 0.1.5 can make the words itself (`seller-vault-init --mnemonic-out`, `../
 
 ## Funding is a clean stop
 
-Step 5 checks the balances once. If they are short, it prints the seller address, what to send, and `sulam install --resume --unattended`, then exits with code 3. The payout key in step 6 stops the same way when it holds no ETH.
+Step 5 checks the balances once. If they are short, it prints the seller address, what to send, and `sulam install --resume --unattended`, then exits with code 3. The payout key in step 6 stops the same way when it holds no ETH. Step 6 also stops this way while the split is not created yet.
 
 | Exit code | Meaning |
 |---|---|

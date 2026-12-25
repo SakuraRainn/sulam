@@ -9,7 +9,7 @@
   - `/`：主页。用几行话说明 Sulam 是什么，并链接到其他部分。英文在 `/`，中文在 `/zh/`。
   - `/wiki/`：[Wiki](wiki.zh.md)。中文在 `/wiki/zh/`。
   - `/check/`：[sulam-check](check.zh.md)。中文在 `/check/zh/`。
-  - `/split/`：[分账页面](split-factory.zh.md#分账页面)，供运营者用自己的钱包创建机场的分账合约（计划中）。中文在 `/split/zh/`。
+  - `/split/`：[分账页面](split-factory.zh.md#分账页面)，供运营者用自己的钱包创建机场的分账合约。中文在 `/split/zh/`。它和 `/check/` 一样需要 JavaScript，没有 JavaScript 时会说明。
   - `/zikaron/sulam-releases.zkit`：版本记录（[release.zh.md](release.zh.md#在-zikaron-中记录一个版本)）。
 - 不列出机场或卖家。机场链接到 `/check/`，让买家自己检查。
 - 地址变了的页面，旧地址保留一个重定向。

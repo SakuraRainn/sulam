@@ -9,7 +9,7 @@ Part of [DESIGN.md](../../DESIGN.md).
   - `/`: the main page. What Sulam is, in a few lines, with links to the other parts. English at `/`, Chinese at `/zh/`.
   - `/wiki/`: the [wiki](wiki.md). Chinese at `/wiki/zh/`.
   - `/check/`: [sulam-check](check.md). Chinese at `/check/zh/`.
-  - `/split/`: the [split page](split-factory.md#the-split-page), for creating a shop's split with the operator's wallet (planned). Chinese at `/split/zh/`.
+  - `/split/`: the [split page](split-factory.md#the-split-page), for creating a shop's split with the operator's wallet. Chinese at `/split/zh/`. Like `/check/`, it needs JavaScript and says so without it.
   - `/zikaron/sulam-releases.zkit`: the release record ([release.md](release.md#recording-a-release-in-zikaron)).
 - No list of shops or sellers. Shops link to `/check/` to let buyers check them.
 - Pages that moved keep a redirect from their old address.
