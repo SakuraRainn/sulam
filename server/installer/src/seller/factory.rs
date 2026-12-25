@@ -32,7 +32,7 @@ use super::chain::ChainRead;
 use super::split::{RUNTIME_HASH, artifact, deployment, hex, keccak256, unhex};
 use super::split_check::{self, Args, chain_name, selector, shares, show, sorted, word_address};
 
-// replaced by assets/sulam-split-factory.address once the factory is merged
+// The factory: server/installer/assets/sulam-split-factory.address and .runtime.hex.
 const ADDRESS_FILE: &str = include_str!("../../assets/sulam-split-factory.address");
 const RUNTIME_FILE: &str = include_str!("../../assets/sulam-split-factory.runtime.hex");
 
