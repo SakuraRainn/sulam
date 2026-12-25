@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { makePlan, percent, setupFor, MAX_RECIPIENTS } from '../src/core/plan.ts';
 import { BASE, GOOD, MAINTAINER, OTHER, SEPOLIA, STRANGER, USDC, XRAY, testLookup } from './fixtures.ts';
+import { FACTORY_ADDRESS, FACTORY_CODE_HASH } from '../../check/src/core/factory.ts';
 
 const plan = (over: Partial<typeof GOOD> = {}) => makePlan({ ...GOOD, ...over }, testLookup());
 const addr = (n: number) => `0x${n.toString(16).padStart(40, '0')}`;
@@ -52,12 +53,15 @@ test('share rules: sum 10000, donation at least 300, at most 32, no duplicate, n
   assert.equal(plan({ token: addr(0x70c) }).predicted, null);
 });
 
-test('this build: no factory recorded on Sepolia yet, no release on the other chains', () => {
-  assert.deepEqual(setupFor(SEPOLIA), { ok: false, reason: 'factory-not-recorded' });
+test('this build: the factory is recorded on Sepolia, no release on the other chains', () => {
+  const s = setupFor(SEPOLIA);
+  assert.ok(s.ok);
+  assert.equal(s.setup.factory, FACTORY_ADDRESS);
+  assert.equal(s.setup.factoryCodeHash, FACTORY_CODE_HASH);
   assert.deepEqual(setupFor(BASE), { ok: false, reason: 'no-release-recorded' });
   const p = makePlan(GOOD);
-  assert.ok(p.problems.includes('factory-not-recorded'));
-  assert.equal(p.predicted, null);
+  assert.ok(!p.problems.includes('factory-not-recorded'));
+  assert.ok(p.predicted);
   assert.ok(makePlan({ ...GOOD, chainId: BASE.id, token: BASE.tokens[0]!.address }).problems.includes('no-release-recorded'));
 });
 
