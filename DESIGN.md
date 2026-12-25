@@ -12,11 +12,11 @@ Sulam is one monorepo. Its parts fall into five groups by where they run:
 
 | Group | Runs on | Parts |
 |---|---|---|
-| Public static pages | sulamproject.org on GitHub Pages ([site.md](docs/design/site.md)) | Main page, wiki, sulam-check |
+| Public static pages | sulamproject.org on GitHub Pages ([site.md](docs/design/site.md)) | Main page, wiki, sulam-check, split page |
 | Operator web app | The operator's control server | Dashboard (buyers), Console (operators) |
 | Checkout | The buyer's device | Eravon app (MVP); Sulam checkout popup later |
 | Servers | The operator's Linux servers | Control server, sulam-node, installer |
-| On chain | Base (default), OP Mainnet or Ethereum mainnet (Sepolia for testing) | sulam-split |
+| On chain | Base (default), OP Mainnet or Ethereum mainnet (Sepolia for testing) | sulam-split, split factory |
 
 The authors host only the public static pages. Everything else is deployed by each operator.
 
@@ -31,6 +31,7 @@ sulam/
 ├── apps/                  # TypeScript
 │   ├── wiki/              # docs, templates, audit checklist (sulamproject.org, /wiki and /)
 │   ├── check/             # sulam-check: static, reads the chain (sulamproject.org/check)
+│   ├── split/             # split page: creates a shop's split with the operator's wallet (sulamproject.org/split)
 │   ├── checkout/          # payment popup (later phase); build hash recorded in Zikaron
 │   └── web/               # buyer dashboard + operator console
 ├── server/                # Rust
@@ -38,7 +39,7 @@ sulam/
 │   ├── node/              # sulam-node: Xray (VLESS) + Hysteria 2
 │   └── installer/         # Linux installer: --role all | control | node
 ├── contracts/
-│   └── split/             # sulam-split
+│   └── split/             # sulam-split and its factory
 ├── packages/
 │   └── core/              # Rust: chain client, shared types
 ├── docs/                  # proposal/, design/: the details of PROPOSAL and DESIGN
@@ -63,7 +64,7 @@ Each component has its own design file:
 - [Installer (`server/installer`)](docs/design/installer.md)
 - [Unattended install](docs/design/unattended.md): installing without a terminal, for a script or an agent.
 - [sulam-split (`contracts/split`)](docs/design/split.md)
-- [Split factory](docs/design/split-factory.md): creating a shop's split with one wallet transaction (proposed).
+- [Split factory](docs/design/split-factory.md): creating a shop's split with one wallet transaction (built, not yet deployed).
 - [Core library (`packages/core`)](docs/design/core.md)
 - [Release (`release/`)](docs/design/release.md)
 

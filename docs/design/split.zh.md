@@ -21,7 +21,7 @@
 - 证明分账合约的，是创建它的那笔交易。这笔交易必须是成功的普通创建交易（没有 `to`）。它的回执必须把这个分账合约列为 `contractAddress`，分账合约的地址也必须由它的发送者和 nonce 得出。它的输入必须正好是 sulam-split 的创建代码，后面跟着 ABI 编码的构造函数参数，参数之后没有别的内容。这些参数必须是机场的代币和所列的份额。
 - 构造函数只写入代币、份额和收款人列表，不为任何地址写入应得金额（`contracts/split` 中的 `test_constructor_writesOnlyTheSharesAndToken`）。所以这样证明过的分账合约，开始时谁也不欠。
 - 对运营者自己部署的分账合约（`split.address`、`split.tx`；[安装流程](installer.zh.md#安装流程)，第 6 步），安装程序做这项核对。sulam-check 在判定一个分账合约符合规范之前，也需要做同样的核对（[sulam-check](check.zh.md)）。
-- 由计划中的[分账工厂](split-factory.zh.md)创建的分账合约，改由其 CREATE2 地址证明，不需要找交易（[证明由工厂创建的分账合约](split-factory.zh.md#证明由工厂创建的分账合约)）。
+- 由[分账工厂](split-factory.zh.md)创建的分账合约，改由其 CREATE2 地址证明，不需要找交易（[证明由工厂创建的分账合约](split-factory.zh.md#证明由工厂创建的分账合约)）。
 
 ## 审计状态
 

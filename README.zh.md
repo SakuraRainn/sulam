@@ -14,13 +14,14 @@
 |---|---|---|
 | `apps/wiki` | 主页、文档和模板（sulamproject.org） | TypeScript |
 | `apps/check` | sulam-check（sulamproject.org/check） | TypeScript |
+| `apps/split` | 分账页面（sulamproject.org/split） | TypeScript |
 | `apps/web` | 买家控制面板与运营者管理后台 | TypeScript |
 | `apps/checkout` | 收银台弹窗（后期阶段） | TypeScript |
 | `server/control` | 控制服务器 | Rust |
 | `server/node` | sulam-node | Rust |
 | `server/installer` | `sulam install` | Rust |
 | `packages/core` | 链客户端、共享类型 | Rust |
-| `contracts/split` | sulam-split | Solidity（Foundry） |
+| `contracts/split` | sulam-split 及其工厂 | Solidity（Foundry） |
 | `release` | 可复现构建、Zikaron 签名 | |
 
 ## 构建
