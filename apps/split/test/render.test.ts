@@ -24,7 +24,7 @@ test('the summary shows the chain, token, each recipient with share and kind, to
     assert.ok(en.includes(s), s);
   }
   const zh = (renderSummary(doc, 'zh', makePlan({ ...GOOD, donation: [{ address: MAINTAINER, shareBps: 200 }], contributors: [{ address: OTHER, shareBps: 9800 }] }, testLookup()), [{ field: 'coowners', line: 2, code: 'bad-share' }]) as El).text();
-  for (const s of ['尚不能发送', '捐赠至少 300 基点', '共有人, 第 2 行', '不是发布记录中的维护者地址']) assert.ok(zh.includes(s), s);
+  for (const s of ['尚不能发送', '捐赠至少 300 基点', '共有人，第 2 行：有份额不是', '不是发布记录中的维护者地址']) assert.ok(zh.includes(s), s);
 });
 
 test('checks and the created split', () => {
@@ -33,4 +33,9 @@ test('checks and the created split', () => {
   assert.ok(t.includes('failed (no code at the factory’s address'));
   const c = (renderCreated(doc, 'zh', XRAY.toLowerCase(), '0xcd26', `0x${'ab'.repeat(32)}`) as El).text();
   assert.ok(c.includes('分账合约已创建') && c.includes(XRAY) && c.includes('安装程序会自己找到'));
+});
+
+test('Chinese checks use Chinese punctuation', () => {
+  const t = (renderChecks(doc, 'zh', { checks: [{ id: 'predict', ok: false, reason: 'predict-differs' }], at: null, canSend: false }) as El).text();
+  assert.equal(t, '分账工厂的 predict 给出同一个地址：未通过（分账工厂的 predict 给出了另一个地址）');
 });

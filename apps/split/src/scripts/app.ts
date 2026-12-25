@@ -77,7 +77,9 @@ function update(): void {
   // Keeps the split in the address bar; the part after # is never sent.
   if (lineErrors.length === 0) {
     try {
-      history.replaceState(null, '', `#${formatFragment(plan.input)}`);
+      // A form with no donation row yet is not a link: the address bar keeps no fragment.
+      const hash = plan.input.donation.length ? `#${formatFragment(plan.input)}` : '';
+      history.replaceState(null, '', `${location.pathname}${hash}`);
     } catch {
       /* an address the fragment cannot hold: the form still shows it */
     }
@@ -99,14 +101,15 @@ try {
   if (location.hash.length > 1) {
     const raw = location.hash.includes('%') ? decodeURIComponent(location.hash) : location.hash;
     const input = parseFragment(raw);
-    if (chainById(input.chainId)) chainSel.value = String(input.chainId);
+    if (!chainById(input.chainId)) throw new FragmentError('unknown-chain', String(input.chainId));
+    chainSel.value = String(input.chainId);
     fillTokens(input.chainId, toChecksum(input.token));
     donations.value = formatLines(input.donation);
     coowners.value = formatLines(input.contributors);
   }
 } catch (e) {
   const code = e instanceof FragmentError ? e.code : 'malformed';
-  fragmentError.textContent = `${t(lang, 'fragmentBad')}: ${reason(lang, code)}`;
+  fragmentError.textContent = `${t(lang, 'fragmentBad')}${lang === 'zh' ? '：' : ': '}${reason(lang, code)}`;
 }
 update();
 

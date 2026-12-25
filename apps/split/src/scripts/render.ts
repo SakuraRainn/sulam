@@ -52,7 +52,10 @@ export function renderSummary(doc: MiniDocument, lang: Lang, plan: Plan, lineErr
       r.kind === 'donation' && r.maintainer ? ` · ${r.maintainer}` : null,
       r.kind === 'donation' && !r.maintainer ? el('span', { class: 'caution' }, ` · ${w('notMaintainer')}`) : null)));
   const problems = [
-    ...lineErrors.map((e) => `${e.field === 'donations' ? w('donationsField') : w('coOwnersField')}, ${lineOf(lang, e.line)}: ${reason(lang, e.code)}`),
+    ...lineErrors.map((e) => {
+      const field = e.field === 'donations' ? w('donationsField') : w('coOwnersField');
+      return lang === 'zh' ? `${field}，${lineOf(lang, e.line)}：${reason(lang, e.code)}` : `${field}, ${lineOf(lang, e.line)}: ${reason(lang, e.code)}`;
+    }),
     ...plan.problems.map((p) => reason(lang, p)),
   ];
   return el('div', {},
@@ -75,7 +78,9 @@ export function renderSummary(doc: MiniDocument, lang: Lang, plan: Plan, lineErr
 export function renderChecks(doc: MiniDocument, lang: Lang, pf: Preflight): MiniElement {
   const el = maker(doc);
   const items = pf.checks.map((c) => el('li', { class: c.ok ? 'ok' : 'bad' },
-    `${t(lang, `check-${c.id}` as Key)}: ${c.ok ? t(lang, 'passed') : `${t(lang, 'failed')} (${reason(lang, c.reason ?? 'checks-failed')})`}`));
+    lang === 'zh'
+      ? `${t(lang, `check-${c.id}` as Key)}：${c.ok ? t(lang, 'passed') : `${t(lang, 'failed')}（${reason(lang, c.reason ?? 'checks-failed')}）`}`
+      : `${t(lang, `check-${c.id}` as Key)}: ${c.ok ? t(lang, 'passed') : `${t(lang, 'failed')} (${reason(lang, c.reason ?? 'checks-failed')})`}`));
   const at = pf.at ? el('p', { class: pf.at === 'other-code' ? 'bad' : 'ok' }, t(lang, `at-${pf.at}` as Key)) : null;
   return el('div', {}, el('ul', { class: 'checks' }, ...items), at);
 }
