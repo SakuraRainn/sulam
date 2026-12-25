@@ -8,7 +8,7 @@ Part of [DESIGN.md](../../DESIGN.md).
 - `--role control`: installs the control server and web app.
 - `--role node --join <token>`: installs sulam-node and joins it to a control server: steps 0–2, then 10 and 11. `--join -` reads the token from stdin.
 - `--role all`: control server and one node on the same server, for testing or a very small service.
-- `--network base|op-mainnet|mainnet|sepolia`: the chain the service sells on ([Chains](chains.md)). Default `sepolia` until a release is pinned.
+- `--network base|op-mainnet|mainnet|sepolia`: the chain the service sells on ([Chains](chains.md)). Default `sepolia` until a mainnet release is pinned.
 - `--token usdc|usdt`: the token the service is paid in ([One token per install](chains.md#one-token-per-install)). Default `usdc`.
 - `--adopt`: takes over an existing proxy service and its customers ([Two ways in](adopt.md), later phase).
 - `--binaries <dir>`: Sepolia only. Takes Sulam's own programs (sulam-control, sulam-node) from a folder of builds made from source, instead of the pinned release. See step 1.

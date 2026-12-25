@@ -8,7 +8,7 @@
 - `--role control`：安装控制服务器和网页应用。
 - `--role node --join <令牌>`：安装 sulam-node 并加入控制服务器：执行第 0–2 步，再执行第 10 和第 11 步。`--join -` 从标准输入读取令牌。
 - `--role all`：在同一台服务器上安装控制服务器和一个节点，用于测试或很小的服务。
-- `--network base|op-mainnet|mainnet|sepolia`：机场出售所用的链（[链](chains.zh.md)）。在固定发布版本之前，默认为 `sepolia`。
+- `--network base|op-mainnet|mainnet|sepolia`：机场出售所用的链（[链](chains.zh.md)）。在固定主网发布版本之前，默认为 `sepolia`。
 - `--token usdc|usdt`：机场收款所用的代币（[每次安装一种代币](chains.zh.md#每次安装一种代币)）。默认为 `usdc`。
 - `--adopt`：接管已有的代理服务及其客户（[两种接入方式](adopt.zh.md)，后期阶段）。
 - `--binaries <dir>`：仅限 Sepolia。从运营者自己用源代码构建的文件夹中取 Sulam 自己的程序（sulam-control、sulam-node），代替固定的发布版本。见第 1 步。
