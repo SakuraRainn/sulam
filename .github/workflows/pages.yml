@@ -1,4 +1,4 @@
-name: Deploy the site (main page, wiki, sulam-check) to GitHub Pages
+name: Deploy the site (main page, wiki, sulam-check, split page) to GitHub Pages
 
 on:
   push:
@@ -7,6 +7,7 @@ on:
     paths:
       - "apps/wiki/**"
       - "apps/check/**"
+      - "apps/split/**"
       - "package.json"
       - "pnpm-workspace.yaml"
       - "pnpm-lock.yaml"
@@ -14,6 +15,8 @@ on:
       # Files outside apps/ that the tests below read.
       - "release/defaults.toml"
       - "server/installer/assets/sulam-split.initcode.hex"
+      - "server/installer/assets/sulam-split-factory.address"
+      - "server/installer/assets/sulam-split-factory.runtime.hex"
   workflow_dispatch:
 
 permissions:
@@ -58,6 +61,9 @@ jobs:
       - name: Test sulam-check
         run: pnpm --filter @sulam/check test
 
+      - name: Test the split page
+        run: pnpm --filter @sulam/split test
+
       # apps/wiki builds the main page at / and the wiki under wiki/
       # (docs/design/site.md).
       - name: Build main page and wiki
@@ -78,6 +84,19 @@ jobs:
         run: |
           rm -rf apps/wiki/dist/check
           cp -R apps/check/dist apps/wiki/dist/check
+
+      # The split page is its own app too, published under split/
+      # (docs/design/split-factory.md#the-split-page).
+      - name: Build the split page
+        env:
+          SITE_URL: ${{ vars.WIKI_SITE_URL || steps.pages.outputs.origin }}
+          WIKI_BASE: ${{ vars.WIKI_BASE_PATH || steps.pages.outputs.base_path || '/' }}
+        run: BASE_PATH="${WIKI_BASE%/}/split" pnpm --filter @sulam/split build
+
+      - name: Put the split page under split/
+        run: |
+          rm -rf apps/wiki/dist/split
+          cp -R apps/split/dist apps/wiki/dist/split
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
