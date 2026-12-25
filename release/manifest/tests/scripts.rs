@@ -894,3 +894,147 @@ fn build_refuses_another_version_and_a_full_out_dir() {
     // Nothing was built: no target folder.
     assert!(!r.join("target").exists());
 }
+
+// --- contracts/split/deploy-factory.sh: reads the chain, prints the command.
+
+/// A fake `cast` in a new folder: every call is appended to `calls`.
+/// `chain-id` prints `<dir>/chain-id` (fails without it), `code <addr>`
+/// prints `<dir>/code-<addr in lower case>` or `0x`, `estimate` prints a
+/// number, `send` fails; the rest (`keccak`, `create2`, which read no
+/// chain) go to the real `cast` of `nix develop`.
+fn fake_cast() -> PathBuf {
+    let real = Command::new("bash")
+        .args(["-c", "command -v cast"])
+        .output()
+        .unwrap();
+    assert!(
+        real.status.success(),
+        "cast is not on PATH: run the tests in `nix develop`"
+    );
+    let real = String::from_utf8(real.stdout).unwrap();
+    let d = scratch("cast");
+    write_exec(
+        &d.join("cast"),
+        &format!(
+            r#"#!/usr/bin/env bash
+here=$(dirname "$0")
+echo "$*" >>"$here/calls"
+case $1 in
+  chain-id) cat "$here/chain-id" ;;
+  code)
+    f="$here/code-$(printf '%s' "${{@: -1}}" | tr '[:upper:]' '[:lower:]')"
+    if [ -f "$f" ]; then cat "$f"; else echo 0x; fi ;;
+  estimate) echo 1308000 ;;
+  send) exit 99 ;;
+  *) exec {} "$@" ;;
+esac
+"#,
+            real.trim()
+        ),
+    );
+    fs::write(d.join("chain-id"), "11155111\n").unwrap();
+    fs::write(
+        d.join("code-0x4e59b44847b379578588920ca78fbf26c0b4956c"),
+        "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3\n",
+    )
+    .unwrap();
+    d
+}
+
+const FACTORY: &str = "0x779d8e7A67897cF81494f46B3BCaf34683274088";
+/// An endpoint with an access key, which the script must never print.
+const RPC: &str = "https://rpc.example/v2/key-not-to-print";
+
+fn factory_asset(name: &str) -> String {
+    fs::read_to_string(release_dir().join("../server/installer/assets").join(name))
+        .unwrap()
+        .trim()
+        .to_string()
+}
+
+fn deploy_factory(bin: &Path, args: &[&str]) -> Output {
+    run("../contracts/split/deploy-factory.sh", Some(bin), args)
+}
+
+#[test]
+fn deploy_factory_prints_the_command_and_sends_nothing() {
+    let bin = fake_cast();
+    let o = deploy_factory(&bin, &[RPC]);
+    let t = text(&o);
+    assert!(o.status.success(), "{t}");
+    assert_eq!(
+        format!("{FACTORY}\n"),
+        fs::read_to_string(
+            release_dir().join("../server/installer/assets/sulam-split-factory.address")
+        )
+        .unwrap()
+    );
+    assert!(t.contains(&format!("factory:       {FACTORY}")), "{t}");
+    assert!(t.contains("chain id:      11155111"), "{t}");
+    assert!(t.contains("Estimated gas: 1308000."), "{t}");
+    // Salt 0, then the checked-in creation code, to the deployer, with
+    // --interactive and the URL from $RPC_URL.
+    let init = factory_asset("sulam-split-factory.initcode.hex");
+    let want = format!(
+        "  cast send --interactive --rpc-url \"$RPC_URL\" 0x4e59b44847b379578588920cA78FbF26c0B4956C 0x{}{}\n",
+        "0".repeat(64),
+        init.strip_prefix("0x").unwrap()
+    );
+    assert!(t.contains(&want), "{t}");
+    assert!(t.contains("This script sent nothing."), "{t}");
+    assert!(!t.contains("key-not-to-print"), "{t}");
+    let c = calls(&bin);
+    assert!(!c.lines().any(|l| l.starts_with("send")), "{c}");
+    assert!(
+        c.contains(&format!("code --rpc-url {RPC} {FACTORY}")),
+        "{c}"
+    );
+}
+
+#[test]
+fn deploy_factory_when_already_there() {
+    let bin = fake_cast();
+    let runtime = factory_asset("sulam-split-factory.runtime.hex");
+    let at = bin.join(format!("code-{}", FACTORY.to_ascii_lowercase()));
+    fs::write(&at, format!("{runtime}\n")).unwrap();
+    let o = deploy_factory(&bin, &[RPC]);
+    let t = text(&o);
+    assert!(o.status.success(), "{t}");
+    assert!(t.contains("already deployed"), "{t}");
+    assert!(!t.contains("cast send"), "{t}");
+
+    // Other code at the address: refused.
+    fs::write(&at, format!("{runtime}00\n")).unwrap();
+    let o = deploy_factory(&bin, &[RPC]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(t.contains("holds other code"), "{t}");
+    assert!(!t.contains("cast send"), "{t}");
+}
+
+#[test]
+fn deploy_factory_refusals() {
+    // No deterministic deployer on the chain.
+    let bin = fake_cast();
+    fs::remove_file(bin.join("code-0x4e59b44847b379578588920ca78fbf26c0b4956c")).unwrap();
+    let o = deploy_factory(&bin, &[RPC]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(t.contains("has no code"), "{t}");
+    assert!(!t.contains("cast send"), "{t}");
+
+    // The endpoint does not answer: the message names no URL.
+    let bin = fake_cast();
+    fs::remove_file(bin.join("chain-id")).unwrap();
+    let o = deploy_factory(&bin, &[RPC]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(t.contains("did not answer"), "{t}");
+    assert!(!t.contains("key-not-to-print"), "{t}");
+
+    // Usage.
+    for args in [&[][..], &[RPC, "more"][..], &[""][..]] {
+        let o = deploy_factory(&bin, args);
+        assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    }
+}

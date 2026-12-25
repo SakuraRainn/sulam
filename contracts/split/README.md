@@ -49,3 +49,5 @@ cast create2 --deployer 0x4e59b44847b379578588920cA78FbF26c0B4956C \
 ```
 
 Result: `0x779d8e7A67897cF81494f46B3BCaf34683274088`, in `server/installer/assets/sulam-split-factory.address` (`test_deployedThroughDeterministicDeployer`). A split the factory creates is at `keccak256(0xff ++ factory ++ keccak256(args) ++ keccak256(splitInitcode ++ args))`, where `args` is the ABI encoding of its token and shares, so the address alone proves its creation code and arguments, and so that it started with nothing owed ([Proving a split made by the factory](../../docs/design/split-factory.md#proving-a-split-made-by-the-factory)).
+
+To deploy it on a chain (authors only), `deploy-factory.sh <rpc-url>` computes the address, reads whether the factory is already there with this code, and if not prints the `cast send --interactive` command that deploys it. It sends nothing and takes no key.
