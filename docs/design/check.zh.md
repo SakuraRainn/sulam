@@ -159,7 +159,7 @@ L1.3 读的是订单真实的条款，不是挂单。合约不检查报价与它
 - 与 Wiki 不同，检查页需要 JavaScript：读取在浏览器里进行。没有 JavaScript 时，它显示一段说明，并告诉读者如何运行命令行。
 - 外观与 Wiki 一致：只用系统字体，浅色或深色跟随读者的设置，文字对比度不低于 4.5:1。
 - **本地运行：** `nix develop -c pnpm --filter @sulam/check build`，然后 `nix develop -c pnpm --filter @sulam/check preview`。页面在 `127.0.0.1` 上提供，不经过任何网站主机。
-- **命令行：** `nix develop -c node apps/check/src/cli.ts --chain <链> --seller <地址> [--rpc <url>]… [--from-block <n>] [--json]`。Node 24 直接运行 TypeScript。输出与页面相同的结果，文本或 JSON；达到时退出码为 0，未达到为 1，无法检查为 2。
+- **命令行：** `nix develop -c node apps/check/src/cli.ts --chain <链> --seller <地址> [--rpc <url>]… [--from-block <n>] [--json] [--lang en|zh]`。也可以用 `--link <eravon://…>` 代替 `--seller`，以 Eravon 付款链接指明机场。Node 24 直接运行 TypeScript。输出与页面相同的结果，文本或 JSON；达到时退出码为 0，未达到为 1，无法检查为 2，参数错误为 64。
 - 构建可复现：同一提交的两次构建得到相同的字节。
 
 ## 依赖

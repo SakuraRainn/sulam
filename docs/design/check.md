@@ -159,7 +159,7 @@ The page sets `Referrer-Policy: no-referrer` and a Content Security Policy (as `
 - Unlike the wiki, the check page needs JavaScript: the reads run in the browser. Without JavaScript it shows one paragraph that says so and how to run the command line.
 - It follows the wiki's look: system fonts, light or dark from the reader's setting, text contrast of at least 4.5:1.
 - **Run locally:** `nix develop -c pnpm --filter @sulam/check build`, then `nix develop -c pnpm --filter @sulam/check preview`. This serves the page on `127.0.0.1`, so no web host is involved.
-- **Command line:** `nix develop -c node apps/check/src/cli.ts --chain <chain> --seller <address> [--rpc <url>]… [--from-block <n>] [--json]`. Node 24 runs the TypeScript directly. It prints the same results as the page, as text or JSON, and exits 0 for met, 1 for not met, 2 for could not check.
+- **Command line:** `nix develop -c node apps/check/src/cli.ts --chain <chain> --seller <address> [--rpc <url>]… [--from-block <n>] [--json] [--lang en|zh]`. `--link <eravon://…>` names the service by an Eravon payment link instead of `--seller`. Node 24 runs the TypeScript directly. It prints the same results as the page, as text or JSON, and exits 0 for met, 1 for not met, 2 for could not check, 64 for bad arguments.
 - The build is reproducible: two builds from one commit give the same bytes.
 
 ## Dependencies
