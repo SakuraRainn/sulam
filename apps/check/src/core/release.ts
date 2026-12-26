@@ -1,8 +1,8 @@
 // The release record that level 1 compares against.
 //
 // This file is the seam for the release record (docs/design/check.md,
-// "What it needs from the release record"). The design for recording
-// releases in Zikaron is not written yet. Until it is:
+// "What it needs from the release record"; docs/design/release.md, "How
+// sulam-check uses the record"). Until a release is recorded in Zikaron:
 // - Sepolia uses the values built from this repository, labelled
 //   "Sepolia preview: not a Zikaron record" (D11);
 // - every other chain has no record, so L1.1 and L1.2 are "could not check".
@@ -65,7 +65,7 @@ function sepoliaPreview(chain: Chain): Release {
     kind: 'sepolia-preview',
     splitCodeHashes: [SPLIT_CODE_HASH_PREVIEW],
     splitCreationCodes: [SPLIT_INITCODE],
-    // None until the factory is merged and recorded (factory.ts).
+    // None while factory.ts holds no factory.
     splitFactories: factoryRecorded() ? [FACTORY_ADDRESS] : [],
     minDonationBps: 300,
     // Hysteria (apernet) has published no EVM address yet; until it does the
