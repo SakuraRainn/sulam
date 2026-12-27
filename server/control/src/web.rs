@@ -496,6 +496,8 @@ fn view(app: &App, d: &Data, o: &OrderRec) -> OrderView {
             })
             .unwrap_or_default(),
         more_nodes: d.trial_marked() && cred.is_some_and(|c| d.released(&c.id)),
+        rescreen: o.status == OrderStatus::Flagged
+            && o.flag.as_deref() == Some(crate::screening::PAYER_UNREAD),
     }
 }
 

@@ -653,6 +653,17 @@ impl Site<'_> {
                 b.push_str(&self.facts(v, false, None));
                 (true, b)
             }
+            S::Flagged if v.rescreen => {
+                let mut b = h("s-wait", "Paid. Being checked.", "已付款，正在核查");
+                b.push_str(&lead(
+                    "Your payment waits in this order's own escrow contract. The payment could not be checked yet; this is tried again every few minutes, and the order opens by itself once it passes. This page reloads by itself.",
+                    "你的货款存放在这笔订单自己的托管合约里。付款暂时还无法核查；每隔几分钟会自动重试，通过后订单会自动开启。本页会自动刷新。",
+                ));
+                b.push_str(&self.unopened_refund());
+                b.push_str(&self.bookmark());
+                b.push_str(&self.facts(v, false, None));
+                (true, b)
+            }
             S::Flagged => {
                 let mut b = h(
                     "s-wait",
@@ -1348,6 +1359,9 @@ pub struct OrderView {
     /// Trial nodes are marked and the payment is released: the subscription
     /// lists every node now, and the app should refresh it.
     pub more_nodes: bool,
+    /// A flagged order whose payers could not be read: screened again by
+    /// itself, not waiting for a hand check. The page does not say why.
+    pub rescreen: bool,
 }
 
 /// An order that ended without being opened: is its payment known to be
@@ -1453,6 +1467,7 @@ mod tests {
             instance: "0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9f0e".into(),
             nodes: Vec::new(),
             more_nodes: false,
+            rescreen: false,
         }
     }
 

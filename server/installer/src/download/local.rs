@@ -64,12 +64,31 @@ pub fn notice(dir: &Path) -> String {
     )
 }
 
+/// What is said when `<dir>/<name>` does not exist: what the folder must
+/// hold, the programs of the role (`names`) built for `arch`.
+fn missing(dir: &Path, name: &str, names: &[&str], arch: Arch) -> String {
+    format!(
+        "--binaries {} has no {name}. The folder must hold the programs this role needs \
+         ({}), built for {}-unknown-linux-musl; see \"Build from source\" in the install guide.",
+        dir.display(),
+        names.join(", "),
+        arch.name()
+    )
+}
+
 /// Reads `<dir>/<name>` and checks it: a regular file, executable, at most
-/// the download size limit, and an ELF program for `arch`.
-fn read_build(dir: &Path, name: &str, arch: Arch) -> Result<Vec<u8>, String> {
+/// the download size limit, and an ELF program for `arch`. `names` are all
+/// the programs the role takes, for the message when the file is missing.
+fn read_build(dir: &Path, name: &str, names: &[&str], arch: Arch) -> Result<Vec<u8>, String> {
     let path = dir.join(name);
     let shown = path.display();
-    let meta = fs::metadata(&path).map_err(|e| format!("{name}: cannot read {shown}: {e}"))?;
+    let meta = fs::metadata(&path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            missing(dir, name, names, arch)
+        } else {
+            format!("{name}: cannot read {shown}: {e}")
+        }
+    })?;
     if !meta.is_file() {
         return Err(format!("{name}: {shown} is not a regular file"));
     }
@@ -89,11 +108,13 @@ fn read_build(dir: &Path, name: &str, arch: Arch) -> Result<Vec<u8>, String> {
 /// The local builds of a run, read and checked, not yet installed.
 pub struct Builds(Vec<(&'static str, Vec<u8>)>);
 
-/// Reads and checks each of `names` from `dir`. Installs nothing.
+/// Reads and checks each of `names` from `dir`. Installs nothing. Stops
+/// at the first file that does not pass, so a folder with none of them
+/// gives one message.
 pub fn read_all(dir: &Path, names: &[&'static str], arch: Arch) -> Result<Builds, String> {
     names
         .iter()
-        .map(|&n| read_build(dir, n, arch).map(|d| (n, d)))
+        .map(|&n| read_build(dir, n, names, arch).map(|d| (n, d)))
         .collect::<Result<Vec<_>, _>>()
         .map(Builds)
 }
@@ -182,6 +203,16 @@ fn replaced_line(name: &str, hash: &str, old: &Installed, on_disk: Option<&str>)
     }
 }
 
+/// With `--from-release`: the line said when the install state records no
+/// local build to replace; `None` when it records some (step 1 then
+/// downloads, checks and installs the release's programs in their place).
+pub fn from_release_line(state: &State) -> Option<&'static str> {
+    state
+        .local_builds()
+        .is_empty()
+        .then_some("No local builds to replace.")
+}
+
 /// Without `--binaries`: Sulam's own programs of `names` that an earlier
 /// run installed from local builds are kept, not downloaded, once their
 /// files are checked against the hashes recorded. Answers their names.
@@ -203,12 +234,18 @@ pub fn kept(ctx: &Ctx, names: &[&'static str]) -> Result<Vec<&'static str>, Stri
         kept.push(name);
     }
     if !kept.is_empty() {
-        sulam_core::outln!(
-            "  Kept local builds of {}; pass --binaries <dir> to update.",
-            kept.join(", ")
-        );
+        sulam_core::outln!("  {}", kept_line(&kept));
     }
     Ok(kept)
+}
+
+/// The line said when local builds are kept.
+fn kept_line(kept: &[&str]) -> String {
+    format!(
+        "Kept local builds of {}; pass --binaries <dir> to update them, or \
+         --from-release to go back to the release.",
+        kept.join(", ")
+    )
 }
 
 #[cfg(test)]
@@ -222,6 +259,15 @@ mod tests {
             sha256: sha256.into(),
             local: true,
         }
+    }
+
+    #[test]
+    fn the_kept_line_names_both_ways_out() {
+        assert_eq!(
+            kept_line(&["sulam-control", "sulam-node"]),
+            "Kept local builds of sulam-control, sulam-node; pass --binaries <dir> to update \
+             them, or --from-release to go back to the release."
+        );
     }
 
     #[test]

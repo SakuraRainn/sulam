@@ -467,8 +467,7 @@ pnpm install
 node apps/check/src/cli.ts --chain sepolia --link "$LINK" --lang zh`}</code>
   </div>
   <p>
-    全部检查通过时退出码为 0，有一项不通过为 1，无法检查为 2。在 Sepolia 上，它与用本仓库构建出的值比对，并说明这些值不是{' '}
-    <b class="zk">Zikaron</b> 记录。<strong>L1.2</strong>{' '}
+    全部检查通过时退出码为 0，有一项不通过为 1，无法检查为 2。在 Sepolia 上，它与 sulam-check 内置的值比对，并说明这一点；它不读取发布记录。<strong>L1.2</strong>{' '}
     检查捐赠至少为 3%，并付给维护者公布的地址。若你的测试分账合约把捐赠付给你自己的地址，L1.2 不通过。测试时这是预料之中的；真正的机场必须通过。
   </p>
 
@@ -623,7 +622,8 @@ sudo sulam install --role control --network sepolia --token usdc --config ~/sula
   <p>
     角色按那台服务器来定。<code>--binaries</code> 从这个文件夹取 <code>sulam-control</code> 和 <code>sulam-node</code>{' '}
     来代替发布版本，只限 Sepolia；它也可以和 <code>--resume</code> 一起用，哈希变了的构建会重新安装。之后不带{' '}
-    <code>--binaries</code> 的运行会保留本地构建。这些构建不是发布版本，也没有记录在 <b class="zk">Zikaron</b>{' '}
+    <code>--binaries</code> 的运行会保留本地构建；<code>sudo sulam install --resume --from-release</code>{' '}
+    会换回本发布版本的程序。这些构建不是发布版本，也没有记录在 <b class="zk">Zikaron</b>{' '}
     中；安装程序会说明这一点。<b class="zk">Eravon</b> 的命令行、Xray 和 Hysteria 仍由安装程序自己下载，并逐个与固定的哈希核对。
   </p>
 </WikiLayout>
