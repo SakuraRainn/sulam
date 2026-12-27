@@ -7,7 +7,7 @@
 **MVP：Eravon 调用与返回**（Eravon 手册 §5.13）。付款不经过任何 Sulam 代码。
 
 - “用 Eravon 付款”链接到 `eravon://launch?e=<付款链接>&back=<返回地址>`。
-- 返回地址是控制服务器的返回页（[控制服务器（`server/control`）](control.zh.md)），带有 Sulam 自己的订单号。
+- 返回地址是控制服务器的返回页（[控制服务器（`server/control`）](control.zh.md)），带有结账密钥（[存储与访问](control.zh.md#存储与访问)）。
 - Eravon 应用（桌面版或 Android 版）自行核验，买家用应用内置的钱包付款，或扫二维码、用“在钱包中打开”从别的钱包付款。
 - 如果没有安装 Eravon，页面会说明如何安装。
 
