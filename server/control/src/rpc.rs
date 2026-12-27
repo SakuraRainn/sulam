@@ -6,7 +6,8 @@
 //! Logs (G6, AGENTS.md): an endpoint is named by its host only, as the URL
 //! may carry an access key (as Eravon's CLI-SCHEMA.md rule 9 does), and no
 //! address is ever logged. The reasons returned here are fixed words, never
-//! the URL, the server's message or an address.
+//! the URL or an address; a JSON-RPC error adds the endpoint's message,
+//! cleaned first ([`clean_message`]).
 
 use std::time::Duration;
 
@@ -73,9 +74,69 @@ pub fn host_of(url: &str) -> String {
     }
 }
 
-/// Why an endpoint gave no usable answer. Fixed words: never the URL, the
-/// server's message or an address.
+/// Why an endpoint gave no usable answer. Fixed words, never the URL or an
+/// address; a JSON-RPC error's message only as [`clean_message`] left it.
 pub type Why = String;
+
+/// The most characters of an endpoint's error message kept.
+const MESSAGE_MAX: usize = 160;
+
+/// An endpoint's error message, made safe to store and log: printable
+/// ASCII only; each `0x` and 40 or more hex digits (an address or a hash)
+/// becomes `0x…`; anything like a URL (`http://`, `https://`, `ws://`,
+/// `wss://`, up to the next space) becomes `<url>`; at most
+/// [`MESSAGE_MAX`] characters. `None` when nothing is left.
+pub fn clean_message(m: &str) -> Option<String> {
+    let ascii: String = m.chars().filter(|c| matches!(c, ' '..='~')).collect();
+    let mut out = String::new();
+    for (i, word) in ascii.split(' ').enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        out.push_str(&clean_word(word));
+    }
+    let out = out.trim();
+    if out.is_empty() {
+        return None;
+    }
+    Some(out.chars().take(MESSAGE_MAX).collect())
+}
+
+/// One space-free piece of a message: from a URL scheme on, `<url>`;
+/// before it, long hex runs cut to `0x…`.
+fn clean_word(w: &str) -> String {
+    let low = w.to_ascii_lowercase();
+    let url_at = ["http://", "https://", "ws://", "wss://"]
+        .iter()
+        .filter_map(|s| low.find(s))
+        .min();
+    let (head, url) = match url_at {
+        Some(at) => (&w[..at], true),
+        None => (w, false),
+    };
+    let mut out = String::new();
+    let b = head.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'0' && b.get(i + 1).is_some_and(|c| *c == b'x' || *c == b'X') {
+            let digits = b[i + 2..]
+                .iter()
+                .take_while(|c| c.is_ascii_hexdigit())
+                .count();
+            if digits >= 40 {
+                out.push_str("0x…");
+                i += 2 + digits;
+                continue;
+            }
+        }
+        out.push(b[i] as char);
+        i += 1;
+    }
+    if url {
+        out.push_str("<url>");
+    }
+    out
+}
 
 pub struct Rpc<'a> {
     url: &'a str,
@@ -85,15 +146,17 @@ pub struct Rpc<'a> {
 pub enum Fail {
     /// The request did not get an answer at all.
     Net(Why),
-    /// A JSON-RPC error: the endpoint answered but refused.
-    Refused(i64),
+    /// A JSON-RPC error: the endpoint answered but refused. Its code, and
+    /// its message as [`clean_message`] left it.
+    Refused(i64, Option<String>),
 }
 
 impl From<Fail> for Why {
     fn from(f: Fail) -> Why {
         match f {
             Fail::Net(w) => w,
-            Fail::Refused(c) => format!("rpc error {c}"),
+            Fail::Refused(c, None) => format!("rpc error {c}"),
+            Fail::Refused(c, Some(m)) => format!("rpc error {c}: {m}"),
         }
     }
 }
@@ -134,6 +197,9 @@ impl<'a> Rpc<'a> {
         if let Some(e) = v.get("error").filter(|e| !e.is_null()) {
             return Err(Fail::Refused(
                 e.get("code").and_then(Value::as_i64).unwrap_or(0),
+                e.get("message")
+                    .and_then(Value::as_str)
+                    .and_then(clean_message),
             ));
         }
         if !(200..300).contains(&status) {
@@ -237,6 +303,109 @@ mod tests {
         assert_eq!(host_of("https://"), "(no host)");
         assert_eq!(hex_u64(&json!("0x10")), Some(16));
         assert_eq!(hex_u64(&json!(16)), None);
+    }
+
+    /// Answers each request on a local port with `body`, as an endpoint
+    /// would; gives its URL.
+    fn endpoint(body: &'static str) -> String {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v3/KEY", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let Ok(mut s) = s else { return };
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut len = 0;
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut req = vec![0; len];
+                let _ = r.read_exact(&mut req);
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        url
+    }
+
+    fn why(body: &'static str) -> Why {
+        match Rpc::new(&endpoint(body)).call("eth_getLogs", json!([])) {
+            Err(f) => f.into(),
+            Ok(v) => panic!("answered {v}"),
+        }
+    }
+
+    /// The endpoint's message is kept, cleaned: no address, no URL, only
+    /// printable ASCII, at most 160 characters.
+    #[test]
+    fn an_rpc_error_keeps_its_message_cleaned() {
+        const BODY: &str = concat!(
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"#,
+            r#""block range is too large for 0x1111111111111111111111111111111111111111 "#,
+            r#"(see https://rpc.example/v2/SECRETKEY?x=1) \u00e9t\u00e9 limit "#,
+            r#"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"#,
+            r#"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"#,
+            r#"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"#,
+            r#"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#
+        );
+        let w = why(BODY);
+        let m = w.strip_prefix("rpc error -32602: ").expect(&w);
+        assert!(
+            m.starts_with("block range is too large for 0x… (see <url> t limit aaa"),
+            "{m}"
+        );
+        assert_eq!(m.chars().count(), 160, "{m}");
+        assert!(
+            !w.contains("1111") && !w.contains("SECRETKEY") && !w.contains("rpc.example"),
+            "{w}"
+        );
+        assert!(m.chars().all(|c| matches!(c, ' '..='~' | '…')), "{m}");
+
+        // No message, or nothing left of it: the code alone.
+        assert_eq!(
+            why(r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32005}}"#),
+            "rpc error -32005"
+        );
+        assert_eq!(
+            why(r#"{"jsonrpc":"2.0","id":1,"error":{"code":3,"message":"\u00e9"}}"#),
+            "rpc error 3"
+        );
+    }
+
+    #[test]
+    fn messages_are_cleaned() {
+        let a = format!("0x{}", "ab".repeat(32));
+        assert_eq!(
+            clean_message(&format!("bad hash {a}, from 0X{}", "1".repeat(40))).as_deref(),
+            Some("bad hash 0x…, from 0x…")
+        );
+        assert_eq!(
+            clean_message("short 0x1234 stays").as_deref(),
+            Some("short 0x1234 stays")
+        );
+        assert_eq!(
+            clean_message("see wss://node.example/k and HTTP://x.example").as_deref(),
+            Some("see <url> and <url>")
+        );
+        assert_eq!(
+            clean_message("at:https://x.example/k").as_deref(),
+            Some("at:<url>")
+        );
+        assert_eq!(
+            clean_message("rate\nlimit\u{7}ed").as_deref(),
+            Some("ratelimited")
+        );
+        assert_eq!(clean_message("限流"), None);
+        assert_eq!(clean_message(&"x".repeat(300)).unwrap().len(), 160);
     }
 
     #[test]

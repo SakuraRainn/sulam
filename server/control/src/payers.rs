@@ -127,7 +127,7 @@ impl Rpc<'_> {
                 Ok(v) => v,
                 // Most endpoints refuse a range they find too large, each
                 // with its own code: try a smaller one.
-                Err(Fail::Refused(_)) if chunk > CHUNK_MIN => {
+                Err(Fail::Refused(..)) if chunk > CHUNK_MIN => {
                     chunk = (chunk / 2).max(CHUNK_MIN);
                     continue;
                 }
