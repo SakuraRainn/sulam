@@ -1024,8 +1024,9 @@ sudo sulam install --role control --network sepolia --token usdc --config ~/sula
     <code>sulam-control</code> and <code>sulam-node</code> from the folder
     instead of the release, on Sepolia only; it also works with{' '}
     <code>--resume</code>, and a build whose hash changed is installed again.
-    A later run without <code>--binaries</code> keeps the local builds. Such
-    builds are not a release and are not recorded in{' '}
+    A later run without <code>--binaries</code> keeps the local builds;{' '}
+    <code>sudo sulam install --resume --from-release</code> replaces them
+    with the release's programs. Such builds are not a release and are not recorded in{' '}
     <b class="zk">Zikaron</b>; the installer says so. It still downloads{' '}
     <b class="zk">Eravon</b>’s command line, Xray and Hysteria itself and
     checks each against its pinned hash.

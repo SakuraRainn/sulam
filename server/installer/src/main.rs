@@ -38,10 +38,10 @@ Usage:
   sulam preflight [--role all|control|node]
   sulam install --role all|control|node [--network sepolia|base|op-mainnet|mainnet]
                 [--token usdc|usdt] [--config sulam.toml] [--join <token>]
-                [--binaries <dir>] [--record <file>] [--no-record-check]
-                [--unattended]
-  sulam install --resume [--join <token>] [--binaries <dir>] [--record <file>]
+                [--binaries <dir> | --from-release] [--record <file>]
                 [--no-record-check] [--unattended]
+  sulam install --resume [--join <token>] [--binaries <dir> | --from-release]
+                [--record <file>] [--no-record-check] [--unattended]
   sudo sulam hand-back
   sulam ip-check [--ip <addr>] [--databases] [--config sulam.toml]
   sulam plan list
@@ -62,6 +62,9 @@ install    Runs preflight, then sets up Sulam (docs/design/installer.md).
            --binaries takes Sulam's own programs (sulam-control,
              sulam-node) from a folder of builds made from source,
              instead of a pinned release. Sepolia only.
+           --from-release replaces the local builds an earlier --binaries
+             run installed with the release's own programs, downloaded and
+             checked as in step 1. Not with --binaries.
            Step 1 checks the release against its record in Zikaron
              (docs/design/release.md); --record reads a copy of the
              release ledger (sulam-releases.zkit) from a file instead of
@@ -111,6 +114,7 @@ const OPTIONS: &[&str] = &[
     "--config",
     "--resume",
     "--binaries",
+    "--from-release",
     "--record",
     "--no-record-check",
     "--ip",
@@ -129,6 +133,8 @@ enum Cmd {
         start: Start,
         join: Option<String>,
         binaries: Option<PathBuf>,
+        /// `--from-release` (step 1).
+        from_release: bool,
         /// `--record <file>` and `--no-record-check` (step 1).
         record: download::RecordOpts,
         /// `--unattended` (docs/design/unattended.md).
@@ -177,6 +183,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
     let mut config = None;
     let mut resume = false;
     let mut binaries = None;
+    let mut from_release = false;
     let mut record = download::RecordOpts::default();
     let mut ip = None;
     let mut databases = false;
@@ -216,6 +223,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
             "--config" => config = Some(PathBuf::from(value()?)),
             "--resume" => resume = true,
             "--binaries" => binaries = Some(PathBuf::from(value()?)),
+            "--from-release" => from_release = true,
             "--record" => record.file = Some(PathBuf::from(value()?)),
             "--no-record-check" => record.skip = true,
             "--ip" => {
@@ -243,6 +251,12 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
     }
     if cmd != "install" && unattended {
         return Err("--unattended is only for install".into());
+    }
+    if cmd != "install" && from_release {
+        return Err("--from-release is only for install".into());
+    }
+    if binaries.is_some() && from_release {
+        return Err("--from-release: not with --binaries".into());
     }
     if cmd != "install" && record != download::RecordOpts::default() {
         return Err("--record and --no-record-check are only for install".into());
@@ -292,6 +306,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                 start: Start::Resume,
                 join,
                 binaries,
+                from_release,
                 record,
                 unattended,
             })
@@ -319,6 +334,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                 },
                 join,
                 binaries,
+                from_release,
                 record,
                 unattended,
             })
@@ -372,12 +388,18 @@ fn main() -> ExitCode {
             start,
             join,
             binaries,
+            from_release,
             record,
             unattended,
-        } => match join_token(join)
-            .map_err(Stop::from)
-            .and_then(|join| install(&start, binaries.as_deref(), record, join, unattended))
-        {
+        } => match join_token(join).map_err(Stop::from).and_then(|join| {
+            install(
+                &start,
+                (binaries.as_deref(), from_release),
+                record,
+                join,
+                unattended,
+            )
+        }) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("sulam: {e}");
@@ -493,7 +515,7 @@ fn preflight_passes(
 
 fn install(
     start: &Start,
-    binaries: Option<&std::path::Path>,
+    (binaries, from_release): (Option<&std::path::Path>, bool),
     record: download::RecordOpts,
     join: Option<String>,
     unattended: bool,
@@ -573,7 +595,7 @@ fn install(
         state,
         &root,
         runner,
-        (binaries, join, record),
+        (binaries, from_release, join, record),
         download::refresh,
         system::reapply,
         install::step,
@@ -644,6 +666,7 @@ mod tests {
                 },
                 join: None,
                 binaries: None,
+                from_release: false,
                 record: Default::default(),
                 unattended: false
             })
@@ -659,6 +682,7 @@ mod tests {
                 },
                 join: None,
                 binaries: None,
+                from_release: false,
                 record: Default::default(),
                 unattended: false
             })
@@ -674,6 +698,7 @@ mod tests {
                 },
                 join: None,
                 binaries: None,
+                from_release: false,
                 record: Default::default(),
                 unattended: false
             })
@@ -693,6 +718,7 @@ mod tests {
                 },
                 join: Some("abc".into()),
                 binaries: None,
+                from_release: false,
                 record: Default::default(),
                 unattended: false
             })
@@ -725,6 +751,7 @@ mod tests {
                 },
                 join: None,
                 binaries: None,
+                from_release: false,
                 record: Default::default(),
                 unattended: false
             })
@@ -740,6 +767,7 @@ mod tests {
                 },
                 join: None,
                 binaries: None,
+                from_release: false,
                 record: Default::default(),
                 unattended: false
             })
@@ -759,6 +787,7 @@ mod tests {
                 start,
                 join: None,
                 binaries: None,
+                from_release: false,
                 record: download::RecordOpts {
                     skip: true,
                     file: Some("/root/sulam-releases.zkit".into()),
@@ -807,6 +836,7 @@ mod tests {
                 },
                 join: None,
                 binaries: Some("/root/builds".into()),
+                from_release: false,
                 record: Default::default(),
                 unattended: false
             })
@@ -817,6 +847,7 @@ mod tests {
                 start: Start::Resume,
                 join: None,
                 binaries: Some("b".into()),
+                from_release: false,
                 record: Default::default(),
                 unattended: false
             })
@@ -836,6 +867,43 @@ mod tests {
         }
         assert!(p("install --role all --binaries").is_err());
         assert!(p("preflight --binaries b").is_err());
+    }
+
+    #[test]
+    fn from_release() {
+        // With --resume and with a fresh install, Sepolia or not.
+        assert_eq!(
+            p("install --resume --from-release"),
+            Ok(Cmd::Install {
+                start: Start::Resume,
+                join: None,
+                binaries: None,
+                from_release: true,
+                record: Default::default(),
+                unattended: false
+            })
+        );
+        for net in ["sepolia", "base", "op-mainnet", "mainnet"] {
+            let Ok(Cmd::Install { from_release, .. }) = p(&format!(
+                "install --role all --network {net} --from-release"
+            )) else {
+                panic!("{net}: refused");
+            };
+            assert!(from_release, "{net}");
+        }
+        // Not with --binaries, in either order.
+        for args in [
+            "install --resume --from-release --binaries b",
+            "install --role all --binaries b --from-release",
+        ] {
+            assert_eq!(
+                p(args),
+                Err("--from-release: not with --binaries".into()),
+                "{args}"
+            );
+        }
+        assert!(p("preflight --from-release").is_err());
+        assert!(p("ip-check --from-release").is_err());
     }
 
     #[test]
@@ -951,6 +1019,7 @@ mod tests {
                 },
                 join: None,
                 binaries: None,
+                from_release: false,
                 record: Default::default(),
                 unattended: true
             })
@@ -961,6 +1030,7 @@ mod tests {
                 start: Start::Resume,
                 join: None,
                 binaries: None,
+                from_release: false,
                 record: Default::default(),
                 unattended: true
             })
@@ -1000,6 +1070,7 @@ mod tests {
                 start: Start::Resume,
                 join: None,
                 binaries: None,
+                from_release: false,
                 record: Default::default(),
                 unattended: false
             })
@@ -1010,6 +1081,7 @@ mod tests {
                 start: Start::Resume,
                 join: Some("abc".into()),
                 binaries: None,
+                from_release: false,
                 record: Default::default(),
                 unattended: false
             })

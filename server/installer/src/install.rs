@@ -90,6 +90,9 @@ pub struct Ctx<'a> {
     /// `--binaries <dir>`: Sulam's own programs built from source, taken
     /// by step 1 instead of a pinned release (Sepolia only).
     pub binaries: Option<PathBuf>,
+    /// `--from-release`: step 1 replaces the local builds an earlier
+    /// `--binaries` run installed with the release's own programs.
+    pub from_release: bool,
     /// `--join <token>` (`--role node`): the join token step 10 hands to
     /// `sulam-node join` on its stdin. A secret: never saved, printed or
     /// put on a command line.
@@ -110,6 +113,7 @@ impl<'a> Ctx<'a> {
             term: Box::new(crate::term::Scripted::none()),
             eravon_bin: None,
             binaries: None,
+            from_release: false,
             join: None,
             record: Default::default(),
         }
@@ -133,6 +137,7 @@ impl<'a> Ctx<'a> {
             term,
             eravon_bin: None,
             binaries: None,
+            from_release: false,
             join: None,
             record: Default::default(),
         }
@@ -249,7 +254,7 @@ pub fn run(
         state,
         root,
         runner,
-        (None, None, Default::default()),
+        (None, false, None, Default::default()),
         |_| Ok(()),
         reapply,
         steps,
@@ -257,15 +262,21 @@ pub fn run(
     .map_err(|e| e.to_string())
 }
 
-/// [`run`] with `--binaries <dir>`, `--join <token>` and the release
-/// record's options (`binaries`, `join`, `record`), and with `refresh`, which checks step 1's programs again on a
+/// [`run`] with `--binaries <dir>`, `--from-release`, `--join <token>` and
+/// the release record's options (`binaries`, `from_release`, `join`,
+/// `record`), and with `refresh`, which checks step 1's programs again on a
 /// run after step 1 is done ([`download::refresh`]: newly pinned downloads
 /// and changed local builds), as a parameter for tests.
 pub fn run_with<E: Into<Stop>>(
     state: State,
     root: &Root,
     runner: &mut dyn Runner,
-    (binaries, join, record): (Option<PathBuf>, Option<String>, crate::download::RecordOpts),
+    (binaries, from_release, join, record): (
+        Option<PathBuf>,
+        bool,
+        Option<String>,
+        crate::download::RecordOpts,
+    ),
     refresh: impl FnOnce(&mut Ctx) -> Result<(), String>,
     reapply: impl FnOnce(&mut Ctx) -> Result<(), String>,
     mut steps: impl FnMut(Step, &mut Ctx) -> Result<(), E>,
@@ -291,6 +302,7 @@ pub fn run_with<E: Into<Stop>>(
         term,
         eravon_bin: None,
         binaries,
+        from_release,
         join,
         record,
     };
@@ -572,7 +584,7 @@ mod tests {
             state,
             &root,
             &mut DryRun,
-            (None, None, Default::default()),
+            (None, false, None, Default::default()),
             |_| Ok(()),
             no_reapply,
             |s, ctx| {
@@ -598,7 +610,7 @@ mod tests {
             saved,
             &root,
             &mut DryRun,
-            (None, None, Default::default()),
+            (None, false, None, Default::default()),
             |_| Ok(()),
             no_reapply,
             |_, _| Err("no".to_string()),
@@ -618,7 +630,7 @@ mod tests {
             saved.clone(),
             &root,
             &mut DryRun,
-            (None, None, Default::default()),
+            (None, false, None, Default::default()),
             |ctx| {
                 assert!(!ctx.term.interactive());
                 order.borrow_mut().push("refresh".to_string());
@@ -648,7 +660,7 @@ mod tests {
             saved,
             &root,
             &mut DryRun,
-            (None, None, Default::default()),
+            (None, false, None, Default::default()),
             |_| Err("eravon: pin changed".into()),
             |_| -> Result<(), String> { panic!("reapply ran") },
             |s, _| -> Result<(), Stop> { panic!("{s} ran") },
@@ -1214,7 +1226,7 @@ mod tests {
             state,
             &root,
             &mut DryRun,
-            (Some("/b".into()), None, Default::default()),
+            (Some("/b".into()), false, None, Default::default()),
             |ctx| {
                 assert_eq!(ctx.binaries.as_deref(), Some(Path::new("/b")));
                 order.borrow_mut().push("refresh");

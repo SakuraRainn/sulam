@@ -203,6 +203,16 @@ fn replaced_line(name: &str, hash: &str, old: &Installed, on_disk: Option<&str>)
     }
 }
 
+/// With `--from-release`: the line said when the install state records no
+/// local build to replace; `None` when it records some (step 1 then
+/// downloads, checks and installs the release's programs in their place).
+pub fn from_release_line(state: &State) -> Option<&'static str> {
+    state
+        .local_builds()
+        .is_empty()
+        .then_some("No local builds to replace.")
+}
+
 /// Without `--binaries`: Sulam's own programs of `names` that an earlier
 /// run installed from local builds are kept, not downloaded, once their
 /// files are checked against the hashes recorded. Answers their names.
@@ -224,12 +234,18 @@ pub fn kept(ctx: &Ctx, names: &[&'static str]) -> Result<Vec<&'static str>, Stri
         kept.push(name);
     }
     if !kept.is_empty() {
-        sulam_core::outln!(
-            "  Kept local builds of {}; pass --binaries <dir> to update.",
-            kept.join(", ")
-        );
+        sulam_core::outln!("  {}", kept_line(&kept));
     }
     Ok(kept)
+}
+
+/// The line said when local builds are kept.
+fn kept_line(kept: &[&str]) -> String {
+    format!(
+        "Kept local builds of {}; pass --binaries <dir> to update them, or \
+         --from-release to go back to the release.",
+        kept.join(", ")
+    )
 }
 
 #[cfg(test)]
@@ -243,6 +259,15 @@ mod tests {
             sha256: sha256.into(),
             local: true,
         }
+    }
+
+    #[test]
+    fn the_kept_line_names_both_ways_out() {
+        assert_eq!(
+            kept_line(&["sulam-control", "sulam-node"]),
+            "Kept local builds of sulam-control, sulam-node; pass --binaries <dir> to update \
+             them, or --from-release to go back to the release."
+        );
     }
 
     #[test]
