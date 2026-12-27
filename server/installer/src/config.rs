@@ -420,6 +420,30 @@ impl Judge {
         }
     }
 
+    /// Checks the entry as `judges[<n>]` (1-based, in file order), naming
+    /// the field that is wrong.
+    pub fn check(&self, n: usize) -> Result<(), String> {
+        const WHAT: &str = "the judge's address";
+        match (&self.address, &self.guild) {
+            (Some(a), None) => check_address_field(&format!("judges[{n}].address"), a, WHAT),
+            (None, Some(g)) => {
+                let field = format!("judges[{n}].guild");
+                let addr = g
+                    .strip_prefix("galeed:guild:")
+                    .and_then(|r| r.split_once(':'))
+                    .map(|(_, a)| a)
+                    .ok_or_else(|| {
+                        format!("{field}: {g:?} is not a galeed:guild:<v>:0x… pointer")
+                    })?;
+                check_address_field(&field, addr, WHAT)
+            }
+            _ => Err(format!(
+                "judges[{n}]: {:?} needs exactly one of address or guild",
+                self.label
+            )),
+        }
+    }
+
     /// The address that stands for this candidate in a product's `cands`.
     pub fn cand_address(&self) -> Result<String, String> {
         let (c, kind) = self.candidate()?;
@@ -673,6 +697,26 @@ pub fn check_address(a: &str) -> Result<(), String> {
     }
 }
 
+/// An address from `sulam.toml`, named by its `field`: says whether it is
+/// empty, still the example's `FILL_IN_…` placeholder (to be replaced with
+/// `what`), or not an address.
+pub fn check_address_field(field: &str, a: &str, what: &str) -> Result<(), String> {
+    if a.trim().is_empty() {
+        return Err(format!(
+            "{field} is empty: put an address (0x and 40 hex digits) there."
+        ));
+    }
+    if a.starts_with("FILL_IN_") {
+        return Err(format!(
+            "{field} is still the placeholder {a}: replace it with {what}."
+        ));
+    }
+    check_address(a).map_err(|e| format!("{field}: {e}"))
+}
+
+/// What a `FILL_IN_…` address is replaced with when nothing more is known.
+pub const AN_ADDRESS: &str = "an address (0x and 40 hex digits)";
+
 /// A decimal amount (`"12.5"`) in units of 10^-`decimals`.
 pub fn units(text: &str, decimals: u32) -> Result<u128, String> {
     let t = text.trim();
@@ -815,14 +859,25 @@ impl Config {
             units(t, 18).map_err(|e| format!("funding.min_eth: {e}"))?;
         }
         c.funding.min_token_units(&c.vault)?;
-        for s in c.split.donations.iter().chain(&c.split.contributors) {
-            check_address(&s.address).map_err(|e| format!("split: {e}"))?;
-            if s.bps == 0 || s.bps > 10_000 {
-                return Err(format!("split: {}: bps must be 1 to 10000", s.address));
+        let lists = [
+            ("donations", &c.split.donations, AN_ADDRESS),
+            (
+                "contributors",
+                &c.split.contributors,
+                "your own wallet's address",
+            ),
+        ];
+        for (list, shares, what) in lists {
+            for (i, s) in shares.iter().enumerate() {
+                let field = format!("split.{list}[{}].address", i + 1);
+                check_address_field(&field, &s.address, what)?;
+                if s.bps == 0 || s.bps > 10_000 {
+                    return Err(format!("split: {}: bps must be 1 to 10000", s.address));
+                }
             }
         }
         if let Some(a) = &c.split.address {
-            check_address(a).map_err(|e| format!("split.address: {e}"))?;
+            check_address_field("split.address", a, AN_ADDRESS)?;
         }
         if let Some(u) = &c.split.rpc_url
             && !(u.starts_with("https://") || u.starts_with("http://"))
@@ -831,8 +886,8 @@ impl Config {
             return Err("split.rpc_url: not an http:// or https:// URL".into());
         }
         c.split.payout_threshold_units()?;
-        for j in &c.judges {
-            j.candidate()?;
+        for (i, j) in c.judges.iter().enumerate() {
+            j.check(i + 1)?;
         }
         for u in &c.control.rpc_urls {
             check_rpc_url(u).map_err(|e| format!("control.rpc_urls: {e}"))?;
@@ -1014,6 +1069,73 @@ mod tests {
         assert!(Config::parse("[limits]\nconnections_per_source = -1\n").is_err());
         assert!(Config::parse("[limits]\nsyn_per_second = 2000000\n").is_err());
         assert!(Config::parse("[limits]\nper_ip_log = true\n").is_err());
+    }
+
+    /// An address that is empty, still a placeholder or not an address
+    /// names its entry in sulam.toml.
+    #[test]
+    fn a_bad_address_names_its_field() {
+        const A: &str = "0x1111111111111111111111111111111111111111";
+        const B: &str = "0x2222222222222222222222222222222222222222";
+        let split = |contributors: &str| {
+            format!(
+                "[[split.donations]]\naddress = \"{A}\"\nbps = 300\n\
+                 [[split.contributors]]\naddress = \"{B}\"\nbps = 4850\n\
+                 [[split.contributors]]\naddress = \"{contributors}\"\nbps = 4850\n"
+            )
+        };
+        assert!(Config::parse(&split(A)).is_ok());
+
+        // Empty.
+        assert_eq!(
+            Config::parse(&split("")).unwrap_err(),
+            "split.contributors[2].address is empty: put an address (0x and 40 hex digits) there."
+        );
+        // The example's placeholder.
+        assert_eq!(
+            Config::parse(&split("FILL_IN_YOUR_WALLET")).unwrap_err(),
+            "split.contributors[2].address is still the placeholder FILL_IN_YOUR_WALLET: \
+             replace it with your own wallet's address."
+        );
+        // Anything else.
+        assert_eq!(
+            Config::parse(&split("0x12")).unwrap_err(),
+            "split.contributors[2].address: \"0x12\" is not an address (0x and 40 hex digits)"
+        );
+
+        let e =
+            Config::parse("[[split.donations]]\naddress = \"FILL_IN_X\"\nbps = 300\n").unwrap_err();
+        assert_eq!(
+            e,
+            "split.donations[1].address is still the placeholder FILL_IN_X: \
+             replace it with an address (0x and 40 hex digits)."
+        );
+        let e = Config::parse("[split]\naddress = \"\"\n").unwrap_err();
+        assert!(e.starts_with("split.address is empty:"), "{e}");
+
+        let judges = |second: &str| {
+            format!(
+                "[[judges]]\naddress = \"{A}\"\nlabel = \"J\"\n\
+                 [[judges]]\n{second}\nlabel = \"K\"\n"
+            )
+        };
+        assert!(Config::parse(&judges(&format!("guild = \"galeed:guild:1:{B}\""))).is_ok());
+        assert_eq!(
+            Config::parse(&judges("address = \"FILL_IN_JUDGE_ADDRESS\"")).unwrap_err(),
+            "judges[2].address is still the placeholder FILL_IN_JUDGE_ADDRESS: \
+             replace it with the judge's address."
+        );
+        assert_eq!(
+            Config::parse(&judges("address = \"\"")).unwrap_err(),
+            "judges[2].address is empty: put an address (0x and 40 hex digits) there."
+        );
+        let e = Config::parse(&judges("guild = \"galeed:guild:1:0x12\"")).unwrap_err();
+        assert_eq!(
+            e,
+            "judges[2].guild: \"0x12\" is not an address (0x and 40 hex digits)"
+        );
+        let e = Config::parse(&judges("guild = \"FILL_IN_GUILD\"")).unwrap_err();
+        assert!(e.starts_with("judges[2].guild: "), "{e}");
     }
 
     #[test]

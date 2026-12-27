@@ -56,7 +56,7 @@ use std::time::Duration;
 
 use sulam_core::Network;
 
-use crate::config::{Share, check_address};
+use crate::config::{AN_ADDRESS, Share, check_address, check_address_field};
 use crate::install::{Ctx, Stop};
 
 use super::chain::MakeReader;
@@ -111,12 +111,12 @@ pub fn run_on(
     let network = ctx.state.network();
     let given = match (&ctx.config.split.address, &ctx.config.split.tx) {
         (Some(a), Some(t)) => {
-            check_address(a).map_err(|e| format!("split.address: {e}"))?;
+            check_address_field("split.address", a, AN_ADDRESS)?;
             split_check::check_tx_hash(t)?;
             Some(Given::Tx(a.clone(), t.clone()))
         }
         (Some(a), None) if factory.is_some() => {
-            check_address(a).map_err(|e| format!("split.address: {e}"))?;
+            check_address_field("split.address", a, AN_ADDRESS)?;
             Some(Given::Factory(a.clone()))
         }
         (Some(_), None) => {
