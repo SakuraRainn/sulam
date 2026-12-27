@@ -11,7 +11,7 @@ export interface Installer {
   readonly sha256: string;
 }
 
-const version = '0.0.2';
+const version = '0.0.3';
 const tag = `v${version}`;
 const repo = 'https://github.com/SakuraRainn/sulam';
 const download = `${repo}/releases/download/${tag}`;
@@ -33,11 +33,11 @@ export const RELEASE = {
   installers: {
     x86_64: {
       name: `sulam-${version}-linux-x86_64`,
-      sha256: '920fca908021e48910875894fa8e0622c9ec723a0d07d8f9b7888c1235c860a3',
+      sha256: '57d91773050b9f3759a5eb4ba15be8efa5128a06fa65a17d77393556665c3a2c',
     },
     aarch64: {
       name: `sulam-${version}-linux-aarch64`,
-      sha256: '129ea035a3886fa72b1bbba9237e38cfbe73203f77a2fdec06624f07134637fd',
+      sha256: '8ad9ffd6df5ac0dc85fe872f0b34336ae20aab8e780845e7c8927e3eb0860a08',
     },
   } satisfies Record<Arch, Installer>,
   /** The installer's name with the architecture left to `$(uname -m)`. */
