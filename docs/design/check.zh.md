@@ -116,7 +116,7 @@ L1.3 读的是订单真实的条款，不是挂单。合约不检查报价与它
 
 在第一个版本被记录之前：
 
-- **Sepolia：** 页面对照本仓库构建出的值（`contracts/split/README.md` 中的分账合约代码哈希，`server/installer/assets/sulam-split.initcode.hex` 中的分账合约创建代码，[分账（G2）](../proposal/mechanisms.zh.md#分账g2)中的 Xray 地址），并标为“Sepolia 预览版：不是 Zikaron 记录”（D11）。
+- **Sepolia：** 页面对照本仓库构建出的值（`contracts/split/README.md` 中的分账合约代码哈希，`server/installer/assets/sulam-split.initcode.hex` 中的分账合约创建代码，[分账（G2）](../proposal/mechanisms.zh.md#分账g2)中的 Xray 地址），并标为“Sepolia 测试：对照 sulam-check 内置的值，不是从发布记录读取的”（D11）。
 - **Base、OP Mainnet、以太坊主网：** L1.1 和 L1.2 显示“无法检查：Zikaron 中尚无发布记录”。
 
 在代码中，只有 `apps/check/src/core/release.ts` 保存这些值。它对每条链返回一份发布记录，或者没有记录的原因。发布记录的设计写成之后，这个文件改为读取打包的记录和它的锚定，检查的其余部分不变。
@@ -211,5 +211,5 @@ AGENTS.md 要求通过 Eravon 的命令行调用它，而不是重新实现它�
 | D8 | 用哪些库？ | `@noble/hashes`（用于 keccak-256）和一个自己的小型 ABI 解码器 |
 | D9 | 页面放在哪里？ | 独立的应用 `apps/check`，发布在[项目网站](site.zh.md)的 `/check/` 下 |
 | D10 | 订单是否链接到区块浏览器？ | 不。订单地址只供复制。分账合约和接收方可以链接到区块浏览器 |
-| D11 | 第一个版本被记录之前，对照什么？ | 在 Sepolia 上对照本仓库构建出的值，标为“Sepolia 预览版：不是 Zikaron 记录”；在其他链上显示“无法检查” |
+| D11 | 第一个版本被记录之前，对照什么？ | 在 Sepolia 上对照本仓库构建出的值，标为“Sepolia 测试：对照 sulam-check 内置的值，不是从发布记录读取的”；在其他链上显示“无法检查” |
 | D12 | 是否在发布记录中记录检查页自己的构建哈希？ | 是，在开始记录发布版本之后，MVP 之后进行 |

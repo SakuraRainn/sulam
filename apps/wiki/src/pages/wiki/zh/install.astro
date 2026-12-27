@@ -467,8 +467,7 @@ pnpm install
 node apps/check/src/cli.ts --chain sepolia --link "$LINK" --lang zh`}</code>
   </div>
   <p>
-    全部检查通过时退出码为 0，有一项不通过为 1，无法检查为 2。在 Sepolia 上，它与用本仓库构建出的值比对，并说明这些值不是{' '}
-    <b class="zk">Zikaron</b> 记录。<strong>L1.2</strong>{' '}
+    全部检查通过时退出码为 0，有一项不通过为 1，无法检查为 2。在 Sepolia 上，它与 sulam-check 内置的值比对，并说明这一点；它不读取发布记录。<strong>L1.2</strong>{' '}
     检查捐赠至少为 3%，并付给维护者公布的地址。若你的测试分账合约把捐赠付给你自己的地址，L1.2 不通过。测试时这是预料之中的；真正的机场必须通过。
   </p>
 

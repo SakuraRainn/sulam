@@ -4,7 +4,8 @@
 // "What it needs from the release record"). The design for recording
 // releases in Zikaron is not written yet. Until it is:
 // - Sepolia uses the values built from this repository, labelled
-//   "Sepolia preview: not a Zikaron record" (D11);
+//   "Sepolia test: compared with values built into sulam-check, not read
+//   from a release record" (D11);
 // - every other chain has no record, so L1.1 and L1.2 are "could not check".
 //
 // When releases are recorded, `releaseFor` reads the record bundled at build
@@ -59,8 +60,8 @@ const XRAY: Maintainer = { address: '0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee'
 function sepoliaPreview(chain: Chain): Release {
   return {
     label: {
-      en: 'Sepolia preview: not a Zikaron record',
-      zh: 'Sepolia 预览版：不是 Zikaron 记录',
+      en: 'Sepolia test: compared with values built into sulam-check, not read from a release record',
+      zh: 'Sepolia 测试：对照 sulam-check 内置的值，不是从发布记录读取的',
     },
     kind: 'sepolia-preview',
     splitCodeHashes: [SPLIT_CODE_HASH_PREVIEW],

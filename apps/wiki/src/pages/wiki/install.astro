@@ -764,8 +764,8 @@ node apps/check/src/cli.ts --chain sepolia --link "$LINK"`}</code>
   <p>
     Add <code>--lang zh</code> for Chinese. It exits 0 when every check is
     met, 1 when one is not, and 2 when it could not check. On Sepolia it
-    compares against values built from this repository and says they are not
-    a <b class="zk">Zikaron</b> record. <strong>L1.2</strong> checks that the
+    compares against values built into sulam-check and says so; it does not
+    read the release record. <strong>L1.2</strong> checks that the
     donation is at least 3% and goes to the maintainers’ published
     addresses. If your test split donates to an address of your own, L1.2
     fails. That is expected for a test; on a real service it must pass.
