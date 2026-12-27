@@ -36,7 +36,7 @@ const resume = `sudo sulam install --resume --record ${record}`;
     { id: 'download', label: '下载发布版本' },
     { id: 'config-a', label: '服务器 A 的设置' },
     { id: 'install-a', label: '安装服务器 A' },
-    { id: 'split', label: '部署分账合约' },
+    { id: 'split', label: '创建分账合约' },
     { id: 'node', label: '把服务器 B 加为节点' },
     { id: 'one', label: '改用一台服务器' },
     { id: 'payout', label: '为提取密钥充值' },
@@ -60,8 +60,7 @@ const resume = `sudo sulam install --resume --record ${record}`;
       {RELEASE.mainnetFrom}；它发布后，本指南会给出主网的命令。
     </p>
     <p>
-      <strong>分账合约由你自己部署。</strong>安装程序还不能用卖家密钥部署分账合约。你用{' '}
-      <code>forge</code> 自行部署，再把合约地址和创建它的交易哈希交给安装程序。安装程序会先核验这两项，再使用这个分账合约。
+      <strong>分账合约由你创建。</strong>安装程序不用卖家密钥发送它。第 6 步会打印一次对分账合约工厂的调用，已填好你的代币和份额，由你从自己的一个钱包发送。安装程序会自己找到这个分账合约，并在使用前核验它。
     </p>
   </div>
 
@@ -103,7 +102,7 @@ const resume = `sudo sulam install --resume --record ${record}`;
     <div>
       <dt>钱包和密钥</dt>
       <dd>
-        你自己的钱包、一把用来部署分账合约的一次性密钥，以及测试 ETH 和测试 USDC。见<a href="#keys">钱包和密钥</a>。
+        你自己的钱包、一个有少量 Sepolia ETH、用来创建分账合约的钱包，以及测试 ETH 和测试 USDC。见<a href="#keys">钱包和密钥</a>。
       </dd>
     </div>
     <div>
@@ -153,10 +152,10 @@ const resume = `sudo sulam install --resume --record ${record}`;
           <td data-label="你要做什么">把它的地址写在 <code>[[split.contributors]]</code> 下。分账合约把你那一份付给它。它从不为 Sulam 签署任何东西。</td>
         </tr>
         <tr>
-          <td>部署密钥</td>
-          <td data-label="由谁生成">你自己：任何一把一次性的 Sepolia 密钥，例如用 <code>cast wallet new</code> 生成。</td>
-          <td data-label="保存在哪里">在你运行 <code>forge</code> 的地方。绝不能用卖家密钥。</td>
-          <td data-label="你要做什么">往里转约 0.01 Sepolia ETH，用它部署一次分账合约（第 6 步）。</td>
+          <td>分账钱包</td>
+          <td data-label="由谁生成">你自己：一个只用于此事的钱包，例如浏览器钱包里新建的一个账户。</td>
+          <td data-label="保存在哪里">在你手里。绝不能用卖家密钥。</td>
+          <td data-label="你要做什么">往里转约 0.01 Sepolia ETH，用它创建一次分账合约（第 6 步）。</td>
         </tr>
         <tr>
           <td>提取密钥</td>
@@ -248,10 +247,6 @@ domain = "FILL_IN_SHOP_DOMAIN"     # 或删掉这一行，改用 <ip>.sslip.io
 [acme]
 accept_terms = true                # 你同意 Let's Encrypt 的订户协议
 
-[split]                            # 在第 6 步部署之后填写
-# address = "0x…"                  # forge 的 "Deployed to"
-# tx = "0x…"                       # forge 的 "Transaction hash"
-
 [[split.donations]]                # 上游维护者：合计至少 3%（300 bps）
 address = "0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee"
 bps = 300
@@ -289,10 +284,6 @@ rpc_urls = [
     </li>
     <li><code>FILL_IN_JUDGE_ADDRESS</code>：你的判官的地址，或把这一行换成一个行会（见<a href="#judge">判官</a>）。</li>
   </ul>
-  <p>
-    <code>[split]</code> 留在原处，即 <code>[[split.donations]]</code> 之上：它的 <code>address</code> 和 <code>tx</code>{' '}
-    在第 6 步填写。
-  </p>
   <ul>
     <li>
       <strong>捐赠地址。</strong>维护者的地址列在提案中（收入分账）。目前只有 Xray 公布了地址，已写在模板里。在 Sepolia
@@ -329,7 +320,7 @@ rpc_urls = [
     <li><strong>域名与 TLS。</strong>为商店的域名申请 Let’s Encrypt 证书。不发送联系邮箱。</li>
     <li><strong>卖家密钥。</strong>在服务器上创建 <b class="zk">Eravon</b> 卖家密钥。它的 12 个助记词只显示<strong>一次</strong>。请抄在纸上；安装程序会请你输回其中三个。它们不会保存在任何地方。拿到它们的人就能控制卖家密钥。保险库密码保存在 <code>/etc/sulam/control/eravon.pass</code>，只有 root 能读。只有卖家密钥助手（<code>sulam-eravon.service</code>）能拿到它。面向互联网的控制服务器只能请助手运行订单所需的少数几条 <b class="zk">Eravon</b> 命令，不能运行其他命令：它不能更改收款地址、发布套餐或转走保险库里的钱。</li>
     <li><strong>充值。</strong>显示卖家地址，等它收到用于 gas 的 ETH，以及用于判官费用和押金的代币。Sepolia 上默认为 0.05 ETH 和 25 个代币。它列出 Sepolia 上 ETH 和 USDC 的水龙头（测试 USDT 没有）。Ctrl-C 停止等待；<code>--resume</code> 再次等待。</li>
-    <li><strong>分账。</strong>显示捐赠份额和每个共同所有人的份额。第一次运行时它会停下，并打印部署你的分账合约所需的完整 <code>forge create</code> 命令。见<a href="#split">部署分账合约</a>。拿到分账合约后，它把分账合约设为 <b class="zk">Eravon</b> 的收款地址，并创建<strong>提取密钥</strong>（见<a href="#payout">为提取密钥充值</a>）。这一步不发送任何东西。</li>
+    <li><strong>分账。</strong>显示捐赠份额、每个共同所有人的份额，以及由它们算出的分账合约地址。分账合约还不存在时，它打印创建方法，并等到它出现。见<a href="#split">创建分账合约</a>。之后它把分账合约设为 <b class="zk">Eravon</b> 的收款地址，并创建<strong>提取密钥</strong>（见<a href="#payout">为提取密钥充值</a>）。这一步不发送任何东西。</li>
     <li><strong>金库与开单。</strong>设定 <b class="zk">Eravon</b> 可从金库提取多少代币用于判官费用和押金（默认 25），并关闭“付款即开单”，让每笔已付款的订单先经过筛查。这一步会发送一笔交易。</li>
     <li><strong>判官。</strong>添加文件中的判官和行会，或询问一位判官的地址，然后逐一检查（见<a href="#judge">判官</a>）。有未通过的，或 <b class="zk">Eravon</b> 此刻读不到的，这一步就停下并说明哪一项未通过。这一步不发送任何东西。</li>
     <li><strong>套餐。</strong>把每个套餐发布为 <b class="zk">Eravon</b> 商品，每个都要你单独同意：交付期 1 小时，确认期 3 天，退款档位 0%、25%、50%、75% 和 100%。文件中没有套餐时，这一步会停下，并给出一段可以填写的设置。</li>
@@ -341,71 +332,35 @@ rpc_urls = [
     <code>sulam-control queue</code> 中等你处理，直到问题解决。
   </p>
 
-  <h2 id="split">部署分账合约</h2>
+  <h2 id="split">创建分账合约</h2>
   <p>
-    分账合约接收放款，并把捐赠份额和每个共同所有人的份额付给他们。它没有所有者，所以用哪把密钥部署都一样。请用一把有约 0.01 Sepolia ETH
-    的一次性 Sepolia 密钥（<a href="#keys">钱包和密钥</a>中的部署密钥）。绝不能用卖家密钥。在计划中的分账合约工厂取代这一步之前，按下面的步骤手动部署。
+    分账合约接收放款，并把捐赠份额和每个共同所有人的份额付给他们。它由对分账合约工厂的一次调用创建；这个工厂在每条链上的地址都相同。分账合约没有所有者，所以由哪个钱包发送这次调用都一样。请用<a
+    href="#keys">钱包和密钥</a>中的分账钱包。绝不能用卖家密钥。
   </p>
   <ol>
-    <li>第 6 步停下时，会打印一条已填好你的代币和份额的 <code>forge create</code> 命令。复制它。</li>
+    <li>第 6 步显示分账合约的地址。地址由你的代币和份额算出，所以在分账合约存在之前就已确定。还没有分账合约时，第 6 步打印三种创建方法，已填好你的代币和份额，然后等待。</li>
     <li>
-      <p>
-        在你自己的电脑上，或在服务器 A 上，取得这个发布版本的源代码，并进入一个带有 <code>forge</code>{' '}
-        的环境。最好用你自己的电脑：这样部署密钥就不会碰到服务器。如果已经装了 Nix，跳过前五行（它们适用于 Debian 或 Ubuntu）：
-      </p>
-      <div class="cmd">
-        <code>{`${nix}
-${clone}
-nix --extra-experimental-features 'nix-command flakes' shell --inputs-from . nixpkgs#foundry
-cd contracts/split`}</code>
-      </div>
-      <p>
-        这个环境只有 Foundry，版本由这个发布版本固定。这里不要用 <code>nix develop</code>：它还会构建 Rust 工具，在 1 GB
-        内存的服务器上会内存不足。如果这个环境仍被杀掉，加 2 GB 交换空间后再试：
-      </p>
-      <div class="cmd">
-        <code>{`sudo fallocate -l 2G /swapfile
-sudo chmod 600 /swapfile
-sudo mkswap /swapfile
-sudo swapon /swapfile`}</code>
-      </div>
+      任选一种：
+      <ul>
+        <li><strong>分账页面。</strong>打开第 6 步打印的链接。它显示各份额，并请你的浏览器钱包发送这次调用。它需要 JavaScript。</li>
+        <li><strong>区块浏览器。</strong>在工厂的 “Write contract” 页面连接你的钱包，在 <code>create</code> 中填入第 6 步打印的五项。</li>
+        <li><strong>Foundry 的 cast。</strong>如果你有 <code>cast</code>，运行第 6 步打印的命令。它会询问私钥，所以私钥不会出现在命令行或 shell 历史中。</li>
+      </ul>
+      <p>在 Sepolia 上这次调用约用 550 万 gas；钱包需要约 0.01 Sepolia ETH。</p>
     </li>
     <li>
-      如果还没有部署密钥，在同一个环境里生成一把：
-      <div class="cmd">
-        <code>cast wallet new</code>
-      </div>
-      <p>它会打印一个地址和一把私钥。往这个地址转约 0.01 Sepolia ETH。这把密钥只在这次部署时需要。</p>
-    </li>
-    <li>
-      把 <code>R</code> 设为一个 Sepolia RPC 地址，然后粘贴第 6 步打印的命令，并把其中每个{' '}
-      <code>&lt;a Sepolia RPC URL&gt;</code> 换成 <code>"$R"</code>：
-      <div class="cmd">
-        <code>R=https://ethereum-sepolia-rpc.publicnode.com</code>
-      </div>
-      <p>
-        部署在 Sepolia 上约用 550 万 gas；密钥需要约 0.01 Sepolia ETH。forge 第一次运行时会下载 Solidity 编译器
-        0.8.28。命令带有 <code>--interactive</code>：forge 会询问私钥，所以私钥不会出现在命令行或 shell 历史中。
-      </p>
-    </li>
-    <li>
-      forge 打印 <code>Deployed to: 0x…</code> 和 <code>Transaction hash: 0x…</code>。在服务器 A 上，把两者写进{' '}
-      <code>~/sulam.toml</code>，放在 <code>[[split.donations]]</code> 之上的 <code>[split]</code> 表里：
-      <div class="cmd">
-        <code>{`[split]
-address = "0x…"   # forge 的 "Deployed to"
-tx = "0x…"        # forge 的 "Transaction hash"`}</code>
-      </div>
-      <p>两项都需要。<code>[[split.donations]]</code> 和 <code>[[split.contributors]]</code> 要保持与部署时完全一致。</p>
-    </li>
-    <li>
-      在服务器 A 上运行：
+      第 6 步每 5 秒检查一次。分账合约出现后，它核对其代码哈希，证明它是由工厂用你的代币和份额创建的，然后继续。你不需要把分账合约的地址或交易抄进{' '}
+      <code>~/sulam.toml</code>。如果你用 Ctrl-C 停止了等待，或用 <code>--unattended</code> 运行，请在分账合约出现后运行：
       <div class="cmd">
         <code>{resume}</code>
       </div>
-      <p>安装程序核对分账合约的代码哈希，从那笔交易证明它是由 sulam-split 自己的创建代码、用你的代币和份额创建的，并把这些读回来。这一步它不发送任何交易。</p>
     </li>
   </ol>
+  <p>
+    第 6 步显示地址后，<code>[[split.donations]]</code> 和 <code>[[split.contributors]]</code>{' '}
+    保持不变：份额不同，地址也不同。你之前用 <code>forge</code> 部署的分账合约仍然可用：把它的 <code>address</code> 和{' '}
+    <code>tx</code> 保留在 <code>[split]</code> 下。
+  </p>
 
   <h2 id="node">把服务器 B 加为节点</h2>
   <p>服务器 B 用一次性令牌加入控制服务器。请在服务器 A 安装完成之后再做。</p>
@@ -501,8 +456,8 @@ sudo sulam install --role node --network sepolia --join - --config ~/sulam.toml 
     </li>
   </ul>
   <p>
-    然后像买家一样，用 <a href={withBase('check/')}>sulam-check</a> 检查这个商店。它只读取链上数据。它也能在命令行上运行：在你自己的电脑上，于第 6
-    步的那个克隆中运行（<code>nix develop</code> 需要的内存比小服务器多）。把 <code>LINK</code> 设为第 11 步为该套餐打印的{' '}
+    然后像买家一样，用 <a href={withBase('check/')}>sulam-check</a> 检查这个商店。它只读取链上数据。它也能在命令行上运行：在你自己电脑上这个发布版本的克隆中运行（按<a
+    href="#build">从源代码构建</a>中的方法克隆；<code>nix develop</code> 需要的内存比小服务器多）。把 <code>LINK</code> 设为第 11 步为该套餐打印的{' '}
     <b class="zk">Eravon</b> 链接：
   </p>
   <div class="cmd">
@@ -644,9 +599,13 @@ node apps/check/src/cli.ts --chain sepolia --link "$LINK" --lang zh`}</code>
   <h2 id="build">从源代码构建（可选）</h2>
   <p>
     只用于测试你自己对 Sulam 的修改。正常安装用上面的发布版本。构建需要数 GB 可用磁盘空间（在一次测试中，固定版本的 Nix 工具约占 2.3
-    GB，Rust 依赖包和构建另占约 1 GB），以及超过 1 GB 的内存，所以请在你自己的电脑或更大的服务器上构建。在仓库的克隆中，按<a
-    href="#split">部署分账合约</a>装好 Nix 后运行：
+    GB，Rust 依赖包和构建另占约 1 GB），以及超过 1 GB 的内存，所以请在你自己的电脑或更大的服务器上构建。先装好 Nix 并克隆这个发布版本。如果已经装好 Nix，跳过前五行（它们用于 Debian 或 Ubuntu）：
   </p>
+  <div class="cmd">
+    <code>{`${nix}
+${clone}`}</code>
+  </div>
+  <p>然后构建：</p>
   <div class="cmd">
     <code>{`nix --extra-experimental-features 'nix-command flakes' develop -c \\
   cargo build --release --locked --target x86_64-unknown-linux-musl \\
