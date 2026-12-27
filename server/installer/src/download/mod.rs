@@ -1850,15 +1850,42 @@ mod tests {
         }
     }
 
+    /// A folder without the builds says what it must hold, once; and
+    /// installs nothing.
+    #[test]
+    fn a_missing_build_says_what_the_folder_must_hold() {
+        let b = bench("local-missing");
+        let want = |name: &str| {
+            format!(
+                "--binaries {} has no {name}. The folder must hold the programs this role \
+                 needs (sulam-control, sulam-node), built for x86_64-unknown-linux-musl; see \
+                 \"Build from source\" in the install guide.",
+                b.builds.display()
+            )
+        };
+        // Only one of the two: the other is named.
+        fs::remove_file(b.builds.join("sulam-node")).unwrap();
+        let root = b.t.root();
+        let mut ctx = ctx_all(&root, Network::Sepolia);
+        ctx.binaries = Some(b.builds.clone());
+        assert_eq!(step1(&mut ctx, &b).unwrap_err(), want("sulam-node"));
+        assert!(ctx.state.components.is_empty());
+        assert!(!root.path(paths::BIN_DIR).join("sulam-control").exists());
+
+        // Empty: one message, not one per program.
+        fs::remove_file(b.builds.join("sulam-control")).unwrap();
+        let e = step1(&mut ctx, &b).unwrap_err();
+        assert_eq!(e, want("sulam-control"));
+        assert_eq!(e.matches("has no").count(), 1, "{e}");
+        assert!(ctx.state.components.is_empty());
+    }
+
     /// Spoils the build of sulam-node in a folder of builds.
     type Spoil = fn(&Path);
 
     #[test]
     fn a_bad_build_is_named_and_nothing_is_installed() {
-        let cases: [(&str, Spoil); 4] = [
-            ("sulam-node: cannot read", |d| {
-                fs::remove_file(d.join("sulam-node")).unwrap()
-            }),
+        let cases: [(&str, Spoil); 3] = [
             ("is not executable", |d| {
                 put(d, "sulam-node", &elf(Arch::X86_64, b"node"), 0o644)
             }),
