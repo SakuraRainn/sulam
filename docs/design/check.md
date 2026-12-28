@@ -116,7 +116,7 @@ The check build bundles the record's bytes, so the page fetches no file at run t
 
 Until a release is recorded:
 
-- **Sepolia:** the page compares against the values built from this repository (the split code hash in `contracts/split/README.md`, the split creation code in `server/installer/assets/sulam-split.initcode.hex`, the Xray address in [Revenue split (G2)](../proposal/mechanisms.md#revenue-split-g2)). It labels them "Sepolia preview: not a Zikaron record" (D11).
+- **Sepolia:** the page compares against the values built from this repository (the split code hash in `contracts/split/README.md`, the split creation code in `server/installer/assets/sulam-split.initcode.hex`, the Xray address in [Revenue split (G2)](../proposal/mechanisms.md#revenue-split-g2)). It labels them "Sepolia test: compared with values built into sulam-check, not read from a release record" (D11).
 - **Base, OP Mainnet, Ethereum mainnet:** L1.1 and L1.2 are "could not check: no release recorded in Zikaron yet".
 
 In the code, `apps/check/src/core/release.ts` is the only place that holds these values. It returns, per chain, either a release record or the reason there is none. Once a release is recorded, that file reads the bundled record and its anchor ([How sulam-check uses the record](release.md#how-sulam-check-uses-the-record)), and nothing else in the check changes.
@@ -211,5 +211,5 @@ Decided by the user on 2026-12-18.
 | D8 | Which libraries? | `@noble/hashes` for keccak-256 and a small ABI decoder of its own |
 | D9 | Where does the page live? | Its own app, `apps/check`, published under `/check/` of the [project site](site.md) |
 | D10 | Link orders to a block explorer? | No. The order address is shown to copy. Splits and recipients may link to an explorer |
-| D11 | What is compared before the first release is recorded? | On Sepolia, the values built from this repository, labelled "Sepolia preview: not a Zikaron record". On the other chains, "could not check" |
+| D11 | What is compared before the first release is recorded? | On Sepolia, the values built from this repository, labelled "Sepolia test: compared with values built into sulam-check, not read from a release record". On the other chains, "could not check" |
 | D12 | Record the check page's own build hash in the release record? | Yes, once releases are recorded, after the MVP |

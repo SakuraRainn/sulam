@@ -209,7 +209,8 @@ fn check_record(
 }
 
 /// Step 1 with the given pins: Sulam's own programs from `--binaries`
-/// (or kept from an earlier run that used it), the rest downloaded.
+/// (or kept from an earlier run that used it, unless `--from-release`
+/// asks for the release's own), the rest downloaded.
 ///
 /// Every pinned download that is not in place yet is fetched and verified,
 /// and the Eravon upgrade is agreed to, before any program is replaced:
@@ -234,6 +235,14 @@ fn run_with(
     };
     let local = match builds {
         Some(_) => own,
+        // The local builds are downloaded and checked as any pinned
+        // program not in place is, then replaced (place_all).
+        None if ctx.from_release => {
+            if let Some(line) = local::from_release_line(&ctx.state) {
+                sulam_core::outln!("  {line}");
+            }
+            Vec::new()
+        }
         None => local::kept(ctx, &own)?,
     };
     let checked = check_record(
@@ -1850,15 +1859,212 @@ mod tests {
         }
     }
 
+    /// A release record that lists the bench's pins file and the given
+    /// files of Sulam's own programs.
+    struct Lists(String, Vec<record::FileHash>);
+    impl ReleaseRecord for Lists {
+        fn read(&self, _: &Query) -> Lookup {
+            let mut files = vec![record::FileHash {
+                name: format!("release-pins-{VERSION}.toml"),
+                sha256: self.0.clone(),
+            }];
+            files.extend(self.1.clone());
+            Lookup::Recorded(Release {
+                version: VERSION.into(),
+                files,
+                newer: None,
+            })
+        }
+    }
+
+    /// A bench whose install runs local builds (step 1 and 2 done), with
+    /// Sulam's own programs then pinned as a release would pin them.
+    /// Answers the release's programs.
+    fn local_then_pinned<'a>(
+        b: &mut Bench,
+        root: &'a crate::paths::Root,
+    ) -> (Ctx<'a>, Vec<(&'static str, Vec<u8>)>) {
+        let mut ctx = ctx_all(root, Network::Sepolia);
+        ctx.binaries = Some(b.builds.clone());
+        step1(&mut ctx, b).unwrap();
+        ctx.state.mark_done(crate::state::Step::Download);
+        ctx.state.mark_done(crate::state::Step::System);
+        ctx.save().unwrap();
+        ctx.binaries = None;
+        let mut release = Vec::new();
+        for name in ["sulam-control", "sulam-node"] {
+            let data = elf(Arch::X86_64, format!("{name} release").as_bytes());
+            b.repin(name, "0.0.9", &data, "");
+            release.push((name, data));
+        }
+        (ctx, release)
+    }
+
+    /// The release's files for `release`, as its manifest names them.
+    fn manifest(release: &[(&str, Vec<u8>)]) -> Vec<record::FileHash> {
+        release
+            .iter()
+            .map(|(name, data)| record::FileHash {
+                name: format!("{name}-{VERSION}-linux-x86_64"),
+                sha256: sha256(data),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn from_release_puts_the_release_in_place_of_the_local_builds() {
+        let mut b = bench("from-release");
+        let root = b.t.root();
+        let (mut ctx, release) = local_then_pinned(&mut b, &root);
+        assert_eq!(ctx.state.local_builds(), ["sulam-control", "sulam-node"]);
+        ctx.from_release = true;
+        let record = Lists(b.pins.file_sha256().to_string(), manifest(&release));
+        refresh_with(&mut ctx, &b.pins, Arch::X86_64, &fetch::agent(), &record).unwrap();
+
+        let bin = root.path(paths::BIN_DIR);
+        for (name, data) in &release {
+            assert_eq!(&fs::read(bin.join(name)).unwrap(), data, "{name}");
+            let rec = &ctx.state.components[*name];
+            assert!(!rec.local, "{name}");
+            assert_eq!(rec.version, "0.0.9");
+            assert_eq!(rec.sha256, sha256(data));
+            assert_eq!(rec.download_sha256, sha256(data));
+        }
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert!(saved.local_builds().is_empty());
+        // Their services are to be restarted, recorded for the next run too.
+        for unit in ["sulam-control.service", "sulam-node.service"] {
+            assert!(
+                saved.restarts.iter().any(|r| r == unit),
+                "{unit}: {:?}",
+                saved.restarts
+            );
+        }
+        assert_eq!(
+            local::from_release_line(&saved),
+            Some("No local builds to replace.")
+        );
+
+        // Again: nothing local is left, nothing changes.
+        let before = ctx.state.components.clone();
+        refresh_with(&mut ctx, &b.pins, Arch::X86_64, &fetch::agent(), &record).unwrap();
+        assert_eq!(ctx.state.components, before);
+        ctx.from_release = false;
+        later(&mut ctx, &b).unwrap();
+        assert_eq!(ctx.state.components, before);
+    }
+
+    #[test]
+    fn from_release_with_no_local_builds_replaces_nothing() {
+        let b = bench("from-release-none");
+        let root = b.t.root();
+        let mut ctx = ctx_all(&root, Network::Sepolia);
+        ctx.binaries = Some(b.builds.clone());
+        step1(&mut ctx, &b).unwrap();
+        // The third-party programs only, as a release install has them.
+        ctx.state.components.retain(|_, i| !i.local);
+        for name in ["sulam-control", "sulam-node"] {
+            fs::remove_file(root.path(paths::BIN_DIR).join(name)).unwrap();
+        }
+        assert!(ctx.state.local_builds().is_empty());
+        assert_eq!(
+            local::from_release_line(&ctx.state),
+            Some("No local builds to replace.")
+        );
+        ctx.state.mark_done(crate::state::Step::Download);
+        ctx.binaries = None;
+        ctx.from_release = true;
+        let before = ctx.state.components.clone();
+        // It goes on to step 1 as usual: here Sulam's own programs are not
+        // pinned in the bench, so step 1 says so and installs nothing.
+        let e = later(&mut ctx, &b).unwrap_err();
+        assert!(e.contains("sulam-control: not pinned yet"), "{e}");
+        assert_eq!(ctx.state.components, before);
+        assert!(ctx.state.restarts.is_empty());
+    }
+
+    /// A release program that cannot be had, or that the record does not
+    /// list: nothing is replaced, the local builds stay and still run.
+    #[test]
+    fn from_release_that_fails_replaces_nothing() {
+        type Spoil = fn(&mut Bench, &[(&'static str, Vec<u8>)]) -> Vec<record::FileHash>;
+        let cases: [(&str, Spoil); 3] = [
+            ("the download failed", |b, release| {
+                // sulam-node is served from nowhere.
+                let gone = b.served.join("gone");
+                b.set_pin("sulam-node", "0.0.9", &gone, &sha256(&release[1].1), "");
+                manifest(release)
+            }),
+            ("but the release pins", |b, release| {
+                fs::write(b.served.join("sulam-node-0.0.9"), b"another file").unwrap();
+                manifest(release)
+            }),
+            ("the release record disagrees", |_, release| {
+                manifest(&release[..1])
+            }),
+        ];
+        for (want, spoil) in cases {
+            let mut b = bench("from-release-fails");
+            let root = b.t.root();
+            let (mut ctx, release) = local_then_pinned(&mut b, &root);
+            let files = spoil(&mut b, &release);
+            let before = ctx.state.components.clone();
+            let bin = root.path(paths::BIN_DIR);
+            let on_disk = |n: &str| fs::read(bin.join(n)).unwrap();
+            let was = (on_disk("sulam-control"), on_disk("sulam-node"));
+            ctx.from_release = true;
+            let record = Lists(b.pins.file_sha256().to_string(), files);
+            let e = refresh_with(&mut ctx, &b.pins, Arch::X86_64, &fetch::agent(), &record)
+                .unwrap_err();
+            assert!(e.contains(want), "{want}: {e}");
+            assert_eq!(ctx.state.components, before, "{want}");
+            assert_eq!(
+                (on_disk("sulam-control"), on_disk("sulam-node")),
+                was,
+                "{want}"
+            );
+            assert!(ctx.state.restarts.is_empty(), "{want}");
+            let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+            assert_eq!(saved.local_builds(), ["sulam-control", "sulam-node"]);
+        }
+    }
+
+    /// A folder without the builds says what it must hold, once; and
+    /// installs nothing.
+    #[test]
+    fn a_missing_build_says_what_the_folder_must_hold() {
+        let b = bench("local-missing");
+        let want = |name: &str| {
+            format!(
+                "--binaries {} has no {name}. The folder must hold the programs this role \
+                 needs (sulam-control, sulam-node), built for x86_64-unknown-linux-musl; see \
+                 \"Build from source\" in the install guide.",
+                b.builds.display()
+            )
+        };
+        // Only one of the two: the other is named.
+        fs::remove_file(b.builds.join("sulam-node")).unwrap();
+        let root = b.t.root();
+        let mut ctx = ctx_all(&root, Network::Sepolia);
+        ctx.binaries = Some(b.builds.clone());
+        assert_eq!(step1(&mut ctx, &b).unwrap_err(), want("sulam-node"));
+        assert!(ctx.state.components.is_empty());
+        assert!(!root.path(paths::BIN_DIR).join("sulam-control").exists());
+
+        // Empty: one message, not one per program.
+        fs::remove_file(b.builds.join("sulam-control")).unwrap();
+        let e = step1(&mut ctx, &b).unwrap_err();
+        assert_eq!(e, want("sulam-control"));
+        assert_eq!(e.matches("has no").count(), 1, "{e}");
+        assert!(ctx.state.components.is_empty());
+    }
+
     /// Spoils the build of sulam-node in a folder of builds.
     type Spoil = fn(&Path);
 
     #[test]
     fn a_bad_build_is_named_and_nothing_is_installed() {
-        let cases: [(&str, Spoil); 4] = [
-            ("sulam-node: cannot read", |d| {
-                fs::remove_file(d.join("sulam-node")).unwrap()
-            }),
+        let cases: [(&str, Spoil); 3] = [
             ("is not executable", |d| {
                 put(d, "sulam-node", &elf(Arch::X86_64, b"node"), 0o644)
             }),
@@ -1997,7 +2203,7 @@ mod tests {
             state,
             root,
             &mut r,
-            (Some(b.builds.clone()), None, Default::default()),
+            (Some(b.builds.clone()), false, None, Default::default()),
             |ctx| later(ctx, b),
             |_| Ok(()),
             |s, _| -> Result<(), String> { panic!("{s} ran again") },

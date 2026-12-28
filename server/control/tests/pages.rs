@@ -217,6 +217,42 @@ async fn every_order_state_has_its_english_and_chinese_heading() {
     assert!(!en.contains("/sub/"), "{en}");
 }
 
+/// A flagged order whose payers could not be read is screened again by
+/// itself: its page says so, without the reason, an endpoint or an
+/// address. Any other flag keeps the hand-check text.
+#[tokio::test]
+async fn a_payer_unread_order_says_it_is_being_checked() {
+    let (_env, app, c) = opened("pages-payer-unread").await;
+    set(&app, |o| {
+        o.status = OrderStatus::Flagged;
+        o.flag = Some(sulam_control::screening::PAYER_UNREAD.into());
+    })
+    .await;
+    let (en, zh) = both(&app, &c).await;
+    assert_eq!(heading(&en), "Paid. Being checked.");
+    assert_eq!(heading(&zh), "已付款，正在核查");
+    assert!(en.contains("<p class=\"lead\">Your payment waits in this order's own escrow contract. The payment could not be checked yet; this is tried again every few minutes, and the order opens by itself once it passes. This page reloads by itself.</p>"), "{en}");
+    assert!(zh.contains("<p class=\"lead\">你的货款存放在这笔订单自己的托管合约里。付款暂时还无法核查；每隔几分钟会自动重试，通过后订单会自动开启。本页会自动刷新。</p>"), "{zh}");
+    for p in [&en, &zh] {
+        assert!(
+            !p.contains("payer_unread") && !p.contains("rpc") && !p.contains("RPC"),
+            "{p}"
+        );
+        assert!(!p.contains("by hand") && !p.contains("人工核查"), "{p}");
+    }
+
+    set(&app, |o| o.flag = Some("sanctions_list_match".into())).await;
+    let (en, zh) = both(&app, &c).await;
+    assert_eq!(heading(&en), "Paid. Waiting for the operator.");
+    assert_eq!(heading(&zh), "已付款，等待运营者处理");
+    assert!(
+        en.contains("The operator checks this order by hand before opening it."),
+        "{en}"
+    );
+    assert!(zh.contains("运营者会先人工核查这笔订单，再开启。"), "{zh}");
+    assert!(!en.contains("Being checked") && !zh.contains("正在核查"));
+}
+
 /// An order that ended without being opened keeps the refund guidance
 /// unless its payment is known to be back; one that was opened says only
 /// that it ended.

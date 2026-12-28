@@ -614,7 +614,7 @@ impl Job<'_> {
             let data = eth::call_data("withdraw(address)", &[eth::address_word(r)]);
             let g = match rpc.estimate(&me, &split, &data) {
                 Ok(g) => limit(g),
-                Err(Fail::Refused(_)) => {
+                Err(Fail::Refused(..)) => {
                     // A revert: the token refused the transfer (a frozen
                     // recipient). Nothing is sent for it.
                     rep.skipped.push(eth::checksum(r));

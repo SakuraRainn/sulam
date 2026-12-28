@@ -36,7 +36,7 @@ const resume = `sudo sulam install --resume --record ${record}`;
     { id: 'download', label: 'Download the release' },
     { id: 'config-a', label: 'Settings for server A' },
     { id: 'install-a', label: 'Install server A' },
-    { id: 'split', label: 'Deploy the split' },
+    { id: 'split', label: 'Create the split' },
     { id: 'node', label: 'Add server B as a node' },
     { id: 'one', label: 'One server instead' },
     { id: 'payout', label: 'Fund the payout key' },
@@ -65,11 +65,11 @@ const resume = `sudo sulam install --resume --record ${record}`;
       commands once it is published.
     </p>
     <p>
-      <strong>The split is deployed by you.</strong> The installer cannot yet
-      deploy the revenue split from the seller key. You deploy it yourself
-      with <code>forge</code> and give the installer its address and the hash
-      of the transaction that created it. The installer checks both before it
-      uses the split.
+      <strong>You create the split.</strong> The installer does not send it
+      from the seller key. Step 6 prints one call to the split factory, with
+      your token and shares filled in, which you send from a wallet of yours.
+      The installer finds the split by itself and checks it before it uses
+      it.
     </p>
   </div>
 
@@ -132,8 +132,8 @@ const resume = `sudo sulam install --resume --record ${record}`;
     <div>
       <dt>Wallets and keys</dt>
       <dd>
-        Your own wallet, a throwaway key to deploy the split, and test ETH and
-        test USDC. See <a href="#keys">Wallets and keys</a>.
+        Your own wallet, a wallet with a little Sepolia ETH to create the
+        split, and test ETH and test USDC. See <a href="#keys">Wallets and keys</a>.
       </dd>
     </div>
     <div>
@@ -201,16 +201,16 @@ const resume = `sudo sulam install --resume --record ${record}`;
           </td>
         </tr>
         <tr>
-          <td>Deploy key</td>
+          <td>Split wallet</td>
           <td data-label="Who makes it">
-            You: any throwaway Sepolia key, for example from{' '}
-            <code>cast wallet new</code>.
+            You: a wallet you use only for this, for example a new account in
+            a browser wallet.
           </td>
           <td data-label="Where it is kept">
-            Where you run <code>forge</code>. Never the seller key.
+            With you. Never the seller key.
           </td>
           <td data-label="What you do with it">
-            Send it about 0.01 Sepolia ETH and deploy the split with it once
+            Send it about 0.01 Sepolia ETH and create the split with it once
             (step 6).
           </td>
         </tr>
@@ -349,10 +349,6 @@ domain = "FILL_IN_SHOP_DOMAIN"     # or delete this line for <ip>.sslip.io
 [acme]
 accept_terms = true                # you agree to Let's Encrypt's Subscriber Agreement
 
-[split]                            # filled in at step 6, after the deploy
-# address = "0x…"                  # forge's "Deployed to"
-# tx = "0x…"                       # forge's "Transaction hash"
-
 [[split.donations]]                # the upstream maintainers: at least 3% (300 bps)
 address = "0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee"
 bps = 300
@@ -399,11 +395,6 @@ rpc_urls = [
       line with a guild (see <a href="#judge">The judge</a>).
     </li>
   </ul>
-  <p>
-    Leave <code>[split]</code> where it is, above{' '}
-    <code>[[split.donations]]</code>: its <code>address</code> and{' '}
-    <code>tx</code> are filled in at step 6.
-  </p>
   <ul>
     <li>
       <strong>Donation address.</strong> The maintainers’ addresses are listed
@@ -486,11 +477,11 @@ rpc_urls = [
       <code>--resume</code> waits again.
     </li>
     <li>
-      <strong>Split.</strong> Shows the donation share and each co-owner’s
-      share. The first time, it stops and prints the exact{' '}
-      <code>forge create</code> command for your split. See{' '}
-      <a href="#split">Deploy the split</a>. Once it has the split, it makes
-      the split the <b class="zk">Eravon</b> payout address and creates the{' '}
+      <strong>Split.</strong> Shows the donation share, each co-owner’s share
+      and the split’s address, which follows from them. If the split is not
+      there yet, it prints how to create it and waits until it is. See{' '}
+      <a href="#split">Create the split</a>. Then it makes the split the{' '}
+      <b class="zk">Eravon</b> payout address and creates the{' '}
       <strong>payout key</strong> (see <a href="#payout">Fund the payout key</a>).
       This sends nothing.
     </li>
@@ -537,101 +528,64 @@ rpc_urls = [
     <code>sulam-control queue</code> until the cause is fixed.
   </p>
 
-  <h2 id="split">Deploy the split</h2>
+  <h2 id="split">Create the split</h2>
   <p>
     The split is the contract that receives the released payments and pays
-    the donation and each co-owner their share. It has no owner, so it does
-    not matter which key deploys it. Use a throwaway Sepolia key with about
-    0.01 Sepolia ETH (the deploy key in{' '}
-    <a href="#keys">Wallets and keys</a>). Never use the seller key. Until
-    the planned split factory replaces it, the deploy is done by hand as
-    below.
+    the donation and each co-owner their share. It is made by one call to the
+    split factory, which has the same address on every chain. The split has
+    no owner, so it does not matter which wallet sends the call. Use the
+    split wallet from <a href="#keys">Wallets and keys</a>. Never use the
+    seller key.
   </p>
   <ol>
     <li>
-      When step 6 stops, it prints a <code>forge create</code> command with
-      your token and shares filled in. Copy it.
+      Step 6 shows the split’s address. It follows from your token and
+      shares, so it is known before the split exists. If no split is there
+      yet, step 6 prints three ways to create it, with your token and shares
+      filled in, and waits.
     </li>
     <li>
+      Use one of them:
+      <ul>
+        <li>
+          <strong>The split page.</strong> Open the link step 6 printed. It
+          shows the shares and asks your browser wallet to send the call. It
+          needs JavaScript.
+        </li>
+        <li>
+          <strong>The explorer.</strong> On the factory’s “Write contract”
+          page, connect your wallet and fill in <code>create</code> with the
+          five values step 6 printed.
+        </li>
+        <li>
+          <strong>Foundry’s cast.</strong> If you have <code>cast</code>, run
+          the command step 6 printed. It asks for the private key, so the key
+          is not on the command line or in your shell history.
+        </li>
+      </ul>
       <p>
-        On your own PC, or on server A, get the source of this release and a
-        shell with <code>forge</code> in it. Your own PC is better: the deploy
-        key then never touches the server. If Nix is already installed, skip
-        the first five lines (they are for Debian or Ubuntu):
-      </p>
-      <div class="cmd">
-        <code>{`${nix}
-${clone}
-nix --extra-experimental-features 'nix-command flakes' shell --inputs-from . nixpkgs#foundry
-cd contracts/split`}</code>
-      </div>
-      <p>
-        This shell has only Foundry, at the version this release pins. Do not
-        use <code>nix develop</code> here: it also builds the Rust tools, and
-        runs out of memory on a 1 GB server. If the shell is still killed,
-        add 2 GB of swap and try again:
-      </p>
-      <div class="cmd">
-        <code>{`sudo fallocate -l 2G /swapfile
-sudo chmod 600 /swapfile
-sudo mkswap /swapfile
-sudo swapon /swapfile`}</code>
-      </div>
-    </li>
-    <li>
-      If you have no deploy key yet, make one in the same shell:
-      <div class="cmd">
-        <code>cast wallet new</code>
-      </div>
-      <p>
-        It prints an address and a private key. Send about 0.01 Sepolia ETH
-        to the address. The key is needed only for this deploy.
+        On Sepolia the call uses about 5.5 million gas; the wallet needs
+        about 0.01 Sepolia ETH.
       </p>
     </li>
     <li>
-      Set <code>R</code> to a Sepolia RPC URL, then paste the command step 6
-      printed, with each <code>&lt;a Sepolia RPC URL&gt;</code> in it replaced
-      by <code>"$R"</code>:
-      <div class="cmd">
-        <code>R=https://ethereum-sepolia-rpc.publicnode.com</code>
-      </div>
-      <p>
-        The deploy uses about 5.5 million gas on Sepolia; the key needs about
-        0.01 Sepolia ETH. Its first run downloads the Solidity compiler
-        0.8.28. The command has <code>--interactive</code>: forge asks for the
-        private key, so it is not on the command line or in your shell
-        history.
-      </p>
-    </li>
-    <li>
-      forge prints <code>Deployed to: 0x…</code> and{' '}
-      <code>Transaction hash: 0x…</code>. On server A, put both in{' '}
-      <code>~/sulam.toml</code>, in the <code>[split]</code> table above{' '}
-      <code>[[split.donations]]</code>:
-      <div class="cmd">
-        <code>{`[split]
-address = "0x…"   # forge's "Deployed to"
-tx = "0x…"        # forge's "Transaction hash"`}</code>
-      </div>
-      <p>
-        Both are needed. Keep the <code>[[split.donations]]</code> and{' '}
-        <code>[[split.contributors]]</code> exactly as they were when you
-        deployed.
-      </p>
-    </li>
-    <li>
-      On server A, run:
+      Step 6 checks every 5 seconds. Once the split is there, it checks its
+      code hash, proves that the factory made it with your token and shares,
+      and goes on. You do not copy the split’s address or the transaction
+      into <code>~/sulam.toml</code>. If you stopped the wait with Ctrl-C, or
+      ran with <code>--unattended</code>, run this once the split is there:
       <div class="cmd">
         <code>{resume}</code>
       </div>
-      <p>
-        The installer checks the split’s code hash, proves from that
-        transaction that the split was made by sulam-split’s own creation
-        code with your token and shares, and reads them back. It sends no
-        transaction for this.
-      </p>
     </li>
   </ol>
+  <p>
+    Keep <code>[[split.donations]]</code> and{' '}
+    <code>[[split.contributors]]</code> as they are once step 6 has shown the
+    address: other shares give another address. A split you deployed earlier
+    with <code>forge</code> still works: keep its <code>address</code> and{' '}
+    <code>tx</code> under <code>[split]</code>.
+  </p>
 
   <h2 id="node">Add server B as a node</h2>
   <p>
@@ -796,8 +750,8 @@ sudo sulam install --role node --network sepolia --join - --config ~/sulam.toml 
   <p>
     Then check the shop as a buyer would, with{' '}
     <a href={withBase('check/')}>sulam-check</a>. It reads the chain only.
-    It also runs on the command line, from the clone of step 6, on your own
-    PC (<code>nix develop</code> needs more memory than a small server has).
+    It also runs on the command line, from a clone of this release on your
+    own PC, made as in <a href="#build">Build from source</a> (<code>nix develop</code> needs more memory than a small server has).
     Set <code>LINK</code> to the plan’s <b class="zk">Eravon</b> link that
     step 11 printed:
   </p>
@@ -810,8 +764,8 @@ node apps/check/src/cli.ts --chain sepolia --link "$LINK"`}</code>
   <p>
     Add <code>--lang zh</code> for Chinese. It exits 0 when every check is
     met, 1 when one is not, and 2 when it could not check. On Sepolia it
-    compares against values built from this repository and says they are not
-    a <b class="zk">Zikaron</b> record. <strong>L1.2</strong> checks that the
+    compares against values built into sulam-check and says so; it does not
+    read the release record. <strong>L1.2</strong> checks that the
     donation is at least 3% and goes to the maintainers’ published
     addresses. If your test split donates to an address of your own, L1.2
     fails. That is expected for a test; on a real service it must pass.
@@ -1040,9 +994,15 @@ node apps/check/src/cli.ts --chain sepolia --link "$LINK"`}</code>
     release above. The build needs several GB of free disk (in a test, the
     pinned Nix tools took about 2.3 GB, and the Rust crates and the build
     about 1 GB more) and more than 1 GB of memory, so build on your own PC
-    or a larger server. In a clone of the repository, with Nix installed as
-    in <a href="#split">Deploy the split</a>:
+    or a larger server. Install Nix and clone this release. If Nix is
+    already installed, skip the first five lines (they are for Debian or
+    Ubuntu):
   </p>
+  <div class="cmd">
+    <code>{`${nix}
+${clone}`}</code>
+  </div>
+  <p>Then build:</p>
   <div class="cmd">
     <code>{`nix --extra-experimental-features 'nix-command flakes' develop -c \\
   cargo build --release --locked --target x86_64-unknown-linux-musl \\
@@ -1064,8 +1024,9 @@ sudo sulam install --role control --network sepolia --token usdc --config ~/sula
     <code>sulam-control</code> and <code>sulam-node</code> from the folder
     instead of the release, on Sepolia only; it also works with{' '}
     <code>--resume</code>, and a build whose hash changed is installed again.
-    A later run without <code>--binaries</code> keeps the local builds. Such
-    builds are not a release and are not recorded in{' '}
+    A later run without <code>--binaries</code> keeps the local builds;{' '}
+    <code>sudo sulam install --resume --from-release</code> replaces them
+    with the release's programs. Such builds are not a release and are not recorded in{' '}
     <b class="zk">Zikaron</b>; the installer says so. It still downloads{' '}
     <b class="zk">Eravon</b>’s command line, Xray and Hysteria itself and
     checks each against its pinned hash.
