@@ -2,11 +2,11 @@
 
 English | [中文](split-factory.zh.md)
 
-Part of [DESIGN.md](../../DESIGN.md). Status: the factory is built and tested (`contracts/split/src/SulamSplitFactory.sol`); not yet deployed on any chain or audited.
+Part of [DESIGN.md](../../DESIGN.md). Status: the factory is built and tested (`contracts/split/src/SulamSplitFactory.sol`); deployed on Sepolia (release 0.0.3), on no other chain yet, and not audited.
 
 ## Why
 
-Each shop needs its own split, because the shares differ per shop ([sulam-split](split.md)). Today the operator deploys it: a checkout of the repository, Nix or Foundry, a compile that must give the released bytes, and a key with ETH (installer step 6). In the first test from the wiki this was the hardest step, and on a 1 GB server the compile ran out of memory.
+Each shop needs its own split, because the shares differ per shop ([sulam-split](split.md)). Before the factory, the operator deployed it: a checkout of the repository, Nix or Foundry, a compile that must give the released bytes, and a key with ETH (installer step 6). In the first test from the wiki this was the hardest step, and on a 1 GB server the compile ran out of memory.
 
 The factory turns this into one ordinary transaction: "create my split with these shares". It changes how a split is made and proved, not what a split does. SulamSplit's code and code hash stay the same.
 

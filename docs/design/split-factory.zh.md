@@ -2,11 +2,11 @@
 
 [English](split-factory.md) | 中文
 
-本文件是 [DESIGN.zh.md](../../DESIGN.zh.md) 的一部分。状态：工厂已实现并测试（`contracts/split/src/SulamSplitFactory.sol`）；尚未在任何链上部署，也未经审计。
+本文件是 [DESIGN.zh.md](../../DESIGN.zh.md) 的一部分。状态：工厂已实现并测试（`contracts/split/src/SulamSplitFactory.sol`）；已部署在 Sepolia 上（0.0.3 版），尚未部署在其他链上，也未经审计。
 
 ## 为什么
 
-每个机场都需要自己的分账合约，因为各机场的份额不同（[sulam-split](split.zh.md)）。目前由运营者自己部署：要检出仓库、装 Nix 或 Foundry、编译出与发布版逐字节相同的代码，还要一个有 ETH 的密钥（安装程序第 6 步）。按 wiki 做的第一次测试中，这是最难的一步；在 1 GB 内存的服务器上，编译还因内存不足失败。
+每个机场都需要自己的分账合约，因为各机场的份额不同（[sulam-split](split.zh.md)）。有工厂之前，由运营者自己部署：要检出仓库、装 Nix 或 Foundry、编译出与发布版逐字节相同的代码，还要一个有 ETH 的密钥（安装程序第 6 步）。按 wiki 做的第一次测试中，这是最难的一步；在 1 GB 内存的服务器上，编译还因内存不足失败。
 
 工厂把这一步变成一笔普通交易：“用这些份额创建我的分账合约”。它改变的是分账合约如何创建、如何证明，而不是分账合约做什么。SulamSplit 的代码和代码哈希都不变。
 
