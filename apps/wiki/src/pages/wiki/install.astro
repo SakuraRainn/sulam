@@ -46,7 +46,7 @@ const resume = `sudo sulam install --resume --record ${record}`;
     { id: 'build', label: 'Build from source (optional)' },
   ]}
 >
-  <h1>Install guide</h1>
+  <h1>Install on Sepolia (test)</h1>
   <p class="lede">
     How to set up a Sulam service on the Sepolia testnet with two fresh
     servers: server A runs the control server (the shop), server B runs one
@@ -61,8 +61,8 @@ const resume = `sudo sulam install --resume --record ${record}`;
       hashes it carries, and the release is recorded in{' '}
       <b class="zk">Zikaron</b> by Sulam’s Sepolia test root. It is not
       meant for Base, OP Mainnet or Ethereum mainnet. The first release for
-      mainnet will be {RELEASE.mainnetFrom}; this guide shows the mainnet
-      commands once it is published.
+      mainnet will be {RELEASE.mainnetFrom}. For real sales, see{' '}
+      <a href={pageHref('en', 'install-mainnet')}>Install on mainnet</a>.
     </p>
     <p>
       <strong>You create the split.</strong> The installer does not send it
