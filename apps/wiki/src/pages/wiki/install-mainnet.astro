@@ -1,0 +1,150 @@
+---
+import WikiLayout from '../../layouts/WikiLayout.astro';
+import { pageHref } from '../../lib/wiki';
+import { RELEASE } from '../../lib/release';
+---
+
+<WikiLayout
+  lang="en"
+  slug="install-mainnet"
+  description="What is ready, what is missing, and what to prepare before the first mainnet release"
+  toc={[
+    { id: 'missing', label: 'What is still missing' },
+    { id: 'chain', label: 'Choose a chain and a token' },
+    { id: 'differences', label: 'What differs from Sepolia' },
+    { id: 'prepare', label: 'What you can prepare now' },
+  ]}
+>
+  <h1>Install on mainnet</h1>
+  <div class="call">
+    <p><strong>Not available yet.</strong> There is no Sulam release for Base, OP Mainnet or Ethereum mainnet. The first will be {RELEASE.mainnetFrom}. Until then, do not sell with Sulam: the installer stops at step 1 on these networks, because there is no mainnet release record to check against. Do not bypass that check. To try Sulam now, use <a href={pageHref('en', 'install')}>the Sepolia guide</a>.</p>
+  </div>
+
+  <h2 id="missing">What is still missing</h2>
+  <div class="tw">
+    <table>
+      <thead>
+        <tr>
+          <th>What</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>A mainnet release, recorded in <b class="zk">Zikaron</b> on Ethereum mainnet</td>
+          <td data-label="Status">Not made yet</td>
+        </tr>
+        <tr>
+          <td>The split factory on Base, OP Mainnet and Ethereum mainnet</td>
+          <td data-label="Status">Not deployed yet. It is on Sepolia</td>
+        </tr>
+        <tr>
+          <td>Ready-to-use texts for the use policy, terms and legal requests</td>
+          <td data-label="Status">Not written yet. What the use policy covers is in <a href={`${pageHref('en', 'operators')}#aup`}>Operator duties</a></td>
+        </tr>
+        <tr>
+          <td>A first small run on Base</td>
+          <td data-label="Status">Not done yet</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="chain">Choose a chain and a token</h2>
+  <p>One shop sells on one chain, in one token. Neither can change later; a second one means a second install.</p>
+  <div class="tw">
+    <table>
+      <thead>
+        <tr>
+          <th>Chain</th>
+          <th>Gas for one order</th>
+          <th>Good for</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Base (default)</td>
+          <td data-label="Gas for one order">about $0.01</td>
+          <td data-label="Good for">Most shops</td>
+        </tr>
+        <tr>
+          <td>OP Mainnet</td>
+          <td data-label="Gas for one order">about $0.002</td>
+          <td data-label="Good for">Most shops</td>
+        </tr>
+        <tr>
+          <td>Ethereum mainnet</td>
+          <td data-label="Gas for one order">about $1.75, or $17.50 on a busy day</td>
+          <td data-label="Good for">Plans of about 100 USDC or more</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Estimates of 2026-12-19, for seller and buyer together.</p>
+
+  <h2 id="differences">What differs from Sepolia</h2>
+  <div class="tw">
+    <table>
+      <thead>
+        <tr>
+          <th></th>
+          <th>Sepolia</th>
+          <th>Mainnet</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Money</td>
+          <td data-label="Sepolia">Test tokens</td>
+          <td data-label="Mainnet">Real USDC or USDT, and real ETH for gas</td>
+        </tr>
+        <tr>
+          <td>Shop domain</td>
+          <td data-label="Sepolia">Optional</td>
+          <td data-label="Mainnet">Required</td>
+        </tr>
+        <tr>
+          <td>Node domain</td>
+          <td data-label="Sepolia">Optional</td>
+          <td data-label="Mainnet">Required, one for each node, not under the shop’s domain. <code>sslip.io</code> is refused</td>
+        </tr>
+        <tr>
+          <td>Node website</td>
+          <td data-label="Sepolia">A placeholder is allowed</td>
+          <td data-label="Mainnet">Required: your own pages, or <code>site = "library"</code></td>
+        </tr>
+        <tr>
+          <td>Shop and node</td>
+          <td data-label="Sepolia">May share one IP</td>
+          <td data-label="Mainnet">Need separate public IPs</td>
+        </tr>
+        <tr>
+          <td>Release record</td>
+          <td data-label="Sepolia">Give <code>--record</code></td>
+          <td data-label="Mainnet">Fetched by the installer</td>
+        </tr>
+        <tr>
+          <td>Programs you built yourself</td>
+          <td data-label="Sepolia">Allowed with <code>--binaries</code></td>
+          <td data-label="Mainnet">Refused</td>
+        </tr>
+        <tr>
+          <td>Judge</td>
+          <td data-label="Sepolia">You can run your own for a test</td>
+          <td data-label="Mainnet">A judge who takes cases on your chain</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="prepare">What you can prepare now</h2>
+  <ol>
+    <li>Run <a href={pageHref('en', 'install')}>the whole Sepolia guide</a> once, including a refund and a released order.</li>
+    <li>Get two domains, unrelated to each other: one for the shop, one for the node. Choose a registrar with WHOIS privacy.</li>
+    <li>Plan two servers, or one server with two public IPs. Use fresh servers, not the ones from your Sepolia test.</li>
+    <li>Choose what the node’s website shows.</li>
+    <li>Make a new wallet for your share, and a separate one to create the split. Do not reuse test wallets.</li>
+    <li>Find a <b class="zk">Galeed</b> judge or guild that takes cases on your chain and quotes a fee in your token. Sulam suggests none.</li>
+    <li>Get legal advice and <a href={pageHref('en', 'operators')}>read Operator duties</a>.</li>
+  </ol>
+</WikiLayout>

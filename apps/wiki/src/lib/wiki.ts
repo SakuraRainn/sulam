@@ -6,6 +6,7 @@ export type PageSlug =
   | 'vision'
   | 'buy'
   | 'install'
+  | 'install-mainnet'
   | 'features'
   | 'conformance'
   | 'operators'
@@ -60,11 +61,21 @@ export const WIKI_PAGES: WikiPageMeta[] = [
   {
     slug: 'install',
     group: 'guides',
-    title: { en: 'Install guide', zh: '安装指南' },
-    navLabel: { en: 'Install guide', zh: '安装指南' },
+    title: { en: 'Install on Sepolia (test)', zh: '在 Sepolia 上安装（测试）' },
+    navLabel: { en: 'Install on Sepolia (test)', zh: '在 Sepolia 上安装（测试）' },
     summary: {
-      en: 'Run a service: what you need, the installer step by step, and daily commands',
-      zh: '开设机场：需要准备什么、逐步运行安装程序，以及日常命令',
+      en: 'Try the whole setup with test money: what you need, the installer step by step, and daily commands',
+      zh: '用测试代币完整试一遍：需要准备什么、逐步运行安装程序，以及日常命令',
+    },
+  },
+  {
+    slug: 'install-mainnet',
+    group: 'guides',
+    title: { en: 'Install on mainnet', zh: '在主网上安装' },
+    navLabel: { en: 'Install on mainnet', zh: '在主网上安装' },
+    summary: {
+      en: 'What is ready, what is missing, and what to prepare before the first mainnet release',
+      zh: '哪些已就绪、哪些还缺，以及第一个主网版本发布前可以准备什么',
     },
   },
   {
