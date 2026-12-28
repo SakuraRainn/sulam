@@ -70,7 +70,7 @@ Sulam 不自己检查判官，而是问 Eravon：`seller-candidate-show --candid
 2. 找到已付款但买家没有返回的订单。没有回执，卖家就不知道订单的预算地址，而 `seller-watch --scan` 只能找到它已经知道的订单。钱不会丢（订单期满退回买家），但该买家得不到服务。解决办法只能来自买家一侧（例如留下卖家能找到的通知）；这由 Eravon 设计决定。
 3. 为订单付款的地址，使筛查核对真正的付款人（[制裁筛查](../proposal/operator-duties.zh.md#制裁筛查)）。2026-12-15 已答复：没有命令报告这些地址，Eravon 只把资金当作余额读取。Sulam 自行读取转入预算地址的代币 `Transfer` 日志（[制裁名单](control.zh.md#制裁名单)）。退款总是退到 `buyerPayout`。
 4. 在 `seller-order-list` 的每一行加上 `termsHash`，以便把订单对应到套餐。尚待答复。
-5. 一个用某个席位的密钥、从 initcode 文件部署合约的命令，与其他发送一样防止重复发送。安装程序要用卖家密钥部署 sulam-split（[安装流程](installer.zh.md#安装流程)）；目前没有命令能做到（`seller-wallet-send` 只发送代币）。2026-12-14 提出。尚待答复。分账工厂使 Sulam 不再需要它（[分账工厂](split-factory.zh.md)）；这项请求只作为便利保留。
+5. 一个用某个席位的密钥、从 initcode 文件部署合约的命令，与其他发送一样防止重复发送。当时提出它，是为了让安装程序用卖家密钥部署 sulam-split；目前没有命令能做到（`seller-wallet-send` 只发送代币）。2026-12-14 提出。尚待答复。分账工厂使 Sulam 不再需要它（[分账工厂](split-factory.zh.md)）；这项请求只作为便利保留。
 6. 一个报告已发布商品 `openWindow` 和 `expiry` 的卖家命令，例如放在 `seller-product-show` 里。在此之前，安装程序在一个单独的空数据目录上用 `buyer-open --link` 读取它们，这样不论有哪些密钥，卖家数据里都不会存下任何东西（[安装流程](installer.zh.md#安装流程)）。2026-12-15 提出。尚待答复。
 7. 在 `seller-order-show` 中报告订单合约仍欠买家的金额。在此之前，控制服务器自行用 JSON-RPC 读取 `owed`，地址是它从 `seatOf` 读回的退款地址（[退款](control.zh.md#退款)）。Eravon 0.1.5 没有报告它的卖家命令（`seller-sweep` 需要 `--who`）。尚未提出。
 8. 付款页上每个商品的最大数量，让卖家可以设为 1。在 0.1.5.1 中，除分期商品外，买家可在任何商品上把数量调到 10；订单上限不阻止付款：超出上限的已付订单保持未开启（[一次付款多个订单](checkout.zh.md#一次付款多个订单)）。2026-12-23 已提出（kaptonia/eravon#8）。尚待答复。
