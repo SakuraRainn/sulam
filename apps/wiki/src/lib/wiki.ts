@@ -7,6 +7,7 @@ export type PageSlug =
   | 'buy'
   | 'install'
   | 'install-mainnet'
+  | 'blocked-node'
   | 'features'
   | 'conformance'
   | 'operators'
@@ -76,6 +77,16 @@ export const WIKI_PAGES: WikiPageMeta[] = [
     summary: {
       en: 'What is ready, what is missing, and what to prepare before the first mainnet release',
       zh: '哪些已就绪、哪些还缺，以及第一个主网版本发布前可以准备什么',
+    },
+  },
+  {
+    slug: 'blocked-node',
+    group: 'guides',
+    title: { en: 'When a node is blocked', zh: '节点被封时怎么办' },
+    navLabel: { en: 'When a node is blocked', zh: '节点被封时怎么办' },
+    summary: {
+      en: 'Tell a blocked node from a broken one, move to a new IP, and prepare a spare',
+      zh: '分辨节点是被封还是出了故障，换新 IP，并准备备用节点',
     },
   },
   {

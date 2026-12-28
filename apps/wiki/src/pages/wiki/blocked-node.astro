@@ -1,0 +1,100 @@
+---
+import WikiLayout from '../../layouts/WikiLayout.astro';
+import { pageHref } from '../../lib/wiki';
+---
+
+<WikiLayout
+  lang="en"
+  slug="blocked-node"
+  description="Tell a blocked node from a broken one, move to a new IP, and prepare a spare"
+  toc={[
+    { id: 'before', label: 'Before it happens' },
+    { id: 'tell', label: 'Is it blocked, or broken?' },
+    { id: 'pause', label: 'Take the node out of subscriptions' },
+    { id: 'replace', label: 'Replace the node (recommended)' },
+    { id: 'ip', label: 'Change only the IP' },
+    { id: 'avoid', label: 'What not to do' },
+    { id: 'buyers', label: 'What to tell buyers' },
+  ]}
+>
+  <h1>When a node is blocked</h1>
+  <p class="lede">A network can block a node’s IP address, its domain, or one of its protocols. No setup prevents this for certain. What you can do is notice it early and have a replacement ready.</p>
+
+  <h2 id="before">Before it happens</h2>
+  <ul>
+    <li>Run at least two nodes, with different hosting companies if you can. With one node, a block stops the whole service.</li>
+    <li>Give each node a domain of its own, unrelated to the shop’s and to the other nodes’.</li>
+    <li>Keep a spare domain that has never been used for a node.</li>
+    <li>Share the load. Operators report blocks after heavy traffic on one IP. Nobody outside knows the limit.</li>
+    <li>Ask buyers to leave automatic subscription updates on in their app. The shop suggests an update every 12 hours.</li>
+  </ul>
+
+  <h2 id="tell">Is it blocked, or broken?</h2>
+  <p>The shop cannot tell. It counts a node as up while the node reports to it, and a node blocked in one country still reports. It stays in subscriptions until you act.</p>
+  <ol>
+    <li>On server A, run <code>sudo sulam-control node list</code>. If the node is not up, it is broken, not blocked: on the node, run <code>systemctl status sulam-node</code>.</li>
+    <li>If it is up, open <code>https://ping.pe/&lt;node IP&gt;</code> and run its TCP test on port 443. <code>sudo sulam ip-check</code> on the node prints this link.</li>
+    <li>Read the result:</li>
+  </ol>
+  <div class="tw">
+    <table>
+      <thead>
+        <tr>
+          <th>What you see</th>
+          <th>What it suggests</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Fails from China, works elsewhere</td>
+          <td data-label="What it suggests">The IP or port 443 is blocked there</td>
+        </tr>
+        <tr>
+          <td>Fails everywhere</td>
+          <td data-label="What it suggests">The node, its firewall or the provider is down</td>
+        </tr>
+        <tr>
+          <td>Works from China, but buyers cannot connect</td>
+          <td data-label="What it suggests">The domain or a protocol may be blocked. Ask a buyer to try the other protocol</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Test more than once, some hours apart. Some blocks are short, and some cover one province or carrier only. The test page learns the IP you give it.</p>
+
+  <h2 id="pause">Take the node out of subscriptions</h2>
+  <p>On the node, run <code>sudo systemctl stop sulam-node</code>. After about 3 minutes the shop leaves it out of subscriptions. Start it again with <code>sudo systemctl start sulam-node</code>. This also cuts off buyers for whom it still works, so do it only when other nodes are up.</p>
+
+  <h2 id="replace">Replace the node (recommended)</h2>
+  <p>Use this when you can get a new server, or when the domain may be blocked too.</p>
+  <ol>
+    <li>Get a new server, with another hosting company if you can.</li>
+    <li>Point a domain that was not used before at it.</li>
+    <li>Add it as a new node: see <a href={`${pageHref('en', 'install')}#node`}>“Add server B as a node” in the install guide</a>.</li>
+    <li>Check that <code>sudo sulam-control node list</code> shows it as up, and test port 443 from China.</li>
+    <li>On server A, remove the old node: <code>sudo sulam-control node remove &lt;node_id&gt;</code>. The old node then deletes its buyers’ credentials and stops. This cannot be undone; the server would have to join again.</li>
+  </ol>
+  <p>Buyers keep their link, their plan and the traffic they have left. Their app sees the new node at its next subscription update, or at once if they press Update.</p>
+
+  <h2 id="ip">Change only the IP</h2>
+  <p>Use this when your provider can give the same server a new IP and the domain still works.</p>
+  <ol>
+    <li>Change the IP at the provider.</li>
+    <li>Point the node’s domain at the new IP.</li>
+    <li>If <code>sulam.toml</code> on the node has <code>[node] ip</code>, change it there.</li>
+    <li>On the node, run the resume command <a href={`${pageHref('en', 'install')}#install-a`}>from the install guide</a>.</li>
+    <li>Test port 443 from China again.</li>
+  </ol>
+  <p>The node keeps its domain and keys, so buyers need no update. Their apps follow once the DNS change has spread. If the new IP is blocked within hours, the domain is probably the cause: replace the node and use a new domain.</p>
+
+  <h2 id="avoid">What not to do</h2>
+  <ul>
+    <li>Do not move the node to the shop’s IP. On mainnet the shop leaves such a node out.</li>
+    <li>Do not move to a high port to hide. Unusual ports with a proxy behind them are easy to find by scanning.</li>
+    <li>Do not reuse the blocked domain on a new server.</li>
+    <li>Do not record buyers’ connections to find the cause. Sulam never needs them.</li>
+  </ul>
+
+  <h2 id="buyers">What to tell buyers</h2>
+  <p>Say which node is down and that a new one is coming, and ask them to update the subscription. A buyer still in the 3-day window can press Refund.</p>
+</WikiLayout>
