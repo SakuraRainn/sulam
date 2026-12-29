@@ -14,6 +14,8 @@ valid:
     const s = '../scripts/app.ts';
   - |
     const s = f('node:fs');
+  - |
+    import { a } from './../core/abi.ts';
 invalid:
   - |
     import { a } from '../scripts/app.ts';
@@ -62,3 +64,11 @@ invalid:
     import { a } from 'astro/config';
   - |
     import { a } from 'astro';
+  - |
+    import { a } from './../scripts/app.ts';
+  - |
+    import { a } from '.././../src/scripts/app.ts';
+  - |
+    import { a } from './../cli.ts';
+  - |
+    import { a } from './../../../check/src/scripts/render.ts';

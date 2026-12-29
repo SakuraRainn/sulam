@@ -1,4 +1,5 @@
-# The part of an Astro file between the `---` lines is not read.
+# Not seen: imports between the `---` lines of an Astro file, and .tsx files.
+# In core/ only .ts files are read: it has no .mjs or .astro file.
 id: web-core-no-page-imports
 language: typescript
 severity: error
@@ -31,7 +32,23 @@ files:
   - "apps/wiki/src/**"
 rule:
   matches: ts-import-source
-  regex: '^.((\.\./)+(apps/)?(check|split|wiki|web|checkout)/|@sulam/)'
+  regex: '^.((\..*/)?\.\./+(\./+)*(apps/+)?(check|split|wiki|web|checkout)/+(\./+)*(src|test|public|dist|package\.json|astro\.config)|@sulam/)'
+---
+# The same for .mjs files and for <script> in Astro files.
+id: web-check-and-wiki-stand-alone-js
+language: javascript
+severity: error
+message: >-
+  sulam-check and the wiki import nothing from another app. sulam-check never
+  asks for a wallet, and that holds only while the split page's code stays out
+  of it.
+  Source: 7c0877b
+files:
+  - "apps/check/src/**"
+  - "apps/wiki/src/**"
+rule:
+  matches: js-import-source
+  regex: '^.((\..*/)?\.\./+(\./+)*(apps/+)?(check|split|wiki|web|checkout)/+(\./+)*(src|test|public|dist|package\.json|astro\.config)|@sulam/)'
 ---
 id: web-split-takes-only-check-core
 language: typescript
@@ -44,6 +61,22 @@ files:
   - "apps/split/src/**"
 rule:
   matches: ts-import-source
-  regex: '^.((\.\./)+(apps/)?(check|wiki|web|checkout)/|@sulam/)'
+  regex: '^.((\..*/)?\.\./+(\./+)*(apps/+)?(check|wiki|web|checkout)/+(\./+)*(src|test|public|dist|package\.json|astro\.config)|@sulam/)'
   not:
-    regex: '^.(\.\./)+check/src/(core/[^/]+|styles/[^/]+\.css).$'
+    regex: '^.(\.\.?/+)+check/src/(core/[^/.][^/]*|styles/[^/.][^/]*\.css).$'
+---
+# The same for .mjs files and for <script> in Astro files.
+id: web-split-takes-only-check-core-js
+language: javascript
+severity: error
+message: >-
+  The split page shares sulam-check's core/ (and its style sheet), and nothing
+  else of another app. The rest of sulam-check is its own page.
+  Source: 7c0877b
+files:
+  - "apps/split/src/**"
+rule:
+  matches: js-import-source
+  regex: '^.((\..*/)?\.\./+(\./+)*(apps/+)?(check|wiki|web|checkout)/+(\./+)*(src|test|public|dist|package\.json|astro\.config)|@sulam/)'
+  not:
+    regex: '^.(\.\.?/+)+check/src/(core/[^/.][^/]*|styles/[^/.][^/]*\.css).$'

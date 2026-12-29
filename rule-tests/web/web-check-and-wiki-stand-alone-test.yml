@@ -8,6 +8,10 @@ valid:
     import { a } from '../../lib/wiki';
   - |
     import { a } from '../../../lib/release';
+  - |
+    import { a } from '../wiki/index.astro';
+  - |
+    import { a } from './check/a.ts';
 invalid:
   - |
     import { a } from '../../../split/src/core/plan.ts';
@@ -40,3 +44,13 @@ invalid:
     import { a } from '../../split/src/core/plan.ts';
   - |
     import { a } from '@sulam/split';
+  - |
+    import { a } from './../../../split/src/core/plan.ts';
+  - |
+    import { a } from '.././../../split/src/core/plan.ts';
+  - |
+    import { a } from '../core/../../../split/src/core/plan.ts';
+  - |
+    import { a } from '../../../split/./src/core/plan.ts';
+  - |
+    import { a } from '../../../../apps/split/src/core/plan.ts';

@@ -10,6 +10,10 @@ valid:
     import type { A } from '../../../check/src/core/chains.ts';
   - |
     import '../../../check/src/styles/check.css';
+  - |
+    import { a } from './../../../check/src/core/abi.ts';
+  - |
+    import { a } from '.././../../check/src/core/abi.ts';
 invalid:
   - |
     import { a } from '../../../check/src/scripts/render.ts';
@@ -46,3 +50,13 @@ invalid:
     import { a } from '../../../wiki/src/lib/paths';
   - |
     import { a } from '@sulam/check';
+  - |
+    import { a } from './../../../check/src/scripts/app.ts';
+  - |
+    import { a } from '.././../../check/src/scripts/app.ts';
+  - |
+    import { a } from './../../../check/src/core/../scripts/app.ts';
+  - |
+    import { a } from '../core/../../../check/src/scripts/app.ts';
+  - |
+    import { a } from '../../../check/src/styles/../scripts/app.ts';
