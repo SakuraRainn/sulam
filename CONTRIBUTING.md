@@ -19,6 +19,7 @@ The [guarantees](PROPOSAL.md#guarantees) (G1–G10) are never weakened. A change
 
 - Work inside `nix develop`. Toolchains are pinned.
 - Rust: `cargo test --workspace`, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`.
+- Project lint rules, for every language: `ast-grep test --skip-snapshot-tests && ast-grep scan`. How they work: [AGENTS.md](AGENTS.md#7-lint-rules).
 - Web and wiki: `pnpm install`, then the package's `build`.
 - Builds must be reproducible: no timestamps, paths or random values in output.
 - Test against Sepolia, never mainnet.
