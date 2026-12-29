@@ -28,7 +28,8 @@
         targets = muslTargets;
       };
     in {
-      # `nix develop`: Rust (pinned), Node.js and pnpm for the web parts, Foundry for the split contract.
+      # `nix develop`: Rust (pinned), Node.js and pnpm for the web parts, Foundry for the split contract,
+      # ast-grep for the project's own lint rules.
       # The Rust of the dev shell comes before a rustup of the system in `PATH`.
       devShells = forAll (system: pkgs: {
         default = pkgs.mkShell {
@@ -40,6 +41,8 @@
             pkgs.nodejs_24
             pkgs.pnpm
             pkgs.foundry
+            # Structural lint rules (sgconfig.yml, rules/).
+            pkgs.ast-grep
           ];
           # The musl targets link with rust-lld, set in .cargo/config.toml for every build.
           # C code in dependencies (aws-lc-sys) is compiled against musl, not the shell's glibc.
