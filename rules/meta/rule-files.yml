@@ -1,0 +1,67 @@
+# Rules for the rule files themselves.
+id: meta-rule-message
+language: yaml
+severity: error
+message: >-
+  A rule needs a message that says why the rule exists (five words or more)
+  and then where it comes from: "Source: <short commit hash or #number>".
+  Without that, nobody can tell later whether the rule still holds.
+  Source: 964e548
+files:
+  - rules/**
+rule:
+  kind: document
+  has:
+    kind: block_mapping
+    stopBy: {kind: block_mapping}
+    not:
+      has:
+        kind: block_mapping_pair
+        has: {field: key, regex: '^message$'}
+        all:
+          - has:
+              field: value
+              regex: '(?s)^\W*(?:[^\s]+\s+){5,}Source: (?:#[0-9]+|(?:[0-9][0-9a-f]{6}|[0-9a-f]{1}[0-9][0-9a-f]{5}|[0-9a-f]{2}[0-9][0-9a-f]{4}|[0-9a-f]{3}[0-9][0-9a-f]{3}|[0-9a-f]{4}[0-9][0-9a-f]{2}|[0-9a-f]{5}[0-9][0-9a-f]{1}|[0-9a-f]{6}[0-9])[0-9a-f]{0,33})\b'
+---
+id: meta-rule-severity
+language: yaml
+severity: error
+message: >-
+  A rule needs "severity: error". With any other severity the scan prints the
+  finding and still exits with 0, so the check passes.
+  Source: 964e548
+files:
+  - rules/**
+rule:
+  kind: document
+  has:
+    kind: block_mapping
+    stopBy: {kind: block_mapping}
+    not:
+      has:
+        kind: block_mapping_pair
+        all:
+          - has: {field: key, regex: '^severity$'}
+          - has: {field: value, regex: '^error$'}
+---
+# The whole file is matched as text: the syntax tree does not say whether a
+# comment is on the same line as an entry.
+id: meta-ignores-reason
+language: yaml
+severity: error
+message: >-
+  Every entry of "ignores:" is on its own line and ends with
+  "# Reason: <why>", so an exception can be judged later. In the form
+  "ignores: [a]" only one entry is allowed.
+  Source: 964e548
+files:
+  - rules/**
+rule:
+  kind: stream
+  any:
+    # - an entry without a reason
+    - regex: '(?m)^["'']?ignores["'']? *:[^\n\[]*\n(?: *(?:(?:-|#)[^\n]*)?\n)*? *- [^#\n]*(?:$|#(?:$|[^ \n]| $| [^R\n]| R$| R[^e\n]| Re$| Re[^a\n]| Rea$| Rea[^s\n]| Reas$| Reas[^o\n]| Reaso$| Reaso[^n\n]| Reason$| Reason[^:\n]| Reason:$| Reason: *$))'
+    # [an entry] without a reason
+    - regex: '(?m)^["'']?ignores["'']? *: *\[[^\]\n]*\] *(?:$|#(?:$|[^ \n]| $| [^R\n]| R$| R[^e\n]| Re$| Re[^a\n]| Rea$| Rea[^s\n]| Reas$| Reas[^o\n]| Reaso$| Reaso[^n\n]| Reason$| Reason[^:\n]| Reason:$| Reason: *$))'
+    # [several, entries], or entries on several lines
+    - regex: '(?m)^["'']?ignores["'']? *: *\[[^\]]*[,\n]'

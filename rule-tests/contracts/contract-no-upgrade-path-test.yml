@@ -1,0 +1,22 @@
+id: contract-no-upgrade-path
+valid:
+  - |
+    contract A { function f(address a) external { a.call(""); } }
+  - |
+    contract A { function f(address a) external { IERC20(a).transfer(a, 1); } }
+  - |
+    /// selfdestruct
+    contract A {}
+  - |
+    contract A { function f(address a) external { assembly { let x := mload(0) } } }
+invalid:
+  - |
+    contract A { function f(address a) external { a.delegatecall(""); } }
+  - |
+    contract A { function f(address a) external { a.delegatecall{gas: 1}(""); } }
+  - |
+    contract A { function f(address a) external { selfdestruct(payable(a)); } }
+  - |
+    contract A { function f(address a) external { assembly { selfdestruct(a) } } }
+  - |
+    contract A { function f(address a) external { assembly { let x := delegatecall(gas(), a, 0, 0, 0, 0) } } }

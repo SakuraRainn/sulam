@@ -1,0 +1,63 @@
+id: node-core-no-io
+valid:
+  - |
+    use std::collections::{BTreeMap, BTreeSet};
+  - |
+    use crate::store::StateFile;
+  - |
+    fn f() {
+        let now = self.offset + at;
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn f() { std::fs::read("x"); Instant::now(); }
+    }
+  - |
+    #[cfg(test)]
+    #[allow(dead_code)]
+    mod tests {
+        fn f() { std::fs::read("x"); Instant::now(); }
+    }
+  - |
+    #[allow(dead_code)]
+    #[cfg(test)]
+    // why
+    #[rustfmt::skip]
+    mod tests {
+        fn f() { std::fs::read("x"); Instant::now(); }
+    }
+  - |
+    #[cfg(all(test, unix))]
+    mod tests {
+        fn f() { std::fs::read("x"); Instant::now(); }
+    }
+invalid:
+  - |
+    use std::fs;
+  - |
+    use std::{collections::BTreeMap, fs::{self as g}};
+  - |
+    use crate::fsutil::write;
+  - |
+    pub use tokio::net::TcpStream;
+  - |
+    use std::time::{Duration, SystemTime};
+  - |
+    use std::time::Instant as I;
+  - |
+    fn f() {
+        std::fs::read("x");
+    }
+  - |
+    fn f() {
+        tokio::spawn(x);
+    }
+  - |
+    fn f() {
+        let t = std::time::SystemTime::now();
+    }
+  - |
+    fn f() {
+        let s = std::net::TcpStream::connect(a);
+    }

@@ -1,0 +1,31 @@
+id: meta-suppression-reason-html
+valid:
+  - |
+    <!-- Reason: a test server -->
+    <!-- ast-grep-ignore: some-rule -->
+    <p>x</p>
+  - |
+    <!-- Reason: a test server, -->
+    <!-- which never leaves this machine -->
+    <!-- ast-grep-ignore: some-rule -->
+    <p>x</p>
+  - |
+    <!-- an ordinary comment -->
+    <p>x</p>
+invalid:
+  - |
+    <!-- ast-grep-ignore: some-rule -->
+    <p>x</p>
+  - |
+    <!-- Reason: a test server -->
+    <!-- ast-grep-ignore -->
+    <p>x</p>
+  - |
+    <!-- Reason: -->
+    <!-- ast-grep-ignore: some-rule -->
+    <p>x</p>
+  - |
+    <!-- Reason: about other code -->
+    <p>x</p>
+    <!-- ast-grep-ignore: some-rule -->
+    <p>x</p>

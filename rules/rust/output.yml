@@ -1,0 +1,54 @@
+id: rust-no-println
+language: rust
+severity: error
+message: >-
+  println! and print! panic when the reader of a pipe has gone
+  (`sulam-control queue | head -3`). Use sulam_core::outln! or out!.
+  Source: 9cc6b2c, ad352a6, 89ca7e3, ba2b946
+files:
+  - "server/*/src/**"
+ignores:
+  - "server/*/src/**/tests.rs" # Reason: unit tests, compiled only under cfg(test)
+  - "server/node/src/tests_g6.rs" # Reason: a test, compiled only under cfg(test)
+  - "server/node/src/testutil.rs" # Reason: test helpers, compiled only under cfg(test)
+rule:
+  matches: rust-macro-name
+  regex: '^(println|print)$'
+  not: {matches: rust-test-code}
+---
+# Not seen: a logging library (tracing, log; no crate here calls one), and eprintln! in
+# packages/core, which has no filter of its own.
+id: rust-log-only-in-log-rs
+language: rust
+severity: error
+message: >-
+  Log lines of the control server and the node go through crate::log, which
+  drops any line that holds an IP address (G6). Writing to stderr directly
+  goes around that filter.
+  Source: be7576b, 6507769
+files:
+  - "server/control/src/**"
+  - "server/node/src/**"
+ignores:
+  - "server/*/src/log.rs" # Reason: the filter itself
+  - "server/*/src/main.rs" # Reason: usage and start errors, printed to the operator before any connection exists
+  - "server/control/src/runas.rs" # Reason: passes on the output of an admin command to the operator's terminal
+  - "server/*/src/**/tests.rs" # Reason: unit tests, compiled only under cfg(test)
+  - "server/node/src/tests_g6.rs" # Reason: a test, compiled only under cfg(test)
+  - "server/node/src/testutil.rs" # Reason: test helpers, compiled only under cfg(test)
+rule:
+  any:
+    - matches: rust-macro-name
+      regex: '^(eprintln|eprint|dbg)$'
+    - kind: identifier
+      regex: '^stderr$'
+      any:
+        - inside: {kind: scoped_identifier, field: name}
+        - inside: {kind: use_list}
+        - inside: {kind: use_as_clause}
+        - inside: {kind: call_expression, field: function}
+        # Inside another macro: `io::stderr`, but not a field `r.stderr`.
+        - all:
+            - inside: {kind: token_tree}
+            - follows: {regex: '^::$'}
+  not: {matches: rust-test-code}

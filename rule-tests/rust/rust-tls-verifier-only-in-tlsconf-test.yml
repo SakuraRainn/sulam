@@ -1,0 +1,51 @@
+id: rust-tls-verifier-only-in-tlsconf
+valid:
+  - |
+    use rustls::ClientConfig;
+  - |
+    fn f() {
+        ClientConfig::builder().with_root_certificates(r);
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        impl rustls::client::danger::ServerCertVerifier for S {}
+    }
+  - |
+    #[cfg(test)]
+    #[allow(dead_code)]
+    mod tests {
+        impl rustls::client::danger::ServerCertVerifier for S {}
+    }
+  - |
+    #[allow(dead_code)]
+    #[cfg(test)]
+    // why
+    #[rustfmt::skip]
+    mod tests {
+        impl rustls::client::danger::ServerCertVerifier for S {}
+    }
+  - |
+    #[cfg(all(test, unix))]
+    mod tests {
+        impl rustls::client::danger::ServerCertVerifier for S {}
+    }
+invalid:
+  - |
+    use rustls::client::danger::ServerCertVerifier;
+  - |
+    use rustls::client::{danger::{ServerCertVerifier as V}, X};
+  - |
+    impl ServerCertVerifier for S {}
+  - |
+    impl rustls::client::danger::ServerCertVerifier for S {}
+  - |
+    fn f() {
+        c.dangerous().set_certificate_verifier(v);
+    }
+  - |
+    fn f() {
+        TlsConfig::builder()
+            .disable_verification(true)
+            .build();
+    }

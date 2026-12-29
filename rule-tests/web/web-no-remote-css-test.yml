@@ -1,0 +1,27 @@
+id: web-no-remote-css
+valid:
+  - |
+    @import './a.css';
+  - |
+    @import url("a.css");
+  - |
+    a { background: url(data:image/png;base64,AAAA); }
+  - |
+    a { background: url("/x.svg"); }
+  - |
+    a { fill: url(#hatch); }
+invalid:
+  - |
+    @import 'https://fonts.example/a.css';
+  - |
+    @import url(https://fonts.example/a.css);
+  - |
+    @import url("//fonts.example/a.css");
+  - |
+    a { background: url(https://x.example/a.png); }
+  - |
+    @font-face {
+      src: url('http://x.example/a.woff2');
+    }
+  - |
+    a { background: URL("HTTPS://x.example/a.png"); }

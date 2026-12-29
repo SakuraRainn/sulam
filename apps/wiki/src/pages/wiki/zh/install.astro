@@ -46,7 +46,7 @@ const resume = `sudo sulam install --resume --record ${record}`;
     { id: 'build', label: '从源代码构建（可选）' },
   ]}
 >
-  <h1>安装指南</h1>
+  <h1>在 Sepolia 上安装（测试）</h1>
   <p class="lede">
     如何用两台全新的服务器在 Sepolia 测试网上搭建 Sulam 机场：服务器 A
     运行控制服务器（商店），服务器 B 运行一个代理节点。接近文末有单台服务器的做法。
@@ -57,7 +57,7 @@ const resume = `sudo sulam install --resume --record ${record}`;
     <p>
       <strong>本指南安装 Sulam {RELEASE.version}</strong>（{RELEASE.status.zh}）。这是一个固定的发布版本：安装程序按自带的哈希核对每个下载，这个版本也由
       Sulam 的 Sepolia 测试根记录在 <b class="zk">Zikaron</b> 中。它不用于 Base、OP Mainnet 或以太坊主网。第一个用于主网的版本将是{' '}
-      {RELEASE.mainnetFrom}；它发布后，本指南会给出主网的命令。
+      {RELEASE.mainnetFrom}。要正式销售，请看<a href={pageHref('zh', 'install-mainnet')}>“在主网上安装”</a>。
     </p>
     <p>
       <strong>分账合约由你创建。</strong>安装程序不用卖家密钥发送它。第 6 步会打印一次对分账合约工厂的调用，已填好你的代币和份额，由你从自己的一个钱包发送。安装程序会自己找到这个分账合约，并在使用前核验它。

@@ -1,0 +1,38 @@
+id: control-http-client-only-in-rpc
+valid:
+  - |
+    use crate::rpc::Client;
+  - |
+    fn f() {
+        // ureq
+    }
+  - |
+    fn f() {
+        let s = "ureq";
+    }
+invalid:
+  - |
+    use ureq::Agent;
+  - |
+    use ureq as http;
+  - |
+    use {ureq::Agent, std::fs};
+  - |
+    use ureq::tls::{
+        RootCerts,
+        TlsConfig,
+    };
+  - |
+    pub use ureq::Error;
+  - |
+    extern crate ureq;
+  - |
+    fn f() {
+        ureq::get("x").call();
+    }
+  - |
+    fn f(a: &ureq::Agent) {}
+  - |
+    fn f() {
+        vec![ureq::get("x")];
+    }

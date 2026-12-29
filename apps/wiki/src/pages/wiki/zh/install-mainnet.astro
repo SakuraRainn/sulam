@@ -1,0 +1,150 @@
+---
+import WikiLayout from '../../../layouts/WikiLayout.astro';
+import { pageHref } from '../../../lib/wiki';
+import { RELEASE } from '../../../lib/release';
+---
+
+<WikiLayout
+  lang="zh"
+  slug="install-mainnet"
+  description="哪些已就绪、哪些还缺，以及第一个主网版本发布前可以准备什么"
+  toc={[
+    { id: 'missing', label: '还缺什么' },
+    { id: 'chain', label: '选择链和代币' },
+    { id: 'differences', label: '与 Sepolia 的区别' },
+    { id: 'prepare', label: '现在可以准备什么' },
+  ]}
+>
+  <h1>在主网上安装</h1>
+  <div class="call">
+    <p><strong>目前还不能用。</strong> Sulam 还没有用于 Base、OP Mainnet 或以太坊主网的版本。第一个将是 {RELEASE.mainnetFrom}。在那之前，请不要用 Sulam 正式销售：在这些网络上，安装程序会停在第 1 步，因为还没有可供核对的主网发布记录。不要绕过这项检查。想现在试用，<a href={pageHref('zh', 'install')}>请看 Sepolia 指南</a>。</p>
+  </div>
+
+  <h2 id="missing">还缺什么</h2>
+  <div class="tw">
+    <table>
+      <thead>
+        <tr>
+          <th>项目</th>
+          <th>状态</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>主网版本，并记录在以太坊主网的 <b class="zk">Zikaron</b> 中</td>
+          <td data-label="状态">尚未制作</td>
+        </tr>
+        <tr>
+          <td>Base、OP Mainnet 和以太坊主网上的分账工厂</td>
+          <td data-label="状态">尚未部署；Sepolia 上已有</td>
+        </tr>
+        <tr>
+          <td>可直接使用的使用政策、服务条款和法律请求文本</td>
+          <td data-label="状态">尚未编写。使用政策的内容见<a href={`${pageHref('zh', 'operators')}#aup`}>“运营者的责任”</a></td>
+        </tr>
+        <tr>
+          <td>在 Base 上的首次小规模试运行</td>
+          <td data-label="状态">尚未进行</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="chain">选择链和代币</h2>
+  <p>一个商店只在一条链上销售，只收一种代币。两者以后都不能改；要用第二种，就得另装一套。</p>
+  <div class="tw">
+    <table>
+      <thead>
+        <tr>
+          <th>链</th>
+          <th>每笔订单的 gas</th>
+          <th>适合</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Base（默认）</td>
+          <td data-label="每笔订单的 gas">约 0.01 美元</td>
+          <td data-label="适合">多数商店</td>
+        </tr>
+        <tr>
+          <td>OP Mainnet</td>
+          <td data-label="每笔订单的 gas">约 0.002 美元</td>
+          <td data-label="适合">多数商店</td>
+        </tr>
+        <tr>
+          <td>以太坊主网</td>
+          <td data-label="每笔订单的 gas">约 1.75 美元，繁忙时 17.50 美元</td>
+          <td data-label="适合">约 100 USDC 以上的套餐</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p>2026-12-19 的估算，卖家和买家合计。</p>
+
+  <h2 id="differences">与 Sepolia 的区别</h2>
+  <div class="tw">
+    <table>
+      <thead>
+        <tr>
+          <th></th>
+          <th>Sepolia</th>
+          <th>主网</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>钱</td>
+          <td data-label="Sepolia">测试代币</td>
+          <td data-label="主网">真实的 USDC 或 USDT，以及付 gas 的真实 ETH</td>
+        </tr>
+        <tr>
+          <td>商店域名</td>
+          <td data-label="Sepolia">可省略</td>
+          <td data-label="主网">必须有</td>
+        </tr>
+        <tr>
+          <td>节点域名</td>
+          <td data-label="Sepolia">可省略</td>
+          <td data-label="主网">必须有，每个节点一个，不能在商店域名之下；不接受 <code>sslip.io</code></td>
+        </tr>
+        <tr>
+          <td>节点网站</td>
+          <td data-label="Sepolia">可用占位页面</td>
+          <td data-label="主网">必须有：自己的页面，或 <code>site = "library"</code></td>
+        </tr>
+        <tr>
+          <td>商店和节点</td>
+          <td data-label="Sepolia">可共用一个 IP</td>
+          <td data-label="主网">必须用不同的公网 IP</td>
+        </tr>
+        <tr>
+          <td>发布记录</td>
+          <td data-label="Sepolia">用 <code>--record</code> 提供</td>
+          <td data-label="主网">安装程序自行获取</td>
+        </tr>
+        <tr>
+          <td>自己构建的程序</td>
+          <td data-label="Sepolia">可用 <code>--binaries</code></td>
+          <td data-label="主网">拒绝</td>
+        </tr>
+        <tr>
+          <td>判官</td>
+          <td data-label="Sepolia">测试时可以自己担任</td>
+          <td data-label="主网">在你那条链上受理案件的判官</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="prepare">现在可以准备什么</h2>
+  <ol>
+    <li><a href={pageHref('zh', 'install')}>完整走一遍 Sepolia 指南</a>，包括一次退款和一笔已放款的订单。</li>
+    <li>准备两个互不关联的域名：一个给商店，一个给节点。选择提供 WHOIS 隐私保护的注册商。</li>
+    <li>准备两台服务器，或一台有两个公网 IP 的服务器。用全新的服务器，不要用做过 Sepolia 测试的。</li>
+    <li>想好节点的网站放什么内容。</li>
+    <li>为你的份额新建一个钱包，再单独建一个用来创建分账合约。不要重用测试钱包。</li>
+    <li>找一位在你那条链上受理案件、并以你的代币报价的 <b class="zk">Galeed</b> 判官或行会。Sulam 不推荐任何一位。</li>
+    <li>咨询法律意见，并阅读<a href={pageHref('zh', 'operators')}>“运营者的责任”</a>。</li>
+  </ol>
+</WikiLayout>

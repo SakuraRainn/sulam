@@ -1,0 +1,27 @@
+# The whole tag is matched as text: in Astro's `src={"…"}` the parser gives no
+# usable attribute.
+# Not seen: an address in a variable or an expression (`src={cdn}`,
+# `src={a ? "https://…" : b}`), and url() in a style="…" attribute.
+id: web-no-remote-html
+language: html
+severity: error
+message: >-
+  Pages load nothing from another site: a <link> to Google Fonts told Google
+  who reads the wiki. Put the file in this repository. A plain <a href> to
+  another site is fine, since it loads nothing until it is clicked.
+  Source: 535acb7
+files:
+  - "apps/*/src/**"
+rule:
+  all:
+    - any: [{kind: start_tag}, {kind: self_closing_tag}]
+  regex: '^<(?i:link|script|img|image|feImage|use|iframe|frame|source|video|audio|track|embed|object|input)\s'
+  any:
+    - regex: '(?i)[\s"''}](src|href|xlink:href|poster|data)\s*=[\s"''`{]*(https?:)?//'
+    # Any address of the list, not only the first.
+    - regex: '(?i)[\s"''}](image)?srcset\s*=[\s{]*("([^"]*[\s,])?|''([^'']*[\s,])?|`([^`]*[\s,])?)(https?:)?//'
+  not:
+    # These two only name an address. rel="alternate stylesheet" loads it.
+    all:
+      - regex: '^<(?i:link)\s'
+      - has: {kind: attribute, regex: '^(?i:rel)\s*=\s*["'']?(?i:canonical|alternate)["'']?$'}

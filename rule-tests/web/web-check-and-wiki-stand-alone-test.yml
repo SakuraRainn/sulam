@@ -1,0 +1,56 @@
+id: web-check-and-wiki-stand-alone
+valid:
+  - |
+    import { a } from '../core/abi.ts';
+  - |
+    import { a } from './render.ts';
+  - |
+    import { a } from '../../lib/wiki';
+  - |
+    import { a } from '../../../lib/release';
+  - |
+    import { a } from '../wiki/index.astro';
+  - |
+    import { a } from './check/a.ts';
+invalid:
+  - |
+    import { a } from '../../../split/src/core/plan.ts';
+  - |
+    import { a } from "../../../split/src/core/plan.ts";
+  - |
+    import type { A } from '../../../split/src/core/plan.ts';
+  - |
+    import '../../../split/src/core/plan.ts';
+  - |
+    import * as a from '../../../split/src/core/plan.ts';
+  - |
+    import {
+      a,
+      type B,
+    } from '../../../split/src/core/plan.ts';
+  - |
+    export { a as b } from '../../../split/src/core/plan.ts';
+  - |
+    export * from '../../../split/src/core/plan.ts';
+  - |
+    const a = await import('../../../split/src/core/plan.ts');
+  - |
+    const a = await import(`../../../split/src/core/plan.ts`);
+  - |
+    const a = require('../../../split/src/core/plan.ts');
+  - |
+    import { a } from '../../../wiki/src/lib/paths';
+  - |
+    import { a } from '../../split/src/core/plan.ts';
+  - |
+    import { a } from '@sulam/split';
+  - |
+    import { a } from './../../../split/src/core/plan.ts';
+  - |
+    import { a } from '.././../../split/src/core/plan.ts';
+  - |
+    import { a } from '../core/../../../split/src/core/plan.ts';
+  - |
+    import { a } from '../../../split/./src/core/plan.ts';
+  - |
+    import { a } from '../../../../apps/split/src/core/plan.ts';

@@ -1,0 +1,86 @@
+id: meta-rule-message
+valid:
+  - |
+    id: a
+    severity: error
+    message: >-
+      One two three four five. Source: 9cc6b2c
+    rule: {kind: x}
+  - |
+    id: a
+    severity: error
+    message: >-
+      One two three four
+      five. Source: #12
+    rule: {kind: x}
+  - |
+    id: a
+    severity: error
+    message: "One two three four five. Source: a54e725, 4703922"
+    rule: {kind: x}
+  - |
+    # head
+    id: a
+    severity: error
+    message: >-
+      One two three four five. Source: 9cc6b2c
+    rule: {kind: x}
+    ---
+    # next
+    id: a
+    severity: error
+    message: >-
+      One two three four five. Source: 9cc6b2c
+    rule: {kind: x}
+invalid:
+  - |
+    id: a
+    severity: error
+    rule: {kind: x}
+  - |
+    id: a
+    severity: error
+    message: >-
+      One two three four five.
+    rule: {kind: x}
+  - |
+    id: a
+    severity: error
+    message: >-
+      Source: 9cc6b2c
+    rule: {kind: x}
+  - |
+    id: a
+    severity: error
+    message: >-
+      One two three four five. Source: defaced
+    rule: {kind: x}
+  - |
+    id: a
+    severity: error
+    message: >-
+      One two three four five. Source: 9cc6b
+    rule: {kind: x}
+  - |
+    id: a
+    severity: error
+    message: >-
+      One two three four five, see 9cc6b2c
+    rule: {kind: x}
+  - |
+    id: a
+    severity: error
+    message: >-
+      One two three four five. Source: 9cc6b2c
+    rule: {kind: x}
+    ---
+    id: b
+    severity: error
+    rule: {kind: x}
+  - |
+    id: a
+    severity: error
+    rule: {kind: x}
+    metadata:
+      message: >-
+        One two three four five. Source: 9cc6b2c

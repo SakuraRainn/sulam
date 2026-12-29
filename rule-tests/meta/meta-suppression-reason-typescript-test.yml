@@ -1,0 +1,31 @@
+id: meta-suppression-reason-typescript
+valid:
+  - |
+    // Reason: a test server
+    // ast-grep-ignore: some-rule
+    f();
+  - |
+    // Reason: a test server,
+    // which never leaves this machine
+    // ast-grep-ignore: some-rule
+    f();
+  - |
+    // an ordinary comment
+    f();
+invalid:
+  - |
+    // ast-grep-ignore: some-rule
+    f();
+  - |
+    // Reason: a test server
+    // ast-grep-ignore
+    f();
+  - |
+    // Reason:
+    // ast-grep-ignore: some-rule
+    f();
+  - |
+    // Reason: about other code
+    f();
+    // ast-grep-ignore: some-rule
+    f();

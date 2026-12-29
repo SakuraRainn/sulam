@@ -1,0 +1,85 @@
+id: meta-ignores-reason
+valid:
+  - |
+    id: a
+    rule: {kind: x}
+  - |
+    ignores:
+      - a.rs # Reason: old code
+      - "b/**" # Reason: tests
+    rule: {kind: x}
+  - |
+    ignores:
+    - a.rs # Reason: old code
+    files:
+    - b.rs
+  - |
+    ignores: [a.rs] # Reason: old code
+  - |
+    ignores:
+      # both are tests
+      - a.rs # Reason: old code
+
+      - b.rs # Reason: old code
+    files:
+      - c.rs
+  - |
+    files: [a, b]
+    rule:
+      any:
+        - kind: x
+invalid:
+  - |
+    ignores:
+      - a.rs
+  - |
+    ignores:
+      - a.rs # Reason: old code
+      - b.rs
+  - |
+    ignores:
+      - a.rs
+      - b.rs # Reason: old code
+  - |
+    ignores:
+      - a.rs
+      # Reason: on the next line
+  - |
+    ignores:
+      # Reason: on the line before
+      - a.rs
+  - |
+    ignores:
+      - a.rs # old code
+  - |
+    ignores:
+      - a.rs # Reason:
+  - |
+    ignores:
+    - a.rs
+  - |
+    ignores:
+      - a.rs # Reason: old code
+
+      - b.rs
+  - |
+    ignores: [a.rs]
+  - |
+    ignores: [a.rs] # tests
+  - |
+    ignores: [a.rs, b.rs] # Reason: old code
+  - |
+    ignores: [
+      a.rs
+    ] # Reason: old code
+  - |
+    "ignores":
+      - a.rs
+  - |
+    id: a
+    ignores:
+      - a.rs # Reason: old code
+    ---
+    id: b
+    ignores:
+      - b.rs

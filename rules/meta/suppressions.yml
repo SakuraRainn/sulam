@@ -1,0 +1,117 @@
+# ast-grep reads the text after the colon of a suppression as rule names, so the
+# reason cannot be in the same comment.
+# A bare suppression at the top of a file or at the end of a line, and one that
+# names a meta- rule, also turns these rules off. rules/check.sh refuses those.
+id: meta-suppression-reason-rust
+language: rust
+severity: error
+message: >-
+  "ast-grep-ignore" names the rule it turns off, and the comment lines
+  right above it say "Reason: <why>". A bare one turns off every rule and
+  explains nothing.
+  Source: 964e548
+rule:
+  any: [{kind: line_comment}, {kind: block_comment}]
+  regex: 'ast-grep-ignore'
+  not:
+    all:
+      - regex: 'ast-grep-ignore: *[a-z]'
+      - follows:
+          any: [{kind: line_comment}, {kind: block_comment}]
+          regex: 'Reason: *\w'
+          stopBy: {not: {any: [{kind: line_comment}, {kind: block_comment}]}}
+---
+id: meta-suppression-reason-typescript
+language: typescript
+severity: error
+message: >-
+  "ast-grep-ignore" names the rule it turns off, and the comment lines
+  right above it say "Reason: <why>". A bare one turns off every rule and
+  explains nothing.
+  Source: 964e548
+rule:
+  kind: comment
+  regex: 'ast-grep-ignore'
+  not:
+    all:
+      - regex: 'ast-grep-ignore: *[a-z]'
+      - follows:
+          kind: comment
+          regex: 'Reason: *\w'
+          stopBy: {not: {kind: comment}}
+---
+id: meta-suppression-reason-javascript
+language: javascript
+severity: error
+message: >-
+  "ast-grep-ignore" names the rule it turns off, and the comment lines
+  right above it say "Reason: <why>". A bare one turns off every rule and
+  explains nothing.
+  Source: 964e548
+rule:
+  kind: comment
+  regex: 'ast-grep-ignore'
+  not:
+    all:
+      - regex: 'ast-grep-ignore: *[a-z]'
+      - follows:
+          kind: comment
+          regex: 'Reason: *\w'
+          stopBy: {not: {kind: comment}}
+---
+id: meta-suppression-reason-solidity
+language: solidity
+severity: error
+message: >-
+  "ast-grep-ignore" names the rule it turns off, and the comment lines
+  right above it say "Reason: <why>". A bare one turns off every rule and
+  explains nothing.
+  Source: 964e548
+rule:
+  kind: comment
+  regex: 'ast-grep-ignore'
+  not:
+    all:
+      - regex: 'ast-grep-ignore: *[a-z]'
+      - follows:
+          kind: comment
+          regex: 'Reason: *\w'
+          stopBy: {not: {kind: comment}}
+---
+id: meta-suppression-reason-css
+language: css
+severity: error
+message: >-
+  "ast-grep-ignore" names the rule it turns off, and the comment lines
+  right above it say "Reason: <why>". A bare one turns off every rule and
+  explains nothing.
+  Source: 964e548
+rule:
+  kind: comment
+  regex: 'ast-grep-ignore'
+  not:
+    all:
+      - regex: 'ast-grep-ignore: *[a-z]'
+      - follows:
+          kind: comment
+          regex: 'Reason: *\w'
+          stopBy: {not: {kind: comment}}
+---
+id: meta-suppression-reason-html
+language: html
+severity: error
+message: >-
+  "ast-grep-ignore" names the rule it turns off, and the comment lines
+  right above it say "Reason: <why>". A bare one turns off every rule and
+  explains nothing.
+  Source: 964e548
+rule:
+  kind: comment
+  regex: 'ast-grep-ignore'
+  not:
+    all:
+      - regex: 'ast-grep-ignore: *[a-z]'
+      - follows:
+          kind: comment
+          regex: 'Reason: *\w'
+          stopBy: {not: {kind: comment}}
