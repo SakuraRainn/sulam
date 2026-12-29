@@ -1,0 +1,13 @@
+id: contract-no-upgrade-path
+language: solidity
+severity: error
+message: >-
+  The split has no owner, no upgrade path and no selfdestruct (G2).
+  delegatecall would run other code on its storage, selfdestruct would remove
+  it. Neither belongs in these contracts.
+  Source: e9e2f94
+files:
+  - "contracts/split/src/**"
+rule:
+  any: [{kind: identifier}, {kind: yul_evm_builtin}]
+  regex: '^(delegatecall|callcode|selfdestruct|suicide)$'

@@ -1,0 +1,12 @@
+# ast-grep: the project's own lint rules. How they work: AGENTS.md, "Lint rules".
+# Run in `nix develop`: rules/check.sh
+ruleDirs:
+  - rules
+utilDirs:
+  - rule-utils
+testConfigs:
+  - testDir: rule-tests
+languageGlobs:
+  # Reads the <script> and <style> parts of Astro files. The part between the
+  # `---` lines is not read.
+  html: ["*.astro"]

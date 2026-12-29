@@ -1,0 +1,92 @@
+id: rust-no-plain-file-write
+valid:
+  - |
+    fn f() {
+        util::write_private(&p, b"x");
+    }
+  - |
+    fn f() {
+        fsutil::write(&p, b"x");
+    }
+  - |
+    fn f() {
+        std::fs::read(&p);
+    }
+  - |
+    fn f() {
+        w.write(b"x");
+    }
+  - |
+    fn f() {
+        OpenOptions::new().write(true).mode(0o600);
+    }
+  - |
+    fn f() {
+        File::open(&p);
+    }
+  - |
+    use std::fs::{self, File};
+  - |
+    use std::fmt::{write};
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn f() { std::fs::write("a", "b"); }
+    }
+  - |
+    #[cfg(test)]
+    #[allow(dead_code)]
+    mod tests {
+        fn f() { std::fs::write("a", "b"); }
+    }
+  - |
+    #[allow(dead_code)]
+    #[cfg(test)]
+    // why
+    #[rustfmt::skip]
+    mod tests {
+        fn f() { std::fs::write("a", "b"); }
+    }
+  - |
+    #[cfg(all(test, unix))]
+    mod tests {
+        fn f() { std::fs::write("a", "b"); }
+    }
+invalid:
+  - |
+    fn f() {
+        fs::write(&p, b"x");
+    }
+  - |
+    fn f() {
+        std::fs::write(
+            &p,
+            b"x",
+        );
+    }
+  - |
+    async fn f() {
+        tokio::fs::write(&p, b"x").await;
+    }
+  - |
+    fn f() {
+        File::create(&p);
+    }
+  - |
+    fn f() {
+        std::fs::File::create_new(&p);
+    }
+  - |
+    fn f() {
+        v.map(std::fs::write);
+    }
+  - |
+    use std::fs::write;
+  - |
+    use std::fs::write as w;
+  - |
+    use std::fs::{read, write};
+  - |
+    use std::{fs::{write as w}, io};
+  - |
+    pub use std::fs::{write};

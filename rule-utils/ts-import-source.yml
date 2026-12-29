@@ -1,0 +1,17 @@
+# The path in import, import type, export … from, import() and require().
+id: ts-import-source
+language: typescript
+rule:
+  all:
+    - any:
+        - kind: string
+        - kind: template_string
+    - any:
+        - inside: {kind: import_statement, field: source}
+        - inside: {kind: export_statement, field: source}
+        - inside: {kind: import_require_clause}
+        - inside:
+            kind: arguments
+            inside:
+              kind: call_expression
+              has: {field: function, regex: '^(import|require)$'}

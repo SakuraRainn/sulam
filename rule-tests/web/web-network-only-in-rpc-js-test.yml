@@ -1,0 +1,54 @@
+id: web-network-only-in-rpc-js
+valid:
+  - |
+    this.fetchImpl(u);
+  - |
+    rpc.call(u);
+  - |
+    const s = "fetch(";
+  - |
+    // fetch(u)
+  - |
+    cache["fetch"];
+  - |
+    window["location"];
+invalid:
+  - |
+    fetch(u);
+  - |
+    await fetch(
+      u,
+      { method: "POST" },
+    );
+  - |
+    const f = fetch;
+  - |
+    globalThis.fetch(u);
+  - |
+    window.fetch(u);
+  - |
+    self.fetch(u);
+  - |
+    new XMLHttpRequest();
+  - |
+    new window.WebSocket(u);
+  - |
+    new EventSource(u);
+  - |
+    navigator.sendBeacon(u);
+  - |
+    window["fetch"](u);
+  - |
+    globalThis['fetch'](u);
+  - |
+    self[`fetch`](u);
+  - |
+    window?.['fetch'](u);
+  - |
+    window?.fetch(u);
+  - |
+    new window["WebSocket"](u);
+  - |
+    navigator["sendBeacon"](u);
+  - |
+    navigator?.['sendBeacon'](u);

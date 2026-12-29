@@ -1,0 +1,31 @@
+id: meta-suppression-reason-rust
+valid:
+  - |
+    // Reason: a test server
+    // ast-grep-ignore: some-rule
+    fn f() {}
+  - |
+    // Reason: a test server,
+    // which never leaves this machine
+    // ast-grep-ignore: some-rule
+    fn f() {}
+  - |
+    // an ordinary comment
+    fn f() {}
+invalid:
+  - |
+    // ast-grep-ignore: some-rule
+    fn f() {}
+  - |
+    // Reason: a test server
+    // ast-grep-ignore
+    fn f() {}
+  - |
+    // Reason:
+    // ast-grep-ignore: some-rule
+    fn f() {}
+  - |
+    // Reason: about other code
+    fn f() {}
+    // ast-grep-ignore: some-rule
+    fn f() {}

@@ -1,0 +1,70 @@
+# Not seen: a whole accept() result kept in a variable and its `.1` read later,
+# and an address taken from a header (x-forwarded-for, x-real-ip, forwarded).
+id: rust-no-peer-address
+language: rust
+severity: error
+message: >-
+  Sulam never reads the address of the other side of a connection, so it
+  cannot end up in a log or a file (G6). Bind it as `_`:
+  `let (stream, _) = listener.accept().await`.
+  Source: 3f5cbf9
+files:
+  - "server/*/src/**"
+  - "packages/core/src/**"
+ignores:
+  - "server/*/src/**/tests.rs" # Reason: unit tests, compiled only under cfg(test)
+  - "server/node/src/tests_g6.rs" # Reason: a test, compiled only under cfg(test)
+  - "server/node/src/testutil.rs" # Reason: test helpers, compiled only under cfg(test)
+rule:
+  any:
+    - regex: '^peer_addr$'
+      any: [{kind: field_identifier}, {kind: identifier}]
+    # let, if let, while let
+    - kind: tuple_pattern
+      has: {nthChild: 2, not: {regex: '^_$'}}
+      inside:
+        stopBy: end
+        any: [{kind: let_declaration}, {kind: let_condition}]
+        has:
+          field: value
+          any:
+            - pattern: $L.accept()
+            - has: {pattern: $L.accept(), stopBy: {any: [{kind: block}, {kind: match_block}]}}
+    # match
+    - kind: tuple_pattern
+      has: {nthChild: 2, not: {regex: '^_$'}}
+      inside:
+        kind: match_pattern
+        stopBy: end
+        inside:
+          kind: match_arm
+          inside:
+            kind: match_block
+            inside:
+              kind: match_expression
+              has:
+                field: value
+                any:
+                  - pattern: $L.accept()
+                  - has: {pattern: $L.accept(), stopBy: end}
+    # select!: a macro body is only a list of tokens
+    - kind: macro_invocation
+      regex: '^[\w:]*select!(?s:.)*\(\s*(mut\s+)?\w+\s*,\s*(mut\s+)?(\w{2,}|[a-z])\s*\)\s*\)?\s*=\s*[\w.]+\.accept\s*\(\s*\)'
+  not: {matches: rust-test-code}
+---
+# Not seen: such an impl in another crate, for a type that wraps Secret; for
+# Secret itself the compiler refuses it there.
+id: rust-secret-no-display
+language: rust
+severity: error
+message: >-
+  Secret has no Display on purpose: with one, a secret could be put into a log
+  line by accident. Call expose() where the value is needed.
+  Source: dcc91ec, a6b7eea
+files:
+  - "packages/core/src/**"
+rule:
+  kind: impl_item
+  all:
+    - has: {field: trait, regex: '^(\w+::)*(Display|ToString|LowerHex|UpperHex)$'}
+    - has: {field: type, regex: '^(\w+::)*Secret$'}

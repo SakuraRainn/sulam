@@ -1,0 +1,18 @@
+# The name in `name!(…)`, with or without a path, also inside another macro.
+id: rust-macro-name
+language: rust
+rule:
+  kind: identifier
+  any:
+    - inside:
+        kind: macro_invocation
+        field: macro
+    - inside:
+        kind: scoped_identifier
+        field: name
+        inside:
+          kind: macro_invocation
+          field: macro
+    - all:
+        - inside: {kind: token_tree}
+        - precedes: {regex: '^!$'}

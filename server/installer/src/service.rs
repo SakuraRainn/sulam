@@ -155,6 +155,9 @@ impl Probe for Net {
 
     fn local(&mut self, url: &str) -> Result<Reply, String> {
         use ureq::tls::TlsConfig;
+        // Reason: a GET on this server's loopback; the certificate names the
+        // domain, not 127.0.0.1, and its file is checked on its own first.
+        // ast-grep-ignore: rust-tls-verifier-only-in-tlsconf
         let tls = TlsConfig::builder().disable_verification(true).build();
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .tls_config(tls)

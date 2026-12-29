@@ -1,0 +1,134 @@
+id: rust-no-peer-address
+valid:
+  - |
+    async fn f() {
+        let (stream, _) = l.accept().await.unwrap();
+    }
+  - |
+    async fn f() {
+        let Ok((stream, _)) = l.accept().await else { return };
+    }
+  - |
+    async fn f() {
+        if let Ok((s, _)) = l.accept().await {}
+    }
+  - |
+    async fn f() {
+        while let Ok((mut s, _)) = l.accept().await {}
+    }
+  - |
+    async fn f() {
+        let (stream, _) = match l.accept().await { Ok(c) => c, Err(_) => return };
+    }
+  - |
+    async fn f() {
+        match l.accept().await { Ok((s, _)) => g(s), Err(_) => {} }
+    }
+  - |
+    async fn f() {
+        tokio::select! { Ok((s, _)) = l.accept() => g(s), }
+    }
+  - |
+    async fn f() {
+        tokio::select! { a = l.accept() => a, _ = stop.wait() => return, };
+    }
+  - |
+    async fn f() {
+        let tls = acceptor.accept(stream).await;
+    }
+  - |
+    async fn f() {
+        let (a, b) = pair();
+    }
+  - |
+    async fn f() {
+        let uid = s.peer_cred();
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn f() { let (s, peer) = l.accept().unwrap(); }
+    }
+  - |
+    #[cfg(test)]
+    #[allow(dead_code)]
+    mod tests {
+        fn f() { let (s, peer) = l.accept().unwrap(); }
+    }
+  - |
+    #[allow(dead_code)]
+    #[cfg(test)]
+    // why
+    #[rustfmt::skip]
+    mod tests {
+        fn f() { let (s, peer) = l.accept().unwrap(); }
+    }
+  - |
+    #[cfg(all(test, unix))]
+    mod tests {
+        fn f() { let (s, peer) = l.accept().unwrap(); }
+    }
+invalid:
+  - |
+    fn f() {
+        let a = stream.peer_addr();
+    }
+  - |
+    fn f() {
+        g(TcpStream::peer_addr(&s));
+    }
+  - |
+    fn f() {
+        log!("{:?}", s.peer_addr());
+    }
+  - |
+    fn f() {
+        let (stream, peer) = l.accept().unwrap();
+    }
+  - |
+    async fn f() {
+        let (stream, peer) = l.accept().await?;
+    }
+  - |
+    async fn f() {
+        let (stream, _peer) = l.accept().await?;
+    }
+  - |
+    async fn f() {
+        let (stream, SocketAddr::V4(p)) = l.accept().await? else { return };
+    }
+  - |
+    async fn f() {
+        let Ok((stream, peer)) = l.accept().await else { return };
+    }
+  - |
+    async fn f() {
+        if let Ok((s, peer)) = l.accept().await {}
+    }
+  - |
+    async fn f() {
+        while let Ok((mut s, peer)) = l.accept().await {}
+    }
+  - |
+    async fn f() {
+        let (stream, peer) = match l.accept().await { Ok(c) => c, Err(_) => return };
+    }
+  - |
+    async fn f() {
+        match l.accept().await { Ok((s, peer)) => g(s), Err(_) => {} }
+    }
+  - |
+    async fn f() {
+        match l.accept() { Ok((s, peer)) if x => g(s), _ => {} }
+    }
+  - |
+    async fn f() {
+        tokio::select! {
+            Ok((s, peer)) = l.accept() => g(s),
+            _ = stop.wait() => {}
+        }
+    }
+  - |
+    async fn f() {
+        select! { (s, p) = self.l.accept() => g(s) }
+    }

@@ -1,0 +1,85 @@
+id: rust-log-only-in-log-rs
+valid:
+  - |
+    fn f() {
+        crate::log::line("x");
+    }
+  - |
+    fn f() {
+        cmd.stderr(Stdio::piped());
+    }
+  - |
+    fn f() {
+        let e = child.stderr.take();
+    }
+  - |
+    fn f() {
+        json!({"stderr": r.stderr});
+    }
+  - |
+    fn f() {
+        sulam_core::outln!("x");
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn f() { eprintln!("x"); }
+    }
+  - |
+    #[cfg(test)]
+    #[allow(dead_code)]
+    mod tests {
+        fn f() { eprintln!("x"); }
+    }
+  - |
+    #[allow(dead_code)]
+    #[cfg(test)]
+    // why
+    #[rustfmt::skip]
+    mod tests {
+        fn f() { eprintln!("x"); }
+    }
+  - |
+    #[cfg(all(test, unix))]
+    mod tests {
+        fn f() { eprintln!("x"); }
+    }
+invalid:
+  - |
+    fn f() {
+        eprintln!("x");
+    }
+  - |
+    fn f() {
+        eprint!("x");
+    }
+  - |
+    fn f() {
+        dbg!(x);
+    }
+  - |
+    fn f() {
+        std::eprintln!("x");
+    }
+  - |
+    fn f() {
+        let _ = writeln!(std::io::stderr(), "x");
+    }
+  - |
+    fn f() {
+        let _ = std::io::stderr().write_all(b"x");
+    }
+  - |
+    fn f() {
+        io::stderr().lock();
+    }
+  - |
+    use std::io::stderr;
+  - |
+    use std::io::{self, stderr};
+  - |
+    use std::io::{Write, stderr as e};
+  - |
+    fn f() {
+        tokio::select! { _ = a => eprintln!("x"), }
+    }

@@ -1,0 +1,73 @@
+id: web-no-remote-html
+valid:
+  - |
+    <a href="https://x.example/">x</a>
+  - |
+    <link rel="icon" href={`${base}favicon.svg`} />
+  - |
+    <img src="/a.png" srcset="/a.png 1x, /b.png 2x">
+  - |
+    <img src={faviconHref} alt="see //x.example">
+  - |
+    <svg xmlns="http://www.w3.org/2000/svg"><use href="#a"/></svg>
+  - |
+    <script src="./app.ts"></script>
+  - |
+    <link rel="canonical" href="https://x.example/" />
+  - |
+    <link href="https://x.example/zh/" hreflang="zh" rel=alternate>
+  - |
+    <img data-src="https://x.example/a.png">
+  - |
+    <meta property="og:image" content="https://x.example/a.png">
+invalid:
+
+  - |
+    <link rel="preconnect" href="https://x.example" crossorigin />
+  - |
+    <link
+      href="https://x.example/a.css"
+      rel="stylesheet"
+    />
+  - |
+    <link rel='stylesheet' href='http://x.example/a.css'>
+  - |
+    <link rel=stylesheet href=https://x.example/a.css>
+  - |
+    <link rel="stylesheet" href="//x.example/a.css">
+  - |
+    <LINK REL="STYLESHEET" HREF="HTTPS://X.EXAMPLE/A.CSS">
+  - |
+    <link rel="stylesheet" href={`https://x.example/a.css`} />
+  - |
+    <link rel="stylesheet" href={"https://x.example/a.css"} />
+  - |
+    <link rel="stylesheet" href={ 'https://x.example/a.css' } />
+  - |
+    <link rel="alternate stylesheet" href="https://x.example/a.css">
+  - |
+    <link rel="preload" as="image" imagesrcset="/a.png 1x, https://x.example/b.png 2x">
+  - |
+    <script src="https://x.example/a.js"></script>
+  - |
+    <script is:inline async src="//x.example/a.js"></script>
+  - |
+    <img src="https://x.example/a.png" alt="">
+  - |
+    <img src="/a.png" srcset="/a.png 1x, https://x.example/b.png 2x">
+  - |
+    <img src="/a.png" srcset={`/a.png 1x, //x.example/b.png 2x`}>
+  - |
+    <picture><source srcset="https://x.example/a.webp"></picture>
+  - |
+    <iframe src="https://x.example/"></iframe>
+  - |
+    <video poster="https://x.example/a.png"></video>
+  - |
+    <audio src="https://x.example/a.mp3"></audio>
+  - |
+    <embed src="https://x.example/a">
+  - |
+    <object data="https://x.example/a"></object>
+  - |
+    <svg><image xlink:href="https://x.example/a.svg"/></svg>

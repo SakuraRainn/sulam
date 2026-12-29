@@ -1,0 +1,94 @@
+id: rust-no-println
+valid:
+  - |
+    fn f() {
+        sulam_core::outln!("{x}");
+    }
+  - |
+    fn f() {
+        out!("x");
+    }
+  - |
+    fn f() {
+        eprintln!("x");
+    }
+  - |
+    fn f() {
+        out::println(format_args!("x"));
+    }
+  - |
+    fn f() {
+        let println = 1;
+    }
+  - |
+    fn f() {
+        // println!("x")
+    }
+  - |
+    #[test]
+    fn t() { println!("x"); }
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn f() { println!("x"); }
+    }
+  - |
+    #[cfg(test)]
+    #[allow(dead_code)]
+    mod tests {
+        fn f() { println!("x"); }
+    }
+  - |
+    #[allow(dead_code)]
+    #[cfg(test)]
+    // why
+    #[rustfmt::skip]
+    mod tests {
+        fn f() { println!("x"); }
+    }
+  - |
+    #[cfg(all(test, unix))]
+    mod tests {
+        fn f() { println!("x"); }
+    }
+invalid:
+  - |
+    fn f() {
+        println!("{x}");
+    }
+  - |
+    fn f() {
+        print!("x");
+    }
+  - |
+    fn f() {
+        std::println!("x");
+    }
+  - |
+    fn f() {
+        ::std::print!("x");
+    }
+  - |
+    fn f() {
+        println!(
+            "{}",
+            x
+        );
+    }
+  - |
+    fn f() {
+        tokio::select! { _ = a => println!("x"), }
+    }
+  - |
+    fn f() {
+        match x { Ok(_) => println!("x"), _ => {} }
+    }
+  - |
+    #[cfg(not(test))]
+    mod tests {
+        fn f() { println!("x"); }
+    }
+  - |
+    #[cfg(test)]
+    mod tests {}
+    fn f() { println!("x"); }

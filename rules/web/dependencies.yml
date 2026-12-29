@@ -1,0 +1,20 @@
+id: web-exact-dependency-versions
+language: json
+severity: error
+message: >-
+  Dependencies use exact versions ("7.4.14", not "^7.4.14" or "latest"), so a
+  build does not change by itself and every update is a reviewed change.
+  Source: 7a52d7f
+files:
+  - package.json
+  - "apps/*/package.json"
+rule:
+  kind: pair
+  has:
+    field: value
+    not: {regex: '^"([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?|workspace:[^"]*)"$'}
+  inside:
+    kind: object
+    inside:
+      kind: pair
+      has: {field: key, regex: '^"(dependencies|devDependencies|optionalDependencies|peerDependencies)"$'}

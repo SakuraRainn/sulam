@@ -19,6 +19,7 @@
 
 - 在 `nix develop` 中工作。工具链版本固定。
 - Rust：`cargo test --workspace`、`cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`。
+- 本项目自己的 lint 规则（所有语言）：`rules/check.sh`。说明见 [AGENTS.md](AGENTS.md#7-lint-rules)（英文）。
 - 网页和 wiki：`pnpm install`，然后运行对应包的 `build`。
 - 构建必须可复现：输出中不含时间戳、路径或随机值。
 - 在 Sepolia 上测试，绝不在主网上测试。

@@ -1,0 +1,23 @@
+id: meta-rule-severity
+valid:
+  - |
+    id: a
+    severity: error
+  - |
+    severity: error # always
+    id: a
+invalid:
+  - |
+    id: a
+  - |
+    id: a
+    severity: warning
+  - |
+    id: a
+    severity: "off"
+  - |
+    id: a
+    severity: error
+    ---
+    id: b
+    severity: hint
