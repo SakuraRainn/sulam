@@ -43,6 +43,7 @@ sulam/
 ├── packages/
 │   └── core/              # Rust：共享类型、以太坊基础部件、共用的检查
 ├── docs/                  # proposal/、design/：提案与设计的细节
+├── rules/                 # 本项目自己的 lint 规则（ast-grep），连同 rule-utils/ 和 rule-tests/；由 rules/check.sh 运行
 └── release/               # 可复现构建、Zikaron 签名
 ```
 

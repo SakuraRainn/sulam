@@ -43,6 +43,7 @@ sulam/
 ├── packages/
 │   └── core/              # Rust: shared types, Ethereum building blocks, shared checks
 ├── docs/                  # proposal/, design/: the details of PROPOSAL and DESIGN
+├── rules/                 # the project's own lint rules (ast-grep), with rule-utils/ and rule-tests/; run by rules/check.sh
 └── release/               # reproducible builds, Zikaron signing
 ```
 
