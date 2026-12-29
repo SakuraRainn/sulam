@@ -1,0 +1,61 @@
+id: control-spawn-only-in-eravon
+valid:
+  - |
+    use std::process::{Child, Stdio};
+  - |
+    fn f() {
+        std::process::exit(1);
+    }
+  - |
+    fn f() {
+        self.eravon.run("x");
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn f() { Command::new("x"); }
+    }
+  - |
+    #[cfg(test)]
+    #[allow(dead_code)]
+    mod tests {
+        fn f() { Command::new("x"); }
+    }
+  - |
+    #[allow(dead_code)]
+    #[cfg(test)]
+    // why
+    #[rustfmt::skip]
+    mod tests {
+        fn f() { Command::new("x"); }
+    }
+  - |
+    #[cfg(all(test, unix))]
+    mod tests {
+        fn f() { Command::new("x"); }
+    }
+invalid:
+  - |
+    use std::process::Command;
+  - |
+    use tokio::process::Command as C;
+  - |
+    use std::process::{Command, Stdio};
+  - |
+    use std::{fs, process::{Command, Stdio}};
+  - |
+    pub use tokio::process::Command;
+  - |
+    fn f() {
+        std::process::Command::new("x");
+    }
+  - |
+    fn f() {
+        process::Command::new("x");
+    }
+  - |
+    fn f(c: std::process::Command) {}
+  - |
+    fn f() {
+        Command::new("x");
+    }

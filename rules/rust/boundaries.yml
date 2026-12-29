@@ -1,0 +1,107 @@
+id: control-http-client-only-in-rpc
+language: rust
+severity: error
+message: >-
+  The control server calls out in two places only: rpc.rs (checks the chain
+  id, caps the answer, logs the host and never the URL) and sanctions.rs. A
+  second client had its own, different error texts. Use crate::rpc.
+  Source: a54e725, 4703922
+files:
+  - "server/control/src/**"
+ignores:
+  - "server/control/src/rpc.rs" # Reason: the shared JSON-RPC client
+  - "server/control/src/sanctions.rs" # Reason: downloads the OFAC list, which is not JSON-RPC
+rule:
+  kind: identifier
+  regex: '^ureq$'
+---
+id: control-spawn-only-in-eravon
+language: rust
+severity: error
+message: >-
+  The control server starts programs in two places only: eravon.rs (empty
+  environment, time limit, logs the verb only) and runas.rs. Another place
+  would miss these. Use the Eravon type.
+  Source: 90bbb53, 5f85cfe, 8a77158
+files:
+  - "server/control/src/**"
+ignores:
+  - "server/control/src/eravon.rs" # Reason: runs the eravon command line
+  - "server/control/src/runas.rs" # Reason: starts an admin command again as the sulam user
+rule:
+  any: [{kind: identifier}, {kind: type_identifier}]
+  regex: '^Command$'
+  not: {matches: rust-test-code}
+---
+id: rust-tls-verifier-only-in-tlsconf
+language: rust
+severity: error
+message: >-
+  Only the node's join replaces the TLS certificate check, and it pins the CA
+  from the join token instead. Anywhere else this would turn the check off.
+  Source: 6507769
+files:
+  - "server/*/src/**"
+ignores:
+  - "server/node/src/tlsconf.rs" # Reason: the verifier that pins the CA of the join token
+  - "server/*/src/**/tests.rs" # Reason: unit tests, compiled only under cfg(test)
+  - "server/node/src/tests_g6.rs" # Reason: a test, compiled only under cfg(test)
+  - "server/node/src/testutil.rs" # Reason: test helpers, compiled only under cfg(test)
+rule:
+  any:
+    - kind: identifier
+    - kind: type_identifier
+    - kind: field_identifier
+  regex: '^(ServerCertVerifier|dangerous|disable_verification)$'
+  not: {matches: rust-test-code}
+---
+id: node-core-no-io
+language: rust
+severity: error
+message: >-
+  core.rs of the node has no I/O and no clock: run.rs hands it answers,
+  counters and the time. So data caps hold, and are tested, with the control
+  server down. Do the I/O in run.rs.
+  Source: da6dc30
+files:
+  - "server/node/src/core.rs"
+rule:
+  any: [{kind: identifier}, {kind: type_identifier}]
+  regex: '^(tokio|hyper|hyper_util|rustls|tokio_rustls|instant_acme|fs|fsutil|SystemTime|Instant|TcpStream|TcpListener|UdpSocket|UnixStream|UnixListener|Command)$'
+  not: {matches: rust-test-code}
+---
+# Not seen: another name for the module (`use std::fs as f; f::write(…)`).
+id: rust-no-plain-file-write
+language: rust
+severity: error
+message: >-
+  fs::write and File::create make a file other users can read, and a crash
+  leaves half of it. Use the crate's own writer (control: util::write_private,
+  node and installer: fsutil), which sets the mode and renames into place.
+  Source: be7576b, 6507769, bacf3fe
+files:
+  - "server/*/src/**"
+ignores:
+  - "server/installer/src/download/record.rs" # Reason: public chain data for zikaron, in a private work folder that is deleted after the check
+  - "server/*/src/**/tests.rs" # Reason: unit tests, compiled only under cfg(test)
+  - "server/node/src/tests_g6.rs" # Reason: a test, compiled only under cfg(test)
+  - "server/node/src/testutil.rs" # Reason: test helpers, compiled only under cfg(test)
+rule:
+  any:
+    - kind: scoped_identifier
+      all:
+        - has: {field: path, regex: '^(\w+::)*fs$'}
+        - has: {field: name, regex: '^write$'}
+    - kind: scoped_identifier
+      all:
+        - has: {field: path, regex: '^(\w+::)*File$'}
+        - has: {field: name, regex: '^(create|create_new)$'}
+    - kind: identifier
+      regex: '^write$'
+      any:
+        - inside: {kind: use_list, inside: {kind: scoped_use_list, has: {field: path, regex: '^(\w+::)*fs$'}}}
+        - inside:
+            kind: use_as_clause
+            field: path
+            inside: {kind: use_list, inside: {kind: scoped_use_list, has: {field: path, regex: '^(\w+::)*fs$'}}}
+  not: {matches: rust-test-code}
