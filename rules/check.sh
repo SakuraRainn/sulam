@@ -6,7 +6,8 @@
 #
 # It runs every step, says which ones failed, and exits with 1 if any did:
 #   1. ast-grep test: the rules against their tests in rule-tests/.
-#   2. ast-grep scan: the repository against the rules.
+#   2. ast-grep scan: the repository against the rules. A suppression that turns
+#      off nothing, or names a rule that does not exist, fails too.
 #   3. Suppressions: each "ast-grep-ignore" names its rules, and none names a
 #      meta- rule. The scan cannot check this alone: a bare one at the top of
 #      a file or at the end of a line also turns off the rule that would
@@ -102,7 +103,7 @@ step() {
 }
 
 step "rule tests" ast-grep test --skip-snapshot-tests
-step "scan" ast-grep scan
+step "scan" ast-grep scan --error=unused-suppression
 step "suppressions" suppressions
 step "a test for every rule" pairs
 
