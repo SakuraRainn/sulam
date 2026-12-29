@@ -5,7 +5,7 @@ English | [中文](wiki.zh.md)
 Part of [DESIGN.md](../../DESIGN.md).
 
 - Static site under `/wiki/` of the [project site](site.md), in English and Chinese from the start.
-- What Sulam is, how to run a service (an install guide), how to verify one, and how to buy and get a refund (a buyer guide).
+- What Sulam is, how to run a service (an install guide for Sepolia, and a page on what mainnet still needs), how to verify one, and how to buy and get a refund (a buyer guide).
 - Templates: acceptable use policy, terms (3-day refund), legal-request guide.
 - The level-2 audit checklist for guilds.
 - The conformance page links to [sulam-check](check.md), published under `check/` in the same site.
