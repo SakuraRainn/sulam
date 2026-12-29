@@ -57,3 +57,12 @@ Rules for every agent (and person) that works in this repository.
 1. One writer per file at a time. Before editing a file another agent may be changing, check with it.
 2. Every agent works in its own git worktree and branch, whether it was delegated or started by the user. The main checkout (`/home/sakurarainn/workspace/sulam`) stays on `main` and is used only to merge. A delegated task also gets a written spec.
 3. Its result is reviewed against PROPOSAL and DESIGN before it is merged.
+
+## 7. Lint rules
+
+1. ast-grep checks the boundaries a machine can decide: `rules/` holds the rules, `rule-utils/` shared matchers, `rule-tests/` one test file per rule with valid and invalid code.
+2. Before every commit that changes code or rules, run in `nix develop`: `ast-grep test --skip-snapshot-tests && ast-grep scan`. Both must pass.
+3. **The ratchet.** When a refactor, a fix or a review finds a boundary broken, or a way around one, and a machine can decide it without false alarms, add a rule and its tests in the same branch. The message says why and ends with `Source: <short commit hash or #number>`.
+4. A real exception is written down, never worked around: an entry in the rule's `ignores:` with `# Reason: <why>` on the same line, or for one place in a file, `// Reason: <why>` above `// ast-grep-ignore: <rule id>`. If exceptions pile up, the rule is wrong: change it.
+5. Do not remove or loosen a rule only to make the scan pass. Say in the commit why the boundary moved. A rule that guards a guarantee (G1–G10) also needs the user's yes.
+6. Questions of design and taste stay in review. They do not become rules.
