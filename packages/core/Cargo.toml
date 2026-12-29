@@ -1,6 +1,6 @@
 [package]
 name = "sulam-core"
-description = "Chain client and shared types (docs/design/core.md)"
+description = "Shared types, Ethereum building blocks and shared checks (docs/design/core.md)"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

@@ -41,7 +41,7 @@ sulam/
 ├── contracts/
 │   └── split/             # sulam-split 及其工厂
 ├── packages/
-│   └── core/              # Rust：链客户端、共享类型
+│   └── core/              # Rust：共享类型、以太坊基础部件、共用的检查
 ├── docs/                  # proposal/、design/：提案与设计的细节
 └── release/               # 可复现构建、Zikaron 签名
 ```

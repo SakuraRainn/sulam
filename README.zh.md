@@ -20,7 +20,7 @@
 | `server/control` | 控制服务器 | Rust |
 | `server/node` | sulam-node | Rust |
 | `server/installer` | `sulam install` | Rust |
-| `packages/core` | 链客户端、共享类型 | Rust |
+| `packages/core` | 共享类型、以太坊基础部件、共用的检查 | Rust |
 | `contracts/split` | sulam-split 及其工厂 | Solidity（Foundry） |
 | `release` | 可复现构建、Zikaron 签名 | |
 

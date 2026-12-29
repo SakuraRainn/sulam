@@ -1,4 +1,4 @@
-//! Sulam core: chain client and shared types (docs/design/core.md).
+//! Sulam core: shared types, Ethereum building blocks and shared checks (docs/design/core.md).
 
 pub mod eth;
 pub mod judges;

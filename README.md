@@ -20,7 +20,7 @@ Open-source software for running a transparent proxy subscription service: escro
 | `server/control` | Control server | Rust |
 | `server/node` | sulam-node | Rust |
 | `server/installer` | `sulam install` | Rust |
-| `packages/core` | Chain client, shared types | Rust |
+| `packages/core` | Shared types, Ethereum building blocks, shared checks | Rust |
 | `contracts/split` | sulam-split and its factory | Solidity (Foundry) |
 | `release` | Reproducible builds, Zikaron signing | |
 

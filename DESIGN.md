@@ -41,7 +41,7 @@ sulam/
 ├── contracts/
 │   └── split/             # sulam-split and its factory
 ├── packages/
-│   └── core/              # Rust: chain client, shared types
+│   └── core/              # Rust: shared types, Ethereum building blocks, shared checks
 ├── docs/                  # proposal/, design/: the details of PROPOSAL and DESIGN
 └── release/               # reproducible builds, Zikaron signing
 ```
