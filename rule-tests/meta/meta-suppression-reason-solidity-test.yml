@@ -1,0 +1,31 @@
+id: meta-suppression-reason-solidity
+valid:
+  - |
+    // Reason: a test server
+    // ast-grep-ignore: some-rule
+    contract A {}
+  - |
+    // Reason: a test server,
+    // which never leaves this machine
+    // ast-grep-ignore: some-rule
+    contract A {}
+  - |
+    // an ordinary comment
+    contract A {}
+invalid:
+  - |
+    // ast-grep-ignore: some-rule
+    contract A {}
+  - |
+    // Reason: a test server
+    // ast-grep-ignore
+    contract A {}
+  - |
+    // Reason:
+    // ast-grep-ignore: some-rule
+    contract A {}
+  - |
+    // Reason: about other code
+    contract A {}
+    // ast-grep-ignore: some-rule
+    contract A {}
