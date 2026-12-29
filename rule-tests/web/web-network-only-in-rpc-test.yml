@@ -1,0 +1,38 @@
+id: web-network-only-in-rpc
+valid:
+  - |
+    this.fetchImpl(u);
+  - |
+    rpc.call(u);
+  - |
+    const s = "fetch(";
+  - |
+    // fetch(u)
+  - |
+    type F = typeof fetch;
+invalid:
+  - |
+    fetch(u);
+  - |
+    await fetch(
+      u,
+      { method: "POST" },
+    );
+  - |
+    const f = fetch;
+  - |
+    globalThis.fetch(u);
+  - |
+    window.fetch(u);
+  - |
+    self.fetch(u);
+  - |
+    new XMLHttpRequest();
+  - |
+    new window.WebSocket(u);
+  - |
+    new EventSource(u);
+  - |
+    navigator.sendBeacon(u);
+  - |
+    const f: typeof fetch = fetch;

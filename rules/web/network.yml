@@ -1,0 +1,61 @@
+id: web-network-only-in-rpc
+language: typescript
+severity: error
+message: >-
+  Pages talk to the network in one place only, apps/check/src/core/rpc.ts: no
+  credentials, no referrer, only the endpoints the visitor sees. Any other
+  call could tell a third party who reads the page.
+  Source: 2a64cb0, 535acb7
+files:
+  - "apps/*/src/**"
+ignores:
+  - "apps/check/src/core/rpc.ts" # Reason: the one place that calls the network
+rule:
+  any:
+    - kind: identifier
+      regex: '^(fetch|XMLHttpRequest|WebSocket|EventSource)$'
+      not: {inside: {kind: type_query}}
+    - kind: member_expression
+      all:
+        - has: {field: object, regex: '^(globalThis|window|self)$'}
+        - has: {field: property, regex: '^(fetch|XMLHttpRequest|WebSocket|EventSource)$'}
+    - kind: property_identifier
+      regex: '^sendBeacon$'
+---
+# The same for .mjs files and for <script> in Astro files.
+id: web-network-only-in-rpc-js
+language: javascript
+severity: error
+message: >-
+  Pages talk to the network in one place only, apps/check/src/core/rpc.ts: no
+  credentials, no referrer, only the endpoints the visitor sees. Any other
+  call could tell a third party who reads the page.
+  Source: 2a64cb0, 535acb7
+files:
+  - "apps/*/src/**"
+rule:
+  any:
+    - kind: identifier
+      regex: '^(fetch|XMLHttpRequest|WebSocket|EventSource)$'
+    - kind: member_expression
+      all:
+        - has: {field: object, regex: '^(globalThis|window|self)$'}
+        - has: {field: property, regex: '^(fetch|XMLHttpRequest|WebSocket|EventSource)$'}
+    - kind: property_identifier
+      regex: '^sendBeacon$'
+---
+id: web-no-remote-css
+language: css
+severity: error
+message: >-
+  Style sheets load nothing from another site: a font from Google told Google
+  who reads the wiki. Use system fonts and files of this repository.
+  Source: 535acb7
+files:
+  - "apps/*/src/**"
+rule:
+  any:
+    - kind: import_statement
+      regex: '^@import\s+(url\(\s*)?["'']?\s*(?i:https?:)?//'
+    - kind: call_expression
+      regex: '^(?i:url)\(\s*["'']?\s*(?i:https?:)?//'

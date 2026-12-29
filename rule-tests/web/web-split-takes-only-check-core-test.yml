@@ -1,0 +1,48 @@
+id: web-split-takes-only-check-core
+valid:
+  - |
+    import { a } from '../core/plan.ts';
+  - |
+    import { a } from './render.ts';
+  - |
+    import { a } from '../../../check/src/core/abi.ts';
+  - |
+    import type { A } from '../../../check/src/core/chains.ts';
+  - |
+    import '../../../check/src/styles/check.css';
+invalid:
+  - |
+    import { a } from '../../../check/src/scripts/render.ts';
+  - |
+    import { a } from "../../../check/src/scripts/render.ts";
+  - |
+    import type { A } from '../../../check/src/scripts/render.ts';
+  - |
+    import '../../../check/src/scripts/render.ts';
+  - |
+    import * as a from '../../../check/src/scripts/render.ts';
+  - |
+    import {
+      a,
+      type B,
+    } from '../../../check/src/scripts/render.ts';
+  - |
+    export { a as b } from '../../../check/src/scripts/render.ts';
+  - |
+    export * from '../../../check/src/scripts/render.ts';
+  - |
+    const a = await import('../../../check/src/scripts/render.ts');
+  - |
+    const a = await import(`../../../check/src/scripts/render.ts`);
+  - |
+    const a = require('../../../check/src/scripts/render.ts');
+  - |
+    import { a } from '../../../check/src/cli.ts';
+  - |
+    import { a } from '../../../check/src/core/../scripts/app.ts';
+  - |
+    import { a } from '../../../check/test/fixtures/words.ts';
+  - |
+    import { a } from '../../../wiki/src/lib/paths';
+  - |
+    import { a } from '@sulam/check';

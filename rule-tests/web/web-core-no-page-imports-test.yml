@@ -1,0 +1,64 @@
+id: web-core-no-page-imports
+valid:
+  - |
+    import { a } from './abi.ts';
+  - |
+    import { a } from '../../../check/src/core/abi.ts';
+  - |
+    import { a } from '@noble/hashes/sha3.js';
+  - |
+    import { a } from '../abi.ts';
+  - |
+    import { a } from './clip.ts';
+  - |
+    const s = '../scripts/app.ts';
+  - |
+    const s = f('node:fs');
+invalid:
+  - |
+    import { a } from '../scripts/app.ts';
+  - |
+    import { a } from "../scripts/app.ts";
+  - |
+    import type { A } from '../scripts/app.ts';
+  - |
+    import '../scripts/app.ts';
+  - |
+    import * as a from '../scripts/app.ts';
+  - |
+    import {
+      a,
+      type B,
+    } from '../scripts/app.ts';
+  - |
+    export { a as b } from '../scripts/app.ts';
+  - |
+    export * from '../scripts/app.ts';
+  - |
+    const a = await import('../scripts/app.ts');
+  - |
+    const a = await import(`../scripts/app.ts`);
+  - |
+    const a = require('../scripts/app.ts');
+  - |
+    import { a } from './../components/X.astro';
+  - |
+    import { a } from '../pages/index.astro';
+  - |
+    import { a } from '../layouts/A.astro';
+  - |
+    import { a } from '../styles/a.css';
+  - |
+    import { a } from '../../../check/src/scripts/render.ts';
+  - |
+    import { a } from '../cli.ts';
+  - |
+    import { a } from 'node:fs';
+  - |
+    import { a } from 'fs/promises';
+  - |
+    import { a } from 'astro:content';
+  - |
+    import { a } from 'astro/config';
+  - |
+    import { a } from 'astro';
