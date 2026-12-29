@@ -8,6 +8,10 @@ valid:
     const s = "fetch(";
   - |
     // fetch(u)
+  - |
+    cache["fetch"];
+  - |
+    window["location"];
 invalid:
   - |
     fetch(u);
@@ -32,3 +36,19 @@ invalid:
     new EventSource(u);
   - |
     navigator.sendBeacon(u);
+  - |
+    window["fetch"](u);
+  - |
+    globalThis['fetch'](u);
+  - |
+    self[`fetch`](u);
+  - |
+    window?.['fetch'](u);
+  - |
+    window?.fetch(u);
+  - |
+    new window["WebSocket"](u);
+  - |
+    navigator["sendBeacon"](u);
+  - |
+    navigator?.['sendBeacon'](u);

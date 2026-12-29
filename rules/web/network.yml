@@ -1,3 +1,6 @@
+# Not seen: code between the `---` lines of an Astro file (it runs at build
+# time), .tsx files, `const { fetch } = window`, a name put together at run
+# time, and a library that makes the calls (axios).
 id: web-network-only-in-rpc
 language: typescript
 severity: error
@@ -17,10 +20,16 @@ rule:
       not: {inside: {kind: type_query}}
     - kind: member_expression
       all:
-        - has: {field: object, regex: '^(globalThis|window|self)$'}
+        - has: {field: object, regex: '^\(*(globalThis|window|self)(\s+as\s[^)]*)?\)*$'}
         - has: {field: property, regex: '^(fetch|XMLHttpRequest|WebSocket|EventSource)$'}
+    - kind: subscript_expression
+      all:
+        - has: {field: object, regex: '^\(*(globalThis|window|self)(\s+as\s[^)]*)?\)*$'}
+        - has: {field: index, regex: '^["''`](fetch|XMLHttpRequest|WebSocket|EventSource)["''`]$'}
     - kind: property_identifier
       regex: '^sendBeacon$'
+    - kind: subscript_expression
+      has: {field: index, regex: '^["''`]sendBeacon["''`]$'}
 ---
 # The same for .mjs files and for <script> in Astro files.
 id: web-network-only-in-rpc-js
@@ -39,10 +48,16 @@ rule:
       regex: '^(fetch|XMLHttpRequest|WebSocket|EventSource)$'
     - kind: member_expression
       all:
-        - has: {field: object, regex: '^(globalThis|window|self)$'}
+        - has: {field: object, regex: '^\(*(globalThis|window|self)(\s+as\s[^)]*)?\)*$'}
         - has: {field: property, regex: '^(fetch|XMLHttpRequest|WebSocket|EventSource)$'}
+    - kind: subscript_expression
+      all:
+        - has: {field: object, regex: '^\(*(globalThis|window|self)(\s+as\s[^)]*)?\)*$'}
+        - has: {field: index, regex: '^["''`](fetch|XMLHttpRequest|WebSocket|EventSource)["''`]$'}
     - kind: property_identifier
       regex: '^sendBeacon$'
+    - kind: subscript_expression
+      has: {field: index, regex: '^["''`]sendBeacon["''`]$'}
 ---
 id: web-no-remote-css
 language: css

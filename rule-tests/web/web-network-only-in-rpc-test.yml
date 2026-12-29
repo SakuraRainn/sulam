@@ -10,6 +10,10 @@ valid:
     // fetch(u)
   - |
     type F = typeof fetch;
+  - |
+    cache["fetch"];
+  - |
+    window["location"];
 invalid:
   - |
     fetch(u);
@@ -36,3 +40,23 @@ invalid:
     navigator.sendBeacon(u);
   - |
     const f: typeof fetch = fetch;
+  - |
+    window["fetch"](u);
+  - |
+    globalThis['fetch'](u);
+  - |
+    self[`fetch`](u);
+  - |
+    window?.['fetch'](u);
+  - |
+    window?.fetch(u);
+  - |
+    new window["WebSocket"](u);
+  - |
+    navigator["sendBeacon"](u);
+  - |
+    navigator?.['sendBeacon'](u);
+  - |
+    (window as any)["fetch"](u);
+  - |
+    (globalThis as any).fetch(u);
