@@ -1,3 +1,4 @@
+# Not seen: another HTTP client (hyper_util's; the crate uses hyper as a server).
 id: control-http-client-only-in-rpc
 language: rust
 severity: error
@@ -33,6 +34,8 @@ rule:
   regex: '^Command$'
   not: {matches: rust-test-code}
 ---
+# Not seen: the switches of other TLS clients (danger_accept_invalid_certs of
+# reqwest; it is not used).
 id: rust-tls-verifier-only-in-tlsconf
 language: rust
 severity: error
@@ -70,7 +73,9 @@ rule:
   regex: '^(tokio|hyper|hyper_util|rustls|tokio_rustls|instant_acme|fs|fsutil|SystemTime|Instant|TcpStream|TcpListener|UdpSocket|UnixStream|UnixListener|Command)$'
   not: {matches: rust-test-code}
 ---
-# Not seen: another name for the module (`use std::fs as f; f::write(…)`).
+# Not seen: another name for the module (`use std::fs as f; f::write(…)`),
+# and OpenOptions or File::options without a private mode: some uses are right,
+# such as /dev/tty.
 id: rust-no-plain-file-write
 language: rust
 severity: error

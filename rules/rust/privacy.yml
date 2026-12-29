@@ -1,4 +1,5 @@
-# Not seen: a whole accept() result kept in a variable and its `.1` read later.
+# Not seen: a whole accept() result kept in a variable and its `.1` read later,
+# and an address taken from a header (x-forwarded-for, x-real-ip, forwarded).
 id: rust-no-peer-address
 language: rust
 severity: error
@@ -9,6 +10,7 @@ message: >-
   Source: 3f5cbf9
 files:
   - "server/*/src/**"
+  - "packages/core/src/**"
 ignores:
   - "server/*/src/**/tests.rs" # Reason: unit tests, compiled only under cfg(test)
   - "server/node/src/tests_g6.rs" # Reason: a test, compiled only under cfg(test)
@@ -50,6 +52,8 @@ rule:
       regex: '^[\w:]*select!(?s:.)*\(\s*(mut\s+)?\w+\s*,\s*(mut\s+)?(\w{2,}|[a-z])\s*\)\s*\)?\s*=\s*[\w.]+\.accept\s*\(\s*\)'
   not: {matches: rust-test-code}
 ---
+# Not seen: such an impl in another crate, for a type that wraps Secret; for
+# Secret itself the compiler refuses it there.
 id: rust-secret-no-display
 language: rust
 severity: error

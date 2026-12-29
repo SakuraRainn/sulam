@@ -16,6 +16,8 @@ rule:
   regex: '^(println|print)$'
   not: {matches: rust-test-code}
 ---
+# Not seen: a logging library (tracing, log; no crate here calls one), and eprintln! in
+# packages/core, which has no filter of its own.
 id: rust-log-only-in-log-rs
 language: rust
 severity: error
