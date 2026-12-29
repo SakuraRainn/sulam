@@ -1,5 +1,7 @@
-# ast-grep reads the text after "ast-grep-ignore:" as rule names, so the reason
-# cannot be in the same comment.
+# ast-grep reads the text after the colon of a suppression as rule names, so the
+# reason cannot be in the same comment.
+# A bare suppression at the top of a file or at the end of a line, and one that
+# names a meta- rule, also turns these rules off. rules/check.sh refuses those.
 id: meta-suppression-reason-rust
 language: rust
 severity: error

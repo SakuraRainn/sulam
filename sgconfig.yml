@@ -1,5 +1,5 @@
 # ast-grep: the project's own lint rules. How they work: AGENTS.md, "Lint rules".
-# Run in `nix develop`: ast-grep test --skip-snapshot-tests && ast-grep scan
+# Run in `nix develop`: rules/check.sh
 ruleDirs:
   - rules
 utilDirs:
