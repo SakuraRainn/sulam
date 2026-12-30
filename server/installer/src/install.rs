@@ -16,7 +16,7 @@ use crate::preflight::Role;
 use crate::runner::Runner;
 use crate::seller;
 use crate::service;
-use crate::state::{State, Step};
+use crate::state::{HandStep, State, Step};
 use crate::system;
 use crate::term::{Term, Tty};
 use crate::tls;
@@ -336,6 +336,7 @@ pub fn run_with<E: Into<Stop>>(
     // Services whose program step 1 replaced, in this run or one that
     // stopped before restarting them, and that reapply did not restart.
     system::restart::pending(&mut ctx)?;
+    reopen_stale(&mut ctx)?;
     // `eravon.log_index`, before anything below reads the chain.
     if Step::for_role(ctx.state.role()).contains(&Step::SellerKey)
         && ctx.state.is_done(Step::SellerKey)
@@ -454,6 +455,33 @@ fn reopen_why(state: &State, config: &Config) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Plans whose offers take no order any more ([`State::stale`]): off sale at
+/// once, before anything is asked, and steps 9–11 again, where step 9 signs
+/// them again (`crate::seller::resign`). After step 1, which moves Eravon.
+/// Not during a hand-back: it does this itself.
+fn reopen_stale(ctx: &mut Ctx) -> Result<(), String> {
+    let s = &ctx.state;
+    let handing = s
+        .hand_back
+        .as_ref()
+        .is_some_and(|h| !h.is_done(HandStep::Open));
+    let waits = s.stale_plans(&ctx.config);
+    if waits.is_empty() || handing || s.seller.plans_wait || !s.is_done(Step::Plan) {
+        return Ok(());
+    }
+    if service::take_off_sale(ctx)? {
+        sulam_core::outln!(
+            "Off sale until they are signed again: {}.",
+            waits.join(", ")
+        );
+    }
+    sulam_core::outln!("Plans have to be signed again: running steps 9–11 again.");
+    for s in REOPENED {
+        ctx.state.unmark_done(s);
+    }
+    ctx.save()
 }
 
 /// Steps 10 and 11 again when a setting of sulam.toml that step 10 writes
@@ -800,6 +828,9 @@ mod tests {
                 open_window_secs: Some(172_800),
                 expiry: None,
                 revoked: false,
+                contract: None,
+                key: None,
+                earlier: vec![],
             })
             .collect();
         state.seller.for_sale = Some(ids.iter().map(|s| s.to_string()).collect());

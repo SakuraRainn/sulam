@@ -798,6 +798,9 @@ pub(crate) fn publish(
         open_window_secs: None,
         expiry: None,
         revoked: false,
+        contract: ctx.state.contract().map(String::from),
+        key: ctx.state.seller.address.clone(),
+        earlier: vec![],
     };
     ctx.state.seller.plans.push(rec.clone());
     if let Some(d) = deposit_of(&out, super::token_address(ctx)) {
@@ -1292,6 +1295,9 @@ price = "5"
             open_window_secs: None,
             expiry: None,
             revoked: false,
+            contract: None,
+            key: None,
+            earlier: vec![],
         }
     }
 

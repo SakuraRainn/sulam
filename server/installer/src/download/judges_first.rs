@@ -26,12 +26,7 @@ use crate::install::Ctx;
 use crate::paths;
 use crate::secret;
 use crate::seller::{self, Session, said};
-
-use super::upgrade::below;
-
-/// The first Eravon version on the current contract (`STANDARD_TABLE` in
-/// its crates/eravon-literals/src/constants.rs). Checked at every new pin.
-const NEW_CONTRACT: &str = "0.1.6.1";
+use crate::state::{NEW_CONTRACT, below};
 
 /// Checks the judges with the `program` about to replace Eravon `from`, and
 /// asks when one is not ready. Nothing to ask: no plan on sale, or both
@@ -193,6 +188,9 @@ mod tests {
             open_window_secs: None,
             expiry: None,
             revoked,
+            contract: None,
+            key: None,
+            earlier: vec![],
         }
     }
 

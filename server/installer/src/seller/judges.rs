@@ -736,6 +736,9 @@ mod tests {
             open_window_secs: Some(172_800),
             expiry: None,
             revoked,
+            contract: None,
+            key: None,
+            earlier: vec![],
         }
     }
 

@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 
 use crate::install::Ctx;
 use crate::paths;
-use crate::state::HandStep;
+use crate::state::{HandStep, below};
 use crate::system::units;
 
 /// The Eravon versions whose data root no older version may open again. A
@@ -176,16 +176,6 @@ fn agree(ctx: &mut Ctx, to: &str) -> Result<(), String> {
 /// A data root with anything in it.
 fn is_home(data: &Path) -> bool {
     fs::read_dir(data).is_ok_and(|mut d| d.next().is_some())
-}
-
-/// `a` is an older version than `b`, number by number ("0.1.4" < "0.1.5").
-/// A version that does not read as numbers counts as older.
-pub(super) fn below(a: &str, b: &str) -> bool {
-    let nums = |v: &str| -> Option<Vec<u64>> { v.split('.').map(|x| x.parse().ok()).collect() };
-    match (nums(a), nums(b)) {
-        (Some(x), Some(y)) => x < y,
-        _ => true,
-    }
 }
 
 /// `<data root>.<from>-backup-<YYYYMMDD-HHMMSS>` next to the data root

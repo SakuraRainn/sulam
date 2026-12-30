@@ -428,6 +428,44 @@ pub struct PublishedPlan {
     /// was reached (step 9 reads it when it changes a limit).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub revoked: bool,
+    /// The Eravon contract the offer was signed for, by the first Eravon
+    /// version on it ([`State::contract`]). `None`: the one before
+    /// [`NEW_CONTRACT`], as every installer up to 0.0.3 published.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract: Option<String>,
+    /// The seller key that signed the offer. `None`: not recorded (0.0.3
+    /// and before); then Eravon is asked (seller/resign.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The offers this plan had before it was signed again. Orders on them
+    /// still belong to the plan.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<EarlierOffer>,
+}
+
+/// An offer of a plan that a newer one replaced (seller/resign.rs).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EarlierOffer {
+    pub terms_hash: String,
+    /// It was still on the board when last looked at: Eravon leaves one up
+    /// while a paid order on it has to open.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub up: bool,
+}
+
+/// The first Eravon version on the current contract (`STANDARD_TABLE` in
+/// its crates/eravon-literals/src/constants.rs). Checked at every new pin.
+pub const NEW_CONTRACT: &str = "0.1.6.1";
+
+/// `a` is an older version than `b`, number by number ("0.1.4" < "0.1.5").
+/// A version that does not read as numbers counts as older.
+pub(crate) fn below(a: &str, b: &str) -> bool {
+    let nums = |v: &str| -> Option<Vec<u64>> { v.split('.').map(|x| x.parse().ok()).collect() };
+    match (nums(a), nums(b)) {
+        (Some(x), Some(y)) => x < y,
+        _ => true,
+    }
 }
 
 impl Seller {
@@ -484,6 +522,9 @@ impl Seller {
                     open_window_secs: None,
                     expiry: None,
                     revoked: false,
+                    contract: None,
+                    key: None,
+                    earlier: vec![],
                 });
             }
             // The old draft id is the product just moved.
@@ -687,6 +728,34 @@ impl State {
         Token::from_name(&self.currency).expect("checked in load")
     }
 
+    /// The contract the installed Eravon opens new orders on:
+    /// [`NEW_CONTRACT`], or `None` for the one before it (or when no version
+    /// is recorded).
+    pub fn contract(&self) -> Option<&'static str> {
+        let v = &self.components.get("eravon")?.version;
+        (!below(v, NEW_CONTRACT)).then_some(NEW_CONTRACT)
+    }
+
+    /// Whether the published plan's offer takes no order any more: it was
+    /// signed for an earlier contract, or by a key the seller changed away
+    /// from. It is not sold until it is signed again.
+    pub fn stale(&self, rec: &PublishedPlan) -> bool {
+        let moved = self.contract().is_some() && rec.contract.as_deref() != self.contract();
+        let rekeyed = match (&rec.key, &self.seller.address) {
+            (Some(k), Some(now)) => !k.eq_ignore_ascii_case(now),
+            _ => false,
+        };
+        !rec.revoked && (moved || rekeyed)
+    }
+
+    /// The ids of sulam.toml's plans that are [`State::stale`], in order.
+    pub fn stale_plans(&self, config: &Config) -> Vec<String> {
+        let plans = config.plans().into_iter().map(|p| p.id);
+        plans
+            .filter(|id| self.seller.published(id).is_some_and(|r| self.stale(r)))
+            .collect()
+    }
+
     /// The programs installed from local builds (`--binaries`), by name.
     pub fn local_builds(&self) -> Vec<&str> {
         self.components
@@ -723,7 +792,7 @@ impl State {
             return true;
         }
         let plans = config.plans();
-        let file: Vec<String> = plans.iter().map(|p| p.id.clone()).collect();
+        let mut file: Vec<String> = plans.iter().map(|p| p.id.clone()).collect();
         if file.iter().any(|id| self.seller.published(id).is_none()) {
             return true;
         }
@@ -740,6 +809,9 @@ impl State {
             .for_sale
             .clone()
             .unwrap_or_else(|| self.seller.plans.iter().map(|p| p.id.clone()).collect());
+        // One that waits to be signed again is kept off sale.
+        let waits = self.stale_plans(config);
+        file.retain(|id| !waits.contains(id));
         written != file
     }
 
@@ -752,7 +824,7 @@ impl State {
         config.plans().iter().any(|p| {
             self.seller
                 .published(&p.id)
-                .is_some_and(|d| d.open_window_secs.is_none())
+                .is_some_and(|d| d.open_window_secs.is_none() && !self.stale(d))
         })
     }
 

@@ -971,8 +971,15 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
     }
     let dir = ctx.root.path(paths::ETC_CONTROL);
     fsutil::ensure_dir(&dir, 0o755).map_err(|e| format!("{}: {e}", dir.display()))?;
+    save_control(ctx, &config)?;
+    sulam_core::outln!("  control config: {}", paths::CONTROL_CONFIG);
+    Ok(())
+}
+
+/// Writes the control config, readable by its own user and root only.
+fn save_control(ctx: &mut Ctx, config: &Value) -> Result<(), String> {
     let path = ctx.root.path(paths::CONTROL_CONFIG);
-    let mut text = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
+    let mut text = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
     text.push('\n');
     fsutil::write_atomic(&path, text.as_bytes(), 0o640)
         .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -980,7 +987,6 @@ fn write_config(ctx: &mut Ctx, domain: &str, rpc_urls: &[String]) -> Result<(), 
         .ok_or_else(|| format!("the {} user does not exist (step 2)", system::USER))?;
     std::os::unix::fs::chown(&path, None, Some(gid))
         .map_err(|e| format!("chown {}: {e}", path.display()))?;
-    sulam_core::outln!("  control config: {}", paths::CONTROL_CONFIG);
     Ok(())
 }
 
@@ -1025,13 +1031,49 @@ fn control_plans(ctx: &Ctx) -> Result<Vec<Value>, String> {
 }
 
 /// The plans of sulam.toml the control config sells: none while they wait
-/// for the hand-back (`Seller::plans_wait`).
+/// for the hand-back (`Seller::plans_wait`), and none that waits to be
+/// signed again: the shop hands out no link that takes no order.
 fn for_sale(ctx: &Ctx) -> Vec<crate::config::Plan> {
     if ctx.state.seller.plans_wait {
-        Vec::new()
-    } else {
-        ctx.config.plans()
+        return Vec::new();
     }
+    let waits = ctx.state.stale_plans(&ctx.config);
+    let mut plans = ctx.config.plans();
+    plans.retain(|p| !waits.contains(&p.id));
+    plans
+}
+
+/// Takes the plans that wait to be signed again off sale in the control
+/// config as it stands, and restarts a running control server: after step 1
+/// moved Eravon to a new contract, before anything is asked. Only their
+/// `for_sale` changes, so orders under them go on. Answers whether any was
+/// on sale.
+pub fn take_off_sale(ctx: &mut Ctx) -> Result<bool, String> {
+    let waits = ctx.state.stale_plans(&ctx.config);
+    let path = ctx.root.path(paths::CONTROL_CONFIG);
+    if waits.is_empty() || ctx.runner.is_dry() || !path.exists() {
+        return Ok(false);
+    }
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut v: Value =
+        serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut any = false;
+    for p in v["plans"].as_array_mut().into_iter().flatten() {
+        let id = p["id"].as_str().unwrap_or_default();
+        // Absent means for sale (server/control/src/config.rs).
+        if waits.iter().any(|w| w == id) && p["for_sale"] != Value::Bool(false) {
+            p["for_sale"] = json!(false);
+            any = true;
+        }
+    }
+    if any {
+        save_control(ctx, &v)?;
+        ctx.state.seller.for_sale = Some(for_sale(ctx).into_iter().map(|p| p.id).collect());
+        ctx.save()?;
+        ctx.runner
+            .run_ok("systemctl", &["try-restart", unit::ERAVON, unit::CONTROL])?;
+    }
+    Ok(any)
 }
 
 /// One plan of the control config, its price shown in `symbol`.
@@ -1048,7 +1090,10 @@ fn control_plan(done: &PublishedPlan, for_sale: bool, symbol: &str) -> Result<Va
         "days": p.days,
         "price": format!("{} {symbol}", p.price),
         "link": done.link,
-        "terms_hashes": [done.terms_hash],
+        // The offers it had before too: orders on them go on.
+        "terms_hashes": std::iter::once(&done.terms_hash)
+            .chain(done.earlier.iter().map(|e| &e.terms_hash))
+            .collect::<Vec<_>>(),
         "for_sale": for_sale,
     });
     // The published offer's open window (step 9): the control server keeps
@@ -1349,6 +1394,9 @@ mod tests {
             open_window_secs: Some(172_800),
             expiry: None,
             revoked: false,
+            contract: None,
+            key: None,
+            earlier: vec![],
         }];
         s
     }
@@ -2483,6 +2531,9 @@ price = "5"
             open_window_secs: Some(172_800),
             expiry: None,
             revoked: false,
+            contract: None,
+            key: None,
+            earlier: vec![],
         };
         ctx.state.seller.plans = vec![rec("p50", 50, 1), rec("p1", 1, 2), rec("p100", 100, 3)];
         // p100 was published before step 7 set 2 days; p50's window was
@@ -2675,6 +2726,9 @@ price = "5"
                     open_window_secs: Some(172_800),
                     expiry: None,
                     revoked: false,
+                    contract: None,
+                    key: None,
+                    earlier: vec![],
                 }
             })
             .collect();
@@ -2766,6 +2820,88 @@ price = "5"
             .iter()
             .filter(|c| c.starts_with(&format!("{verb} ")))
             .count()
+    }
+
+    /// `state` with Eravon `version` installed by step 1.
+    fn on_eravon(mut state: State, version: &str) -> State {
+        state.components.insert(
+            "eravon".into(),
+            crate::state::Installed {
+                version: version.into(),
+                download_sha256: "aa".into(),
+                sha256: "aa".into(),
+                local: false,
+            },
+        );
+        state
+    }
+
+    /// Step 1 moved a 0.0.3 shop to the new contract: the plans leave the
+    /// sale at once, and nothing else in the file changes (settings put
+    /// there by hand, the plan's offer, its orders' terms hash).
+    #[test]
+    fn plans_of_the_earlier_contract_go_off_sale_in_the_config_as_it_stands() {
+        let t = TestDir::new("off-sale");
+        let toml = format!("{TWO_PLANS}{RPC}");
+        let root = t.root();
+        std::fs::create_dir_all(root.path(paths::ETC_CONTROL)).unwrap();
+        let written = json!({"import_apps": ["x"], "plans": [
+            {"id": "p100", "link": "eravon://open?e=p100", "terms_hashes": ["0xp100"], "for_sale": true},
+            {"id": "p1", "link": "eravon://open?e=p1", "terms_hashes": ["0xp1"]},
+            {"id": "p9", "link": "eravon://open?e=p9", "terms_hashes": ["0xp9"], "for_sale": false},
+        ]});
+        let path = root.path(paths::CONTROL_CONFIG);
+        std::fs::write(&path, written.to_string()).unwrap();
+        let run = |state: State| {
+            let mut r = runner();
+            let mut ctx = Ctx::for_test(&root, state, &mut r);
+            ctx.config = crate::config::Config::parse(&toml).unwrap();
+            let any = take_off_sale(&mut ctx).unwrap();
+            let state = ctx.state.clone();
+            (any, r.calls.clone(), state)
+        };
+        let old = on_eravon(finished(&t, &toml, &["p100", "p1", "p9"]), "0.1.5");
+        assert!(!run(old.clone()).0, "nothing moved yet");
+        let (any, calls, state) = run(on_eravon(old, "0.1.7"));
+        assert!(any);
+        let restart = format!("systemctl try-restart {} {}", unit::ERAVON, unit::CONTROL);
+        assert!(calls.contains(&restart), "{calls:?}");
+        assert_eq!(state.seller.for_sale, Some(vec![]));
+        let mut want = written;
+        want["plans"][0]["for_sale"] = json!(false);
+        want["plans"][1]["for_sale"] = json!(false);
+        assert_eq!(control_config(&t), want);
+        // Cut off after this: a rerun finds it done and restarts nothing.
+        let (any, calls, _) = run(state);
+        assert!(!any && !calls.iter().any(|c| c.contains("restart")));
+    }
+
+    /// A plan signed again keeps its orders: the control server's own
+    /// loader finds it by the old terms hash and by the new one.
+    #[test]
+    fn a_plan_is_known_by_the_terms_of_its_earlier_offers_too() {
+        let t = TestDir::new("earlier-terms");
+        let (res, _, _) = run_in(
+            &t,
+            Role::All,
+            404,
+            r#"{"ok":true,"rows":[],"count":0}"#,
+            runner(),
+            |ctx| {
+                three_published(ctx);
+                ctx.state.seller.plans[2].earlier = vec![crate::state::EarlierOffer {
+                    terms_hash: "0x0a".into(),
+                    up: true,
+                }];
+            },
+        );
+        res.unwrap();
+        let path = t.root().path(paths::CONTROL_CONFIG);
+        let cfg = sulam_control::config::Config::load(&path).unwrap();
+        for terms in ["0x03", "0x0a"] {
+            assert_eq!(cfg.plan_by_terms(terms).unwrap().id, "p100");
+        }
+        assert_eq!(cfg.plan("p100").unwrap().link, "eravon://open?e=L3");
     }
 
     #[test]

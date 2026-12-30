@@ -164,6 +164,9 @@ fn rec(id: &str) -> PublishedPlan {
         open_window_secs: Some(172_800),
         expiry: Some(LATER),
         revoked: false,
+        contract: None,
+        key: None,
+        earlier: vec![],
     }
 }
 
