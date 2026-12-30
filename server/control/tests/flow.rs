@@ -643,6 +643,194 @@ async fn rejected_order_expired_revoked_or_cancelled_ends() {
     }
 }
 
+/// An order bound to its receipt that has not been paid in full, then its
+/// plan's offer revoked with `balance` of the buyer's money in the order.
+/// Nothing is sent before the test ticks.
+async fn revoked_unopened(
+    name: &str,
+    send: bool,
+    status_before: OrderStatus,
+    balance: &str,
+) -> (Env, std::sync::Arc<App>) {
+    let env = Env::new(name, send);
+    env.order_ready(BUYER);
+    if status_before == OrderStatus::AwaitingPayment {
+        env.watch("short", "");
+    } else {
+        // Paid and cleared, but Eravon does not open it.
+        env.answer(
+            &format!("seller-watch@{ORDER_ID}@send"),
+            &watch_answer("price-stale", ""),
+            0,
+        );
+    }
+    let app = env.open();
+    let c = checkout(&app).await;
+    call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(status(&app).await, status_before);
+    watch_revoked(&env, "", balance);
+    // What Eravon answers when it is let send: the refund, once.
+    let mut v = watch_answer("revoked", "expire");
+    v["expireTx"] = json!("0xe7");
+    v["balance"] = json!(balance);
+    env.answer(&format!("seller-watch@{ORDER_ID}@send"), &v, 0);
+    (env, app)
+}
+
+/// `seller-watch --id` reads `revoked` with this `expireTx` and balance.
+fn watch_revoked(env: &Env, expire_tx: &str, balance: &str) {
+    let mut v = watch_answer("revoked", "");
+    v["expireTx"] = json!(expire_tx);
+    v["balance"] = json!(balance);
+    env.answer(&format!("seller-watch@{ORDER_ID}"), &v, 0);
+}
+
+/// `seller-watch … --send true` runs after the first `skip` calls.
+fn watch_sends(env: &Env, skip: usize) -> usize {
+    env.calls()
+        .lines()
+        .skip(skip)
+        .filter(|l| l.starts_with("seller-watch") && l.contains("--send true"))
+        .count()
+}
+
+#[tokio::test]
+async fn a_revoked_order_with_money_is_refunded_once() {
+    for (name, before, balance) in [
+        // Part paid, then the plan was retired.
+        ("rev-short", OrderStatus::AwaitingPayment, "2000000"),
+        // Paid in full, never screened.
+        ("rev-paid", OrderStatus::AwaitingPayment, "5000000"),
+        ("rev-cleared", OrderStatus::Cleared, "5000000"),
+    ] {
+        let (env, app) = revoked_unopened(name, true, before, balance).await;
+        let n = env.calls().lines().count();
+        orders::tick_all(&app).await;
+        let o = app.read(|d| d.orders[ORDER_ID].clone()).await;
+        assert_eq!(o.status, OrderStatus::Ended, "{name}");
+        assert_eq!(o.refund_tx.as_deref(), Some("0xe7"), "{name}");
+        assert_eq!(o.eravon_state, "revoked");
+        assert_eq!((o.buyer_key, o.buyer_payout), (None, None));
+        assert_eq!(watch_sends(&env, n), 1, "{name}: {}", env.calls());
+        assert!(app.read(|d| d.credentials.is_empty()).await);
+        // Ended: nothing is sent again.
+        orders::tick_all(&app).await;
+        assert_eq!(watch_sends(&env, n), 1, "{name}");
+    }
+}
+
+/// A run cut off after the send: Eravon knows the transaction.
+#[tokio::test]
+async fn a_revoked_order_already_refunded_sends_nothing() {
+    let (env, app) =
+        revoked_unopened("rev-done", true, OrderStatus::AwaitingPayment, "5000000").await;
+    watch_revoked(&env, "0xe5", "5000000");
+    let n = env.calls().lines().count();
+    orders::tick_all(&app).await;
+    let o = app.read(|d| d.orders[ORDER_ID].clone()).await;
+    assert_eq!(o.status, OrderStatus::Ended);
+    assert_eq!(o.refund_tx.as_deref(), Some("0xe5"));
+    assert_eq!(watch_sends(&env, n), 0, "{}", env.calls());
+}
+
+/// A revoked order with nothing in it is watched until its opening window is
+/// over, so money the buyer sends after the plan was retired still goes
+/// back; then it ends, and it is not watched any more.
+#[tokio::test]
+async fn an_empty_revoked_order_is_watched_until_its_window_is_over() {
+    for late in [true, false] {
+        let (env, app) =
+            revoked_unopened("rev-empty", true, OrderStatus::AwaitingPayment, "0").await;
+        let n = env.calls().lines().count();
+        env.clock.set(T0 + 3 * 86_400 - 60);
+        orders::tick_all(&app).await;
+        assert_eq!(status(&app).await, OrderStatus::AwaitingPayment);
+        assert_eq!(watch_sends(&env, n), 0, "{}", env.calls());
+        if late {
+            watch_revoked(&env, "", "5000000");
+        }
+        let n = env.calls().lines().count();
+        env.clock.set(T0 + 3 * 86_400 + 60);
+        orders::tick_all(&app).await;
+        let o = app.read(|d| d.orders[ORDER_ID].clone()).await;
+        assert_eq!(o.status, OrderStatus::Ended);
+        assert_eq!(o.refund_tx.as_deref(), late.then_some("0xe7"));
+        assert_eq!(watch_sends(&env, n), usize::from(late));
+        let n = env.calls().lines().count();
+        orders::tick_all(&app).await;
+        let again = env.calls();
+        assert!(
+            !again.lines().skip(n).any(|l| l.contains(ORDER_ID)),
+            "an ended order is not watched: {again}"
+        );
+    }
+}
+
+/// A refund that could not be sent keeps the order, and is tried again.
+#[tokio::test]
+async fn a_revoked_order_keeps_waiting_until_its_refund_is_sent() {
+    for before in [OrderStatus::AwaitingPayment, OrderStatus::Cleared] {
+        let (env, app) = revoked_unopened("rev-retry", true, before, "5000000").await;
+        let send = format!("seller-watch@{ORDER_ID}@send");
+        // Refused by the command line (no gas, an endpoint down).
+        env.answer(
+            &send,
+            &json!({"ok": false, "error": "E_RPC", "layer": "rpc"}),
+            1,
+        );
+        orders::tick_all(&app).await;
+        assert_eq!(status(&app).await, before, "not ended with the money there");
+        // Refused with the order's state beside it: the note says why.
+        let mut v = watch_answer("revoked", "");
+        v["balance"] = json!("5000000");
+        env.answer(
+            &send,
+            &undone_answer(v, "E_V_UNCONFIRMED", "0xe7 sent, waiting"),
+            1,
+        );
+        orders::tick_all(&app).await;
+        let o = app.read(|d| d.orders[ORDER_ID].clone()).await;
+        assert_eq!(o.status, before);
+        assert_eq!(o.note.to_string(), "E_V_DOWN/E_V_UNCONFIRMED");
+        // Answered, but nothing sent yet.
+        let mut v = watch_answer("revoked", "");
+        v["balance"] = json!("5000000");
+        env.answer(&send, &v, 0);
+        orders::tick_all(&app).await;
+        let o = app.read(|d| d.orders[ORDER_ID].clone()).await;
+        assert_eq!(o.status, before);
+        assert_eq!(o.note.to_string(), "refund_not_sent");
+        // Sent.
+        v["expireTx"] = json!("0xe7");
+        env.answer(&send, &v, 0);
+        orders::tick_all(&app).await;
+        let o = app.read(|d| d.orders[ORDER_ID].clone()).await;
+        assert_eq!(o.status, OrderStatus::Ended);
+        assert_eq!(o.refund_tx.as_deref(), Some("0xe7"));
+    }
+}
+
+#[tokio::test]
+async fn a_revoked_order_waits_while_sending_is_off() {
+    let (env, app) =
+        revoked_unopened("rev-off", false, OrderStatus::AwaitingPayment, "5000000").await;
+    orders::tick_all(&app).await;
+    let o = app.read(|d| d.orders[ORDER_ID].clone()).await;
+    assert_eq!(o.status, OrderStatus::AwaitingPayment);
+    assert_eq!(o.note.to_string(), "sending_off");
+    assert_eq!(watch_sends(&env, 0), 0);
+    sulam_control::admin::run(&app, sulam_control::admin::Cmd::Send { on: Some(true) }).await;
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Ended);
+    assert_eq!(watch_sends(&env, 0), 1);
+}
+
 #[tokio::test]
 async fn operator_approves_a_flagged_order() {
     let env = Env::new("approve", true);
