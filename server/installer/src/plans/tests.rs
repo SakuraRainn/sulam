@@ -52,7 +52,8 @@ const QUEUE: &str = r#"{"ok": true, "judges": {"checked_at": 1, "judges": [
     {"label": "Ann", "address": "0x44", "kind": "judge", "result": "pass", "failed": [], "not_checked": []},
     {"label": "G", "address": "0x55", "kind": "guild", "result": "fail", "failed": ["no usable quote"], "not_checked": []}],
   "needs_resign": [{"label": "Ann", "address": "0x44", "products": ["x"], "plans": ["p1"],
-                    "fix": "Retire each plan and add it again under a new id."}]}}"#;
+                    "fix": "Retire each plan and add it again under a new id."}]},
+  "log_services": {"orders_read": false, "warning": "No log service answers Eravon."}}"#;
 
 /// A later order's answers in the control server, as `sulam-control
 /// orders` prints them.
@@ -358,6 +359,10 @@ fn list_shows_each_plan_its_state_expiry_and_running_orders() {
         assert!(!line("p100").contains("needs_resign"));
         assert!(
             text.contains("Judge check: guild 0x55 (G): fail: no usable quote"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Log services: No log service answers Eravon."),
             "{text}"
         );
         assert!(

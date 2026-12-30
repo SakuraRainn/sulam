@@ -276,6 +276,8 @@ pub struct Eravon {
     /// The seller-key helper's socket (`eravon.helper_socket`): every run
     /// goes there, and this process has no passcode.
     helper: Option<PathBuf>,
+    /// Whether the log services answer (`log_services.rs`).
+    pub log_services: crate::log_services::LogServices,
 }
 
 /// The code of a step or request refused because the server is stopping.
@@ -483,6 +485,7 @@ impl Eravon {
             }
         }
         Ok(Eravon {
+            log_services: crate::log_services::LogServices::default(),
             helper,
             send: AtomicBool::new(cfg.send),
             passcode,
@@ -554,7 +557,14 @@ impl Eravon {
         } else {
             self.exec(&job).await?
         };
-        answer(verb, raw)
+        self.read(verb, raw)
+    }
+
+    /// [`answer`], noting whether the log services gave their logs.
+    fn read(&self, verb: &str, raw: Raw) -> Result<Value, EravonError> {
+        let r = answer(verb, raw);
+        self.log_services.note(self.clock.now(), verb, &r);
+        r
     }
 
     /// Whether every run goes through the seller-key helper
@@ -1009,7 +1019,7 @@ impl Eravon {
             .await?;
         // An unconfirmed claim stays an error: the order is delivered only
         // once the chain shows it.
-        sent_or(answer("seller-claim", raw), EravonError::landed)
+        sent_or(self.read("seller-claim", raw), EravonError::landed)
     }
 
     /// `seller-refund --instance <addr>`: the seller's unilateral full refund.

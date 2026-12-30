@@ -151,6 +151,7 @@ pub async fn run(app: &App, cmd: Cmd) -> Value {
                 "auto_open": app.open_check.status(),
                 "auto_relist": app.open_check.relist_status(),
                 "judges": app.judge_check.status(&app.cfg),
+                "log_services": app.eravon.log_services.status(now),
                 "deposits": app.deposit_check.status(&app.cfg),
                 "offers_expiring": app.cfg.offers_expiring(now),
                 "orders": list,

@@ -13,6 +13,7 @@ pub mod http;
 pub mod import;
 pub mod judges;
 pub mod log;
+pub mod log_services;
 pub mod mgmt;
 pub mod note;
 pub mod opening;

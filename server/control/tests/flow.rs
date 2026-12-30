@@ -1510,6 +1510,35 @@ async fn queued(app: &sulam_control::app::App) -> Vec<Value> {
     q["orders"].as_array().unwrap().clone()
 }
 
+/// The queue says when Eravon's order list has no log service, by host only,
+/// and stops saying it after a good read. The other fields stay.
+#[tokio::test]
+async fn the_queue_warns_while_no_log_service_answers() {
+    use sulam_control::admin::{Cmd, run};
+    let env = Env::new("log-services", true);
+    let app = env.open();
+    let good = json!({"ok": true, "rows": [], "count": 0});
+    env.answer("seller-order-list", &good, 0);
+    orders::tick_all(&app).await;
+    let before = run(&app, Cmd::Queue).await;
+    assert_eq!(before["log_services"], json!({"orders_read": true}));
+    let down = json!({"ok": false, "reason": "E_V_DOWN", "downToken": "E_CHAIN_LOG_INDEX",
+        "detail": "x:https://a.example/TOKEN HTTP 500"});
+    env.answer("seller-order-list", &down, 4);
+    orders::tick_all(&app).await;
+    let q = run(&app, Cmd::Queue).await;
+    let l = &q["log_services"];
+    assert_eq!(l["orders_read"], false);
+    assert_eq!(l["failed"]["hosts"], json!(["https://a.example"]));
+    assert!(!q.to_string().contains("TOKEN"), "{q}");
+    let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    assert_eq!(keys(&q), keys(&before));
+    env.answer("seller-order-list", &good, 0);
+    orders::tick_all(&app).await;
+    let q = run(&app, Cmd::Queue).await;
+    assert_eq!(q["log_services"], json!({"orders_read": true}));
+}
+
 /// A refund sent but not waited for (`receipt.waited` false) does not end
 /// the order (E4 of the 2026-12-18 review): it keeps the last state read
 /// and ends once the chain says `refunded`.

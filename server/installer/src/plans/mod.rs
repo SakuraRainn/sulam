@@ -689,6 +689,7 @@ pub fn list(ctx: &mut Ctx) -> Result<Vec<String>, String> {
     }
     match &judges {
         Ok(j) => {
+            out.extend(j.log_services.iter().map(|w| format!("Log services: {w}")));
             out.extend(j.failing.iter().map(|l| format!("Judge check: {l}")));
             if !j.resign.is_empty() {
                 out.push(format!("To sign a plan's offers again: {}", j.fix));
@@ -775,6 +776,10 @@ struct Judges {
     /// judge's old document (`needs_resign`).
     resign: Vec<(String, String)>,
     fix: String,
+    /// The same answer's warning about the log services Eravon asks
+    /// (`log_services`, server/control/src/log_services.rs), if any: hosts
+    /// only.
+    log_services: Option<String>,
 }
 
 fn judge_check(ctx: &mut Ctx) -> Result<Judges, String> {
@@ -839,6 +844,7 @@ fn judge_check(ctx: &mut Ctx) -> Result<Judges, String> {
         failing,
         resign,
         fix,
+        log_services: v["log_services"]["warning"].as_str().map(String::from),
     })
 }
 
