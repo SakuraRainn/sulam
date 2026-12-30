@@ -674,6 +674,28 @@ impl Eravon {
             .await
     }
 
+    /// `seller-fund-check --token <address>`: what Eravon may draw from the
+    /// seller key for deposits, and what the key holds, in the token's
+    /// smallest units (CLI-SCHEMA.md:1315). Reads only; gives way to the
+    /// order flow.
+    pub async fn funds(&self, token: &str) -> Result<crate::deposits::Funds, EravonError> {
+        let verb = "seller-fund-check";
+        let v = self.run_as(verb, &[arg("--token", token)], true).await?;
+        // A decimal string up to 2^256 - 1 (an unlimited allowance): past
+        // u128 it counts as the most a u128 holds.
+        let units = |k: &str| {
+            v.get(k)
+                .and_then(Value::as_str)
+                .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+                .map(|t| t.parse().unwrap_or(u128::MAX))
+                .ok_or_else(|| EravonError::BadAnswer(format!("{verb}: no {k}")))
+        };
+        Ok(crate::deposits::Funds {
+            allowance: units("allowance")?,
+            balance: units("balance")?,
+        })
+    }
+
     /// The helper's delivery folders (by the SHA-256 of their order id), or
     /// `None` without a helper. Takes no turn: it runs no `eravon`.
     pub async fn helper_deliveries(&self) -> Result<Option<Vec<String>>, EravonError> {

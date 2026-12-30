@@ -41,6 +41,20 @@ impl Probe for Quiet {
     fn pause(&mut self) {}
 }
 
+/// What `seller-fund-setup` answers for the new key before sending, in the
+/// shape seen on Sepolia (Eravon 0.1.5).
+fn fund(allowance: u64, calls: bool) -> String {
+    let calls = if calls {
+        json!([{"data": "0x095ea7b3", "from": NEW, "to": "0xt"}])
+    } else {
+        json!([])
+    };
+    json!({"ok": true, "agreement": "agreed", "allowance": allowance.to_string(),
+        "available": allowance.to_string(), "balance": "26000000", "bound": true,
+        "calls": calls, "fund": NEW, "sent": false, "why": "…"})
+    .to_string()
+}
+
 struct Shop {
     w: World,
 }
@@ -116,6 +130,8 @@ impl Shop {
             r#"{"ok":true,"changed":true,"wrongCount":0}"#,
             0,
         );
+        // Set already unless a test says otherwise ([`Shop::allowance_missing`]).
+        f.answer("seller-fund-setup", &fund(25_000_000, false), 0);
         f.answer(
             "seller-payout-show",
             &json!({"ok": true, "key": NEW, "payout": SPLIT, "payoutOwn": false}).to_string(),
@@ -149,6 +165,18 @@ impl Shop {
                 "termsHash": "0x01", "expiry": 4_000_000_000u64,
                 "stored": "", "storedWhy": "no buyer key"})
             .to_string(),
+            0,
+        );
+    }
+
+    /// The new key has no allowance yet: call `n` of `seller-fund-setup`
+    /// lists one transaction, and a send lands.
+    fn allowance_missing(&self, n: u32) {
+        let f = &self.w.fake;
+        f.answer(&format!("seller-fund-setup.{n}"), &fund(0, true), 0);
+        f.answer(
+            "seller-fund-setup@send",
+            &json!({"ok": true, "allowance": "0", "fund": NEW, "txs": ["0xcc"]}).to_string(),
             0,
         );
     }
@@ -302,6 +330,7 @@ fn a_hand_back_runs_every_step_in_order_and_opens_the_shop() {
             "seller-wallet-former-move",
             "seller-payout-set",
             "seller-vault-passcode",
+            "seller-fund-setup",
             "seller-payout-show",
             "seller-candidate-list",
             "seller-product-new",
@@ -360,7 +389,7 @@ fn a_hand_back_runs_every_step_in_order_and_opens_the_shop() {
     let hb = ran.state.hand_back.as_ref().unwrap();
     assert_eq!(hb.old.as_deref(), Some(SELLER));
     assert_eq!(hb.new.as_deref(), Some(NEW));
-    assert_eq!(hb.done.len(), 8);
+    assert_eq!(hb.done.len(), 9);
     // Plan p100 published once, under the new key, and for sale.
     assert!(!ran.state.seller.plans_wait);
     assert_eq!(ran.state.seller.plans.len(), 1);
@@ -749,7 +778,7 @@ fn the_shop_opens_only_after_the_plans_are_published() {
     assert!(!ran.state.seller.plans_wait);
 }
 
-/// Review E2: before hand-back 7 publishes a plan, the payout address in
+/// Review E2: before hand-back 8 publishes a plan, the payout address in
 /// force is read back; if it is not the split, nothing is published and
 /// the payout is not set by this step.
 #[test]
@@ -767,10 +796,151 @@ fn plans_wait_when_the_payout_is_not_the_split() {
     let before = shop.calls_of("seller-payout-set").len();
     let ran = hand_back(&shop, st, &["y"], true);
     let e = ran.res.unwrap_err();
-    assert!(e.contains("Hand-back 7"), "{e}");
+    assert!(e.contains("Hand-back 8"), "{e}");
     assert!(e.contains("seller key itself"), "{e}");
     assert!(shop.calls_of("seller-product-publish").is_empty());
     assert!(shop.calls_of("seller-product-new").is_empty());
     assert_eq!(shop.calls_of("seller-payout-set").len(), before);
     assert!(ran.state.seller.plans_wait);
+}
+
+/// Seen on Sepolia with 0.0.3: the hand-back moved the token to the new key
+/// but never let Eravon draw it, so no buyer could pay. The allowance is
+/// asked for on the terminal, sent for the new key after the token moved and
+/// before the first plan is published, and not sent again by a rerun.
+#[test]
+fn the_new_key_gets_the_allowance_before_the_first_publish() {
+    let shop = Shop::new("hb-allow");
+    shop.allowance_missing(1);
+    let mut answers = ALL_YES.to_vec();
+    answers.push("y");
+    let ran = hand_back(&shop, shop.state(), &answers, true);
+    ran.res.unwrap();
+    let calls = shop.w.fake.calls();
+    let at = |what: &str| {
+        calls
+            .iter()
+            .position(|c| c.starts_with(what))
+            .unwrap_or_else(|| panic!("{what} not in {calls:?}"))
+    };
+    let setups = shop.calls_of("seller-fund-setup");
+    assert_eq!(setups.len(), 2, "{setups:?}");
+    for c in &setups {
+        assert!(c.contains(&format!("--address {NEW} ")), "{c}");
+        assert!(c.contains("--amount 25000000"), "{c}");
+    }
+    assert!(!setups[0].contains("--send") && setups[1].ends_with("--send true"));
+    let sent = calls.iter().position(|c| *c == setups[1]).unwrap();
+    let moved = calls
+        .iter()
+        .rposition(|c| c.starts_with("seller-wallet-former-move "))
+        .unwrap();
+    assert!(
+        moved < sent && sent < at("seller-product-new "),
+        "{calls:?}"
+    );
+    assert!(
+        ran.asked
+            .iter()
+            .any(|a| a.contains("Send the vault allowance?")),
+        "{:?}",
+        ran.asked
+    );
+
+    let before = calls.len();
+    hand_back(&shop, ran.state, &[], true).res.unwrap();
+    assert_eq!(shop.w.fake.calls().len(), before);
+}
+
+/// A no sends nothing and is asked again by a rerun; nothing is published
+/// meanwhile, and the shop stays closed.
+#[test]
+fn a_no_to_the_allowance_sends_nothing_and_a_rerun_asks_again() {
+    let shop = Shop::new("hb-allow-no");
+    shop.allowance_missing(1);
+    shop.allowance_missing(2);
+    let mut answers = ALL_YES.to_vec();
+    *answers.last_mut().unwrap() = "n";
+    let ran = hand_back(&shop, shop.state(), &answers, true);
+    let e = ran.res.unwrap_err();
+    assert!(
+        e.contains("Hand-back 7") && e.contains("nothing sent"),
+        "{e}"
+    );
+    assert_eq!(shop.calls_of("seller-fund-setup").len(), 1);
+    assert!(shop.calls_of("seller-product-new").is_empty());
+    assert!(ran.state.unattended);
+
+    let ran = hand_back(&shop, ran.state, &["y", "y"], true);
+    ran.res.unwrap();
+    let setups = shop.calls_of("seller-fund-setup");
+    assert_eq!(setups.len(), 3, "{setups:?}");
+    assert!(setups[2].ends_with("--send true"));
+}
+
+/// A cut after the send and before its record: Eravon lists nothing more,
+/// so nothing is asked or sent again.
+#[test]
+fn an_allowance_already_there_is_not_asked_or_sent() {
+    let shop = Shop::new("hb-allow-there");
+    let ran = hand_back(&shop, shop.state(), ALL_YES, true);
+    ran.res.unwrap();
+    let setups = shop.calls_of("seller-fund-setup");
+    assert_eq!(setups.len(), 1, "{setups:?}");
+    assert!(!setups[0].contains("--send"));
+    assert!(!ran.asked.iter().any(|a| a.contains("allowance")));
+}
+
+/// A state as 0.0.3 wrote it, with these hand-back steps done.
+fn from_0_0_3(shop: &Shop, done: Value) -> State {
+    let mut v = serde_json::to_value(shop.state()).unwrap();
+    v["hand_back"] = json!({"done": done, "old": SELLER, "new": NEW});
+    serde_json::from_value(v).unwrap()
+}
+
+#[test]
+fn a_hand_back_cut_off_under_0_0_3_gets_the_allowance_when_continued() {
+    let shop = Shop::new("hb-allow-cut");
+    shop.allowance_missing(1);
+    let st = from_0_0_3(
+        &shop,
+        json!(["root", "rotate", "confirm", "move", "payout", "lock"]),
+    );
+    let ran = hand_back(&shop, st, &["y", "y"], true);
+    ran.res.unwrap();
+    assert_eq!(shop.calls_of("seller-fund-setup").len(), 2);
+    assert!(shop.calls_of("seller-vault-rotate").is_empty());
+    assert!(ran.state.hand_back.unwrap().is_done(HandStep::Allow));
+}
+
+/// A hand-back 0.0.3 finished: run again, it only sets the allowance, and
+/// the control server is not stopped, as no later step would start it.
+#[test]
+fn a_hand_back_finished_under_0_0_3_sets_the_allowance_and_stops_nothing() {
+    let shop = Shop::new("hb-allow-finished");
+    shop.allowance_missing(1);
+    shop.allowance_missing(2);
+    let mut st = from_0_0_3(
+        &shop,
+        json!([
+            "root", "rotate", "confirm", "move", "payout", "lock", "plans", "open"
+        ]),
+    );
+    st.unattended = false;
+    st.seller.address = Some(NEW.into());
+    let ran = hand_back(&shop, st, &["n"], true);
+    let e = ran.res.unwrap_err();
+    assert!(!e.contains("stays stopped"), "{e}");
+    let again = hand_back(&shop, ran.state, &["y"], true);
+    again.res.unwrap();
+    for c in ran.calls.iter().chain(&again.calls) {
+        assert!(!c.contains("systemctl"), "{c}");
+    }
+    assert!(
+        shop.w
+            .fake
+            .calls()
+            .iter()
+            .all(|c| c.starts_with("seller-fund-setup ")),
+    );
 }

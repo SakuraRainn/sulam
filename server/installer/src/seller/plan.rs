@@ -146,7 +146,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     publish_plans(ctx, false, INSTALL_AGAIN)
 }
 
-/// The plans of `sulam hand-back` (its step 7): those of sulam.toml not
+/// The plans of `sulam hand-back` (its step 8): those of sulam.toml not
 /// published yet, each after its own yes on the terminal, whatever
 /// `install.confirm_transactions` says. Each is recorded as soon as it is
 /// published, so a rerun does not publish it again.
@@ -788,6 +788,9 @@ pub(crate) fn publish(
         revoked: false,
     };
     ctx.state.seller.plans.push(rec.clone());
+    if let Some(d) = deposit_of(&out, super::token_address(ctx)) {
+        ctx.state.seller.deposits.insert(p.id.clone(), d);
+    }
     ctx.state.seller.drafts.remove(&p.id);
     ctx.save()?;
     // Recorded as published first: a failed read is retried on the next
@@ -807,6 +810,19 @@ pub(crate) fn publish(
         expired_note(&p.id);
     }
     Ok(())
+}
+
+/// The largest deposit among the plan's judges in `token`, from the `fees`
+/// of a `seller-product-publish` answer: one row per judge and token, with
+/// `deposit` in the token's smallest units, or `why` when Eravon could not
+/// price it (v0.1.5 crates/eravon-cli/src/seller/goods.rs `fee_out`).
+fn deposit_of(out: &Value, token: &str) -> Option<u64> {
+    out["fees"]
+        .as_array()?
+        .iter()
+        .filter(|f| str_of(f, "token").eq_ignore_ascii_case(token))
+        .filter_map(|f| str_of(f, "deposit").parse().ok())
+        .max()
 }
 
 /// Shows plan `p` as it will be published (Eravon product `product`, when
@@ -1111,6 +1127,31 @@ price = "5"
         judges(w);
         answers_for(w, 1);
         answers_for(w, 2);
+    }
+
+    /// The largest priced deposit in the shop's token, whatever else the
+    /// answer holds.
+    #[test]
+    fn the_largest_deposit_of_the_plans_judges_is_recorded() {
+        let w = World::new("plan-deposit", true);
+        answers(&w);
+        let token = sulam_core::Token::Usdc.address(sulam_core::Network::Sepolia);
+        w.fake.answer(
+            "seller-product-publish@send.1",
+            &serde_json::json!({"ok": true, "sent": true, "link": "eravon://open?e=L1",
+            "termsHash": "0x01", "fees": [
+                {"candidate": "0xa", "token": token.to_lowercase(), "deposit": "50000"},
+                {"candidate": "0xb", "token": token, "deposit": "70000"},
+                {"candidate": "0xc", "token": "0xother", "deposit": "90000"},
+                {"candidate": "0xd", "token": token, "why": {"name": "E_X"}},
+            ]})
+            .to_string(),
+            0,
+        );
+        let (res, state, _) = run_on(&w, w.state(true), ONE_PLAN, &["yes"]);
+        res.unwrap();
+        assert_eq!(state.seller.deposits.get("p100"), Some(&70_000));
+        assert_eq!(state.seller.largest_deposit(), Some(70_000));
     }
 
     #[test]

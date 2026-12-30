@@ -72,7 +72,20 @@
 //!    wrong (`E_VAULT_PASSCODE`, one wrong try counted; change it again).
 //!    Then `/root/sulam-recovery-words.txt` is deleted: its words no
 //!    longer open anything.
-//! 7. **Publish the plans.** An unattended install published none at step
+//! 7. **Let Eravon draw the deposits.** The allowance of step 7 of the
+//!    install belongs to the old key: an ERC-20 allowance is the giving
+//!    address's (../eravon v0.1.5 base/docs/eravon-standard-v1.md §7a), and
+//!    the rotation sets none for the new key (crates/eravon-cli/src/
+//!    vaultverbs/rotate.rs:1817 `fund_new` stops when the seller key is its
+//!    own vault, `ways.own`). Without it every `buyer-open` is refused and
+//!    nobody can buy. After a yes, `seller-fund-setup --address <new>`
+//!    sets it, as step 7 does (`seller::opening::allow`; the amount is
+//!    `[vault] allowance`); already there, nothing is sent. It comes after
+//!    step 6, which settles which passcode opens the vault, and before any
+//!    plan is published. A state from 0.0.3 has no record of this step, so
+//!    the next run does it, also when that hand-back had finished; the
+//!    control server is then left running.
+//! 8. **Publish the plans.** An unattended install published none at step
 //!    9 (`Seller::plans_wait`): no offer that can take payment is signed by
 //!    the key whoever ran it had. Each plan of sulam.toml not published yet
 //!    is published now, under the new key, after its own yes on the
@@ -81,7 +94,7 @@
 //!    plan is published already and nothing is sent. First the payout
 //!    address in force is read back (`seller::split::recheck`): if it is
 //!    not the split, nothing is published.
-//! 8. **Open the shop.** The new seller address goes into the install
+//! 9. **Open the shop.** The new seller address goes into the install
 //!    state, the unattended mark is cleared, the control config is written
 //!    again without `not_open` and with the plans for sale, the control
 //!    server restarts with the new passcode, and sending is turned on
@@ -122,23 +135,25 @@ fn title(s: HandStep) -> &'static str {
         HandStep::Move => "Hand-back 4 (Move what the old key holds)",
         HandStep::Payout => "Hand-back 5 (Set the payout again)",
         HandStep::Lock => "Hand-back 6 (New vault passcode)",
-        HandStep::Plans => "Hand-back 7 (Publish the plans)",
-        HandStep::Open => "Hand-back 8 (Open the shop)",
+        HandStep::Allow => "Hand-back 7 (Let Eravon draw the deposits)",
+        HandStep::Plans => "Hand-back 8 (Publish the plans)",
+        HandStep::Open => "Hand-back 9 (Open the shop)",
     }
 }
 
-const STEPS: [HandStep; 8] = [
+const STEPS: [HandStep; 9] = [
     HandStep::Root,
     HandStep::Rotate,
     HandStep::Confirm,
     HandStep::Move,
     HandStep::Payout,
     HandStep::Lock,
+    HandStep::Allow,
     HandStep::Plans,
     HandStep::Open,
 ];
 
-/// What comes from outside the install state: the real probe of step 8
+/// What comes from outside the install state: the real probe of step 9
 /// and `SUDO_USER`. Tests give their own.
 pub struct Outside<'a> {
     pub probe: &'a mut dyn Probe,
@@ -214,6 +229,9 @@ pub fn run_on(ctx: &mut Ctx, out: &mut Outside) -> Result<(), String> {
          see. Run it to the end now: until the rotation is done, whoever holds the old \
          key can rotate it to a key of their own, and that cannot be undone."
     );
+    // A finished hand-back of 0.0.3 lacks step 7 only: the shop is open and
+    // stays so, as nothing after it would start the control server again.
+    let was_open = hand(ctx).is_done(HandStep::Open);
     let mut stopped = false;
     for step in STEPS {
         if hand(ctx).is_done(step) {
@@ -221,8 +239,8 @@ pub fn run_on(ctx: &mut Ctx, out: &mut Outside) -> Result<(), String> {
             continue;
         }
         sulam_core::outln!("{}", title(step));
-        if !stopped && step != HandStep::Root && step != HandStep::Open {
-            stop_control(ctx).map_err(|e| failed(step, &e))?;
+        if !was_open && !stopped && step != HandStep::Root && step != HandStep::Open {
+            stop_control(ctx).map_err(|e| failed(step, was_open, &e))?;
             stopped = true;
         }
         let res = match step {
@@ -232,10 +250,11 @@ pub fn run_on(ctx: &mut Ctx, out: &mut Outside) -> Result<(), String> {
             HandStep::Move => move_former(ctx),
             HandStep::Payout => payout(ctx),
             HandStep::Lock => passcode(ctx),
+            HandStep::Allow => allowance(ctx),
             HandStep::Plans => plans(ctx),
             HandStep::Open => open(ctx, out.probe),
         };
-        res.map_err(|e| failed(step, &e))?;
+        res.map_err(|e| failed(step, was_open, &e))?;
         hand(ctx).mark_done(step);
         ctx.save()?;
         sulam_core::outln!("{}: done.", title(step));
@@ -248,13 +267,14 @@ pub fn run_on(ctx: &mut Ctx, out: &mut Outside) -> Result<(), String> {
     Ok(())
 }
 
-/// The error of `step`, with what to do next.
-fn failed(step: HandStep, e: &str) -> String {
+/// The error of `step`, with what to do next. `was_open`: the shop was open
+/// before this run, and the control server was not stopped.
+fn failed(step: HandStep, was_open: bool, e: &str) -> String {
     let mut m = format!(
         "{} failed: {e}\nFix the cause, then run {AGAIN} again.",
         title(step)
     );
-    if step != HandStep::Root && step != HandStep::Open {
+    if !was_open && step != HandStep::Root && step != HandStep::Open {
         m.push_str(&format!(
             " The control server stays stopped until the hand-back finishes ({AGAIN} \
              continues where it stopped)."
@@ -559,7 +579,7 @@ fn set_password(ctx: &mut Ctx) -> Result<(), String> {
 
 /// Stops the control server and the seller-key helper so nothing else
 /// uses the vault while its key and passcode change: before the first of
-/// steps 2–7 a run does, so a rerun after a reboot stops them again. Step 8
+/// steps 2–8 a run does, so a rerun after a reboot stops them again. Step 9
 /// starts them, the helper with the new passcode.
 fn stop_control(ctx: &mut Ctx) -> Result<(), String> {
     ctx.runner
@@ -974,8 +994,15 @@ fn change(ctx: &mut Ctx, side: &Path, live: &Path) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------
-// 7. Publish the plans, 8. Open the shop
+// 7. Allowance, 8. Publish the plans, 9. Open the shop
 // ---------------------------------------------------------------------
+
+fn allowance(ctx: &mut Ctx) -> Result<(), String> {
+    let new = recorded_new(ctx)?;
+    let s = seller::open(ctx)?;
+    seller::opening::allow(ctx, &s, Some(&new), AGAIN, ask_send)?;
+    Ok(())
+}
 
 fn plans(ctx: &mut Ctx) -> Result<(), String> {
     // The seat signs with its current key, the new one; recorded first so

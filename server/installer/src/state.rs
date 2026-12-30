@@ -187,6 +187,14 @@ pub struct Seller {
     /// its orders.
     #[serde(default)]
     pub plans: Vec<PublishedPlan>,
+    /// The largest deposit one order of a published plan needs, by plan id,
+    /// in the token's smallest units: the largest `fees[].deposit` of
+    /// `seller-product-publish`'s answer (../eravon v0.1.5
+    /// crates/eravon-cli/src/seller/goods.rs `fee_out`), so an order with
+    /// any of the plan's judges is covered. No entry: not recorded (a plan
+    /// published by an earlier installer, or no judge Eravon could price).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deposits: BTreeMap<String, u64>,
     /// The plan ids step 10 last wrote into the control config as for
     /// sale, in order. `None`: not recorded (an install from before), which
     /// counts as every published plan.
@@ -424,6 +432,16 @@ impl Seller {
         self.plans.iter().find(|p| p.id == id)
     }
 
+    /// The largest deposit an order of a plan not revoked needs, as far as
+    /// recorded.
+    pub fn largest_deposit(&self) -> Option<u64> {
+        self.plans
+            .iter()
+            .filter(|p| !p.revoked)
+            .filter_map(|p| self.deposits.get(&p.id).copied())
+            .max()
+    }
+
     /// Moves the one plan of a state written before `[[plans]]` (`plan`,
     /// `draft`) to the plan id `config.legacy_plan_id()` (`[plan].id`,
     /// `p100` unless set). Answers whether anything changed; the caller
@@ -572,6 +590,10 @@ pub enum HandStep {
     Payout,
     /// The vault has a new passcode, in `/etc/sulam/control/eravon.pass`.
     Lock,
+    /// Eravon may draw deposits from the new key (`seller-fund-setup`).
+    /// Missing in a state written by 0.0.3 or before, whose hand-back did
+    /// not do it: it is then done on the next run.
+    Allow,
     /// Every plan of sulam.toml published, under the new key.
     Plans,
     /// The shop open, sending on, the control server restarted.
@@ -876,6 +898,8 @@ mod tests {
                 HandStep::Move,
                 HandStep::Payout,
                 HandStep::Lock,
+                HandStep::Allow,
+                HandStep::Plans,
                 HandStep::Open,
             ],
             old: Some("0x00000000000000000000000000000000000000a1".into()),

@@ -354,6 +354,18 @@ pub fn run_with<E: Into<Stop>>(
             )
         })?;
     }
+    // An allowance that has run short, or that a hand-back of 0.0.3 never
+    // set for the new key: without it no buyer can pay.
+    if Step::for_role(ctx.state.role()).contains(&Step::Opening) && ctx.state.is_done(Step::Opening)
+    {
+        seller::opening::recheck(&mut ctx).map_err(|e| {
+            format!(
+                "{} failed while checking the vault allowance again: {e}\nFix the cause, \
+                 then run `sulam install --resume`.",
+                Step::Opening
+            )
+        })?;
+    }
     for &step in Step::for_role(ctx.state.role()) {
         if ctx.state.is_done(step) {
             sulam_core::outln!("{step}: done earlier.");
@@ -1331,6 +1343,136 @@ mod tests {
         }
     }
 
+    /// A finished install whose key has no allowance (a hand-back of 0.0.3)
+    /// is repaired by `--resume`, before anything else could sell on it; no
+    /// step runs again.
+    #[test]
+    fn a_later_run_renews_the_allowance_of_a_finished_install() {
+        use crate::seller::testing::{World, runner};
+        let w = World::new("install-allowance", true);
+        let root = w.t.root();
+        let bin = root.path(paths::BIN_DIR);
+        std::fs::create_dir_all(&bin).unwrap();
+        std::os::unix::fs::symlink(&w.fake.seat.bin, bin.join("eravon")).unwrap();
+        let toml = format!("{P100}[install]\nconfirm_transactions = false\n");
+        let cfg = w.t.0.join("sulam.toml");
+        std::fs::write(&cfg, &toml).unwrap();
+        let mut state = w.state(true);
+        state.config = Some(cfg);
+        for &s in Step::for_role(Role::All) {
+            state.mark_done(s);
+        }
+        published(&mut state, &["p100"]);
+        state.start_settings = Some(start_settings(Role::All, &Config::parse(&toml).unwrap()));
+        w.fake.answer(
+            "seller-fund-check.1",
+            r#"{"ok":true,"allowance":"0","balance":"26000000"}"#,
+            0,
+        );
+        w.fake.answer(
+            "seller-fund-check",
+            r#"{"ok":true,"allowance":"25000000","balance":"26000000"}"#,
+            0,
+        );
+        w.fake.answer(
+            "seller-fund-setup",
+            r#"{"ok":true,"calls":[{"to":"0xt"}]}"#,
+            0,
+        );
+        w.fake
+            .answer("seller-fund-setup@send", r#"{"ok":true,"txs":["0xab"]}"#, 0);
+        let sends = || {
+            let calls = w.fake.calls();
+            calls.iter().filter(|c| c.contains("--send true")).count()
+        };
+        for _ in 0..2 {
+            let mut r = runner();
+            run(state.clone(), &root, &mut r, no_reapply, |s, _| {
+                panic!("{s} ran again")
+            })
+            .unwrap();
+            assert_eq!(sends(), 1, "sent once, by the first run");
+        }
+    }
+
+    /// A renewal nobody confirms does not hold up the rest of a `--resume`:
+    /// changed RPC URLs still reach steps 10 and 11. A send that fails stops
+    /// the run before them.
+    #[test]
+    fn an_unconfirmed_allowance_does_not_stop_the_later_steps() {
+        use crate::seller::testing::{World, runner};
+        use crate::term::Scripted;
+        for (tag, no, confirm, ok) in [
+            ("install-allowance-no", true, true, true),
+            ("install-allowance-no-terminal", false, true, true),
+            ("install-allowance-send-fails", false, false, false),
+        ] {
+            let w = World::new(tag, true);
+            let root = w.t.root();
+            let bin = root.path(paths::BIN_DIR);
+            std::fs::create_dir_all(&bin).unwrap();
+            std::os::unix::fs::symlink(&w.fake.seat.bin, bin.join("eravon")).unwrap();
+            let toml =
+                |rpc: &str| format!("{P100}{rpc}[install]\nconfirm_transactions = {confirm}\n");
+            let cfg = w.t.0.join("sulam.toml");
+            std::fs::write(&cfg, toml(RPC_B)).unwrap();
+            let mut state = w.state(true);
+            state.config = Some(cfg);
+            for &s in Step::for_role(Role::All) {
+                state.mark_done(s);
+            }
+            published(&mut state, &["p100"]);
+            let was = Config::parse(&toml(RPC_A)).unwrap();
+            state.start_settings = Some(start_settings(Role::All, &was));
+            w.fake
+                .answer("seller-fund-check", r#"{"ok":true,"allowance":"0"}"#, 0);
+            w.fake.answer(
+                "seller-fund-setup",
+                r#"{"ok":true,"calls":[{"to":"0xt"}]}"#,
+                0,
+            );
+            w.fake.answer(
+                "seller-fund-setup@send",
+                r#"{"ok":false,"reason":"E_V_STATE","detail":"no gas"}"#,
+                1,
+            );
+            let mut r = runner();
+            let mut ran = Vec::new();
+            // Never the terminal the tests run on.
+            let res = run_with(
+                state,
+                &root,
+                &mut r,
+                (None, false, None, Default::default()),
+                |ctx| {
+                    ctx.term = Box::new(if no {
+                        Scripted::new(&["n"])
+                    } else {
+                        Scripted::none()
+                    });
+                    Ok(())
+                },
+                no_reapply,
+                |s, _| -> Result<(), String> {
+                    ran.push(s);
+                    Ok(())
+                },
+            );
+            let calls = w.fake.calls();
+            let sent = calls.iter().any(|c| c.contains("--send true"));
+            if ok {
+                res.unwrap();
+                assert_eq!(ran, [Step::Start, Step::Done]);
+                assert!(!sent, "{calls:?}");
+            } else {
+                let e = res.unwrap_err().to_string();
+                assert!(e.contains("checking the vault allowance"), "{e}");
+                assert!(e.contains("no gas"), "{e}");
+                assert!(ran.is_empty() && sent, "{ran:?} {calls:?}");
+            }
+        }
+    }
+
     /// A changed [[judges]] list is applied before the steps left run, and
     /// stops the run when it cannot be.
     #[test]
@@ -1379,6 +1521,12 @@ mod tests {
                     r#"{{"ok":true,"address":"{J}","kind":"judge","label":"A","detail":{{"judge":{{"accepting":true,"selectable":true,"needsResign":false,"resignItems":[],"quotes":[{{"token":"{}","usable":true,"cells":{{}}}}],"ledger":{{"ok":true,"inLineage":true,"amanahFound":true,"unadded":[]}}}}}}}}"#,
                     sulam_core::Token::Usdc.address(Network::Sepolia)
                 ),
+                0,
+            );
+            // Step 7 is done: its allowance is read again, and is enough.
+            w.fake.answer(
+                "seller-fund-check",
+                r#"{"ok":true,"allowance":"25000000"}"#,
                 0,
             );
             let mut state = w.state(true);

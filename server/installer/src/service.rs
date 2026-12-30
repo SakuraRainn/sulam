@@ -362,8 +362,8 @@ fn send_on(ctx: &mut Ctx) -> Result<(), String> {
     ctx.save()
 }
 
-/// The end of `sulam hand-back` (docs/design/unattended.md#hand-back, step
-/// 8): the control config written again from the state, now without
+/// The end of `sulam hand-back` (crate::handback, step
+/// 9): the control config written again from the state, now without
 /// `not_open` (the caller has cleared the unattended mark); the control
 /// server restarted, so it loads the config and the new vault passcode;
 /// then sending on, once its admin socket answers.
@@ -1008,7 +1008,13 @@ fn control_plans(ctx: &Ctx) -> Result<Vec<Value>, String> {
         let done = seller
             .published(&p.id)
             .ok_or_else(|| format!("plan {} is not published; step 9 publishes it", p.id))?;
-        out.push(control_plan(done, true, symbol)?);
+        let mut plan = control_plan(done, true, symbol)?;
+        // What one order's deposit takes at most (step 9): the control
+        // server warns when the seller key cannot cover it.
+        if let Some(d) = seller.deposits.get(&p.id) {
+            plan["deposit"] = json!(d);
+        }
+        out.push(plan);
     }
     for done in &seller.plans {
         if !file.iter().any(|p| p.id == done.id) {
@@ -2483,6 +2489,7 @@ price = "5"
         // never read.
         ctx.state.seller.plans[2].open_window_secs = Some(7 * 86_400);
         ctx.state.seller.plans[0].open_window_secs = None;
+        ctx.state.seller.deposits.insert("p100".into(), 50_000);
         ctx.state.seller.plans[1].expiry = Some(4_000_000_000);
         ctx.config = crate::config::Config::parse(TWO_PLANS).unwrap();
     }
@@ -2572,6 +2579,10 @@ price = "5"
         );
         res.unwrap();
         let cfg = control_config(&t);
+        // The recorded deposit goes with its plan; none recorded, none
+        // written.
+        assert_eq!(cfg["plans"][0]["deposit"], 50_000);
+        assert!(cfg["plans"][1].get("deposit").is_none(), "{cfg}");
         let got: Vec<_> = cfg["plans"]
             .as_array()
             .unwrap()

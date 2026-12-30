@@ -182,11 +182,13 @@ fn native_of(v: &Value, chain: u64) -> Option<u128> {
         .or_else(|| amount(v.get("native")))
 }
 
-/// An amount in smallest units: a decimal string or a number.
-fn amount(v: Option<&Value>) -> Option<u128> {
+/// An amount in smallest units: a decimal string or a number. One past
+/// `u128` (Eravon answers up to 2^256 − 1, as for an unlimited allowance)
+/// counts as the most a `u128` holds.
+pub(super) fn amount(v: Option<&Value>) -> Option<u128> {
     match v? {
         Value::String(s) if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => {
-            s.parse().ok()
+            Some(s.parse().unwrap_or(u128::MAX))
         }
         Value::Number(n) => n.as_u64().map(u128::from),
         _ => None,
@@ -207,6 +209,7 @@ mod tests {
         assert_eq!(native_of(&json!({"native":{"x":1}}), 10), None);
         assert_eq!(amount(Some(&json!("25000000"))), Some(25_000_000));
         assert_eq!(amount(Some(&json!("1.5"))), None);
+        assert_eq!(amount(Some(&json!("9".repeat(78)))), Some(u128::MAX));
     }
 
     fn run_with(w: &World) -> Result<(), String> {
