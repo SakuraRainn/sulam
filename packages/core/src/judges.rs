@@ -64,6 +64,33 @@ pub const NO_DOCUMENT: &str = "E_CANDS_NO_DOCUMENT";
 /// reason and the candidate is read again on the next pass.
 pub const UNREAD_ABSENT: [&str; 2] = [UNREACHABLE, NO_DOCUMENT];
 
+/// The list's `pill` for a judge that quotes on Eravon's earlier contract
+/// and not yet on the current one, and for a guild that has not engaged on
+/// the current one (Eravon v0.1.7 crates/eravon-cli/src/deskops/
+/// candsview.rs, `pill_of`). `seller-candidate-show` does not say either.
+pub const NOT_DECLARED: &str = "notDeclared";
+pub const NOT_ENGAGED: &str = "notEngaged";
+
+/// What a judge or guild that is not on the current contract must do
+/// (Galeed v0.1.5 CHANGELOG.en.md).
+fn undeclared(pill: &str, token: &str) -> Option<String> {
+    let steps = format!(
+        "in Galeed 0.1.5 or newer, press \"Add venue\" under \"Covenant\", choose \"ERAVON - \
+         Escrow\", give it a quote in the shop's token {token} under \"Fees\", and publish a \
+         new version"
+    );
+    match pill {
+        NOT_DECLARED => Some(format!(
+            "it has no quote on Eravon's current contract yet. It must do this itself: {steps}"
+        )),
+        NOT_ENGAGED => Some(format!(
+            "it has not engaged on Eravon's current contract yet. It must do this itself: \
+             {steps}, then press \"Engage\" under \"Panels\""
+        )),
+        _ => None,
+    }
+}
+
 /// How a candidate came out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -88,6 +115,9 @@ pub struct Checked {
     /// The products whose offers must be signed again (`resignItems`):
     /// the judge republished its document after they were signed.
     pub resign_items: Vec<String>,
+    /// It works on Eravon's earlier contract only: it can still become
+    /// ready by itself, so it need not be replaced.
+    pub undeclared: bool,
 }
 
 impl Checked {
@@ -107,12 +137,14 @@ impl Checked {
 }
 
 /// A row of the candidate table (`seller-candidate-list`, `candidates[]`:
-/// `addedAt`, `address`, `kind`, `label`; cands.rs `candidate_out`).
+/// `addedAt`, `address`, `kind`, `label`, `pill`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
     pub address: String,
     pub kind: String,
     pub label: String,
+    /// Eravon's one word for its state, empty when the answer has none.
+    pub pill: String,
 }
 
 /// The candidate table from a `seller-candidate-list` answer.
@@ -127,6 +159,7 @@ pub fn listed(answer: &Value) -> Vec<Listed> {
                 address: c.get("address")?.as_str()?.to_string(),
                 kind: text(c, "kind"),
                 label: text(c, "label"),
+                pill: text(c, "pill"),
             })
         })
         .collect()
@@ -143,8 +176,9 @@ fn flag(v: &Value, k: &str) -> Option<bool> {
 /// Checks a `seller-candidate-show` answer for the shop's `token` (its
 /// address). The gate: `selectable`, for a judge its ledger read (`ok`)
 /// and the key in its lineage (`inLineage`), and a usable quote in
-/// `token`.
-pub fn check(answer: &Value, token: &str) -> Checked {
+/// `token`. `pill` is its word in the table ([`Listed::pill`]): the one
+/// place Eravon says that a judge is not on the current contract.
+pub fn check(answer: &Value, token: &str, pill: &str) -> Checked {
     let mut c = Checked {
         address: text(answer, "address"),
         kind: text(answer, "kind"),
@@ -152,6 +186,7 @@ pub fn check(answer: &Value, token: &str) -> Checked {
         outcome: Outcome::Pass,
         not_checked: NOT_CHECKED.iter().map(|s| s.to_string()).collect(),
         resign_items: Vec::new(),
+        undeclared: false,
     };
     let Some(detail) = answer.get("detail") else {
         c.outcome = Outcome::Unread(format!("{SHOW} gave no detail"));
@@ -195,7 +230,11 @@ pub fn check(answer: &Value, token: &str) -> Checked {
         .filter_map(|x| x.as_str().map(String::from))
         .collect();
     let mut failed = Vec::new();
-    if flag(view, "selectable") != Some(true) {
+    // Said in place of "not selectable" and "no quote", which it causes.
+    let undeclared = undeclared(pill, token);
+    c.undeclared = undeclared.is_some();
+    failed.extend(undeclared);
+    if !c.undeclared && flag(view, "selectable") != Some(true) {
         failed.push("a buyer cannot choose it (selectable is not true)".to_string());
     }
     if judge {
@@ -228,7 +267,7 @@ pub fn check(answer: &Value, token: &str) -> Checked {
                     .and_then(Value::as_str)
                     .is_some_and(|t| t.eq_ignore_ascii_case(token))
         });
-    if !usable {
+    if !c.undeclared && !usable {
         failed.push(format!(
             "it has no usable quote in the shop's token {token}"
         ));
@@ -273,6 +312,7 @@ mod tests {
         let c = check(
             &judge(true, good_ledger(), quote(&TOKEN.to_lowercase(), true)),
             TOKEN,
+            "",
         );
         assert_eq!(c.outcome, Outcome::Pass, "{c:?}");
         assert!(c.passed());
@@ -292,6 +332,7 @@ mod tests {
                 quote("0x00000000000000000000000000000000000000aa", true),
             ),
             TOKEN,
+            "",
         );
         let Outcome::Fail(items) = &c.outcome else {
             panic!("{c:?}")
@@ -306,6 +347,7 @@ mod tests {
         let c = check(
             &judge(true, json!({"ok": false, "why": "x"}), quote(TOKEN, false)),
             TOKEN,
+            "",
         );
         let Outcome::Fail(items) = &c.outcome else {
             panic!("{c:?}")
@@ -319,7 +361,37 @@ mod tests {
         // Not accepting.
         let mut a = judge(true, good_ledger(), quote(TOKEN, true));
         a["detail"]["judge"]["accepting"] = json!(false);
-        assert!(matches!(check(&a, TOKEN).outcome, Outcome::Fail(_)));
+        assert!(matches!(check(&a, TOKEN, "").outcome, Outcome::Fail(_)));
+    }
+
+    #[test]
+    fn one_on_the_earlier_contract_only_is_told_what_to_do() {
+        let shown = judge(false, good_ledger(), json!([]));
+        let c = check(&shown, TOKEN, NOT_DECLARED);
+        assert!(c.undeclared);
+        let Outcome::Fail(items) = &c.outcome else {
+            panic!("{c:?}")
+        };
+        // One item: the causes, not what follows from it.
+        assert_eq!(items.len(), 1, "{items:?}");
+        for w in ["Galeed 0.1.5", "ERAVON - Escrow", TOKEN, "new version"] {
+            assert!(items[0].contains(w), "{w}: {items:?}");
+        }
+        assert!(!items[0].contains("Engage"));
+
+        let mut guild = json!({"ok": true, "address": J, "kind": "guild", "label": "G",
+            "detail": {"guild": {"selectable": false, "quotes": []}}});
+        let c = check(&guild, TOKEN, NOT_ENGAGED);
+        assert!(c.undeclared && c.line().contains("Engage"), "{}", c.line());
+
+        // Eravon's other words change nothing.
+        guild["detail"]["guild"]["quotes"] = quote(TOKEN, true);
+        let c = check(&guild, TOKEN, "noQuote");
+        assert!(!c.undeclared && c.line().contains("selectable"));
+        assert_eq!(
+            listed(&json!({"candidates": [{"address": J, "pill": NOT_DECLARED}]}))[0].pill,
+            NOT_DECLARED
+        );
     }
 
     #[test]
@@ -329,7 +401,7 @@ mod tests {
                    "detail": {"address": J, "label": "Ann", "codes": [],
                               "absent": {"class": "retired", "detail": "已停业", "name": name}}})
         };
-        let c = check(&absent("E_CANDS_RETIRED"), TOKEN);
+        let c = check(&absent("E_CANDS_RETIRED"), TOKEN, "");
         let Outcome::Fail(items) = &c.outcome else {
             panic!("{c:?}")
         };
@@ -337,11 +409,11 @@ mod tests {
         // The Chinese detail is not copied.
         assert!(!items[0].contains('已'), "{items:?}");
         assert_eq!(
-            check(&absent(UNREACHABLE), TOKEN).outcome,
+            check(&absent(UNREACHABLE), TOKEN, "").outcome,
             Outcome::Unread(UNREACHABLE.into())
         );
         // No document found: unread too, with its name as the reason.
-        let c = check(&absent(NO_DOCUMENT), TOKEN);
+        let c = check(&absent(NO_DOCUMENT), TOKEN, "");
         assert_eq!(c.outcome, Outcome::Unread(NO_DOCUMENT.into()));
         assert!(!c.passed());
         assert!(
@@ -353,11 +425,11 @@ mod tests {
         let said = json!({"ok": true, "address": J, "kind": "judge", "label": "Ann",
                           "detail": {"detail": "x", "name": "E_STORE_LOCKED", "tone": "bad"}});
         assert_eq!(
-            check(&said, TOKEN).outcome,
+            check(&said, TOKEN, "").outcome,
             Outcome::Unread("E_STORE_LOCKED".into())
         );
         assert!(matches!(
-            check(&json!({"ok": true}), TOKEN).outcome,
+            check(&json!({"ok": true}), TOKEN, "").outcome,
             Outcome::Unread(_)
         ));
     }
@@ -368,7 +440,7 @@ mod tests {
                        "detail": {"guild": {"selectable": true, "needsResign": true,
                                             "resignItems": ["Monthly 100 GB"],
                                             "quotes": quote(TOKEN, true)}}});
-        let c = check(&g, TOKEN);
+        let c = check(&g, TOKEN, "");
         assert_eq!(c.outcome, Outcome::Pass, "{c:?}");
         assert!(c.not_checked.iter().any(|n| n == GUILD_LEDGER));
         assert_eq!(c.resign_items, ["Monthly 100 GB"]);
@@ -379,7 +451,7 @@ mod tests {
         let mut a = judge(true, good_ledger(), quote(TOKEN, true));
         a["detail"]["judge"]["needsResign"] = json!(true);
         a["detail"]["judge"]["resignItems"] = json!(["Monthly", "p1765700000"]);
-        let c = check(&a, TOKEN);
+        let c = check(&a, TOKEN, "");
         assert!(c.passed());
         assert_eq!(c.resign_items, ["Monthly", "p1765700000"]);
     }

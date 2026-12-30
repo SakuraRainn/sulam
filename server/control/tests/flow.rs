@@ -3147,6 +3147,28 @@ async fn judges_are_checked_daily_and_shown_in_the_queue() {
     // The plan stays on sale.
     assert!(app.cfg.plan_for_sale("p100", app.now()).is_some());
 
+    // One that Eravon lists as not on its current contract says what the
+    // judge must do.
+    let e2 = Env::new("judge-undeclared", true);
+    e2.answer(
+        "seller-candidate-list",
+        &json!({"ok": true, "count": 1, "rows": [], "candidates": [
+            {"addedAt": 1, "address": J, "kind": "judge", "label": "Ann", "pill": "notDeclared"}]}),
+        0,
+    );
+    e2.answer("seller-candidate-show", &shown(false, json!([])), 0);
+    let a2 = e2.open();
+    orders::tick_all(&a2).await;
+    let q = run(&a2, Cmd::Queue).await;
+    let j = &q["judges"];
+    assert_eq!(j["warning"], sulam_control::judges::WARNING_UNDECLARED);
+    assert!(
+        j["judges"][0]["failed"][0]
+            .as_str()
+            .unwrap()
+            .contains("ERAVON - Escrow")
+    );
+
     // Once a day; then it passes, and the plan signed over the old
     // document is named.
     env.answer(
