@@ -1,0 +1,100 @@
+---
+import WikiLayout from '../../../layouts/WikiLayout.astro';
+import { pageHref } from '../../../lib/wiki';
+---
+
+<WikiLayout
+  lang="zh"
+  slug="blocked-node"
+  description="分辨节点是被封还是出了故障，换新 IP，并准备备用节点"
+  toc={[
+    { id: 'before', label: '事先准备' },
+    { id: 'tell', label: '是被封，还是出了故障？' },
+    { id: 'pause', label: '把节点移出订阅' },
+    { id: 'replace', label: '换一个节点（推荐）' },
+    { id: 'ip', label: '只换 IP' },
+    { id: 'avoid', label: '不要这样做' },
+    { id: 'buyers', label: '怎样告诉买家' },
+  ]}
+>
+  <h1>节点被封时怎么办</h1>
+  <p class="lede">一个网络可以封锁节点的 IP 地址、域名或某一种协议。没有哪种设置能保证不被封。你能做的是尽早发现，并备好替换的节点。</p>
+
+  <h2 id="before">事先准备</h2>
+  <ul>
+    <li>至少运行两个节点，尽量用不同的主机商。只有一个节点时，一被封，整个服务就停了。</li>
+    <li>每个节点用自己的域名，与商店和其他节点的域名都没有关联。</li>
+    <li>留一个从未用于节点的备用域名。</li>
+    <li>分散流量。有运营者反映，单个 IP 流量很大之后被封。外界没有人知道具体的界限。</li>
+    <li>请买家在应用里保持订阅自动更新。商店建议每 12 小时更新一次。</li>
+  </ul>
+
+  <h2 id="tell">是被封，还是出了故障？</h2>
+  <p>商店分辨不出来。只要节点还在向商店报告，商店就认为它在线；在某个国家被封的节点仍会照常报告。在你处理之前，它会一直留在订阅里。</p>
+  <ol>
+    <li>在服务器 A 上运行 <code>sudo sulam-control node list</code>。如果节点不在线，那是故障，不是被封：在节点上运行 <code>systemctl status sulam-node</code>。</li>
+    <li>如果节点在线，打开 <code>https://ping.pe/&lt;节点 IP&gt;</code>，对 443 端口做 TCP 测试。在节点上运行 <code>sudo sulam ip-check</code> 会打印这个链接。</li>
+    <li>看结果：</li>
+  </ol>
+  <div class="tw">
+    <table>
+      <thead>
+        <tr>
+          <th>看到的情况</th>
+          <th>可能的原因</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>从中国连不上，其他地方正常</td>
+          <td data-label="可能的原因">IP 或 443 端口在当地被封</td>
+        </tr>
+        <tr>
+          <td>到处都连不上</td>
+          <td data-label="可能的原因">节点、防火墙或主机商出了故障</td>
+        </tr>
+        <tr>
+          <td>从中国能连上，但买家用不了</td>
+          <td data-label="可能的原因">域名或某种协议可能被封。请买家试试另一种协议</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p>隔几个小时再测，不要只测一次。有些封锁很短，有些只影响一个省或一家运营商。测试网站会知道你填的 IP。</p>
+
+  <h2 id="pause">把节点移出订阅</h2>
+  <p>在节点上运行 <code>sudo systemctl stop sulam-node</code>。大约 3 分钟后，商店不再把它列入订阅。用 <code>sudo systemctl start sulam-node</code> 重新启动。还能正常使用这个节点的买家也会断开，所以只在其他节点在线时这样做。</p>
+
+  <h2 id="replace">换一个节点（推荐）</h2>
+  <p>能拿到新服务器，或者域名可能也被封时，用这个办法。</p>
+  <ol>
+    <li>准备一台新服务器，尽量换一家主机商。</li>
+    <li>把一个没用过的域名指向它。</li>
+    <li>把它加为新节点：见<a href={`${pageHref('zh', 'install')}#node`}>安装指南的“把服务器 B 加为节点”</a>。</li>
+    <li>确认 <code>sudo sulam-control node list</code> 显示它在线，并且 <code>last_report_at</code> 已有时间（可能要等几分钟），再从中国测试 443 端口。</li>
+    <li>在服务器 A 上移除旧节点：<code>sudo sulam-control node remove &lt;node_id&gt;</code>。旧节点随后会删除买家的凭据并停止。这一步无法撤销；那台服务器要重新加入才能再用。</li>
+  </ol>
+  <p>买家的链接、套餐和剩余流量都不变。应用下次更新订阅时就会看到新节点；按“更新”则立即看到。</p>
+
+  <h2 id="ip">只换 IP</h2>
+  <p>主机商能给同一台服务器换 IP，而且域名仍然可用时，用这个办法。</p>
+  <ol>
+    <li>在主机商处更换 IP。</li>
+    <li>把节点的域名指向新 IP。</li>
+    <li>如果节点上的 <code>sulam.toml</code> 写了 <code>[node] ip</code>，也改成新的。</li>
+    <li>在节点上运行<a href={`${pageHref('zh', 'install')}#install-a`}>安装指南里的</a>继续安装命令（<code>--resume</code>）。</li>
+    <li>再从中国测试 443 端口。</li>
+  </ol>
+  <p>节点的域名和密钥不变，所以买家不用更新订阅。DNS 的改动生效后，应用会自动连到新 IP。如果新 IP 几小时内又被封，原因多半是域名：换一个节点，并使用新域名。</p>
+
+  <h2 id="avoid">不要这样做</h2>
+  <ul>
+    <li>不要把节点移到商店的 IP 上。在主网上，商店不会把这样的节点列入订阅。</li>
+    <li>不要靠换高位端口来隐藏。不常见的端口后面有代理，很容易被扫描发现。</li>
+    <li>不要在新服务器上继续用被封的域名。</li>
+    <li>不要为了查原因而记录买家的连接。Sulam 从不需要这些记录。</li>
+  </ul>
+
+  <h2 id="buyers">怎样告诉买家</h2>
+  <p>说明哪个节点停用、新节点即将上线，并请他们更新订阅。仍在 3 天退款期内的买家可以按“退款”。</p>
+</WikiLayout>
