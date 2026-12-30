@@ -2822,20 +2822,6 @@ price = "5"
             .count()
     }
 
-    /// `state` with Eravon `version` installed by step 1.
-    fn on_eravon(mut state: State, version: &str) -> State {
-        state.components.insert(
-            "eravon".into(),
-            crate::state::Installed {
-                version: version.into(),
-                download_sha256: "aa".into(),
-                sha256: "aa".into(),
-                local: false,
-            },
-        );
-        state
-    }
-
     /// Step 1 moved a 0.0.3 shop to the new contract: the plans leave the
     /// sale at once, and nothing else in the file changes (settings put
     /// there by hand, the plan's offer, its orders' terms hash).
@@ -2860,9 +2846,9 @@ price = "5"
             let state = ctx.state.clone();
             (any, r.calls.clone(), state)
         };
-        let old = on_eravon(finished(&t, &toml, &["p100", "p1", "p9"]), "0.1.5");
+        let old = finished(&t, &toml, &["p100", "p1", "p9"]).on_eravon("0.1.5");
         assert!(!run(old.clone()).0, "nothing moved yet");
-        let (any, calls, state) = run(on_eravon(old, "0.1.7"));
+        let (any, calls, state) = run(old.on_eravon("0.1.7"));
         assert!(any);
         let restart = format!("systemctl try-restart {} {}", unit::ERAVON, unit::CONTROL);
         assert!(calls.contains(&restart), "{calls:?}");

@@ -728,6 +728,19 @@ impl State {
         Token::from_name(&self.currency).expect("checked in load")
     }
 
+    /// The state with Eravon `version` installed by step 1.
+    #[cfg(test)]
+    pub fn on_eravon(mut self, version: &str) -> State {
+        let installed = Installed {
+            version: version.into(),
+            download_sha256: "aa".into(),
+            sha256: "aa".into(),
+            local: false,
+        };
+        self.components.insert("eravon".into(), installed);
+        self
+    }
+
     /// The contract the installed Eravon opens new orders on:
     /// [`NEW_CONTRACT`], or `None` for the one before it (or when no version
     /// is recorded).

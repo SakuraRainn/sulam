@@ -287,6 +287,24 @@ fn for_sale(control: &Value) -> Vec<(String, bool)> {
         .collect()
 }
 
+/// After the move to a new contract the shop does not sell the plan, and
+/// the list says so and what to run.
+#[test]
+fn list_says_when_a_plan_waits_to_be_signed_again() {
+    let shop = Shop::new("plan-list-waits", FILE);
+    let st = shop.state(&["p100"]).on_eravon("0.1.7");
+    run_on(&shop, st, &[], Some(ORDERS), |ctx| {
+        let text = list(ctx)?.join("\n");
+        assert!(
+            text.contains("not for sale: it waits to be signed again"),
+            "{text}"
+        );
+        Ok(())
+    })
+    .res
+    .unwrap();
+}
+
 #[test]
 fn list_shows_each_plan_its_state_expiry_and_running_orders() {
     let shop = Shop::new("plan-list", FILE);

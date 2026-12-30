@@ -183,6 +183,18 @@ fn short(have: u128, want: u128, deposit: Option<u64>) -> bool {
     have < want.div_ceil(2) || deposit.is_some_and(|d| have < u128::from(d))
 }
 
+/// Whether the allowance on the contract new orders open on covers a
+/// deposit: the largest recorded one, or any.
+pub(super) fn allowed(ctx: &Ctx, s: &Session) -> Result<bool, String> {
+    let read = s
+        .call(FUND_CHECK, &[("--token", token_address(ctx))])
+        .map_err(|e| said(FUND_CHECK, &e))?;
+    let have = amount(read.get("allowance"))
+        .ok_or_else(|| format!("{FUND_CHECK}: no allowance in its answer"))?;
+    let least = ctx.state.seller.largest_deposit().unwrap_or(1);
+    Ok(have >= u128::from(least.max(1)))
+}
+
 /// On a run after step 7: renews an allowance that has run short
 /// ([`short`]), as step 7 sets it, with step 7's rules for asking. So it
 /// repairs a shop whose hand-back (0.0.3) left the new key without one.

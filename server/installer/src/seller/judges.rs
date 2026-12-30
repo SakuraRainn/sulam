@@ -130,6 +130,27 @@ fn check_all(ctx: &Ctx, s: &Session, judges: &[Judge]) -> Result<(), String> {
     ))
 }
 
+/// How many candidates of the table are ready to be signed into offers, and
+/// one line for each that is not. Only reads.
+pub(super) fn readiness(ctx: &Ctx, s: &Session) -> Result<(usize, Vec<String>), String> {
+    let listed = s
+        .call(judges::LIST, &[])
+        .map_err(|e| said(judges::LIST, &e))?;
+    let (mut ready, mut lines) = (0, Vec::new());
+    for j in judges::listed(&listed) {
+        let shown = s
+            .call(judges::SHOW, &[("--candidate", &j.address)])
+            .map_err(|e| said(judges::SHOW, &e))?;
+        let c = judges::check(&shown, super::token_address(ctx), &j.pill);
+        if c.passed() {
+            ready += 1;
+        } else {
+            lines.push(c.line());
+        }
+    }
+    Ok((ready, lines))
+}
+
 /// Said once when a changed list was applied.
 pub const KEEP: &str = "Plans already on sale keep the judges they were signed with. A new \
      judge reaches buyers only in plans added after this change (`sulam plan add`).";

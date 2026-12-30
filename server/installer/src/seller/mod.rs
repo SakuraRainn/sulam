@@ -22,6 +22,7 @@ pub mod log_index;
 pub mod opening;
 pub mod payout_key;
 pub mod plan;
+pub mod resign;
 pub mod split;
 pub mod split_check;
 

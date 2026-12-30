@@ -121,7 +121,7 @@ pub(crate) const CONFIRM_DAYS: u32 = 3;
 /// the seller's machine and rides on the links Eravon gives out, not in the
 /// signed terms, so the shop's own pay link says it too, and a receipt with
 /// several orders is still refused.
-const MAX_COUNT: &str = "1";
+pub(super) const MAX_COUNT: &str = "1";
 
 /// Refund levels: the buyer's share at each level a judge can rule. 0% and
 /// 100% are G5 (mechanisms.md, "Refund levels: 0% … 100%"); the steps in
@@ -191,12 +191,17 @@ fn publish_plans(ctx: &mut Ctx, always_ask: bool, again: &str) -> Result<(), Str
             ));
         }
     }
+    super::resign::sign_again(ctx, always_ask, again)?;
     // Order limits asked for a published plan: changed, or said why not.
+    // Not for one that still waits: its product may read as taken down.
     let mut limits = None;
     for p in &plans {
         let Some(rec) = ctx.state.seller.published(&p.id).cloned() else {
             continue;
         };
+        if ctx.state.stale(&rec) {
+            continue;
+        }
         if let Some(n) = limit_change(&rec, p) {
             if limits.is_none() {
                 limits = Some(open(ctx)?);
@@ -226,7 +231,7 @@ fn publish_plans(ctx: &mut Ctx, always_ask: bool, again: &str) -> Result<(), Str
         .seller
         .plans
         .iter()
-        .any(|p| p.open_window_secs.is_none());
+        .any(|p| p.open_window_secs.is_none() && !ctx.state.stale(p));
     if new.is_empty() && !unread {
         sulam_core::outln!("  Every plan in sulam.toml is published already.");
         return Ok(());
@@ -428,7 +433,7 @@ fn read_windows(ctx: &mut Ctx, s: &Session, windows: &mut Windows) -> Result<(),
     let in_file: Vec<String> = ctx.config.plans().into_iter().map(|p| p.id).collect();
     for i in 0..ctx.state.seller.plans.len() {
         let rec = ctx.state.seller.plans[i].clone();
-        if rec.open_window_secs.is_some() {
+        if rec.open_window_secs.is_some() || ctx.state.stale(&rec) {
             continue;
         }
         match read_window(ctx, s, windows, &rec.id) {
@@ -486,6 +491,13 @@ fn expired_note(id: &str) {
     sulam_core::outln!("  Plan {id}: its offer has expired, so no new order can be paid for it.");
 }
 
+/// A published offer, as [`Windows::offer`] read it.
+pub(super) struct Offer {
+    pub link: String,
+    pub terms_hash: String,
+    pub found: Found,
+}
+
 /// What a read of a published offer found.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Found {
@@ -509,7 +521,27 @@ impl Windows {
     /// The open window of `rec`'s published offer, and whether the offer
     /// has expired.
     fn read(&mut self, ctx: &Ctx, s: &Session, rec: &PublishedPlan) -> Result<Found, String> {
-        if rec.link.is_empty() {
+        let (out, now) = self.open(ctx, s, &rec.link)?;
+        found_in(&out, &rec.terms_hash, now)
+    }
+
+    /// The offer `link` leads to, whatever its terms.
+    pub(super) fn offer(&mut self, ctx: &Ctx, s: &Session, link: &str) -> Result<Offer, String> {
+        let (out, now) = self.open(ctx, s, link)?;
+        let terms_hash = str_of(&out, "termsHash").to_string();
+        if terms_hash.is_empty() {
+            return Err("buyer-open: no termsHash in its answer".into());
+        }
+        Ok(Offer {
+            link: link.into(),
+            found: found_in(&out, &terms_hash, now)?,
+            terms_hash,
+        })
+    }
+
+    /// What `buyer-open` answers for `link`, and the `--now` it was given.
+    fn open(&mut self, ctx: &Ctx, s: &Session, link: &str) -> Result<(Value, u64), String> {
+        if link.is_empty() {
             return Err("no payment link recorded".into());
         }
         if self.table.is_none() {
@@ -530,16 +562,12 @@ impl Windows {
             .with_data(scratch.path().to_path_buf())
             .call_at(
                 "buyer-open",
-                &[
-                    ("--link", &rec.link),
-                    ("--chain", &chain),
-                    ("--table", &path),
-                ],
+                &[("--link", link), ("--chain", &chain), ("--table", &path)],
                 None,
                 now,
             )
             .map_err(|e| said("buyer-open", &e))?;
-        found_in(&out, &rec.terms_hash, now)
+        Ok((out, now))
     }
 }
 
@@ -831,7 +859,7 @@ pub(crate) fn publish(
 /// of a `seller-product-publish` answer: one row per judge and token, with
 /// `deposit` in the token's smallest units, or `why` when Eravon could not
 /// price it (v0.1.5 crates/eravon-cli/src/seller/goods.rs `fee_out`).
-fn deposit_of(out: &Value, token: &str) -> Option<u64> {
+pub(super) fn deposit_of(out: &Value, token: &str) -> Option<u64> {
     out["fees"]
         .as_array()?
         .iter()
@@ -875,8 +903,19 @@ pub(crate) fn show(ctx: &Ctx, p: &Plan, product: Option<&str>) {
     }
 }
 
-/// Saves the plan's draft; answers the product id.
+/// Saves the plan's draft as a new product; answers the product id.
 fn save(ctx: &Ctx, s: &Session, p: &Plan) -> Result<String, String> {
+    save_as(ctx, s, p, None)
+}
+
+/// Saves the plan's draft, with the judges of now, on the product `id` it
+/// already has. Eravon then has shown the fees a publish needs to match
+/// (v0.1.7 crates/eravon-goods/src/goods/save.rs `publish_recorded`).
+pub(super) fn save_again(ctx: &Ctx, s: &Session, p: &Plan, id: &str) -> Result<(), String> {
+    save_as(ctx, s, p, Some(id)).map(drop)
+}
+
+fn save_as(ctx: &Ctx, s: &Session, p: &Plan, product: Option<&str>) -> Result<String, String> {
     // The judges read and the draft saved from them, as one sequence.
     let _held = s.hold()?;
     let listed = s
@@ -890,12 +929,16 @@ fn save(ctx: &Ctx, s: &Session, p: &Plan) -> Result<String, String> {
     let draft = draft(p, domain, &cands, super::token_address(ctx));
     let file = s.dir.write("draft.json", &draft.to_string())?;
     let path = file.path().to_string_lossy().into_owned();
-    let out = s
-        .call(
-            "seller-product-new",
-            &[("--draft-file", &path), ("--chain", &chain(ctx))],
-        )
-        .map_err(|e| said("seller-product-new", &e))?;
+    let on = chain(ctx);
+    let mut args = vec![("--draft-file", path.as_str()), ("--chain", on.as_str())];
+    let verb = match product {
+        None => "seller-product-new",
+        Some(id) => {
+            args.extend([("--id", id), ("--max-count", MAX_COUNT)]);
+            "seller-product-save"
+        }
+    };
+    let out = s.call(verb, &args).map_err(|e| said(verb, &e))?;
     let missing = out.get("missing").cloned().unwrap_or(Value::Null);
     let has_missing = match &missing {
         Value::Array(a) => !a.is_empty(),
@@ -903,13 +946,11 @@ fn save(ctx: &Ctx, s: &Session, p: &Plan) -> Result<String, String> {
         _ => false,
     };
     if has_missing {
-        return Err(format!(
-            "seller-product-new: the plan is incomplete: {missing}"
-        ));
+        return Err(format!("{verb}: the plan is incomplete: {missing}"));
     }
     let id = str_of(&out, "id");
     if id.is_empty() {
-        return Err("seller-product-new: no id in its answer".into());
+        return Err(format!("{verb}: no id in its answer"));
     }
     Ok(id.into())
 }

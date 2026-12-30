@@ -381,6 +381,12 @@ pub fn run_with<E: Into<Stop>>(
             )
         })?;
     }
+    // Earlier offers left up for a paid order when a plan was signed again.
+    if Step::for_role(ctx.state.role()).contains(&Step::Plan) {
+        seller::resign::tidy(&mut ctx).map_err(|e| {
+            format!("Taking down the earlier offers failed: {e}\nFix the cause, then run `sulam install --resume`.")
+        })?;
+    }
     // An allowance that has run short, or that a hand-back of 0.0.3 never
     // set for the new key: without it no buyer can pay.
     if Step::for_role(ctx.state.role()).contains(&Step::Opening) && ctx.state.is_done(Step::Opening)

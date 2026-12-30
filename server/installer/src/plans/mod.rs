@@ -715,10 +715,12 @@ fn row(state: &State, config: &Config, rec: &PublishedPlan, now: u64, running: &
     )
 }
 
-/// For sale, retired or revoked.
+/// For sale, waiting to be signed again, retired or revoked.
 fn status(state: &State, config: &Config, rec: &PublishedPlan, now: u64) -> &'static str {
     if rec.revoked {
         "revoked"
+    } else if state.stale_plans(config).contains(&rec.id) {
+        "not for sale: it waits to be signed again (`sulam install --resume`)"
     } else if config.plans().iter().any(|p| p.id == rec.id)
         && written_for_sale(state).contains(&rec.id)
     {
