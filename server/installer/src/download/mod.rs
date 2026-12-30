@@ -28,6 +28,7 @@
 
 mod deb;
 mod fetch;
+mod judges_first;
 mod local;
 mod pins;
 mod record;
@@ -352,7 +353,8 @@ fn fetch_all<'p>(
     Ok(fetched)
 }
 
-/// A newer Eravon upgrades an existing seller home for good: asked and
+/// A newer Eravon upgrades an existing seller home for good: the plans'
+/// judges are checked on its contract (judges_first.rs), then it is asked and
 /// backed up (upgrade.rs) once every download is verified, before any
 /// program is replaced. Without the yes the run stops; the verified
 /// downloads are kept, so `--resume` does not fetch them again.
@@ -362,6 +364,10 @@ fn agree_upgrade(ctx: &mut Ctx, fetched: &[Fetched]) -> Result<(), String> {
             && let Some(from) = upgrade::needed(ctx, &f.pin.version)
         {
             upgrade::after_hand_back(ctx, &f.pin.version)?;
+            let data =
+                fs::read(&f.verified).map_err(|e| format!("{}: {e}", f.verified.display()))?;
+            let program = program_bytes(f.pin, &data)?;
+            judges_first::check(ctx, &from, &f.pin.version, &program)?;
             upgrade::agree_and_back_up(ctx, &from, &f.pin.version, unix_now())?;
         }
     }

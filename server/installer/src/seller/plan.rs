@@ -545,7 +545,7 @@ impl Windows {
 
 /// The endpoint table file for `buyer-open`: the nodes `seller-chain-list`
 /// lists for the install's chain.
-fn table(ctx: &Ctx, s: &Session) -> Result<SecretFile, String> {
+pub(crate) fn table(ctx: &Ctx, s: &Session) -> Result<SecretFile, String> {
     let network = ctx.state.network();
     let listed = s
         .call("seller-chain-list", &[])

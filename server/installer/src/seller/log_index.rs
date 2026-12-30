@@ -70,6 +70,17 @@ pub fn apply(ctx: &mut Ctx) -> Result<(), String> {
     ctx.save()
 }
 
+/// One call of Eravon on some home: the verb and its flags.
+pub(crate) type Call<'a> = dyn Fn(&str, &[(&str, &str)]) -> Result<Value, String> + 'a;
+
+/// The opt-out on another home, through `call`: nothing is recorded.
+pub(crate) fn take_off(ctx: &Ctx, call: &Call) -> Result<(), String> {
+    for url in galeeds(&call(LIST, &[])?, ctx.state.network().chain_id()) {
+        call(REMOVE, &[("--chain", &chain(ctx)), ("--url", &url)])?;
+    }
+    Ok(())
+}
+
 /// Galeed's log indexes on `chain` in a `seller-chain-list` answer.
 fn galeeds(listed: &Value, chain: u64) -> Vec<String> {
     listed["chains"]

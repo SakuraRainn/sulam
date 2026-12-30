@@ -180,7 +180,7 @@ fn is_home(data: &Path) -> bool {
 
 /// `a` is an older version than `b`, number by number ("0.1.4" < "0.1.5").
 /// A version that does not read as numbers counts as older.
-fn below(a: &str, b: &str) -> bool {
+pub(super) fn below(a: &str, b: &str) -> bool {
     let nums = |v: &str| -> Option<Vec<u64>> { v.split('.').map(|x| x.parse().ok()).collect() };
     match (nums(a), nums(b)) {
         (Some(x), Some(y)) => x < y,
