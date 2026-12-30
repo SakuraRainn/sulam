@@ -1,17 +1,24 @@
 // The chains sulam-check reads, with Eravon's facts for each.
 //
 // Sources (docs/design/check.md, docs/design/chains.md):
-// - Eravon v0.1.5 crates/eravon-literals/src/constants.rs: STANDARD_TABLE,
-//   TRIAL_SEPOLIA, MULTICALL3, the networks' first blocks and tokens.
-// - Eravon v0.1.5 crates/eravon-literals/src/factory.rs: the endpoints.
-// - Eravon v0.1.5 base/eravon-standard/CODEHASH.md: the logic, the proxy
+// - Eravon v0.1.7 crates/eravon-literals/src/constants.rs: STANDARD_TABLE,
+//   FIRST_*, TRIAL_SEPOLIA, MULTICALL3, the networks' first blocks and tokens.
+// - Eravon v0.1.7 crates/eravon-literals/src/factory.rs: the endpoints.
+// - Eravon v0.1.7 base/eravon-standard/CODEHASH.md: the logic, the proxy
 //   code hash, the board and its code hash.
 // - Galeed lead, 2026-12-18: the Galeed registry and the succession book.
 
 /** Which ABI an Eravon generation speaks. */
 export type Shape = 'current' | 'trial';
 
+/**
+ * Which Eravon contract an order is on. New orders open on `current` only;
+ * an order begun on an earlier one runs to its end there.
+ */
+export type Standard = 'current' | 'earlier' | 'trial';
+
 export interface EravonRow {
+  readonly standard: Standard;
   readonly logic: string;
   readonly proxyCodeHash: string;
   readonly shape: Shape;
@@ -44,6 +51,15 @@ export type ChainKey = 'base' | 'op-mainnet' | 'mainnet' | 'sepolia';
 
 /** The current Eravon generation: the same logic on every chain (CREATE2). */
 const CURRENT: EravonRow = {
+  standard: 'current',
+  logic: '0xAabe2B547b555d08c26ad09CEc4D9436bD5C2F80',
+  proxyCodeHash: '0x231091139f91a9d0914d6e477cb7b93aaac3dc3bbffd0cf452fe6f1fd0cf5519',
+  shape: 'current',
+};
+
+/** The one before Eravon 0.1.7 (constants.rs, first_on): the same ABI. */
+const EARLIER: EravonRow = {
+  standard: 'earlier',
   logic: '0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875',
   proxyCodeHash: '0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f',
   shape: 'current',
@@ -51,6 +67,7 @@ const CURRENT: EravonRow = {
 
 /** Sepolia's past generation (constants.rs, TRIAL_SEPOLIA). */
 const TRIAL_SEPOLIA: EravonRow = {
+  standard: 'trial',
   logic: '0x092d6f5B8078441958cD165919041e3AeEA01Bca',
   proxyCodeHash: '0xabf13145f75f09139e0ff2b1ad9f379869ca80fa93451e22ea6dde467938ed47',
   shape: 'trial',
@@ -82,7 +99,7 @@ export const CHAINS: readonly Chain[] = [
       { symbol: 'USDT', address: '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2', decimals: 6 },
     ],
     firstBlock: 70_877_371,
-    eravon: [CURRENT],
+    eravon: [CURRENT, EARLIER],
     endpoints: ['https://mainnet.base.org', 'https://base.gateway.tenderly.co', 'https://base-rpc.publicnode.com'],
     explorer: 'basescan.org',
   },
@@ -96,7 +113,7 @@ export const CHAINS: readonly Chain[] = [
       { symbol: 'USDT', address: '0x94b008aA00579c1307B0EF2c499aD98a8ce58e58', decimals: 6 },
     ],
     firstBlock: 159_372_716,
-    eravon: [CURRENT],
+    eravon: [CURRENT, EARLIER],
     endpoints: ['https://mainnet.optimism.io', 'https://optimism.gateway.tenderly.co', 'https://optimism-rpc.publicnode.com'],
     explorer: 'optimistic.etherscan.io',
   },
@@ -110,7 +127,7 @@ export const CHAINS: readonly Chain[] = [
       { symbol: 'USDT', address: '0xdAC17F958D2ee523a2206206994597C13D831ec7', decimals: 6 },
     ],
     firstBlock: 26_496_124,
-    eravon: [CURRENT],
+    eravon: [CURRENT, EARLIER],
     endpoints: ['https://mainnet.gateway.tenderly.co', 'https://rpc.mevblocker.io', 'https://ethereum-rpc.publicnode.com'],
     explorer: 'etherscan.io',
   },
@@ -124,7 +141,7 @@ export const CHAINS: readonly Chain[] = [
       { symbol: 'USDT', address: '0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0', decimals: 6 },
     ],
     firstBlock: 11_998_635,
-    eravon: [CURRENT, TRIAL_SEPOLIA],
+    eravon: [CURRENT, EARLIER, TRIAL_SEPOLIA],
     endpoints: [
       'https://rpc.sepolia.ethpandaops.io',
       'https://sepolia.gateway.tenderly.co',

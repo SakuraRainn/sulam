@@ -98,17 +98,17 @@ fn check_all(ctx: &Ctx, s: &Session, judges: &[Judge]) -> Result<(), String> {
         let (cand, _) = j.candidate()?;
         let short = j.cand_address()?;
         // The table keeps a guild by its pointer or its address.
-        let row = table
+        let (row, pill) = table
             .iter()
             .find(|r| {
                 r.address.eq_ignore_ascii_case(cand) || r.address.eq_ignore_ascii_case(&short)
             })
-            .map(|r| r.address.clone())
-            .unwrap_or_else(|| cand.to_string());
+            .map(|r| (r.address.clone(), r.pill.clone()))
+            .unwrap_or_else(|| (cand.to_string(), String::new()));
         let shown = s
             .call(judges::SHOW, &[("--candidate", &row)])
             .map_err(|e| said(judges::SHOW, &e))?;
-        let c = judges::check(&shown, token);
+        let c = judges::check(&shown, token, &pill);
         sulam_core::outln!("  judge check: {}", c.line());
         for n in &c.not_checked {
             sulam_core::outln!("    not checked: {n}");
@@ -124,10 +124,31 @@ fn check_all(ctx: &Ctx, s: &Session, judges: &[Judge]) -> Result<(), String> {
     Err(format!(
         "the judge check did not pass, so no plan names these candidates yet:\n  {}\n\
          Replace a judge that fails in [[judges]] of sulam.toml (and remove it with \
-         `eravon seller-candidate-remove`), or wait for one Eravon could not read; then run \
-         `sulam install --resume`.",
+         `eravon seller-candidate-remove`), or wait for one Eravon could not read or that is not yet on Eravon's \
+         current contract; then run `sulam install --resume`.",
         bad.join("\n  ")
     ))
+}
+
+/// How many candidates of the table are ready to be signed into offers, and
+/// one line for each that is not. Only reads.
+pub(super) fn readiness(ctx: &Ctx, s: &Session) -> Result<(usize, Vec<String>), String> {
+    let listed = s
+        .call(judges::LIST, &[])
+        .map_err(|e| said(judges::LIST, &e))?;
+    let (mut ready, mut lines) = (0, Vec::new());
+    for j in judges::listed(&listed) {
+        let shown = s
+            .call(judges::SHOW, &[("--candidate", &j.address)])
+            .map_err(|e| said(judges::SHOW, &e))?;
+        let c = judges::check(&shown, super::token_address(ctx), &j.pill);
+        if c.passed() {
+            ready += 1;
+        } else {
+            lines.push(c.line());
+        }
+    }
+    Ok((ready, lines))
 }
 
 /// Said once when a changed list was applied.
@@ -325,14 +346,14 @@ pub fn recheck(ctx: &mut Ctx) -> Result<(), String> {
     let mut bad = Vec::new();
     for w in &want {
         let new = added.iter().any(|a| a.address == w.address);
-        let row = table
+        let (row, pill) = table
             .iter()
             .find(|t| key(&t.address) == w.address)
-            .map(|t| t.address.clone())
-            .unwrap_or_else(|| w.candidate.clone());
+            .map(|t| (t.address.clone(), t.pill.clone()))
+            .unwrap_or_else(|| (w.candidate.clone(), String::new()));
         let line = match call(&s, judges::SHOW, &[("--candidate", &row)]) {
             Ok(shown) => {
-                let c = judges::check(&shown, token);
+                let c = judges::check(&shown, token, &pill);
                 sulam_core::outln!("  judge check: {}", c.line());
                 for n in &c.not_checked {
                     sulam_core::outln!("    not checked: {n}");
@@ -358,8 +379,8 @@ pub fn recheck(ctx: &mut Ctx) -> Result<(), String> {
         let e = format!(
             "the judge check did not pass for a new candidate, so it was taken off the \
              candidate table again and nothing else changed:\n  {}\nReplace it in \
-             [[judges]] of sulam.toml, or wait for one Eravon could not read; then run \
-             `sulam install --resume`.",
+             [[judges]] of sulam.toml, or wait for one Eravon could not read or that is not yet on \
+             Eravon's current contract; then run `sulam install --resume`.",
             bad.join("\n  ")
         );
         return Err(undo(&s, &new_here, e));
@@ -595,6 +616,24 @@ mod tests {
         assert!(e.contains("selectable"), "{e}");
         assert!(e.contains(J), "{e}");
 
+        // One Eravon lists as not on its current contract: what it must
+        // do, and that waiting is enough.
+        let w = World::new("judges-undeclared", true);
+        w.fake.answer(
+            "seller-candidate-list",
+            &format!(r#"{{"ok":true,"count":1,"candidates":[{{"address":"{J}","kind":"judge","label":"A"}}],"rows":[{{"address":"{J}","pill":"notDeclared"}}]}}"#),
+            0,
+        );
+        w.fake
+            .answer("seller-candidate-show", &shown(false, usdc()), 0);
+        let e = run_with(&w, |ctx| {
+            ctx.config.judges = vec![judge(Some(J), None, "A")]
+        })
+        .unwrap_err();
+        assert!(e.contains("Galeed 0.1.5"), "{e}");
+        assert!(e.contains("wait for one"), "{e}");
+        assert!(!e.contains("selectable"), "{e}");
+
         // A quote in another token fails too.
         let w = World::new("judges-token", true);
         w.fake.answer(
@@ -718,6 +757,9 @@ mod tests {
             open_window_secs: Some(172_800),
             expiry: None,
             revoked,
+            contract: None,
+            key: None,
+            earlier: vec![],
         }
     }
 

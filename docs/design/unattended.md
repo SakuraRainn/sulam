@@ -100,6 +100,7 @@ The steps above were written before the build. The installer differs where Eravo
 8. The unattended precheck also asks for `split.donations`. `eravon.upgrade` is left to step 1.
 9. The payout key's ETH is read with `eth_getBalance`.
 10. After the new passcode and before the plans are published, the hand-back lets Eravon draw deposits from the new key: `seller-fund-setup --address <new>` with `[vault] allowance`, as install step 7 does. An allowance belongs to the key that gave it, and the rotation gives none to the new key. It is asked for on the terminal and recorded; if it is there already, nothing is sent. A hand-back begun or finished under 0.0.3, which lacked this step, does it when `sudo sulam hand-back` runs again.
+11. The rotation takes the plans' offers down. Before the shop opens, the hand-back signs each plan again under the new key, with the same id. If no judge is ready, the shop opens with that plan off sale. The old key's allowance is taken back only when no paid order needs it. A buyer who signed before the rotation and pays after it, within the offer's window, gets a full refund.
 
 ## Not in unattended mode
 

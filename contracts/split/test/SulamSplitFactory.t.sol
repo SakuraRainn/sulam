@@ -20,7 +20,7 @@ contract SulamSplitFactoryTest is Test {
     /// (github.com/Arachnid/deterministic-deployment-proxy, README.md and
     /// source/deterministic-deployment-proxy.yul; the deployment
     /// transaction's data less its 14-byte constructor). The same bytes are
-    /// in Eravon v0.1.5, base/eravon-standard/test/EravonBase.sol,
+    /// in Eravon v0.1.7, base/eravon-standard/test/EravonBase.sol,
     /// DEPLOYER_CODE.
     bytes internal constant DEPLOYER_CODE =
         hex"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3";

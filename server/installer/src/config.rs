@@ -34,6 +34,10 @@
 //! upgrade = true               # step 1: agree that a newer Eravon upgrades
 //!                              # the seller's data root, which the older
 //!                              # one then cannot open; asked when absent
+//! log_index = true             # false: Eravon does not look up logs at
+//!                              # logs.galeed.xyz
+//! log_index_urls = ["https://…"]  # your own log services, beside Galeed's
+//!                              # (or alone, with log_index = false)
 //!
 //! [funding]                    # step 5: what the seller address must hold
 //! min_eth = "0.05"             # ETH for gas (default by network, see Funding)
@@ -790,13 +794,134 @@ pub struct Acme {
 }
 
 /// `[eravon]`: step 1's question when a newer Eravon upgrades an existing
-/// seller home for good (docs/design/eravon.md, "Moving to 0.1.5").
+/// seller home for good (docs/design/eravon.md, "Moving to 0.1.5"), and
+/// whether Eravon may ask Galeed's log index.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Eravon {
     /// The operator agrees to the one-way upgrade of the data root. Without
     /// it, step 1 asks on a terminal, and stops where there is none.
     pub upgrade: Option<bool>,
+    /// `false`: Eravon does not look up logs at logs.galeed.xyz
+    /// (`seller/log_index.rs`). Unset or `true`: Eravon's default, which does.
+    pub log_index: Option<bool>,
+    /// The operator's own log services, asked beside Galeed's, or alone with
+    /// `log_index = false`. They may carry an access token: only scheme and
+    /// host are ever printed.
+    #[serde(default)]
+    pub log_index_urls: Vec<String>,
+}
+
+/// A log service's URL, read as Eravon reads it (v0.1.7
+/// vendor/zikaron-crates/crates/zikaron-net/src/lib.rs `read_address`).
+#[derive(Debug, PartialEq, Eq)]
+pub struct LogService {
+    host: String,
+    port: u16,
+}
+
+impl LogService {
+    /// The error never repeats the URL.
+    pub fn read(u: &str) -> Result<LogService, String> {
+        if u.is_empty() || !u.chars().all(|c| c.is_ascii_graphic()) {
+            return Err("empty, or with a space or a character a URL cannot hold".into());
+        }
+        let (tls, rest) = match u.split_once("://") {
+            Some((s, rest)) if s.eq_ignore_ascii_case("https") => (true, rest),
+            Some((s, rest)) if s.eq_ignore_ascii_case("http") => (false, rest),
+            _ => return Err("not an https:// URL".into()),
+        };
+        if rest.contains('#') {
+            return Err(
+                "it has a part after \"#\", which is never sent: take that part out".into(),
+            );
+        }
+        let authority = rest.split(['/', '?']).next().unwrap_or("");
+        if authority.contains('@') {
+            return Err(
+                "it has a name or password before the host, which Eravon does not \
+                        take: use an address that holds the token in its path"
+                    .into(),
+            );
+        }
+        let bad = || "not a URL with a host".to_string();
+        let v6 = authority.find(']').map(|i| i + 1);
+        let (host, port) = match authority[v6.unwrap_or(0)..].find(':') {
+            Some(i) => {
+                let i = i + v6.unwrap_or(0);
+                (
+                    &authority[..i],
+                    authority[i + 1..].parse().map_err(|_| bad())?,
+                )
+            }
+            None => (authority, if tls { 443 } else { 80 }),
+        };
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let ip: Option<IpAddr> = match host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+            Some(h) => Some(IpAddr::V6(h.parse().map_err(|_| bad())?)),
+            None if host.is_empty()
+                || !host
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b)) =>
+            {
+                return Err(bad());
+            }
+            None => host.parse().ok(),
+        };
+        if !tls && host != "localhost" && !ip.is_some_and(|i| i.is_loopback()) {
+            return Err(
+                "http:// is taken only for a service on this server (127.0.0.1, ::1 or \
+                        localhost): use https://, as anyone on the way could read and change \
+                        the answers"
+                    .into(),
+            );
+        }
+        Ok(LogService { host, port })
+    }
+}
+
+impl Eravon {
+    fn check(&self) -> Result<(), String> {
+        let mut seen: Vec<LogService> = Vec::new();
+        for (i, u) in self.log_index_urls.iter().enumerate() {
+            let at = |e: String| format!("eravon.log_index_urls, entry {}: {e}", i + 1);
+            let s = LogService::read(u).map_err(at)?;
+            if s.host == "logs.galeed.xyz" {
+                return Err(at(
+                    "logs.galeed.xyz is Eravon's default and needs no entry: take it out, and \
+                     turn it on or off with eravon.log_index"
+                        .into(),
+                ));
+            }
+            // Eravon takes one off its list by scheme, host and port.
+            if seen.contains(&s) {
+                return Err(at(
+                    "a second one on the same host and port: Eravon tells them apart by host \
+                     only, so keep one"
+                        .into(),
+                ));
+            }
+            seen.push(s);
+        }
+        Ok(())
+    }
+}
+
+/// Why sulam.toml did not parse. The TOML reader quotes the line, and one
+/// with a URL can hold an access token: then only its number is said.
+fn unread(text: &str, e: &toml::de::Error) -> String {
+    let said = e.to_string();
+    if !said.to_ascii_lowercase().contains("http") {
+        return said;
+    }
+    let line = e.span().and_then(|s| text.get(..s.start)).map_or_else(
+        || "one line".into(),
+        |t| format!("line {}", t.matches('\n').count() + 1),
+    );
+    format!(
+        "{line} does not read as TOML, or holds a key or a value Sulam does not know. The line \
+         is not shown, as a URL in it may hold an access token"
+    )
 }
 
 /// Denial-of-service limits in Sulam's nftables table. They keep no history:
@@ -848,11 +973,12 @@ impl Limits {
 
 impl Config {
     pub fn parse(text: &str) -> Result<Config, String> {
-        let c: Config = toml::from_str(text).map_err(|e| e.to_string())?;
+        let c: Config = toml::from_str(text).map_err(|e| unread(text, &e))?;
         if let Some(n) = &c.server.name {
             check_name(n)?;
         }
         c.limits.check()?;
+        c.eravon.check()?;
         c.check_plans()?;
         c.vault.allowance_units()?;
         if let Some(t) = &c.funding.min_eth {
@@ -1249,6 +1375,59 @@ price = "7.5"
         }
         let long = format!("[server]\nname = \"{}\"\n", "x".repeat(NAME_MAX + 1));
         assert!(Config::parse(&long).is_err());
+    }
+
+    #[test]
+    fn own_log_services_are_checked_and_never_repeated() {
+        let read = |urls: &str| Config::parse(&format!("[eravon]\nlog_index_urls = {urls}\n"));
+        assert!(Config::default().eravon.log_index_urls.is_empty());
+        for ok in [
+            "[]",
+            r#"["https://a.example/TOKEN"]"#,
+            r#"["https://a.example/TOKEN?x=1", "https://a.example:8443/TOKEN", "HTTPS://b.example"]"#,
+            r#"["http://127.0.0.1:8080/x", "http://localhost", "http://[::1]:9/x", "http://127.8.0.1"]"#,
+        ] {
+            assert!(read(ok).is_ok(), "{ok}: {:?}", read(ok).err());
+        }
+        for (bad, says) in [
+            (r#"[""]"#, "empty"),
+            (r#"["https://a.example/TOKEN x"]"#, "a space"),
+            (r#"["ftp://a.example/TOKEN"]"#, "not an https"),
+            (r#"["a.example/TOKEN"]"#, "not an https"),
+            (r#"["https:///TOKEN"]"#, "a host"),
+            (r#"["https://a.example:TOKEN/x"]"#, "a host"),
+            (r#"["https://[::1/TOKEN"]"#, "a host"),
+            (r#"["http://a.example/TOKEN"]"#, "use https://"),
+            (r#"["http://10.0.0.1/TOKEN"]"#, "use https://"),
+            (r#"["http://127.0.0.1.a.example/TOKEN"]"#, "use https://"),
+            (r#"["https://me:TOKEN@a.example/x"]"#, "in its path"),
+            (r#"["https://a.example/x#TOKEN"]"#, "take that part out"),
+            (r#"["https://logs.galeed.xyz/sepolia"]"#, "eravon.log_index"),
+            (
+                r#"["https://Logs.Galeed.xyz.:443/TOKEN"]"#,
+                "eravon.log_index",
+            ),
+            (
+                r#"["https://a.example/TOKEN", "https://a.example/TOKEN/"]"#,
+                "entry 2",
+            ),
+            (
+                r#"["https://a.example/TOKEN", "https://A.example:443/other"]"#,
+                "keep one",
+            ),
+            // Not even the TOML reader's own words quote it.
+            (r#""https://a.example/TOKEN""#, "line 2 "),
+            (r#"["https://a.example/TOKEN" x]"#, "line 2 "),
+            (r#"["https://a.example/TOKEN"#, "line 2 "),
+        ] {
+            let e = read(bad).unwrap_err();
+            assert!(e.contains(says) && !e.contains("TOKEN"), "{bad}: {e}");
+        }
+        let e = Config::parse("[eravon]\nlog_index_url = [\"https://a.example/TOKEN\"]\n");
+        assert!(!e.clone().unwrap_err().contains("TOKEN"), "{e:?}");
+        // A line without a URL is still quoted.
+        let e = Config::parse("[eravon]\nlog_indx = true\n").unwrap_err();
+        assert!(e.contains("log_indx = true"), "{e}");
     }
 
     #[test]

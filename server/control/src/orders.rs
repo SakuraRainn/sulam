@@ -8,6 +8,8 @@
 //!   → Flagged ── operator rejects ──→ Rejected: never opened, only read
 //!   → Rejected ── seller-watch: expired, revoked or cancelled ──→ Ended
 //!   → Cleared ── seller-watch --send (opens the case) ──→ Opened: credential at 10%
+//!   → AwaitingPayment/Cleared ── offer revoked, never opened:
+//!                  seller-watch --send refunds what is in it ──→ Ended
 //!   → Opened ── judge accepted (awaitDelivery): seller-claim ──→ Delivered
 //!   → Opened ── delivery window ended undelivered (T1) ──→ DeliveryLapsed:
 //!                  credential revoked; seller-advance refunds the buyer ──→ Refunded
@@ -47,6 +49,10 @@ pub const AWAITING_PER_PASS: usize = 20;
 
 /// The error code of a return or receipt with several orders.
 pub const SEVERAL_ORDERS: &str = "several_orders";
+
+/// The delivery manifest, in the order's delivery folder, when Eravon could
+/// not keep it (`Sent::unkept`).
+const MANIFEST_FILE: &str = "eravon-manifest.json";
 
 /// How long the dashboard link of an ended order (refunded, rejected…) still shows its outcome.
 const ENDED_CHECKOUT_SECS: i64 = 7 * 86_400;
@@ -540,9 +546,8 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                     let deploy = (!w.deploy_tx.is_empty()).then_some(w.deploy_tx);
                     screen(app, &o, deploy).await
                 }
-                "expired" | "revoked" | "cancelled" => {
-                    end(app, id, OrderStatus::Ended, &w.state).await
-                }
+                "revoked" => revoked(app, id, w, false).await,
+                "expired" | "cancelled" => end(app, id, OrderStatus::Ended, &w.state).await,
                 _ => Ok(()),
             }
         }
@@ -567,7 +572,7 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
             let w = app.eravon.watch_order(id, false).await?;
             note_state(app, id, &w.state).await?;
             match w.state.as_str() {
-                "expired" | "revoked" | "cancelled" => rejected_ended(app, id, &w).await,
+                "expired" | "revoked" | "cancelled" => unopened_ended(app, id, &w).await,
                 _ => Ok(()),
             }
         }
@@ -579,6 +584,9 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 if w.state == "deployed" {
                     return opened(app, id, Some(w.deploy_tx)).await;
                 }
+                if w.state == "revoked" {
+                    return revoked(app, id, w, false).await;
+                }
                 return update(app, id, |o| o.note = Note::SendingOff).await;
             }
             let w = app.eravon.watch_order(id, true).await?;
@@ -587,11 +595,15 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                 "deployed" => {
                     opened(app, id, (!w.deploy_tx.is_empty()).then_some(w.deploy_tx)).await
                 }
-                "expired" | "revoked" | "cancelled" => {
-                    end(app, id, OrderStatus::Ended, &w.state).await
-                }
+                "revoked" => revoked(app, id, w, true).await,
+                "expired" | "cancelled" => end(app, id, OrderStatus::Ended, &w.state).await,
                 other => {
-                    let n = Note::NotOpened(other.to_string());
+                    // `ready` says nothing of why it did not open; the
+                    // refusal does.
+                    let n = match w.refused {
+                        Some(code) if other == "ready" => Note::from(code),
+                        _ => Note::NotOpened(other.to_string()),
+                    };
                     update(app, id, |o| o.note = n).await
                 }
             }
@@ -1178,6 +1190,16 @@ async fn deliver(app: &App, o: &OrderRec) -> Result<(), FlowError> {
     if !s.sent {
         return update(app, &o.id, |o| o.note = Note::ClaimNotSent).await;
     }
+    if let Some(sheet) = s.unkept {
+        // The chain has only the manifest's hash: keep the manifest itself,
+        // for a dispute. It names the file and its hash, not the link.
+        let kept = util::write_private(&dir.join(MANIFEST_FILE), sheet.to_string().as_bytes());
+        if kept.is_err() {
+            crate::log::line(
+                "the delivery manifest Eravon could not keep was not kept here either",
+            );
+        }
+    }
     let now = app.now();
     delivered(app, o, now, s.tx_hash).await
 }
@@ -1343,11 +1365,72 @@ async fn lift(
     Ok(())
 }
 
-/// A rejected order the chain shows ended (`state`). It ends as `Ended`,
-/// as an order that was never opened does in the other arms; the seller's
-/// own send that returned the money (`expireTx`) is kept as `refund_tx`
-/// when the answer has one. It never had a credential or a delivered link.
-async fn rejected_ended(app: &App, id: &str, w: &Watched) -> Result<(), FlowError> {
+/// An order never opened whose offer the seller revoked (`w` reads
+/// `revoked`): it can never open, so the money in it goes back to the buyer
+/// in full. `seller-watch --id --send true` sends that refund (`init` on a
+/// revoked offer; ../eravon crates/eravon-watch/src/send.rs, the `Expired |
+/// Revoked` arm) and keeps its transaction as `expireTx`; an order that has
+/// one is never sent again, and a send still pending is waited for.
+///
+/// The order ends once `expireTx` is there. Until then it stays as it is and
+/// the next pass tries again. One with nothing in it is watched until its
+/// opening window is over ([`window_over`]): a buyer who took the offer
+/// before it was revoked can still pay into the order's address until then.
+/// Money that comes later still is the buyer's to take back in Eravon, as
+/// for any expired order; no order is watched forever. `tried`: `w` is
+/// already the answer to a `--send true`.
+///
+/// Eravon reads `revoked` only for an order no case was opened on, so an
+/// opened order never gets here.
+async fn revoked(app: &App, id: &str, w: Watched, tried: bool) -> Result<(), FlowError> {
+    // The balance in the same answer as a new `expireTx` is the one before
+    // the refund.
+    if !w.expire_tx.is_empty() {
+        return unopened_ended(app, id, &w).await;
+    }
+    if w.balance == "0" {
+        return if window_over(app, &order(app, id).await?) {
+            unopened_ended(app, id, &w).await
+        } else {
+            Ok(())
+        };
+    }
+    if !app.eravon.sends() {
+        return update(app, id, |o| o.note = Note::SendingOff).await;
+    }
+    let w = if tried {
+        w
+    } else {
+        let w = app.eravon.watch_order(id, true).await?;
+        note_state(app, id, &w.state).await?;
+        w
+    };
+    if w.state == "revoked" && !w.expire_tx.is_empty() {
+        return unopened_ended(app, id, &w).await;
+    }
+    // Why it did not go, when Eravon said so.
+    let n = w.refused.map_or(Note::RefundNotSent, Note::from);
+    update(app, id, |o| o.note = n).await
+}
+
+/// Whether the opening window of `o`'s receipt is over. The receipt was
+/// signed before this server recorded the order, so the plan's window
+/// counted from then, with the day a checkout gets on top, is never short.
+fn window_over(app: &App, o: &OrderRec) -> bool {
+    let keep = o
+        .plan_id
+        .as_deref()
+        .and_then(|p| app.cfg.plan(p))
+        .map_or(crate::config::CHECKOUT_TTL_SECS, |p| p.checkout_ttl_secs());
+    app.now() - o.created_at > keep
+}
+
+/// An order that was never opened (rejected, or its offer revoked) and that
+/// the chain shows ended (`state`). It ends as `Ended`, as an order that was
+/// never opened does in the other arms; the seller's own send that returned
+/// the money (`expireTx`) is kept as `refund_tx` when the answer has one. It
+/// never had a credential or a delivered link.
+async fn unopened_ended(app: &App, id: &str, w: &Watched) -> Result<(), FlowError> {
     let now = app.now();
     let tx = (!w.expire_tx.is_empty()).then(|| w.expire_tx.clone());
     let why = w.state.clone();
@@ -1362,7 +1445,7 @@ async fn rejected_ended(app: &App, id: &str, w: &Watched) -> Result<(), FlowErro
     .await?;
     forget_delivery(app, id).await;
     crate::log::line(&format!(
-        "rejected order ended on chain ({why}); it was never opened"
+        "order ended on chain ({why}); it was never opened"
     ));
     Ok(())
 }

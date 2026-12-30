@@ -15,22 +15,27 @@
 //!    The allowance belongs to the key that gave it, so `sulam hand-back`
 //!    does the same for its new key ([`allow`]), and a later `sulam install
 //!    --resume` renews one that has run short ([`recheck`]).
-//! 2. `seller-payways-set --auto-open false --fund-own true --open-window
-//!    <secs>`: "Open on payment" off, so every paid order waits for
-//!    screening (docs/proposal/operator-duties.md, "Sanctions screening"),
-//!    and the open window set to [`ERAVON_OPEN_WINDOW_SECS`] (2 days)
+//! 2. `seller-payways-set --auto-open false --auto-relist false --fund-own
+//!    true --open-window <secs>`: "Open on payment" off, so every paid order
+//!    waits for screening (docs/proposal/operator-duties.md, "Sanctions
+//!    screening"); "Re-sign and relist automatically" (since Eravon 0.1.6,
+//!    on by default) off, because it would send transactions without a yes
+//!    and change a plan's terms hash behind the control server; and the
+//!    open window set to [`ERAVON_OPEN_WINDOW_SECS`] (2 days)
 //!    (CLI-SCHEMA.md §5; ../eravon crates/eravon-cli/src/seller/desk.rs).
 //!    The window reaches only offers published after this: an order keeps
 //!    the window of the offer the buyer signed, so a plan published before
 //!    keeps its own. Step 9 reads each plan's window from its published
 //!    offer for the control server's checkout lifetime. Local; it sends
-//!    nothing, and setting the same values again is harmless.
+//!    nothing, and setting the same values again is harmless. A later run
+//!    turns the two switches off again if one reads on ([`switches`]): so
+//!    does the run that moves a shop to an Eravon with a new switch.
 
 use serde_json::Value;
 use sulam_core::ERAVON_OPEN_WINDOW_SECS;
 
 use crate::config::{TOKEN_DECIMALS, decimal};
-use crate::eravon::Hold;
+use crate::eravon::{Hold, str_of};
 use crate::install::Ctx;
 use crate::state::HandStep;
 
@@ -40,6 +45,52 @@ use super::{Session, confirm_send, open, said, said_again, token_address};
 /// Eravon's "Open on payment" (`--auto-open`): off, so every paid order
 /// waits for screening. release/defaults.toml `[opening] open_on_payment`.
 pub(crate) const AUTO_OPEN: bool = false;
+
+/// Eravon's "Re-sign and relist automatically" (`--auto-relist`): off.
+const AUTO_RELIST: bool = false;
+
+const PAYWAYS: &str = "seller-payways-set";
+
+fn switch(on: bool) -> &'static str {
+    if on { "true" } else { "false" }
+}
+
+/// On a run after step 7: turns Eravon's two switches off if one reads on.
+/// Without a setting the verb saves nothing and answers what is saved.
+/// Local, so nothing is asked, also unattended.
+pub fn switches(ctx: &mut Ctx) -> Result<(), String> {
+    if ctx.state.seller.address.is_none() {
+        return Ok(());
+    }
+    if ctx.runner.is_dry() {
+        sulam_core::outln!("  Eravon's switches: not checked in a dry run.");
+        return Ok(());
+    }
+    let s = open(ctx)?;
+    let read = match s.call(PAYWAYS, &[]) {
+        Ok(v) => v,
+        Err(e) if e.unanswered() => {
+            sulam_core::outln!("  Eravon's switches: not read now ({e}); the next run reads them.");
+            return Ok(());
+        }
+        Err(e) => return Err(said(PAYWAYS, &e)),
+    };
+    let on = |k: &str| read.get("saved").and_then(|v| v.get(k)) == Some(&Value::Bool(true));
+    let mut off = Vec::new();
+    if on("autoOpen") && !AUTO_OPEN {
+        off.push(("--auto-open", "false"));
+        sulam_core::outln!("  \"Open on payment\" was on: turning it off.");
+    }
+    if on("autoRelist") && !AUTO_RELIST {
+        off.push(("--auto-relist", "false"));
+        sulam_core::outln!("  \"Re-sign and relist automatically\" was on: turning it off.");
+    }
+    if off.is_empty() {
+        return Ok(());
+    }
+    s.call(PAYWAYS, &off).map_err(|e| said(PAYWAYS, &e))?;
+    Ok(())
+}
 
 /// Eravon's verb that reads the vault's allowance and balance; it sends
 /// nothing (v0.1.5 CLI-SCHEMA.md:1315).
@@ -132,6 +183,18 @@ fn short(have: u128, want: u128, deposit: Option<u64>) -> bool {
     have < want.div_ceil(2) || deposit.is_some_and(|d| have < u128::from(d))
 }
 
+/// Whether the allowance on the contract new orders open on covers a
+/// deposit: the largest recorded one, or any.
+pub(super) fn allowed(ctx: &Ctx, s: &Session) -> Result<bool, String> {
+    let read = s
+        .call(FUND_CHECK, &[("--token", token_address(ctx))])
+        .map_err(|e| said(FUND_CHECK, &e))?;
+    let have = amount(read.get("allowance"))
+        .ok_or_else(|| format!("{FUND_CHECK}: no allowance in its answer"))?;
+    let least = ctx.state.seller.largest_deposit().unwrap_or(1);
+    Ok(have >= u128::from(least.max(1)))
+}
+
 /// On a run after step 7: renews an allowance that has run short
 /// ([`short`]), as step 7 sets it, with step 7's rules for asking. So it
 /// repairs a shop whose hand-back (0.0.3) left the new key without one.
@@ -166,6 +229,14 @@ pub fn recheck(ctx: &mut Ctx) -> Result<(), String> {
     };
     let have = amount(read.get("allowance"))
         .ok_or_else(|| format!("{FUND_CHECK}: no allowance in its answer"))?;
+    renew(ctx, &s, have, want)?;
+    for f in read["former"].as_array().into_iter().flatten() {
+        earlier_contract(ctx, &s, str_of(f, "logic"), amount(f.get("allowance")))?;
+    }
+    Ok(())
+}
+
+fn renew(ctx: &mut Ctx, s: &Session, have: u128, want: u128) -> Result<(), String> {
     let symbol = ctx.state.token().symbol();
     let shown = decimal(have, TOKEN_DECIMALS);
     if !short(have, want, ctx.state.seller.largest_deposit()) {
@@ -175,7 +246,7 @@ pub fn recheck(ctx: &mut Ctx) -> Result<(), String> {
     sulam_core::outln!("  vault allowance: {shown} {symbol} left, short: buyers' orders need it.");
     // Known from the asking itself, so any other failure stays an error.
     let mut unconfirmed = false;
-    let done = allow(ctx, &s, None, "`sulam install --resume`", |ctx, what| {
+    let done = allow(ctx, s, None, "`sulam install --resume`", |ctx, what| {
         let answer = confirm_send(ctx, what);
         unconfirmed = answer.is_err();
         answer
@@ -191,6 +262,90 @@ pub fn recheck(ctx: &mut Ctx) -> Result<(), String> {
     done.map(drop)
 }
 
+/// Eravon's refusal to take back an allowance its earlier contract still
+/// needs for a paid order (v0.1.7 crates/eravon-cli/src/seller/fund.rs
+/// `former_free`).
+const FORMER_OWED: &str = "E_P7_FORMER_OWED";
+
+/// The allowance the seller key gave Eravon's earlier contract `logic`: a
+/// paid order there opens from it, so it stays while one can come. That is
+/// while an offer of that contract is up, and one open window after the
+/// last went down, for an order signed before. Eravon knows the orders
+/// already paid and refuses by itself. Then taking it back is offered; it
+/// is never done without a yes at a terminal, whatever
+/// `install.confirm_transactions` says, and a no is an answer.
+fn earlier_contract(
+    ctx: &mut Ctx,
+    s: &Session,
+    logic: &str,
+    have: Option<u128>,
+) -> Result<(), String> {
+    // `None`: not read now. The next run reads it.
+    let Some(have) = have.filter(|h| *h > 0) else {
+        return Ok(());
+    };
+    let now = crate::eravon::now();
+    let seller = &mut ctx.state.seller;
+    if seller.old_offers_until.is_none() {
+        seller.offers_ended(now);
+        ctx.save()?;
+    }
+    let seller = &ctx.state.seller;
+    let symbol = ctx.state.token().symbol();
+    let up = seller.plans.iter().any(|p| {
+        (ctx.state.stale(p) && p.expiry.is_none_or(|e| e > now))
+            || (!p.revoked && p.earlier.iter().any(|e| e.up))
+    });
+    let shown = decimal(have, TOKEN_DECIMALS);
+    sulam_core::outln!(
+        "  Eravon's earlier contract may still draw {shown} {symbol} from the seller key."
+    );
+    if up || seller.old_offers_until.is_some_and(|t| t > now) {
+        sulam_core::outln!(
+            "    It stays: an order on an offer of before may still need it. A later `sulam \
+             install --resume` offers to take it back."
+        );
+        return Ok(());
+    }
+    if !ctx.term.interactive() {
+        sulam_core::outln!(
+            "    To take it back, run `sudo sulam install --resume` on a terminal and say yes."
+        );
+        return Ok(());
+    }
+    if !ctx.term.yes("Take that allowance back (one transaction)?") {
+        sulam_core::outln!("    Not taken back. `sulam install --resume` asks again.");
+        return Ok(());
+    }
+    let held = s.hold()?;
+    let sent = s.call(
+        FUND_SETUP,
+        &[
+            ("--token", token_address(ctx)),
+            ("--amount", "0"),
+            ("--logic", logic),
+            ("--send", "true"),
+        ],
+    );
+    drop(held);
+    match sent {
+        Ok(v) => {
+            for tx in v["txs"].as_array().into_iter().flatten() {
+                sulam_core::outln!("    taken back: {}", describe(tx));
+            }
+            Ok(())
+        }
+        Err(e) if e.name() == FORMER_OWED => {
+            sulam_core::outln!(
+                "    It stays for now: a paid order on that contract has not opened yet. \
+                 Nothing was sent."
+            );
+            Ok(())
+        }
+        Err(e) => Err(said(FUND_SETUP, &e)),
+    }
+}
+
 pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     let s = open(ctx)?;
     // After the yes, the send and the open settings run as one sequence:
@@ -201,7 +356,8 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     s.call(
         "seller-payways-set",
         &[
-            ("--auto-open", if AUTO_OPEN { "true" } else { "false" }),
+            ("--auto-open", switch(AUTO_OPEN)),
+            ("--auto-relist", switch(AUTO_RELIST)),
             ("--fund-own", "true"),
             ("--open-window", window.as_str()),
         ],
@@ -287,7 +443,7 @@ mod tests {
         assert_eq!(calls.len(), 3, "{calls:?}");
         assert!(calls[0].contains("--amount 25000000") && !calls[0].contains("--send"));
         assert!(calls[1].ends_with("--send true"));
-        assert!(calls[2].contains("--auto-open false --fund-own true"));
+        assert!(calls[2].contains("--auto-open false --auto-relist false --fund-own true"));
     }
 
     /// The open window is set explicitly, to the value the control server's
@@ -312,6 +468,49 @@ mod tests {
             sets.iter().all(|c| c.contains("--open-window 172800")),
             "{sets:?}"
         );
+    }
+
+    #[test]
+    fn a_later_run_turns_off_only_the_switches_that_are_on() {
+        for (tag, saved, want) in [
+            (
+                "switch-new",
+                r#"{"autoOpen":false,"autoRelist":true}"#,
+                Some("--auto-relist false"),
+            ),
+            (
+                "switch-both",
+                r#"{"autoOpen":true,"autoRelist":true}"#,
+                Some("--auto-open false --auto-relist false"),
+            ),
+            (
+                "switch-off",
+                r#"{"autoOpen":false,"autoRelist":false}"#,
+                None,
+            ),
+            // Before 0.1.6 there is no second switch.
+            ("switch-old", r#"{"autoOpen":false}"#, None),
+        ] {
+            let w = World::new(tag, true);
+            w.fake.answer(
+                "seller-payways-set",
+                &format!(r#"{{"ok":true,"saved":{saved}}}"#),
+                0,
+            );
+            let root = w.t.root();
+            let mut r = runner();
+            let mut ctx = Ctx::for_test(&root, w.state(true), &mut r);
+            ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+            // Unattended too: it is local and asks nothing.
+            ctx.state.unattended = true;
+            switches(&mut ctx).unwrap();
+            let calls = w.fake.calls();
+            assert_eq!(calls.len(), 1 + usize::from(want.is_some()), "{calls:?}");
+            assert!(!calls[0].contains("--auto-"), "{calls:?}");
+            if let Some(want) = want {
+                assert!(calls[1].ends_with(want), "{calls:?}");
+            }
+        }
     }
 
     /// Runs [`recheck`] on a state past step 7.
@@ -412,6 +611,104 @@ mod tests {
         })
         .unwrap();
         assert_eq!(w.fake.calls().len(), 3);
+    }
+
+    /// The seller key's allowance on the earlier contract after the move to
+    /// a new one: kept while an order may need it, then offered back.
+    #[test]
+    fn the_earlier_contracts_allowance_goes_back_only_when_no_order_can_need_it() {
+        use crate::state::{EarlierOffer, PlanSettings, PublishedPlan};
+        const LOGIC: &str = "0x00000000000000000000000000000000000000e1";
+        let plan = |current: bool, up: bool| PublishedPlan {
+            id: "p100".into(),
+            product: "pd1".into(),
+            link: "eravon://open?e=L".into(),
+            terms_hash: "0x02".into(),
+            settings: PlanSettings::of(&crate::config::Plan::example()),
+            from_file: false,
+            open_window_secs: Some(3_600),
+            expiry: None,
+            revoked: false,
+            contract: current.then(|| crate::state::NEW_CONTRACT.to_string()),
+            key: None,
+            earlier: vec![EarlierOffer {
+                terms_hash: "0x01".into(),
+                up,
+            }],
+        };
+        let world = |tag: &str| {
+            let w = World::new(tag, true);
+            left(&w, "25000000");
+            w.fake.answer(
+                FUND_CHECK,
+                &format!(r#"{{"ok":true,"allowance":"25000000","former":[{{"logic":"{LOGIC}","allowance":"24000000","bound":true}}]}}"#),
+                0,
+            );
+            w
+        };
+        let run = |w: &World, p: PublishedPlan, until: Option<u64>, yes: &[&str]| {
+            let mut after = None;
+            let root = w.t.root();
+            let mut r = runner();
+            let mut ctx = Ctx::for_test(&root, w.state(true).on_eravon("0.1.7"), &mut r);
+            ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+            ctx.state.seller.plans = vec![p];
+            ctx.state.seller.old_offers_until = until;
+            // A standing yes to transactions is not one to this.
+            ctx.config.install.confirm_transactions = false;
+            if !yes.is_empty() {
+                ctx.term = Box::new(Scripted::new(yes));
+            }
+            recheck(&mut ctx).unwrap();
+            after.replace(ctx.state.seller.old_offers_until);
+            let sent: Vec<_> = w
+                .fake
+                .calls()
+                .into_iter()
+                .filter(|c| c.contains("--send"))
+                .collect();
+            (sent, after.flatten())
+        };
+        let now = crate::eravon::now();
+        // Nothing is asked: the plan still waits, its earlier offer is up,
+        // or an order signed before may still be paid.
+        for (tag, p, until) in [
+            ("former-waits", plan(false, false), Some(now - 1)),
+            ("former-up", plan(true, true), Some(now - 1)),
+            ("former-window", plan(true, false), Some(now + 600)),
+        ] {
+            assert!(run(&world(tag), p, until, &[]).0.is_empty(), "{tag}");
+        }
+        // First seen: one open window from now.
+        let (sent, until) = run(&world("former-first"), plan(true, false), None, &[]);
+        assert!(sent.is_empty());
+        assert!((now + 3_600..now + 3_700).contains(&until.unwrap()));
+        // Then after a yes only.
+        let past = Some(now - 1);
+        assert!(
+            run(&world("former-tty"), plan(true, false), past, &[])
+                .0
+                .is_empty()
+        );
+        assert!(
+            run(&world("former-no"), plan(true, false), past, &["n"])
+                .0
+                .is_empty()
+        );
+        let (sent, _) = run(&world("former-yes"), plan(true, false), past, &["y"]);
+        assert_eq!(sent.len(), 1);
+        assert!(
+            sent[0].contains(&format!("--amount 0 --logic {LOGIC} --send true")),
+            "{sent:?}"
+        );
+        // Eravon knows of a paid order: it stays, and the run goes on.
+        let w = world("former-owed");
+        w.fake.answer(
+            "seller-fund-setup@send",
+            r#"{"ok":false,"reason":"E_V_DOWN","downToken":"E_P7_FORMER_OWED","detail":""}"#,
+            1,
+        );
+        assert_eq!(run(&w, plan(true, false), past, &["y"]).0.len(), 1);
     }
 
     #[test]

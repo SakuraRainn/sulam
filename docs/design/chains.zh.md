@@ -4,7 +4,7 @@
 
 [DESIGN.zh.md](../../DESIGN.zh.md) 的一部分。
 
-Sulam 运行在 Eravon 接受订单的链上（[G4](../../PROPOSAL.zh.md#承诺)）。以下事实取自 Eravon v0.1.5（`crates/eravon-literals/src/constants.rs`、`factory.rs`）。
+Sulam 运行在 Eravon 接受订单的链上（[G4](../../PROPOSAL.zh.md#承诺)）。以下事实取自 Eravon v0.1.7（`crates/eravon-literals/src/constants.rs`、`factory.rs`）。
 
 | `--network` | 链 | 链 ID | 代币 | 用途 |
 |---|---|---|---|---|
@@ -14,7 +14,8 @@ Sulam 运行在 Eravon 接受订单的链上（[G4](../../PROPOSAL.zh.md#承诺)
 | `sepolia` | Sepolia | 11155111 | USDC `0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238`, USDT `0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0` | 测试 |
 
 - **一个机场，一条链。** 一次安装只在一条链上出售。它的套餐、订单、sulam-split 和提取都在这条链上。想用第二条链的运营者，再做一次安装。
-- **各链上是同一组合约。** Eravon 标准合约（`0x63c2…0875`）和判官登记合约（`0x5da2…04d8`）在每条链上地址相同。在 Base 上，登记合约从第 70,877,419 块开始。
+- **各链上是同一组合约。** Eravon 标准合约（`0xAabe…2F80`）和判官登记合约（`0x5da2…04d8`）在每条链上地址相同。在 Base 上，登记合约从第 70,877,419 块开始。
+- **两代合约。** 每条链有两个 Eravon 合约：当前合约接收新订单，0.1.7 之前的合约让旧订单走完。Sepolia 另有试用合约。`release/chains.toml` 列出它们。
 - **卖家主目录**只建在安装所用的链上：`seller-vault-init --chain <链 ID>`，在 Sepolia 以外还加上 `--test-mode off`。无论保险库是第 4 步新建的，还是数据目录中已有的，第 4 步都会把主目录读回来（`seller-chain-list`：`home` 和 `testMode`）：其主链必须是安装所用的链，并且（Sepolia 以外）不能处于 Eravon 测试模式。否则第 4 步停下：例如，Sepolia 试用留下的数据目录，还在一台现在用 `--network base` 安装的服务器上。请换一台新服务器，或把旧数据目录移走。主链记录在安装状态中（`seller.vault_chain_id`）。
 - **读取链上数据**使用 Eravon 为该链列出的节点（`seller-chain-list`；Base 为 `mainnet.base.org`、`base.gateway.tenderly.co`、`base-rpc.publicnode.com`），或运营者自己的节点（第 10 步）。
 - **默认链。** 生产环境的文档和示例使用 `--network base`。在 Sulam 固定第一个发布版本之前，不给 `--network` 时安装程序仍表示 `sepolia`。固定发布版本后，默认改为 `base`。

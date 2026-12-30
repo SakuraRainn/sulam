@@ -109,7 +109,7 @@ const FORMS: &[Form] = &[
         may: &[],
         files: false,
     },
-    // `auto_open`: with no setting given it saves nothing and answers the
+    // `auto_settings`: with no setting given it saves nothing and answers the
     // saved settings (opening.rs). No setting may be given.
     Form {
         verb: "seller-payways-set",

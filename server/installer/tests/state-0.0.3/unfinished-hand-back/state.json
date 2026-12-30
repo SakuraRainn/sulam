@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "role": "all",
+  "network": "sepolia",
+  "currency": "usdc",
+  "config": null,
+  "done": [
+    "download",
+    "system",
+    "tls",
+    "seller-key",
+    "funding",
+    "split",
+    "opening",
+    "judges",
+    "plan",
+    "start",
+    "done"
+  ],
+  "components": {
+    "eravon": {
+      "version": "0.1.5",
+      "download_sha256": "aa",
+      "sha256": "aa"
+    }
+  },
+  "tls": {
+    "domain": "vpn.example.org",
+    "directory": "https://acme.example.org/directory",
+    "not_after": 0,
+    "terms_agreed": true
+  },
+  "seller": {
+    "address": "0x98e503f35d0a019cb0a251ad243a4ccfcf371f46",
+    "split": "0x2222222222222222222222222222222222222222",
+    "payout_key_address": null,
+    "drafts": {},
+    "plans": [],
+    "for_sale": [],
+    "plans_wait": true,
+    "judges": [
+      {
+        "address": "0x4444444444444444444444444444444444444444",
+        "candidate": "0x4444444444444444444444444444444444444444",
+        "kind": "judge",
+        "label": "Ann"
+      }
+    ],
+    "control_ca": null
+  },
+  "unattended": true,
+  "install_user": "alice",
+  "hand_back": {
+    "done": [
+      "root",
+      "rotate",
+      "confirm"
+    ],
+    "old": "0x98e503f35d0a019cb0a251ad243a4ccfcf371f46",
+    "new": "0x1111111111111111111111111111111111111111"
+  },
+  "start_settings": {}
+}

@@ -174,6 +174,14 @@ impl Pins {
         &self.1
     }
 
+    /// The version pinned for `name`; `None` when there is none.
+    pub fn version_of(&self, name: &str) -> Option<&str> {
+        self.0
+            .get(name)
+            .map(|p| p.version.as_str())
+            .filter(|v| !v.is_empty() && *v != UNPINNED)
+    }
+
     /// The pins for `role` on `arch`. Refuses, naming every problem at once,
     /// if a program the role needs is unpinned, has no build for `arch`, or
     /// has a malformed URL or hash.
@@ -420,29 +428,29 @@ x86_64 = { url = "", sha256 = "" }
     }
 
     #[test]
-    fn eravon_is_pinned_from_the_0_1_5_musl_archives_on_both_architectures() {
+    fn eravon_is_pinned_from_the_0_1_7_musl_archives_on_both_architectures() {
         let pins = Pins::parse(RELEASE_PINS).unwrap();
         let want = [
             (
                 Arch::X86_64,
                 "x86_64",
-                "129e821de054e665a1719f87e7bc713f7d38eafa716c2f608b6c65ef8bf717f0",
-                "adcc49ad2a1ed46acf1295459d8c63ddf225fb792034a1bb398f614c678a96cf",
+                "a25b110a09f2a5a70a1313effb1ce5d160330a892a48bec3b01e89befcc5cc03",
+                "549881ccce9643d8b8c8ff54b630ede7cd601b50bfc29b1228f1926db3c08b5c",
             ),
             (
                 Arch::Aarch64,
                 "aarch64",
-                "0f19d0877379c0b9e9bc1337d9c5c78aa427c241bf9cf1864c142c4336d5d9b6",
-                "f2c8be2b689340b9b7412fc98c9f70ecedbfbf15578ecf4bf903df126736511d",
+                "c38730c008160a427c1eda926cc829ab2edecafd6f0f38c332adc72f24169a1b",
+                "23897f1695fb4b5fcb649c78e291a6088905fa07104aed1490bf082f952cd609",
             ),
         ];
         for (arch, name, outer, inner) in want {
             let p = pins.resolve_one("eravon", arch).unwrap();
-            assert_eq!(p.version, "0.1.5");
+            assert_eq!(p.version, "0.1.7");
             assert_eq!(
                 p.url,
                 format!(
-                    "https://github.com/kaptonia/eravon/releases/download/v0.1.5/eravon-0.1.5-linux-{name}-musl.tar.gz"
+                    "https://github.com/kaptonia/eravon/releases/download/v0.1.7/eravon-0.1.7-linux-{name}-musl.tar.gz"
                 )
             );
             assert_eq!(p.sha256, outer);
@@ -450,7 +458,7 @@ x86_64 = { url = "", sha256 = "" }
                 p.archive,
                 Some(Archive {
                     kind: Kind::TarGz,
-                    member: format!("eravon-0.1.5-linux-{name}-musl/eravon"),
+                    member: format!("eravon-0.1.7-linux-{name}-musl/eravon"),
                     sha256: Some(inner.into()),
                     assets: vec![],
                 })

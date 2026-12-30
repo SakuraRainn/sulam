@@ -263,6 +263,11 @@ fn chains_are_g4s() {
         let eravon = c["eravon"].as_array().unwrap();
         assert_eq!(
             eravon[0]["proxy_code_hash"].as_str(),
+            Some("0x231091139f91a9d0914d6e477cb7b93aaac3dc3bbffd0cf452fe6f1fd0cf5519")
+        );
+        // Orders begun before Eravon 0.1.7 stay on the contract before.
+        assert_eq!(
+            eravon[1]["proxy_code_hash"].as_str(),
             Some("0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f")
         );
     }

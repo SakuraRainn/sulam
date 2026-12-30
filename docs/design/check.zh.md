@@ -26,7 +26,7 @@
 - 链和卖家地址，例如 `…/check/#base/0x<卖家>`。`#` 之后的部分从不发送给网站主机；
 - 一个 Eravon 付款链接（`eravon://open?e=…`）。页面解码它（`eravon.link/1` §3.2），取回它所指交易的回执，取出看板上哈希与链接一致的 `Posted` 日志，再从挂单中读出 `chainId` 和 `order.sellerKey`（`eravon.link/1` §2.1、§2.2、§10）。
 
-可选的起始区块（`#base/0x<卖家>/from=<区块>`）可以缩短扫描。页面会明说：该区块之前的订单没有读取。不给起始区块时，从该链上第一个 Eravon 区块开始扫描（Eravon v0.1.5 `crates/eravon-literals/src/constants.rs`：Base 70,877,371；OP Mainnet 159,372,716；以太坊主网 26,496,124；Sepolia 11,998,635）。
+可选的起始区块（`#base/0x<卖家>/from=<区块>`）可以缩短扫描。页面会明说：该区块之前的订单没有读取。不给起始区块时，从该链上第一个 Eravon 区块开始扫描（Eravon v0.1.7 `crates/eravon-literals/src/constants.rs`：Base 70,877,371；OP Mainnet 159,372,716；以太坊主网 26,496,124；Sepolia 11,998,635）。
 
 在主网版本发布之前，表单默认选择 Sepolia，之后默认选择 Base。
 
@@ -42,7 +42,7 @@
 |---|---|---|---|
 | L1.1 | 分账合约就是发布的 sulam-split | `eth_getCode(分账合约)`，再算 keccak-256；以及创建分账合约的那笔交易（见下文）；或由记录的工厂算出的分账合约 CREATE2 地址 | 哈希是发布记录列出的值之一（目前为 `0xcd2645…daab`，`contracts/split/README.md`），并且分账合约的创建已被证明 |
 | L1.2 | 捐赠不低于 3%，且给维护者 | 分账合约上的 `donationBps()`、`donationRecipients()`、`contributors()`、`token()` | `donationBps` ≥ 300 且等于各捐赠份额之和；全部份额之和为 10000；每个捐赠接收方都是发布记录中的维护者地址；没有地址重复；`token()` 是订单的代币，并且是 G4 在这条链上允许的代币（[链](chains.zh.md)） |
-| L1.3 | 每笔订单都有 3 天期限和 100% 退款档位 | 订单自己的条款，从发出其 `Opened` 事件的那笔交易的 calldata 解码（`init(OrderTerms,…)`；Eravon v0.1.5 `Eravon.sol`：“the terms are in the init calldata and the Opened event”） | `confirmWindow` = 259200 秒（D5）；最后一档的 `buyerBps` = 10000（D6）；`sellerPayout` 是通过 L1.1 和 L1.2 的分账合约；`token` 是这个机场的代币 |
+| L1.3 | 每笔订单都有 3 天期限和 100% 退款档位 | 订单自己的条款，从发出其 `Opened` 事件的那笔交易的 calldata 解码（`init(OrderTerms,…)`；Eravon v0.1.7 `Eravon.sol`：“the terms are in the init calldata and the Opened event”） | `confirmWindow` = 259200 秒（D5）；最后一档的 `buyerBps` = 10000（D6）；`sellerPayout` 是通过 L1.1 和 L1.2 的分账合约；`token` 是这个机场的代币 |
 
 只比对代码哈希是不够的。它只覆盖运行时代码，别的创建代码可以写入别的存储，例如预先记下已欠的金额（`contracts/split/README.md`，“Code hash”）。只有证明了创建交易的分账合约才算符合规范，只凭代码哈希和读取函数不算（[证明一个分账合约](split.zh.md#证明一个分账合约)）。页面和安装器一样地证明它：
 
@@ -59,9 +59,11 @@ L1.3 读的是订单真实的条款，不是挂单。合约不检查报价与它
 
 **购买之前。** 同样的 L1.3 规则也用于当前在售的每个套餐。页面从 Eravon 看板读取卖家自己的挂单：`poster` 为卖家密钥的 `Posted` 日志（`eravon.link/1` §2.7、§6.2）。对每一份，它检查 `sha256(terms.inline_md)` = `terms.hash`（`eravon.link/1` §2.1）。卖家已撤回的（Eravon 逻辑合约上的 `revoked(seller, termsHash)`）或 `order.expiry` 已过的套餐不计入。它只读数字，不重复 Eravon 对签名、判官和报价的检查；这些检查由 Eravon 应用在买家付款前完成。
 
-**真实的订单。** 只有发出者的代码哈希等于该链所列 Eravon 逻辑合约的代理代码哈希时，`Opened` 事件才算数（Eravon v0.1.5 `CODEHASH.md`；`constants.rs` 中的 `STANDARD_TABLE` 和各网络的 `past`）。任何人都能发出写着任意卖家的假 `Opened` 事件。页面忽略这些，记为“已忽略：不是 Eravon 订单”。
+**真实的订单。** 只有发出者的代码哈希等于该链所列 Eravon 逻辑合约的代理代码哈希时，`Opened` 事件才算数（Eravon v0.1.7 `CODEHASH.md`；`constants.rs` 中的 `STANDARD_TABLE` 和各网络的 `past`）。任何人都能发出写着任意卖家的假 `Opened` 事件。页面忽略这些，记为“已忽略：不是 Eravon 订单”。
 
-**Sepolia 上的试行代。** 在 Sepolia 上，Eravon 还列出一个过去的版本（逻辑合约 `0x092d…1Bca`，`constants.rs` 中的 `TRIAL_SEPOLIA`）。它的 ABI 较旧（Eravon v0.1.5 `crates/eravon-standard/past/trial/src/Eravon.sol`）：`OrderTerms` 没有 `prev`，`status()` 返回 14 个值，也没有 `stage()`。页面按这个结构解码它的 `init`，买家所得份额则从订单自己的事件（`Refunded`、`Settled`、`Ruled`、`Lapsed`）和阶段得出。
+**两个合约。** 页面读取该链列出的每个合约上的订单，并说明订单在哪个合约上。旧合约上的商品不算在售，因为它不再接收新订单。
+
+**Sepolia 上的试行代。** 在 Sepolia 上，Eravon 还列出一个过去的版本（逻辑合约 `0x092d…1Bca`，`constants.rs` 中的 `TRIAL_SEPOLIA`）。它的 ABI 较旧（Eravon v0.1.7 `crates/eravon-standard/past/trial/src/Eravon.sol`）：`OrderTerms` 没有 `prev`，`status()` 返回 14 个值，也没有 `stage()`。页面按这个结构解码它的 `init`，买家所得份额则从订单自己的事件（`Refunded`、`Settled`、`Ruled`、`Lapsed`）和阶段得出。
 
 **结果。** 所读取的每笔订单、每个分账合约和每个套餐都通过全部检查项时，等级 1 为**达到**。任一项不通过时为**未达到**，页面写明是哪一项、哪笔订单或哪个套餐。读取失败、没有覆盖这条链的发布记录、某笔订单的条款读不到，或者没有找到任何订单和套餐时，为**无法检查**。页面从不把“无法检查”算成“达到”。
 
@@ -74,7 +76,7 @@ L1.3 读的是订单真实的条款，不是挂单。合约不检查报价与它
 1. **订单。** 用 `eth_getLogs` 查询 `Opened`，第 2 个 topic = 卖家密钥，不限地址，按区块范围分段，段长随节点的限制调整。第 3 个 topic 是买家，解码器立即丢弃它。
 2. **真伪。** 对每个发出者调用 `eth_getCode`，代码哈希必须是 Eravon 的代理代码哈希。
 3. **条款。** 对每条 `Opened` 日志调用 `eth_getTransactionByHash`，按 `init` 解码。只保留报价中卖家一方的字段：`sellerPayout`、`token`、`amount`、`deliveryWindow`、`confirmWindow`、`ladder`、`termsHash`、`judge` 和 `guild`。`buyerKey`、`buyerPayout` 和 `openBy` 由解码器丢弃。
-4. **状态。** 通过 Multicall3（`0xcA11…CA11`，Eravon v0.1.5 `constants.rs`）在每个订单合约上读取：`status()`（阶段、`claimedAt`）和 `stage()`（是否结束、买家所得份额，以基点计）。`stage()` 也返回买家密钥，解码器将其丢弃。
+4. **状态。** 通过 Multicall3（`0xcA11…CA11`，Eravon v0.1.7 `constants.rs`）在每个订单合约上读取：`status()`（阶段、`claimedAt`）和 `stage()`（是否结束、买家所得份额，以基点计）。`stage()` 也返回买家密钥，解码器将其丢弃。
 5. **订单的事件。** 以订单合约列表为地址调用 `eth_getLogs`：`Refunded(cause)`、`Closed(…)`、`Settled`、`Ruled`、`Lapsed`、`Resigned`、`Disputed`、`DeliveryClaimed`。`Swept` 只在其 `who` topic 为分账合约时读取。
 6. **进入分账合约的钱。** 在代币合约上调用 `eth_getLogs`：第 2 个 topic = 分账合约的 `Transfer`。来自这个卖家真实订单的转账算收入。其他转入分账合约的钱单独显示为“不是来自本机场的订单”。
 7. **分账合约。** 视图：`donationBps`、`donationRecipients`、`contributors`、`token`、`totalCredited`、`totalWithdrawn`、`owed`、`totalOwed`、`undistributed`。事件：`Withdrawn`、`Distributed`。创建：在分账合约上用 `eth_getLogs` 查询 `RecipientSet`，再对那笔交易调用 `eth_getTransactionByHash` 和 `eth_getTransactionReceipt`。
@@ -125,7 +127,7 @@ L1.3 读的是订单真实的条款，不是挂单。合约不检查报价与它
 
 ## 链节点与访问者的隐私
 
-页面只与页面上列出的节点通信。默认是 Eravon 为各链列出的节点（Eravon v0.1.5 `crates/eravon-literals/src/factory.rs`、`constants.rs`）：
+页面只与页面上列出的节点通信。默认是 Eravon 为各链列出的节点（Eravon v0.1.7 `crates/eravon-literals/src/factory.rs`、`constants.rs`）：
 
 | 链 | 默认节点 |
 |---|---|

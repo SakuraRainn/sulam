@@ -5,7 +5,7 @@
 # Zikaron").
 #
 # Sources:
-# - tokens: docs/design/chains.md; Eravon v0.1.5
+# - tokens: docs/design/chains.md; Eravon v0.1.7
 #   crates/eravon-literals/src/constants.rs (SETTLEMENT_TOKENS_*). A test in
 #   release/manifest checks them against sulam_core::Token::address.
 # - maintainers: docs/proposal/mechanisms.md#revenue-split-g2. Xray's
@@ -13,10 +13,12 @@
 #   has published no EVM address yet, so the whole donation goes to Xray.
 #   Sepolia lists the same address: test services name it too (as
 #   apps/check/src/core/release.ts does for Sepolia previews).
-# - eravon: Eravon v0.1.5 base/eravon-standard/CODEHASH.md (the current
+# - eravon: Eravon v0.1.7 base/eravon-standard/CODEHASH.md (the current
 #   table: `logic`, `proxyCodeHash`, `logicInitcodeHash`) and
-#   crates/eravon-literals/src/constants.rs (`STANDARD_TABLE`, and on
-#   Sepolia the past generation `TRIAL_SEPOLIA` with `TRIAL_IDENTITY`).
+#   crates/eravon-literals/src/constants.rs (`STANDARD_TABLE`, then the
+#   past generations: `FIRST_*` with `FIRST_IDENTITY`, which orders begun
+#   before 0.1.7 stay on, and on Sepolia `TRIAL_SEPOLIA` with
+#   `TRIAL_IDENTITY`).
 #   release/check-eravon.sh compares them with a checkout of ../eravon.
 format = "sulam.chains/1"
 
@@ -32,6 +34,7 @@ maintainers = [
   { name = "Xray (XTLS)", address = "0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee" },
 ]
 eravon = [
+  { logic = "0xAabe2B547b555d08c26ad09CEc4D9436bD5C2F80", proxy_code_hash = "0x231091139f91a9d0914d6e477cb7b93aaac3dc3bbffd0cf452fe6f1fd0cf5519", logic_initcode_hash = "0xf53728c787f5f39858e5cfa3eac4e947cc42bad32d928569762549ab663e03e9" },
   { logic = "0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875", proxy_code_hash = "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", logic_initcode_hash = "0xc20db87ece6f54bbb9bdea43994aeeb7e8ff48dfaf24852626b16d2529f4aa14" },
 ]
 
@@ -47,6 +50,7 @@ maintainers = [
   { name = "Xray (XTLS)", address = "0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee" },
 ]
 eravon = [
+  { logic = "0xAabe2B547b555d08c26ad09CEc4D9436bD5C2F80", proxy_code_hash = "0x231091139f91a9d0914d6e477cb7b93aaac3dc3bbffd0cf452fe6f1fd0cf5519", logic_initcode_hash = "0xf53728c787f5f39858e5cfa3eac4e947cc42bad32d928569762549ab663e03e9" },
   { logic = "0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875", proxy_code_hash = "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", logic_initcode_hash = "0xc20db87ece6f54bbb9bdea43994aeeb7e8ff48dfaf24852626b16d2529f4aa14" },
 ]
 
@@ -62,6 +66,7 @@ maintainers = [
   { name = "Xray (XTLS)", address = "0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee" },
 ]
 eravon = [
+  { logic = "0xAabe2B547b555d08c26ad09CEc4D9436bD5C2F80", proxy_code_hash = "0x231091139f91a9d0914d6e477cb7b93aaac3dc3bbffd0cf452fe6f1fd0cf5519", logic_initcode_hash = "0xf53728c787f5f39858e5cfa3eac4e947cc42bad32d928569762549ab663e03e9" },
   { logic = "0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875", proxy_code_hash = "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", logic_initcode_hash = "0xc20db87ece6f54bbb9bdea43994aeeb7e8ff48dfaf24852626b16d2529f4aa14" },
 ]
 
@@ -77,6 +82,7 @@ maintainers = [
   { name = "Xray (XTLS)", address = "0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee" },
 ]
 eravon = [
+  { logic = "0xAabe2B547b555d08c26ad09CEc4D9436bD5C2F80", proxy_code_hash = "0x231091139f91a9d0914d6e477cb7b93aaac3dc3bbffd0cf452fe6f1fd0cf5519", logic_initcode_hash = "0xf53728c787f5f39858e5cfa3eac4e947cc42bad32d928569762549ab663e03e9" },
   { logic = "0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875", proxy_code_hash = "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", logic_initcode_hash = "0xc20db87ece6f54bbb9bdea43994aeeb7e8ff48dfaf24852626b16d2529f4aa14" },
   { logic = "0x092d6f5B8078441958cD165919041e3AeEA01Bca", proxy_code_hash = "0xabf13145f75f09139e0ff2b1ad9f379869ca80fa93451e22ea6dde467938ed47", logic_initcode_hash = "0xce856742d2e7d00a3b4fa13714cdbfbeff4b9109e5c3d0a674efded7bb8d5f16" },
 ]

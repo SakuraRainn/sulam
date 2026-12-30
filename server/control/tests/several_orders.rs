@@ -283,18 +283,22 @@ async fn a_pasted_combined_receipt_is_refused_before_eravon() {
 }
 
 #[tokio::test]
-async fn the_checkout_says_one_subscription_per_checkout() {
+async fn the_checkout_says_one_subscription_and_which_eravon() {
     let env = Env::new("several-checkout", true);
     let app = env.open();
     let c = checkout(&app).await;
-    for (lang, said) in [
+    for (lang, needs, said, on_shop) in [
         (
             "en",
-            "Buy one subscription per checkout: leave <strong>Quantity</strong> at 1 in the Eravon app. For a second subscription, start a second checkout.",
+            "Needs Eravon 0.1.7 or newer. If yours is older, update it first.",
+            "Each checkout buys one subscription. For a second one, start a second checkout.",
+            "You need the Eravon app to pay, version 0.1.7 or newer.",
         ),
         (
             "zh",
-            "每次结账买一份订阅：在 Eravon 应用中保持<strong>件数</strong>为 1。要第二份订阅，请再结账一次。",
+            "需要 Eravon 0.1.7 或更新版本。如果你的版本较旧，请先更新。",
+            "每次结账只买一份订阅。要第二份，请再结账一次。",
+            "付款需要 Eravon 应用，版本 0.1.7 或更新。",
         ),
     ] {
         let p = send(&app, "GET", &format!("/order?c={c}&lang={lang}"), b"")
@@ -303,6 +307,11 @@ async fn the_checkout_says_one_subscription_per_checkout() {
         let pay = p.find("class=\"btn\"").expect("the pay link");
         let line = p.find(said).unwrap_or_else(|| panic!("{p}"));
         let form = p.find("action=\"/order/receipt\"").unwrap();
-        assert!(pay < line && line < form, "{p}");
+        let old = p.find(needs).unwrap_or_else(|| panic!("{p}"));
+        assert!(pay < old && old < line && line < form, "{p}");
+        assert!(!p.contains("Quantity") && !p.contains("件数"), "{p}");
+        let shop = send(&app, "GET", &format!("/?lang={lang}"), b"").await;
+        let shop = shop.body_str();
+        assert!(shop.contains(on_shop), "{shop}");
     }
 }

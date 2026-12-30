@@ -13,7 +13,7 @@ set -euo pipefail
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 eravon=${1:-$root/../eravon}
-tag=${2:-v0.1.5}
+tag=${2:-v0.1.7}
 chains=$root/release/chains.toml
 
 codehash=$(git -C "$eravon" show "$tag:base/eravon-standard/CODEHASH.md")

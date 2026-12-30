@@ -24,6 +24,9 @@ pub const EVERY_SECS: i64 = 86_400;
 
 pub const WARNING_FAILS: &str = "A judge or guild named in the shop's offers fails the judge check: buyers' disputes may not be ruled. Replace it before the next offers are signed (sulam.toml [[judges]], then sulam install --resume).";
 
+/// Every one that fails is only missing on Eravon's current contract.
+pub const WARNING_UNDECLARED: &str = "A judge or guild named in the shop's offers is not on Eravon's current contract yet, so buyers cannot choose it there. `failed` says what it must do in Galeed; nothing here needs to change once it has. To use another one: sulam.toml [[judges]], then sulam install --resume.";
+
 pub const RESIGN_FIX: &str = "The judge published a new document after these plans were signed, so their offers name the old one. Retire each plan and add it again under a new id: `sulam plan retire <id>`, then `sulam plan add …`.";
 
 #[derive(Default)]
@@ -85,11 +88,17 @@ impl JudgeCheck {
             if let Some(w) = &s.unread {
                 v["unread"] = json!(w);
             }
-            if s.results
+            let failing: Vec<&Checked> = s
+                .results
                 .iter()
-                .any(|c| matches!(c.outcome, Outcome::Fail(_)))
-            {
-                v["warning"] = json!(WARNING_FAILS);
+                .filter(|c| matches!(c.outcome, Outcome::Fail(_)))
+                .collect();
+            if !failing.is_empty() {
+                v["warning"] = json!(if failing.iter().all(|c| c.undeclared) {
+                    WARNING_UNDECLARED
+                } else {
+                    WARNING_FAILS
+                });
             }
             let resign: Vec<Value> = s
                 .results
@@ -184,7 +193,7 @@ async fn check_all(app: &App) -> Result<Vec<Checked>, String> {
             return Err(crate::eravon::STOPPING.into());
         }
         let checked = match app.eravon.candidate_show(&c.address).await {
-            Ok(v) => sulam_core::judges::check(&v, token),
+            Ok(v) => sulam_core::judges::check(&v, token, &c.pill),
             Err(e) => Checked {
                 address: c.address,
                 kind: c.kind,
@@ -192,6 +201,7 @@ async fn check_all(app: &App) -> Result<Vec<Checked>, String> {
                 outcome: Outcome::Unread(e.code()),
                 not_checked: Vec::new(),
                 resign_items: Vec::new(),
+                undeclared: false,
             },
         };
         out.push(checked);
@@ -211,6 +221,7 @@ mod tests {
             outcome,
             not_checked: vec!["windows".into()],
             resign_items: resign.iter().map(|s| s.to_string()).collect(),
+            undeclared: false,
         }
     }
 
@@ -252,6 +263,19 @@ mod tests {
         assert_eq!(s["judges"][0]["result"], "fail");
         assert_eq!(s["judges"][0]["failed"][0], "selectable");
         assert_eq!(s["judges"][0]["not_checked"][0], "windows");
+        // One that is only not on the current contract need not go; beside
+        // one that fails otherwise, the stronger warning stays.
+        let waiting = Checked {
+            undeclared: true,
+            ..checked(Outcome::Fail(vec!["no quote".into()]), &[])
+        };
+        c.record(22, Ok(vec![waiting.clone()]));
+        assert_eq!(c.status(&cfg)["warning"], WARNING_UNDECLARED);
+        c.record(
+            23,
+            Ok(vec![waiting, checked(Outcome::Fail(vec!["x".into()]), &[])]),
+        );
+        assert_eq!(c.status(&cfg)["warning"], WARNING_FAILS);
         c.record(20 + EVERY_SECS, Ok(vec![checked(Outcome::Pass, &[])]));
         assert!(!c.failing());
         assert!(c.status(&cfg).get("warning").is_none());

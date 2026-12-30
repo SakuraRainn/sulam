@@ -26,7 +26,7 @@ The page takes either of these:
 - the chain and the seller address, for example `…/check/#base/0x<seller>`. The part after `#` is never sent to the web host;
 - an Eravon payment link (`eravon://open?e=…`). The page decodes it (`eravon.link/1` §3.2), fetches the receipt of the transaction it names, takes the board's `Posted` log with the link's hash, and reads `chainId` and `order.sellerKey` from the listing (`eravon.link/1` §2.1, §2.2, §10).
 
-An optional start block (`#base/0x<seller>/from=<block>`) shortens the scan. The page then says plainly that orders before that block were not read. Without it, the scan starts at the chain's first Eravon block (Eravon v0.1.5 `crates/eravon-literals/src/constants.rs`: Base 70,877,371; OP Mainnet 159,372,716; Ethereum mainnet 26,496,124; Sepolia 11,998,635).
+An optional start block (`#base/0x<seller>/from=<block>`) shortens the scan. The page then says plainly that orders before that block were not read. Without it, the scan starts at the chain's first Eravon block (Eravon v0.1.7 `crates/eravon-literals/src/constants.rs`: Base 70,877,371; OP Mainnet 159,372,716; Ethereum mainnet 26,496,124; Sepolia 11,998,635).
 
 The form starts on Sepolia until a release for mainnet is published, then on Base.
 
@@ -42,7 +42,7 @@ Level 1 has three items ([Transparency and conformance (G1)](../proposal/mechani
 |---|---|---|---|
 | L1.1 | The split is sulam-split as released | `eth_getCode(split)`, then keccak-256 of the code; the transaction that created the split (below); or the split's CREATE2 address from the recorded factory | The hash is one the release record lists (today `0xcd2645…daab`, `contracts/split/README.md`), and the split's creation is proved |
 | L1.2 | The donation is at least 3% and goes to the maintainers | `donationBps()`, `donationRecipients()`, `contributors()`, `token()` on the split | `donationBps` ≥ 300 and equals the sum of the donation shares; all shares sum to 10000; every donation recipient is a maintainer address in the release record; no address appears twice; `token()` is the order's token and a token G4 allows on this chain ([Chains](chains.md)) |
-| L1.3 | Each order has the 3-day window and the 100% refund level | The order's own terms, decoded from the calldata of the transaction that emitted its `Opened` event (`init(OrderTerms,…)`; Eravon v0.1.5 `Eravon.sol`, "the terms are in the init calldata and the Opened event") | `confirmWindow` = 259200 seconds (D5); the last rung's `buyerBps` = 10000 (D6); `sellerPayout` is a split that passes L1.1 and L1.2; `token` is the shop's token |
+| L1.3 | Each order has the 3-day window and the 100% refund level | The order's own terms, decoded from the calldata of the transaction that emitted its `Opened` event (`init(OrderTerms,…)`; Eravon v0.1.7 `Eravon.sol`, "the terms are in the init calldata and the Opened event") | `confirmWindow` = 259200 seconds (D5); the last rung's `buyerBps` = 10000 (D6); `sellerPayout` is a split that passes L1.1 and L1.2; `token` is the shop's token |
 
 The code hash alone is not enough. It covers only the runtime code, and other creation code could write other storage, for example amounts already owed (`contracts/split/README.md`, "Code hash"). A split counts as conformant only when its creation transaction is proved, not on its code hash and getters alone ([Proving a split](split.md#proving-a-split)). The page proves it as the installer does:
 
@@ -59,9 +59,11 @@ L1.3 reads the order's real terms, not the listing. The contract does not check 
 
 **Before buying.** The same L1.3 rules run on each plan on sale now. The page reads the seller's own listings from the Eravon board: `Posted` logs whose `poster` is the seller key (`eravon.link/1` §2.7, §6.2). For each one it checks that `sha256(terms.inline_md)` = `terms.hash` (`eravon.link/1` §2.1). It skips a plan that the seller revoked (`revoked(seller, termsHash)` on Eravon's logic) or whose `order.expiry` has passed. It reads the numbers only. It does not run Eravon's checks on signatures, judges or quotes. The Eravon app runs those before the buyer pays.
 
-**Genuine orders.** An `Opened` event counts only when its emitter's code hash is the proxy code hash of an Eravon logic listed for the chain (Eravon v0.1.5 `CODEHASH.md`; `constants.rs`, `STANDARD_TABLE` and each network's `past`). Anyone can emit a fake `Opened` event naming any seller. The page ignores those and counts them as "ignored: not an Eravon order".
+**Genuine orders.** An `Opened` event counts only when its emitter's code hash is the proxy code hash of an Eravon logic listed for the chain (Eravon v0.1.7 `CODEHASH.md`; `constants.rs`, `STANDARD_TABLE` and each network's `past`). Anyone can emit a fake `Opened` event naming any seller. The page ignores those and counts them as "ignored: not an Eravon order".
 
-**The Sepolia trial generation.** On Sepolia, Eravon also lists a past generation (logic `0x092d…1Bca`, `constants.rs`, `TRIAL_SEPOLIA`). Its ABI is older (Eravon v0.1.5 `crates/eravon-standard/past/trial/src/Eravon.sol`): `OrderTerms` has no `prev`, `status()` returns 14 values, and there is no `stage()`. The page decodes its `init` with that shape and takes the buyer's share from the order's own events (`Refunded`, `Settled`, `Ruled`, `Lapsed`) and its phase.
+**Two contracts.** The page reads orders on every contract listed for the chain and says which one an order is on. A listing on an earlier contract is not counted as on sale, because it takes no new order.
+
+**The Sepolia trial generation.** On Sepolia, Eravon also lists a past generation (logic `0x092d…1Bca`, `constants.rs`, `TRIAL_SEPOLIA`). Its ABI is older (Eravon v0.1.7 `crates/eravon-standard/past/trial/src/Eravon.sol`): `OrderTerms` has no `prev`, `status()` returns 14 values, and there is no `stage()`. The page decodes its `init` with that shape and takes the buyer's share from the order's own events (`Refunded`, `Settled`, `Ruled`, `Lapsed`) and its phase.
 
 **Results.** Level 1 is **met** when every item passes for every order read, and for every split and plan. It is **not met** when any item fails. The page names the item and the order or plan. It is **could not check** when a read failed, when no release record covers the chain, when an order's terms could not be read, or when no order and no plan was found. The page never rounds "could not check" up to "met".
 
@@ -74,7 +76,7 @@ All reads are JSON-RPC: `eth_blockNumber`, `eth_getLogs`, `eth_getCode`, `eth_ca
 1. **Orders.** `eth_getLogs` for `Opened` with topic 2 = the seller key, from any address, in block ranges that adapt to the endpoint's limits. Topic 3 is the buyer. The decoder drops it at once.
 2. **Genuine.** `eth_getCode` for each emitter. The code hash must be Eravon's proxy code hash.
 3. **Terms.** `eth_getTransactionByHash` of each `Opened` log, decoded as `init`. Only the offer's seller-side fields are kept: `sellerPayout`, `token`, `amount`, `deliveryWindow`, `confirmWindow`, `ladder`, `termsHash`, `judge` and `guild`. `buyerKey`, `buyerPayout` and `openBy` are dropped by the decoder.
-4. **State.** On each order contract, through Multicall3 (`0xcA11…CA11`, Eravon v0.1.5 `constants.rs`): `status()` (phase, `claimedAt`) and `stage()` (ended, buyer share in basis points). `stage()` also returns the buyer key; the decoder drops it.
+4. **State.** On each order contract, through Multicall3 (`0xcA11…CA11`, Eravon v0.1.7 `constants.rs`): `status()` (phase, `claimedAt`) and `stage()` (ended, buyer share in basis points). `stage()` also returns the buyer key; the decoder drops it.
 5. **Events of the order.** `eth_getLogs` with the order contracts as the address list: `Refunded(cause)`, `Closed(…)`, `Settled`, `Ruled`, `Lapsed`, `Resigned`, `Disputed`, `DeliveryClaimed`. `Swept` is read only where its `who` topic is the split.
 6. **Money into the split.** `eth_getLogs` on the token contract: `Transfer` with topic 2 = the split. A transfer from a genuine order of this seller is revenue. Any other transfer into the split is shown apart, as "not from this shop's orders".
 7. **The split.** Views: `donationBps`, `donationRecipients`, `contributors`, `token`, `totalCredited`, `totalWithdrawn`, `owed`, `totalOwed`, `undistributed`. Events: `Withdrawn`, `Distributed`. Creation: `eth_getLogs` for `RecipientSet` on the split, then `eth_getTransactionByHash` and `eth_getTransactionReceipt` of that transaction.
@@ -125,7 +127,7 @@ In the code, `apps/check/src/core/release.ts` is the only place that holds these
 
 ## Chain endpoints and the visitor's privacy
 
-The page talks only to the endpoints shown on it. By default these are the ones Eravon lists for the chain (Eravon v0.1.5 `crates/eravon-literals/src/factory.rs`, `constants.rs`):
+The page talks only to the endpoints shown on it. By default these are the ones Eravon lists for the chain (Eravon v0.1.7 `crates/eravon-literals/src/factory.rs`, `constants.rs`):
 
 | Chain | Default endpoints |
 |---|---|
