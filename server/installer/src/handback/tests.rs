@@ -1431,3 +1431,41 @@ fn with_no_judge_ready_the_hand_back_opens_the_shop_with_the_plan_off_sale() {
 fn hand_done(s: &State) -> bool {
     s.hand_back.as_ref().unwrap().is_done(HandStep::Open)
 }
+
+/// The rotation copies the home, log services included, so the hand-back
+/// touches none and the state still knows which are Sulam's. A later run
+/// finds them there; should Eravon ever not copy one, that run adds it.
+#[test]
+fn the_operators_log_services_survive_the_hand_back() {
+    const URL: &str = "https://a.example/TOKEN";
+    let (shop, mut state) = on_sale("hb-log-services");
+    state.seller.log_index_added = vec![URL.into()];
+    let ran = hand_back(&shop, state, ALL_YES, true);
+    ran.res.unwrap();
+    assert_eq!(ran.state.seller.log_index_added, [URL]);
+    let changed = || {
+        let mut c = shop.w.fake.calls();
+        c.retain(|c| c.contains("log-index"));
+        c
+    };
+    assert_eq!(changed(), Vec::<String>::new());
+    assert!(!ran.shown.join("\n").contains("TOKEN"));
+
+    let later = |state: State, there: &str| {
+        let v = json!({"ok": true, "chains": [{"chainId": 11_155_111, "logIndexes": [there]}]});
+        shop.w.fake.answer("seller-chain-list", &v.to_string(), 0);
+        let root = shop.w.t.root();
+        let mut r = crate::seller::testing::runner();
+        let mut ctx = Ctx::for_test(&root, state, &mut r);
+        ctx.eravon_bin = Some(shop.w.fake.seat.bin.clone());
+        ctx.config.eravon.log_index_urls = vec![URL.into()];
+        crate::seller::log_index::apply(&mut ctx).unwrap();
+        ctx.state
+    };
+    let state = later(ran.state, URL);
+    assert_eq!(changed().len(), 0);
+    let ok = r#"{"ok":true,"added":true}"#;
+    shop.w.fake.answer("seller-settings-log-index-add", ok, 0);
+    later(state, "https://logs.galeed.xyz/sepolia");
+    assert_eq!(changed().len(), 1);
+}

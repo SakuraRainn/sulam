@@ -337,13 +337,13 @@ pub fn run_with<E: Into<Stop>>(
     // stopped before restarting them, and that reapply did not restart.
     system::restart::pending(&mut ctx)?;
     reopen_stale(&mut ctx)?;
-    // `eravon.log_index`, before anything below reads the chain.
+    // `eravon.log_index` and `log_index_urls`, before anything below reads the chain.
     if Step::for_role(ctx.state.role()).contains(&Step::SellerKey)
         && ctx.state.is_done(Step::SellerKey)
     {
         seller::log_index::apply(&mut ctx).map_err(|e| {
             format!(
-                "{} failed while applying eravon.log_index: {e}\nFix the cause, then run \
+                "{} failed while setting the log services: {e}\nFix the cause, then run \
                  `sulam install --resume`.",
                 Step::SellerKey
             )

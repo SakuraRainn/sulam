@@ -42,6 +42,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use sulam_core::refusal::{Members, UNKEPT};
+use sulam_core::urls::host_only;
 use sulam_core::writer_lock::{self, WriterLock};
 
 use crate::secret::Phrase;
@@ -403,9 +404,9 @@ pub fn now() -> u64 {
 
 fn answer(verb: &str, code: i32, stdout: &[u8], stderr: &str) -> Answered {
     if code == 2 {
-        return Answered::only(Err(Fail::Misuse(
-            stderr.lines().next().unwrap_or("").to_string(),
-        )));
+        return Answered::only(Err(Fail::Misuse(host_only(
+            stderr.lines().next().unwrap_or(""),
+        ))));
     }
     let Ok(mut v) = serde_json::from_slice::<Value>(stdout) else {
         return Answered::only(Err(Fail::BadAnswer(format!(
@@ -431,7 +432,8 @@ fn read(verb: &str, code: i32, v: Value) -> Result<Value, Fail> {
             exit: code,
             reason: s("reason").unwrap_or_default(),
             down: s("downToken"),
-            detail: s("detail").unwrap_or_default(),
+            // It can name a node or a log service.
+            detail: host_only(&s("detail").unwrap_or_default()),
             members: Members::new(v),
         }),
         _ => Err(Fail::BadAnswer(format!(
@@ -596,6 +598,23 @@ mod tests {
             let printed = format!("{:?}", f.seat.call("seller-vault-rotate", &[], None));
             assert!(!printed.contains("abandon"), "{printed}");
         }
+    }
+
+    /// A log service's URL can hold an access token in its path.
+    #[test]
+    fn a_url_in_eravons_text_is_cut_to_its_host() {
+        let t = TestDir::new("eravon-urls");
+        let f = Fake::new(&t.0);
+        f.answer(
+            "seller-order-list",
+            r#"{"ok":false,"reason":"E_CHAIN_LOG_INDEX","detail":"https://a.example/TOKEN: HTTP 500"}"#,
+            4,
+        );
+        let e = f.seat.call("seller-order-list", &[], None).unwrap_err();
+        assert!(e.to_string().ends_with(": https://a.example: HTTP 500"));
+        assert!(!format!("{e:?}").contains("TOKEN"), "{e:?}");
+        let e = answer("x", 2, b"", "E_ARGS https://a.example/TOKEN\nmore").answer;
+        assert_eq!(e, Err(Fail::Misuse("E_ARGS https://a.example".into())));
     }
 
     #[test]

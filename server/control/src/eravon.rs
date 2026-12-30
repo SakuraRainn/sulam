@@ -61,6 +61,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use sulam_core::refusal::{self, Members, UNCONFIRMED, UNKEPT};
+use sulam_core::urls::host_only;
 
 use crate::config::EravonConfig;
 use crate::util::{self, Clock};
@@ -214,8 +215,9 @@ const SAID_MAX: usize = 300;
 
 /// A refusal's `detail` as a note can hold it: on one line, control
 /// characters as spaces, at most [`SAID_MAX`] bytes (cut at a character).
+/// Of a URL only scheme and host: its path can hold an access token.
 fn said(detail: &str) -> String {
-    let one: String = detail
+    let one: String = host_only(detail)
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
@@ -1062,7 +1064,7 @@ pub struct Raw {
 fn answer(verb: &str, raw: Raw) -> Result<Value, EravonError> {
     let code = raw.code;
     if code == 2 {
-        return Err(EravonError::Misuse(raw.stderr));
+        return Err(EravonError::Misuse(host_only(&raw.stderr)));
     }
     let v: Value = serde_json::from_slice(&raw.stdout)
         .map_err(|_| EravonError::BadAnswer(format!("{verb}: stdout is not JSON (exit {code})")))?;
@@ -1666,6 +1668,11 @@ pub(crate) mod tests {
             "E_V_DOWN/E_DELIVER_LATE"
         );
         assert_eq!(refused(SEND_REFUSED, None, "").code(), SEND_REFUSED);
+        // A URL's path can hold an access token.
+        assert_eq!(
+            refused(SEND_REFUSED, None, "https://n1/TOKEN: no").code(),
+            "E_SEND_REFUSED: https://n1: no"
+        );
         let long = said(&"\u{5b57}".repeat(500));
         assert!(long.len() <= SAID_MAX + 3, "{}", long.len());
         assert!(long.ends_with('\u{2026}'));

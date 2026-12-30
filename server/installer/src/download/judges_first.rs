@@ -95,9 +95,7 @@ fn not_ready(ctx: &Ctx, s: &Session, new: &Seat) -> Result<Vec<String>, String> 
             ("--mnemonic-out", &words),
         ],
     )?;
-    if ctx.config.eravon.log_index == Some(false) {
-        seller::log_index::take_off(ctx, &call)?;
-    }
+    seller::log_index::set_up(ctx, &call)?;
     for j in &table {
         call(
             "seller-candidate-add",
@@ -218,6 +216,7 @@ mod tests {
             0,
         );
         new.answer("seller-settings-log-index-remove", r#"{"ok":true}"#, 0);
+        new.answer("seller-settings-log-index-add", r#"{"ok":true}"#, 0);
         new.answer("seller-candidate-add", r#"{"ok":true}"#, 0);
         new.answer(judges::LIST, &table(pill), 0);
         let quotes = if ready {
@@ -240,6 +239,7 @@ mod tests {
         let mut ctx = Ctx::for_test(&root, w.state(true), &mut r);
         ctx.eravon_bin = Some(w.fake.seat.bin.clone());
         ctx.config.eravon.log_index = Some(false);
+        ctx.config.eravon.log_index_urls = vec!["https://a.example/TOKEN".into()];
         let s = seller::open(&mut ctx).unwrap();
         let res = not_ready(&ctx, &s, &new.seat);
         drop(s);
@@ -258,11 +258,13 @@ mod tests {
         assert_eq!(old.len(), 2, "{old:?}");
         let calls = new.calls();
         assert!(calls[0].starts_with("seller-vault-init") && calls[0].contains("--mnemonic-out"));
-        assert!(calls[2].starts_with("seller-settings-log-index-remove"));
-        assert!(calls[3].contains(&format!("--candidate {J} --kind judge --label Ann")));
+        assert!(calls[1].starts_with("seller-settings-log-index-add"));
+        assert!(calls[1].contains("--url https://a.example/TOKEN"));
+        assert!(calls[3].starts_with("seller-settings-log-index-remove"));
+        assert!(calls[4].contains(&format!("--candidate {J} --kind judge --label Ann")));
         // Nodes go by file: a URL may hold an access key.
         assert!(calls.iter().all(|c| !c.contains("n1/key")), "{calls:?}");
-        assert!(calls[4].contains("--table") && calls[5].contains("--table"));
+        assert!(calls[5].contains("--table") && calls[6].contains("--table"));
 
         let (res, ..) = read("judges-first-ok", "choosable", true);
         assert_eq!(res.unwrap(), Vec::<String>::new());

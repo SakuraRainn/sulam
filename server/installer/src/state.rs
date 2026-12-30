@@ -157,6 +157,11 @@ pub struct Seller {
     /// home, to put back when it is set to true again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub log_index_removed: Vec<String>,
+    /// The operator's own log services (`eravon.log_index_urls`) Sulam added
+    /// to the seller's home, recorded before each is added. They may carry
+    /// an access token: never printed whole. This file is its owner's only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub log_index_added: Vec<String>,
     /// The split contract, the Eravon payout address (step 6).
     #[serde(default)]
     pub split: Option<String>,

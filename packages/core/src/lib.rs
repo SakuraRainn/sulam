@@ -7,6 +7,7 @@ pub mod out;
 pub mod payout;
 pub mod protocol;
 pub mod refusal;
+pub mod urls;
 #[cfg(unix)]
 pub mod writer_lock;
 

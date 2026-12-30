@@ -173,6 +173,10 @@ key = "eravon.log_index"
 allowed = "true or false"
 
 [[changeable]]
+key = "eravon.log_index_urls"
+allowed = "a list of https:// URLs, one per host; http:// on this server only; none on logs.galeed.xyz"
+
+[[changeable]]
 key = "funding.min_eth"
 allowed = "any amount"
 
