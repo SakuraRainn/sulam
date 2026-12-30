@@ -1395,6 +1395,84 @@ mod tests {
         }
     }
 
+    /// A renewal nobody confirms does not hold up the rest of a `--resume`:
+    /// changed RPC URLs still reach steps 10 and 11. A send that fails stops
+    /// the run before them.
+    #[test]
+    fn an_unconfirmed_allowance_does_not_stop_the_later_steps() {
+        use crate::seller::testing::{World, runner};
+        use crate::term::Scripted;
+        for (tag, no, confirm, ok) in [
+            ("install-allowance-no", true, true, true),
+            ("install-allowance-no-terminal", false, true, true),
+            ("install-allowance-send-fails", false, false, false),
+        ] {
+            let w = World::new(tag, true);
+            let root = w.t.root();
+            let bin = root.path(paths::BIN_DIR);
+            std::fs::create_dir_all(&bin).unwrap();
+            std::os::unix::fs::symlink(&w.fake.seat.bin, bin.join("eravon")).unwrap();
+            let toml =
+                |rpc: &str| format!("{P100}{rpc}[install]\nconfirm_transactions = {confirm}\n");
+            let cfg = w.t.0.join("sulam.toml");
+            std::fs::write(&cfg, toml(RPC_B)).unwrap();
+            let mut state = w.state(true);
+            state.config = Some(cfg);
+            for &s in Step::for_role(Role::All) {
+                state.mark_done(s);
+            }
+            published(&mut state, &["p100"]);
+            let was = Config::parse(&toml(RPC_A)).unwrap();
+            state.start_settings = Some(start_settings(Role::All, &was));
+            w.fake
+                .answer("seller-fund-check", r#"{"ok":true,"allowance":"0"}"#, 0);
+            w.fake.answer(
+                "seller-fund-setup",
+                r#"{"ok":true,"calls":[{"to":"0xt"}]}"#,
+                0,
+            );
+            w.fake.answer(
+                "seller-fund-setup@send",
+                r#"{"ok":false,"reason":"E_V_STATE","detail":"no gas"}"#,
+                1,
+            );
+            let mut r = runner();
+            let mut ran = Vec::new();
+            // Never the terminal the tests run on.
+            let res = run_with(
+                state,
+                &root,
+                &mut r,
+                (None, false, None, Default::default()),
+                |ctx| {
+                    ctx.term = Box::new(if no {
+                        Scripted::new(&["n"])
+                    } else {
+                        Scripted::none()
+                    });
+                    Ok(())
+                },
+                no_reapply,
+                |s, _| -> Result<(), String> {
+                    ran.push(s);
+                    Ok(())
+                },
+            );
+            let calls = w.fake.calls();
+            let sent = calls.iter().any(|c| c.contains("--send true"));
+            if ok {
+                res.unwrap();
+                assert_eq!(ran, [Step::Start, Step::Done]);
+                assert!(!sent, "{calls:?}");
+            } else {
+                let e = res.unwrap_err().to_string();
+                assert!(e.contains("checking the vault allowance"), "{e}");
+                assert!(e.contains("no gas"), "{e}");
+                assert!(ran.is_empty() && sent, "{ran:?} {calls:?}");
+            }
+        }
+    }
+
     /// A changed [[judges]] list is applied before the steps left run, and
     /// stops the run when it cannot be.
     #[test]

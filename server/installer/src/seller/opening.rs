@@ -137,7 +137,10 @@ fn short(have: u128, want: u128, deposit: Option<u64>) -> bool {
 /// repairs a shop whose hand-back (0.0.3) left the new key without one.
 /// Not while a hand-back is due or under way: it sets the new key's own
 /// (`crate::handback`). A read Eravon could not answer is said and left for
-/// the next run.
+/// the next run. So is a renewal the operator says no to, or that nobody is
+/// there to confirm: the run may be for something else (an upgrade, a
+/// changed sulam.toml), which must not wait for this transaction. A send
+/// that fails is an error.
 pub fn recheck(ctx: &mut Ctx) -> Result<(), String> {
     let handing = ctx
         .state
@@ -170,8 +173,22 @@ pub fn recheck(ctx: &mut Ctx) -> Result<(), String> {
         return Ok(());
     }
     sulam_core::outln!("  vault allowance: {shown} {symbol} left, short: buyers' orders need it.");
-    allow(ctx, &s, None, "`sulam install --resume`", confirm_send)?;
-    Ok(())
+    // Known from the asking itself, so any other failure stays an error.
+    let mut unconfirmed = false;
+    let done = allow(ctx, &s, None, "`sulam install --resume`", |ctx, what| {
+        let answer = confirm_send(ctx, what);
+        unconfirmed = answer.is_err();
+        answer
+    });
+    if unconfirmed {
+        sulam_core::outln!(
+            "  vault allowance: not confirmed, nothing sent; {shown} {symbol} left. Buyers \
+             cannot pay once it is below an order's deposit: run `sudo sulam install \
+             --resume` on a terminal and say yes to set it."
+        );
+        return Ok(());
+    }
+    done.map(drop)
 }
 
 pub fn run(ctx: &mut Ctx) -> Result<(), String> {
@@ -329,12 +346,25 @@ mod tests {
         assert!(calls[0].starts_with(FUND_CHECK) && !calls[0].contains("--send"));
         assert!(calls[1].contains("--amount 25000000") && !calls[1].contains("--send"));
         assert!(calls[2].ends_with("--send true"));
-        // A no sends nothing.
+        // A no, or no terminal to ask on, sends nothing and is no error.
         let w = World::new("recheck-no", true);
         left(&w, "0");
-        let e = recheck_with(&w, |ctx| ctx.term = Box::new(Scripted::new(&["n"]))).unwrap_err();
-        assert!(e.contains("nothing sent"), "{e}");
+        recheck_with(&w, |ctx| ctx.term = Box::new(Scripted::new(&["n"]))).unwrap();
         assert_eq!(w.fake.calls().len(), 2);
+        let w = World::new("recheck-tty", true);
+        left(&w, "0");
+        recheck_with(&w, |_| {}).unwrap();
+        assert_eq!(w.fake.calls().len(), 2);
+        // A send that fails after the yes is one.
+        let w = World::new("recheck-fails", true);
+        left(&w, "0");
+        w.fake.answer(
+            "seller-fund-setup@send",
+            r#"{"ok":false,"reason":"E_V_STATE","detail":"no gas"}"#,
+            1,
+        );
+        let e = recheck_with(&w, |ctx| ctx.term = Box::new(Scripted::new(&["y"]))).unwrap_err();
+        assert!(e.contains("no gas"), "{e}");
         // confirm_transactions = false sends without asking.
         let w = World::new("recheck-auto", true);
         left(&w, "0");
