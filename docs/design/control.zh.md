@@ -56,7 +56,7 @@
 - `sulam-control eravon-helper` 以独立的系统用户 `sulam-eravon`（组 `sulam`）运行，由 `sulam-eravon.service` 启动。只有这个服务单元能拿到保险库密码（`LoadCredential=`）。它没有任何 capability，加固设置与控制服务器的服务单元相同。
 - Eravon 数据目录是 `/var/lib/sulam/eravon/eravon`，`HOME` 是 `/var/lib/sulam/eravon`，Eravon 在那里保存本机标记。两者都属于 `sulam-eravon`，位于 0700 的目录中：`sulam` 用户无法读取。
 - 助手监听 `/run/sulam-eravon/eravon.sock`（0660，组 `sulam`，位于 0750 的目录中）。它只回应 root、它自己的用户和 `sulam`，用 `SO_PEERCRED` 检查。
-- 一个请求只含一个命令及其参数。只有命令、每个参数和每个值的形式都在名单上时，助手才运行它，并自己加上 `--data`、`--now` 和 `--passcode-file`。其他请求一律拒绝，不会到达 `eravon`。名单就是控制服务器用到的命令：`contract`、`seller-receipt-paste`、`seller-payways-set`（不带设置）、`seller-watch`、`seller-order-list`、`seller-order-show`、`seller-advance`、`seller-claim`、`seller-refund`、`seller-confirm-bysig`、`seller-payout-show`、`seller-candidate-list` 和 `seller-candidate-show`。名单上没有任何命令能转走保险库的资金、设置收款地址、发布或撤回要约，或显示恢复词。
+- 一个请求只含一个命令及其参数。只有命令、每个参数和每个值的形式都在名单上时，助手才运行它，并自己加上 `--data`、`--now` 和 `--passcode-file`。其他请求一律拒绝，不会到达 `eravon`。名单就是控制服务器用到的命令：`contract`、`seller-receipt-paste`、`seller-payways-set`（不带设置）、`seller-watch`、`seller-order-list`、`seller-order-show`、`seller-advance`、`seller-claim`、`seller-refund`、`seller-confirm-bysig`、`seller-payout-show`、`seller-fund-check`（只带 `--token`）、`seller-candidate-list` 和 `seller-candidate-show`。名单上没有任何命令能转走保险库的资金、设置收款地址、发布或撤回要约，或显示恢复词。
 - 对 `seller-claim`，助手自己把交付文件（一个文件，最多 4 KiB）写进它为该订单保留的目录。控制服务器删除自己的副本时（到期、退款或订单结束时），助手也删除这个目录。这由它自己的两个命令 `delivery-list` 和 `delivery-forget` 完成，它们不运行 `eravon`。控制服务器已不再有其订单的目录，会在下一轮被删除。
 - 对被拒绝的请求，日志只写其命令和原因（最多一个参数名），从不写参数值。
 - 安装程序自己的 `eravon` 命令（第 4 到 9 步、`sulam plan`、交还）也以 `sulam-eravon` 在同一个数据目录上运行。
@@ -73,6 +73,7 @@
 - 控制服务的 unit 把打开文件数上限提高到 65536（`LimitNOFILE`）。
 - 启动时和每天一次，服务器读取 Eravon 的「付款即开案」设置（不带任何设置运行 `seller-payways-set`，它回答已保存的设置）。第 7 步会关闭它，这样每笔已付款订单在开启前都经过筛查。如果读到它已开启，`queue` 会发出警告，并拒绝收据粘贴，直到它关闭。如果某次粘贴显示一笔服务器从未放行的订单已经开启（回答的 `state` 为 `deployed`：Eravon 在付款时、筛查之前开启了它），`queue` 会发出警告，并拒绝该套餐的粘贴，直到服务器重启。粘贴回答的 `opens` 不是这种迹象：它只表示 Eravon 运行时卖家密钥已解锁，此时每次粘贴都回答 `opens: true`，即使什么也没有发送。单个商品自己的设置无法通过命令行读取；只有这样的粘贴能显示它。
 - 启动时和每天一次，服务器通过 Eravon 检查所指定的判官和行会（[判官检查](eravon.zh.md#判官检查)）。`queue` 在 `judges` 下显示结果；未通过只是警告，不会让任何套餐下架。
+- 启动时和每天一次，服务器读取 Eravon 可从卖家密钥支取的额度和该密钥的余额（`seller-fund-check`）。`queue` 在 `deposits` 下显示两者；任一低于在售套餐的最大保证金时发出警告，并说明解决办法。对安装器记录保证金之前发布的套餐，只有为零时才警告。读取失败显示为 `unread`，并会重试。
 
 ## 退款
 
