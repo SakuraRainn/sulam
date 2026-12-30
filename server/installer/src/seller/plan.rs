@@ -146,7 +146,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     publish_plans(ctx, false, INSTALL_AGAIN)
 }
 
-/// The plans of `sulam hand-back` (its step 7): those of sulam.toml not
+/// The plans of `sulam hand-back` (its step 8): those of sulam.toml not
 /// published yet, each after its own yes on the terminal, whatever
 /// `install.confirm_transactions` says. Each is recorded as soon as it is
 /// published, so a rerun does not publish it again.

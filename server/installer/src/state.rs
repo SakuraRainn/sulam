@@ -572,6 +572,10 @@ pub enum HandStep {
     Payout,
     /// The vault has a new passcode, in `/etc/sulam/control/eravon.pass`.
     Lock,
+    /// Eravon may draw deposits from the new key (`seller-fund-setup`).
+    /// Missing in a state written by 0.0.3 or before, whose hand-back did
+    /// not do it: it is then done on the next run.
+    Allow,
     /// Every plan of sulam.toml published, under the new key.
     Plans,
     /// The shop open, sending on, the control server restarted.
@@ -876,6 +880,8 @@ mod tests {
                 HandStep::Move,
                 HandStep::Payout,
                 HandStep::Lock,
+                HandStep::Allow,
+                HandStep::Plans,
                 HandStep::Open,
             ],
             old: Some("0x00000000000000000000000000000000000000a1".into()),

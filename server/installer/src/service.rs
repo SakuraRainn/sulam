@@ -362,8 +362,8 @@ fn send_on(ctx: &mut Ctx) -> Result<(), String> {
     ctx.save()
 }
 
-/// The end of `sulam hand-back` (docs/design/unattended.md#hand-back, step
-/// 8): the control config written again from the state, now without
+/// The end of `sulam hand-back` (crate::handback, step
+/// 9): the control config written again from the state, now without
 /// `not_open` (the caller has cleared the unattended mark); the control
 /// server restarted, so it loads the config and the new vault passcode;
 /// then sending on, once its admin socket answers.

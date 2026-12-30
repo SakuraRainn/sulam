@@ -12,6 +12,8 @@
 //!    its own: Eravon builds it, and sets a nonzero allowance to zero before
 //!    changing it, as USDT on Ethereum mainnet needs (v0.1.5
 //!    crates/eravon-goods/src/fund.rs:115-119 `setup`).
+//!    The allowance belongs to the key that gave it, so `sulam hand-back`
+//!    does the same for its new key ([`allow`]).
 //! 2. `seller-payways-set --auto-open false --fund-own true --open-window
 //!    <secs>`: "Open on payment" off, so every paid order waits for
 //!    screening (docs/proposal/operator-duties.md, "Sanctions screening"),
@@ -27,70 +29,96 @@ use serde_json::Value;
 use sulam_core::ERAVON_OPEN_WINDOW_SECS;
 
 use crate::config::{TOKEN_DECIMALS, decimal};
+use crate::eravon::Hold;
 use crate::install::Ctx;
 
-use super::{confirm_send, open, said, token_address};
+use super::{Session, confirm_send, open, said, said_again, token_address};
 
 /// Eravon's "Open on payment" (`--auto-open`): off, so every paid order
 /// waits for screening. release/defaults.toml `[opening] open_on_payment`.
 pub(crate) const AUTO_OPEN: bool = false;
 
-pub fn run(ctx: &mut Ctx) -> Result<(), String> {
+/// Eravon's verb that lists and sends the vault's allowance (v0.1.5
+/// CLI-SCHEMA.md:1316).
+const FUND_SETUP: &str = "seller-fund-setup";
+
+/// Sets the vault allowance to `[vault] allowance` for the seller key
+/// `key`, else for the seat's current key: lists the transactions, asks
+/// with `ask`, sends them. Nothing to send: says so and asks nothing. A
+/// run after a cut lists only what is still missing. `again` is the
+/// command an error names.
+///
+/// Answers the data root's writer lock when something was sent, for a
+/// caller with more to do in the same sequence (`Seat::hold`).
+pub(crate) fn allow(
+    ctx: &mut Ctx,
+    s: &Session,
+    key: Option<&str>,
+    again: &str,
+    ask: impl FnOnce(&mut Ctx, &str) -> Result<(), String>,
+) -> Result<Option<Hold>, String> {
     let network = ctx.state.network();
     let symbol = ctx.state.token().symbol();
     let token = token_address(ctx);
     let units = ctx.config.vault.allowance_units()?;
     let amount = units.to_string();
-    let s = open(ctx)?;
-    let args = [("--token", token), ("--amount", amount.as_str())];
+    let mut args = Vec::new();
+    if let Some(k) = key {
+        args.push(("--address", k));
+    }
+    args.extend([("--token", token), ("--amount", amount.as_str())]);
 
     let plan = s
-        .call("seller-fund-setup", &args)
-        .map_err(|e| said("seller-fund-setup", &e))?;
+        .call(FUND_SETUP, &args)
+        .map_err(|e| said_again(FUND_SETUP, &e, again))?;
     let calls = plan
         .get("calls")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    // After the yes, the send and the open settings run as one sequence:
-    // the control server's runs wait (Seat::hold).
-    let mut held = None;
     if calls.is_empty() {
         sulam_core::outln!(
             "  The vault already allows {} {symbol}.",
             decimal(units, TOKEN_DECIMALS)
         );
-    } else {
-        sulam_core::outln!(
-            "  To send on {}: {} transaction(s) from the seller key that let Eravon's \
-             logic contract draw up to {} {symbol} ({token}) for judge fees and deposits:",
-            network.name(),
-            calls.len(),
-            decimal(units, TOKEN_DECIMALS)
-        );
-        for c in &calls {
-            sulam_core::outln!("    {}", describe(c));
-        }
-        confirm_send(ctx, "Send the vault allowance")?;
-        held = Some(s.hold()?);
-        let mut send = args.to_vec();
-        send.push(("--send", "true"));
-        let sent = s
-            .call("seller-fund-setup", &send)
-            .map_err(|e| said("seller-fund-setup", &e))?;
-        if sent.get("sent").and_then(Value::as_bool) == Some(false) {
-            let why = sent.get("why").map(Value::to_string).unwrap_or_default();
-            return Err(format!("seller-fund-setup: not sent: {why}"));
-        }
-        for tx in sent
-            .get("txs")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            sulam_core::outln!("  sent {}", describe(tx));
-        }
+        return Ok(None);
     }
+    sulam_core::outln!(
+        "  To send on {}: {} transaction(s) from the seller key that let Eravon's \
+         logic contract draw up to {} {symbol} ({token}) for judge fees and deposits:",
+        network.name(),
+        calls.len(),
+        decimal(units, TOKEN_DECIMALS)
+    );
+    for c in &calls {
+        sulam_core::outln!("    {}", describe(c));
+    }
+    ask(ctx, "Send the vault allowance")?;
+    let held = s.hold()?;
+    args.push(("--send", "true"));
+    let sent = s
+        .call(FUND_SETUP, &args)
+        .map_err(|e| said_again(FUND_SETUP, &e, again))?;
+    if sent.get("sent").and_then(Value::as_bool) == Some(false) {
+        let why = sent.get("why").map(Value::to_string).unwrap_or_default();
+        return Err(format!("{FUND_SETUP}: not sent: {why}"));
+    }
+    for tx in sent
+        .get("txs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        sulam_core::outln!("  sent {}", describe(tx));
+    }
+    Ok(Some(held))
+}
+
+pub fn run(ctx: &mut Ctx) -> Result<(), String> {
+    let s = open(ctx)?;
+    // After the yes, the send and the open settings run as one sequence:
+    // the control server's runs wait (Seat::hold).
+    let held = allow(ctx, &s, None, "`sulam install --resume`", confirm_send)?;
 
     let window = ERAVON_OPEN_WINDOW_SECS.to_string();
     s.call(
