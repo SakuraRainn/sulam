@@ -21,6 +21,8 @@ interface Term {
 
 interface Props {
   status: string;
+  /** Whether readers can try it now; leave out once they can. */
+  notice?: string;
   paths: { icon: keyof typeof icons; title: string; label: string; href: string }[];
   promises: (Term & { label: string; href: string })[];
   additional: Term[];
@@ -29,7 +31,7 @@ interface Props {
   description: string;
 }
 
-const { lang, description, status, paths, promises, additional, limits } = Astro.props;
+const { lang, description, status, notice, paths, promises, additional, limits } = Astro.props;
 const wiki = pageHref(lang, 'index');
 const record = 'zikaron/sulam-releases.zkit';
 // The preview may precede the first published release.
@@ -93,6 +95,8 @@ const alt = languages.find((l) => l.lang !== lang)!;
         <p>{description}</p>
         <Ridge />
       </section>
+
+      {notice && <p class="trial">{notice}</p>}
 
       <nav class="paths" aria-label="Sulam">
         {paths.map(({ icon, title, label, href }) => (

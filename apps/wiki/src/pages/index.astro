@@ -10,10 +10,11 @@ const check = withBase('check/');
 
 <MainLayout
   lang="en"
-  status={`Sepolia rehearsal: Sulam ${RELEASE.version} · Mainnet is not live yet`}
+  status={`Testing on Sepolia: Sulam ${RELEASE.version} · Mainnet is not live · Test coins only`}
+  notice={`Not open for trial yet. Version ${RELEASE.version} does not work with the current Eravon app (0.1.7), so please don’t install it or buy with it. The next version, ${RELEASE.next}, will fix this. Until then, you can read the guides and the source code.`}
   description="Sulam is open-source software for running a proxy subscription service, with payments held in Eravon escrow, disputes heard by Galeed judges, and revenue split publicly on chain."
   paths={[
-    { icon: "buy", title: "Buy a subscription", label: "Buyer guide", href: buy },
+    { icon: "buy", title: "Buyer guide", label: "How paying and refunds work", href: buy },
     { icon: "run", title: "Run a shop", label: "Installation guide", href: pageHref('en', 'install') },
     { icon: "check", title: "Check a shop", label: "Open sulam-check", href: check },
   ]}
@@ -60,7 +61,7 @@ const check = withBase('check/');
     },
     {
       name: "Acceptable use",
-      text: "The published policy allows private communication, censorship circumvention and lawful security research. It lists prohibited uses.",
+      text: `Planned for ${RELEASE.mainnetFrom}: a policy template for operators to publish. It will allow private communication, censorship circumvention and lawful security research, and list prohibited uses.`,
     },
     {
       name: "Legal requests",
@@ -68,7 +69,7 @@ const check = withBase('check/');
     },
     {
       name: "Transparency reports",
-      text: "Operators publish quarterly totals without identifying people or wallets and record each report’s hash on chain.",
+      text: `Planned for ${RELEASE.mainnetFrom}: tools for quarterly reports. Operators will publish totals without identifying people or wallets, and record each report’s hash on chain.`,
     },
   ]}
   limits="At levels 1 and 2, no activity logs is only the operator’s claim. A judge can make a mistake."

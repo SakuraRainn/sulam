@@ -14,3 +14,4 @@ Part of [DESIGN.md](../../DESIGN.md).
 - No list of shops or sellers. Shops link to `/check/` to let buyers check them.
 - Pages that moved keep a redirect from their old address.
 - The main page follows the wiki's rules: system fonts only, nothing from a third party, works without JavaScript.
+- While Sulam is only on a testnet, the main page says so, and says whether readers can try it.
