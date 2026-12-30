@@ -423,7 +423,10 @@ impl Site<'_> {
                 "<dt>Privacy</dt><dd>Payments are public on chain. Pay from a new wallet.</dd>\n",
                 "<dt>隐私</dt><dd>付款在链上公开。请用一个新钱包付款。</dd>\n"
             ),
-            need = self.t("You need the Eravon app to pay.", "付款需要 Eravon 应用。"),
+            need = self.t(
+                "You need the Eravon app to pay, version 0.1.7 or newer.",
+                "付款需要 Eravon 应用，版本 0.1.7 或更新。"
+            ),
             app = ERAVON_APP_URL,
             get = self.t("Get the Eravon app", "获取 Eravon 应用"),
             inst = ERAVON_INSTALL_URL,
@@ -562,10 +565,9 @@ impl Site<'_> {
                     "付款后，Eravon 会带你回到这里。"
                 )
             ));
-            b.push_str(&format!(
-                "<p class=\"mut\">{}</p>\n",
-                self.t(ONE_PER_CHECKOUT.0, ONE_PER_CHECKOUT.1)
-            ));
+            for m in [NEEDS_ERAVON, ONE_PER_CHECKOUT] {
+                b.push_str(&format!("<p class=\"mut\">{}</p>\n", self.t(m.0, m.1)));
+            }
         }
         b.push_str(&self.bookmark());
         // The plan's open window plus a day; whole days, else hours (at
@@ -1305,8 +1307,15 @@ pub const SEVERAL_ORDERS_PASTED: Msg = (
 
 /// What the checkout says before paying: one subscription per checkout.
 pub const ONE_PER_CHECKOUT: Msg = (
-    "Buy one subscription per checkout: leave <strong>Quantity</strong> at 1 in the Eravon app. For a second subscription, start a second checkout.",
-    "每次结账买一份订阅：在 Eravon 应用中保持<strong>件数</strong>为 1。要第二份订阅，请再结账一次。",
+    "Each checkout buys one subscription. For a second one, start a second checkout.",
+    "每次结账只买一份订阅。要第二份，请再结账一次。",
+);
+
+/// What the checkout says beside the pay button: an older app cannot pay an
+/// offer on Eravon's current contract.
+pub const NEEDS_ERAVON: Msg = (
+    "Needs Eravon 0.1.7 or newer. If yours is older, update it first.",
+    "需要 Eravon 0.1.7 或更新版本。如果你的版本较旧，请先更新。",
 );
 
 pub const REFUND_TRY_AGAIN: Msg = (
