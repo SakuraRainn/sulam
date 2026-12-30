@@ -542,6 +542,24 @@ mod tests {
         assert!(!env.contains("CARGO"), "{env}");
     }
 
+    /// Whether the writer lock at `path` is free, or is within 2 seconds.
+    /// Another test thread that starts a program forks a child, which
+    /// shares every open file, the held lock too, until it execs: for that
+    /// moment a released lock still reads as taken. One that was not
+    /// released stays taken and answers `false`.
+    fn freed(path: &Path) -> bool {
+        let until = Instant::now() + Duration::from_secs(2);
+        loop {
+            if writer_lock::try_take(path, None).unwrap().is_some() {
+                return true;
+            }
+            if Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// E6 of the pre-mainnet security review: a run waits while the control
     /// server holds the data root's writer lock, then runs.
     #[test]
@@ -563,7 +581,7 @@ mod tests {
         server.join().unwrap();
         // Released after the run.
         assert!(!writer_held());
-        assert!(writer_lock::try_take(&path, None).unwrap().is_some());
+        assert!(freed(&path));
     }
 
     #[test]
@@ -620,7 +638,7 @@ mod tests {
             assert!(!free(&path));
         }
         assert!(!writer_held());
-        assert!(free(&path));
+        assert!(freed(&path));
     }
 
     #[test]
