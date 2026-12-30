@@ -71,7 +71,7 @@ import { pageHref } from '../../../lib/wiki';
     <li>准备一台新服务器，尽量换一家主机商。</li>
     <li>把一个没用过的域名指向它。</li>
     <li>把它加为新节点：见<a href={`${pageHref('zh', 'install')}#node`}>安装指南的“把服务器 B 加为节点”</a>。</li>
-    <li>确认 <code>sudo sulam-control node list</code> 显示它在线，并从中国测试 443 端口。</li>
+    <li>确认 <code>sudo sulam-control node list</code> 显示它在线，并且 <code>last_report_at</code> 已有时间（可能要等几分钟），再从中国测试 443 端口。</li>
     <li>在服务器 A 上移除旧节点：<code>sudo sulam-control node remove &lt;node_id&gt;</code>。旧节点随后会删除买家的凭据并停止。这一步无法撤销；那台服务器要重新加入才能再用。</li>
   </ol>
   <p>买家的链接、套餐和剩余流量都不变。应用下次更新订阅时就会看到新节点；按“更新”则立即看到。</p>

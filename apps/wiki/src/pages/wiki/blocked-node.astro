@@ -71,7 +71,7 @@ import { pageHref } from '../../lib/wiki';
     <li>Get a new server, with another hosting company if you can.</li>
     <li>Point a domain that was not used before at it.</li>
     <li>Add it as a new node: see <a href={`${pageHref('en', 'install')}#node`}>“Add server B as a node” in the install guide</a>.</li>
-    <li>Check that <code>sudo sulam-control node list</code> shows it as up, and test port 443 from China.</li>
+    <li>Check that <code>sudo sulam-control node list</code> shows it as up and with a time in <code>last_report_at</code> (this can take a few minutes), and test port 443 from China.</li>
     <li>On server A, remove the old node: <code>sudo sulam-control node remove &lt;node_id&gt;</code>. The old node then deletes its buyers’ credentials and stops. This cannot be undone; the server would have to join again.</li>
   </ol>
   <p>Buyers keep their link, their plan and the traffic they have left. Their app sees the new node at its next subscription update, or at once if they press Update.</p>
