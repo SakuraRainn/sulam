@@ -26,7 +26,7 @@ Sulam 通过 Eravon 托管收款。每个运营者用自己的 Eravon 卖家密�
 | 步骤 | Eravon 命令（卖家席位） |
 |---|---|
 | 发布套餐（如 “100 GB / 30 天 / 5 USDC 或 USDT”；交付期限 1 小时，确认期限 3 天，退款等级） | `seller-product-new`、`seller-product-publish --send true` |
-| “付款即开启”关闭，每笔订单先经筛查 | `seller-payways-set` |
+| “付款即开案”关闭，每笔订单先经筛查 | `seller-payways-set` |
 | 买家在 Eravon 应用中付款，带回执返回（Eravon 手册 §5.13） | `seller-receipt-paste` |
 | 筛查通过；订单到账后开启 | `seller-watch --id … --send true` |
 | 交付订阅链接；只有清单哈希上链 | `seller-claim --manifest-dir …` |
