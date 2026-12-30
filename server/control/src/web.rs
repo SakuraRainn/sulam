@@ -209,7 +209,7 @@ struct CheckoutBody {
 }
 
 /// Starts a payment: a checkout secret and the Eravon call form
-/// `eravon://launch?e=<link part>&back=<base64url of the return address>`
+/// `eravon://launch?e=<link part>&max=1&back=<base64url of the return address>`
 /// (manual §5.13).
 async fn checkout(app: &App, body: &[u8]) -> Resp {
     let Ok(b) = serde_json::from_slice::<CheckoutBody>(body) else {
@@ -542,12 +542,14 @@ fn view_json(v: &OrderView) -> serde_json::Value {
 
 /// The link that opens the plan in the Eravon app and returns the buyer to
 /// `/paid` with their checkout: the plan's `eravon://open` link as
-/// `eravon://launch` with a `back` address.
+/// `eravon://launch` with a `back` address and at most one order per
+/// payment (`max=1`, which an Eravon before 0.1.6 passes over; v0.1.7
+/// crates/eravon-cli/src/deskops/launch.rs `split`).
 fn launch_link(app: &App, plan_link: &str, secret: &str) -> String {
     let back = format!("{}/paid?c={secret}", app.cfg.public_base());
     let e = plan_link.strip_prefix("eravon://open?e=").unwrap_or("");
     format!(
-        "eravon://launch?e={e}&back={}",
+        "eravon://launch?e={e}&max=1&back={}",
         util::b64url(back.as_bytes())
     )
 }

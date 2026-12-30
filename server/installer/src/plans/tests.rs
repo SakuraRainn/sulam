@@ -405,7 +405,10 @@ fn add_publishes_appends_writes_the_config_and_restarts() {
         .unwrap();
     assert!(new.contains("--chain 11155111"), "{new}");
     assert!(
-        calls.iter().any(|c| c.starts_with("seller-product-publish ") && c.contains("--id pd9 --send true")),
+        calls
+            .iter()
+            .any(|c| c.starts_with("seller-product-publish ")
+                && c.contains("--id pd9 --max-count 1 --send true")),
         "{calls:?}"
     );
     let drafts = shop.w.fake.drafts();

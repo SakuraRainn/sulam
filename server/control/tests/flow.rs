@@ -33,7 +33,7 @@ async fn checkout(app: &std::sync::Arc<App>) -> String {
     let (s, v, _) = call(app, "POST", "/api/checkout", &json!({"plan": "p100"})).await;
     assert_eq!(s, 200);
     let launch = v["launch"].as_str().unwrap();
-    assert!(launch.starts_with("eravon://launch?e=AAAA&back="));
+    assert!(launch.starts_with("eravon://launch?e=AAAA&max=1&back="));
     v["checkout"].as_str().unwrap().to_string()
 }
 

@@ -115,6 +115,14 @@ use super::{Session, chain, confirm_send, gas, nodes_of, open, said};
 /// The confirmation (refund) window: 3 days (G5).
 pub(crate) const CONFIRM_DAYS: u32 = 3;
 
+/// The most a buyer can buy in one payment (`--max-count`, since Eravon
+/// 0.1.6): one, because a Sulam checkout takes one order
+/// (docs/design/checkout.md#several-orders-in-one-payment). It is kept on
+/// the seller's machine and rides on the links Eravon gives out, not in the
+/// signed terms, so the shop's own pay link says it too, and a receipt with
+/// several orders is still refused.
+const MAX_COUNT: &str = "1";
+
 /// Refund levels: the buyer's share at each level a judge can rule. 0% and
 /// 100% are G5 (mechanisms.md, "Refund levels: 0% … 100%"); the steps in
 /// between let a judge rule on a partly delivered plan.
@@ -756,7 +764,11 @@ pub(crate) fn publish(
     let out = s
         .call(
             "seller-product-publish",
-            &[("--id", &id), ("--send", "true")],
+            &[
+                ("--id", &id),
+                ("--max-count", MAX_COUNT),
+                ("--send", "true"),
+            ],
         )
         .map_err(|e| {
             let mut m = said("seller-product-publish", &e);
@@ -1177,7 +1189,7 @@ price = "5"
         let calls = w.fake.calls();
         assert!(calls[1].contains("--draft-file"));
         assert!(calls[1].contains("--chain 11155111"));
-        assert!(calls[2].contains("--id pd1 --send true"));
+        assert!(calls[2].contains("--id pd1 --max-count 1 --send true"));
         // Then the published offer's open window is read and recorded.
         assert!(calls[3].starts_with("seller-chain-list "), "{calls:?}");
         assert!(calls[4].starts_with("buyer-open "), "{calls:?}");
@@ -1237,6 +1249,10 @@ price = "5"
         assert!(e.contains("you said no to: Publish plan p1"), "{e}");
         assert!(ctx.state.seller.plans_wait);
         assert_eq!(count(&w, "seller-product-publish"), 1);
+        // One order per payment.
+        assert!(w.fake.calls().iter().any(|c| {
+            c.starts_with("seller-product-publish") && c.contains("--max-count 1 --send true")
+        }));
         // The rerun publishes only p1.
         let term = Scripted::new(&["yes"]);
         let seen: Rc<RefCell<Seen>> = term.seen.clone();
@@ -1796,7 +1812,7 @@ price = "5"
             w.fake
                 .calls()
                 .iter()
-                .any(|c| c.contains("--id pd1 --send true"))
+                .any(|c| c.contains("--id pd1 --max-count 1 --send true"))
         );
         let ids: Vec<_> = state.seller.plans.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, ["p100", "p1"]);
