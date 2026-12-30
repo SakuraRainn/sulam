@@ -3,7 +3,7 @@
 // Nothing here sends a transaction or repeats Eravon's checks on signatures,
 // judges or quotes.
 //
-// Sources: Eravon v0.1.5 base/eravon-standard/src/Eravon.sol (init, stage,
+// Sources: Eravon v0.1.7 base/eravon-standard/src/Eravon.sol (init, stage,
 // status, the events), crates/eravon-standard/past/trial/src/Eravon.sol (the
 // Sepolia trial shape), base/eravon-standard/src/EravonBoard.sol (Posted),
 // base/docs/eravon-link-v1.md (listing §2, link §3).
@@ -12,7 +12,7 @@ import {
   AbiError, SEL, T, TOPIC, addressTopic, decode, encodeCall, hexToBytes, keccakHex, sameAddress,
   type AbiType, type AbiValue,
 } from './abi.ts';
-import { BOARD, BOARD_CODE_HASH, MULTICALL3, rowByCodeHash, rowByLogic, type Chain, type Shape } from './chains.ts';
+import { BOARD, BOARD_CODE_HASH, MULTICALL3, rowByCodeHash, rowByLogic, type Chain, type EravonRow, type Shape, type Standard } from './chains.ts';
 import { Rpc, RpcError, getLogs, type RawLog } from './rpc.ts';
 import { PHASES, type Phase, type Rung, type SellerTerms } from './types.ts';
 
@@ -123,6 +123,7 @@ export function decodeAggregate3(data: string): { success: boolean; data: string
 export interface Found {
   readonly order: string;
   readonly shape: Shape;
+  readonly standard: Standard;
   readonly block: number;
   readonly tx: string;
   readonly amount: bigint;
@@ -139,26 +140,26 @@ export async function findOrders(
   const opened = logs.map(decodeOpened);
   const emitters = [...new Set(opened.map((o) => o.order))];
   const codes = await rpc.listMany(emitters.map((a) => ({ method: 'eth_getCode', params: [a, 'latest'] })));
-  const shapeOf = new Map<string, Shape>();
+  const rowOf = new Map<string, EravonRow>();
   emitters.forEach((a, i) => {
     const code = codes[i];
     if (code instanceof RpcError) throw code;
     if (typeof code !== 'string' || code === '0x') return;
     const row = rowByCodeHash(chain, keccakHex(hexToBytes(code)));
-    if (row) shapeOf.set(a, row.shape);
+    if (row) rowOf.set(a, row);
   });
   const orders: Found[] = [];
   let ignored = 0;
   const once = new Set<string>();
   for (const o of opened) {
-    const shape = shapeOf.get(o.order);
-    if (!shape) {
+    const row = rowOf.get(o.order);
+    if (!row) {
       ignored++;
       continue;
     }
     if (once.has(o.order)) continue; // an instance opens once (Eravon.sol, AlreadyInitialized)
     once.add(o.order);
-    orders.push({ order: o.order, shape, block: o.block, tx: o.tx, amount: o.amount, judge: o.judge, termsHash: o.termsHash });
+    orders.push({ order: o.order, shape: row.shape, standard: row.standard, block: o.block, tx: o.tx, amount: o.amount, judge: o.judge, termsHash: o.termsHash });
   }
   return { orders, ignored };
 }
@@ -387,7 +388,9 @@ export type ListingsRead =
   | { ok: true; all: Listing[]; onSale: Listing[] }
   | { ok: false; reason: 'board-not-eravon' };
 
-/** Step 8: the seller's own posts on the board. Every listing, and those on sale now (not revoked, not expired). */
+/**
+ * Step 8: the seller's own posts on the board. Every listing, and those on sale now: not revoked, not expired, and
+ * on the current contract, as a listing on an earlier one takes no new order (Eravon v0.1.7 E_A1_PAST_LISTING). */
 export async function readListings(rpc: Rpc, chain: Chain, seller: string, from: number, to: number, now: number): Promise<ListingsRead> {
   const code = await rpc.list('eth_getCode', [BOARD, 'latest']);
   if (typeof code !== 'string' || keccakHex(hexToBytes(code)) !== BOARD_CODE_HASH) return { ok: false, reason: 'board-not-eravon' };
@@ -408,7 +411,7 @@ export async function readListings(rpc: Rpc, chain: Chain, seller: string, from:
     all.push(listing);
     byHash.set(listing.termsHash, listing); // the latest post of one document wins
   }
-  const live = [...byHash.values()].filter((x) => x.expiry >= now);
+  const live = [...byHash.values()].filter((x) => x.expiry >= now && rowByLogic(chain, x.logic)?.standard === 'current');
   const revoked = await rpc.listMany(live.map((x) => ({
     method: 'eth_call',
     params: [{ to: rowByLogic(chain, x.logic)!.logic, data: encodeCall(SEL.revoked, [T.address, T.bytes32], [seller, x.termsHash]) }, 'latest'],

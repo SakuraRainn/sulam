@@ -4,7 +4,7 @@
 // without a browser.
 
 import {
-  date, duration, itemText, money, rate, reason, stateText, t, verdictText, type Key, type Lang,
+  STANDARD, date, duration, itemText, money, rate, reason, stateText, t, verdictText, type Key, type Lang,
 } from '../core/text.ts';
 import type { Report } from '../core/types.ts';
 
@@ -68,6 +68,7 @@ export function render(doc: MiniDocument, lang: Lang, r: Report): MiniElement {
       el('p', { class: 'mono' }, el('span', { class: 'label' }, `${w('copy')} `), code(o.order)),
       el('p', {}, money(o.amount, o.tokenSymbol), o.goods ? ` · ${o.goods}` : ''),
       el('p', { class: 'state' }, stateText(lang, o)),
+      el('p', { class: 'meta' }, w(STANDARD[o.standard])),
       el('p', { class: 'meta' }, `${w('opened')} ${date(lang, o.openedAt)} · ${w('delivered')} ${date(lang, o.deliveredAt)} · ${w('endedAt')} ${date(lang, o.endedAt)}`),
       el('p', { class: 'meta' }, `${w('paidToSplit')} ${money(o.paidToSplit, o.tokenSymbol)}`),
       o.judge ? el('p', { class: 'meta' }, `${w('judge')} `, code(o.judge)) : null,

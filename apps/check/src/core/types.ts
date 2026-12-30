@@ -1,6 +1,8 @@
 // Seller-side types only. No type here has a field that can hold a buyer's
 // key or payout address (G1, docs/design/check.md#what-it-never-does).
 
+import type { Standard } from './chains.ts';
+
 export interface Rung {
   readonly buyerBps: number;
   readonly sellerBps: number;
@@ -45,6 +47,8 @@ export interface OrderRow {
   readonly order: string;
   readonly number: string;
   readonly shape: 'current' | 'trial';
+  /** The Eravon contract it is on (chains.ts, Standard). */
+  readonly standard: Standard;
   readonly openedBlock: number;
   readonly openedAt: number | null;
   readonly deliveredAt: number | null;

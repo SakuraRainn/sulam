@@ -173,6 +173,7 @@ export async function runCheck(
       order: o.order,
       number: orderNumber(chain, o.order),
       shape: o.shape,
+      standard: o.standard,
       openedBlock: o.block,
       openedAt: timeOf.get(o.block) ?? null,
       deliveredAt: st.claimedAt,

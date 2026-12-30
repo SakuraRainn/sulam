@@ -128,8 +128,27 @@ test('the trial shape is decoded and its buyer share comes from its events', asy
   const { report } = await run(c);
   assert.equal(report.orders.length, 1);
   assert.equal(report.orders[0]!.shape, 'trial');
+  assert.equal(report.orders[0]!.standard, 'trial');
   assert.equal(report.orders[0]!.buyerBps, 10000);
   assert.equal(report.orders[0]!.level1.status, 'pass');
+});
+
+test('orders on both Eravon contracts are read and named; only a listing on the current one is on sale', async () => {
+  const c = new FakeChain();
+  c.addSplit(goodSplit());
+  const paid = { buyer: K.buyer!, buyerPayout: K.buyerPayout!, amount: 5_000_000n, phase: 5, buyerBps: 0 };
+  c.addOrder({ ...paid, address: K.order!, block: 12_000_010, earlier: true });
+  c.addOrder({ ...paid, address: K.order2!, block: 12_000_020 });
+  await c.postListing({ block: 12_000_002, goods: 'Before the move', earlier: true });
+  await c.postListing({ block: 12_000_003, goods: 'After the move' });
+  const { report } = await run(c);
+  assert.equal(report.ignored, 0);
+  const at = new Map(report.orders.map((o) => [o.order.toLowerCase(), o]));
+  assert.deepEqual([K.order!, K.order2!].map((a) => at.get(a.toLowerCase())?.standard), ['earlier', 'current']);
+  assert.ok(report.orders.every((o) => o.buyerBps === 0 && o.level1.status === 'pass'));
+  assert.deepEqual(report.plans.map((p) => p.goods), ['After the move']);
+  assert.match(reportText('en', report), /on an earlier Eravon contract, which takes no new orders/);
+  assert.match(reportText('zh', report), /在旧版 Eravon 合约上/);
 });
 
 test('test 10: revoked, expired and bad-hash listings are left out; another poster is not read', async () => {
