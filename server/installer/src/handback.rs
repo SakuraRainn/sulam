@@ -61,12 +61,12 @@
 //! 3. **New words** (only when step 2 did not show them):
 //!    `seller-vault-phrase --address <new>` (CLI-SCHEMA.md:1179), shown and
 //!    asked back as above.
-//! 4. **Move what the old key holds.** `seller-wallet-former-move --former
-//!    <old> --token <token>` lists the moves; after a yes, `--send true`
-//!    moves the token, then the ETH, to the new key (CLI-SCHEMA.md:1250;
-//!    crates/eravon-cli/src/buyer/actions.rs:376-436). Nothing to move
-//!    (`E_P7_AMOUNT`), or only ETH that does not cover the fee of moving it
-//!    (`E_P7_FORMER_FEE`, v0.1.7 CLI-SCHEMA.md:1136), is done.
+//! 4. **Move what the old key holds.** First the allowance it gave Eravon,
+//!    then `seller-wallet-former-move --former <old> --token <token>` lists
+//!    the moves; after a yes, `--send true` moves the token, then the ETH,
+//!    to the new key. The deposits of paid orders not opened yet stay. A
+//!    run after the hand-back has finished offers both again
+//!    (handback/old_key.rs).
 //! 5. **Set the payout again.** After a yes, `seller-payout-set --address
 //!    <split> --again <split> --who <new>` (CLI-SCHEMA.md:1188;
 //!    vaultverbs.rs:283-298): a key made by rotating pays out to itself.
@@ -116,7 +116,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::config::{Config, TOKEN_DECIMALS, decimal};
+use crate::config::Config;
 use crate::eravon::{Answered, Fail, str_of};
 use crate::fsutil;
 use crate::install::Ctx;
@@ -129,6 +129,8 @@ use crate::service::{self, Probe};
 use crate::state::{HandBack, HandStep, State};
 use crate::system::units;
 use crate::term::{Term, Tty};
+
+mod old_key;
 
 /// What to run to carry on.
 const AGAIN: &str = "`sudo sulam hand-back`";
@@ -256,7 +258,7 @@ pub fn run_on(ctx: &mut Ctx, out: &mut Outside) -> Result<(), String> {
             HandStep::Root => take_root(ctx, out.sudo_user.as_deref()),
             HandStep::Rotate => rotate(ctx),
             HandStep::Confirm => confirm(ctx),
-            HandStep::Move => move_former(ctx),
+            HandStep::Move => old_key::step(ctx),
             HandStep::Payout => payout(ctx),
             HandStep::Lock => passcode(ctx),
             HandStep::Allow => allowance(ctx),
@@ -267,6 +269,10 @@ pub fn run_on(ctx: &mut Ctx, out: &mut Outside) -> Result<(), String> {
         hand(ctx).mark_done(step);
         ctx.save()?;
         sulam_core::outln!("{}: done.", title(step));
+    }
+    if was_open {
+        sulam_core::outln!("What the old seller key still has:");
+        old_key::again(ctx)?;
     }
     let new = hand(ctx).new.clone().unwrap_or_default();
     sulam_core::outln!(
@@ -832,74 +838,8 @@ fn recorded_old(ctx: &mut Ctx) -> Result<String, String> {
 }
 
 // ---------------------------------------------------------------------
-// 4. Move, 5. Payout
+// 5. Payout (4. Move: handback/old_key.rs)
 // ---------------------------------------------------------------------
-
-/// A move of `seller-wallet-former-move`: the token (in its units) or ETH
-/// (`token` empty).
-fn shown_move(m: &Value, symbol: &str) -> String {
-    let amount: u128 = str_of(m, "amount").parse().unwrap_or(0);
-    if str_of(m, "token").is_empty() {
-        format!("{} ETH", decimal(amount, 18))
-    } else {
-        format!("{} {symbol}", decimal(amount, TOKEN_DECIMALS))
-    }
-}
-
-/// Only ETH is left on the former key, and less than the fee of moving it.
-const FEE_NOT_COVERED: &str = "E_P7_FORMER_FEE";
-
-fn only_dust(old: &str) {
-    sulam_core::outln!(
-        "  What is left on the old key {old} is less than the fee of moving it; it stays there."
-    );
-}
-
-fn move_former(ctx: &mut Ctx) -> Result<(), String> {
-    let old = recorded_old(ctx)?;
-    let new = recorded_new(ctx)?;
-    let token = seller::token_address(ctx).to_string();
-    let symbol = ctx.state.token().symbol();
-    let s = seller::open(ctx)?;
-    let args = [("--former", old.as_str()), ("--token", token.as_str())];
-    let listed = match s.call("seller-wallet-former-move", &args) {
-        Ok(v) => v,
-        Err(e) if e.name() == "E_P7_AMOUNT" => {
-            sulam_core::outln!("  The old key {old} holds nothing to move.");
-            return Ok(());
-        }
-        Err(e) if e.name() == FEE_NOT_COVERED => {
-            only_dust(&old);
-            return Ok(());
-        }
-        Err(e) => return Err(said_again("seller-wallet-former-move", &e, AGAIN)),
-    };
-    let moves: Vec<String> = listed["moves"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|m| shown_move(m, symbol))
-        .collect();
-    sulam_core::outln!(
-        "  The old key {old} holds {}; it moves to the new key {new}, the token first.",
-        moves.join(" and ")
-    );
-    ask_send(ctx, "Move it to the new key")?;
-    let mut all = args.to_vec();
-    all.push(("--send", "true"));
-    let v = match s.call("seller-wallet-former-move", &all) {
-        Ok(v) => v,
-        Err(e) if e.name() == FEE_NOT_COVERED => {
-            only_dust(&old);
-            return Ok(());
-        }
-        Err(e) => return Err(said_again("seller-wallet-former-move", &e, AGAIN)),
-    };
-    for m in v["moved"].as_array().into_iter().flatten() {
-        sulam_core::outln!("    moved {}: {}", shown_move(m, symbol), str_of(m, "tx"));
-    }
-    Ok(())
-}
 
 fn payout(ctx: &mut Ctx) -> Result<(), String> {
     let new = recorded_new(ctx)?;

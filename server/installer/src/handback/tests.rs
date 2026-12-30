@@ -121,6 +121,8 @@ impl Shop {
             .to_string(),
             0,
         );
+        // The old key gave no allowance unless a test says otherwise.
+        self.old_allows("0", json!([]));
         f.answer(
             "seller-payout-set",
             &json!({"ok": true, "key": NEW, "payout": SPLIT, "resignsPending": false}).to_string(),
@@ -178,6 +180,17 @@ impl Shop {
         f.answer(
             "seller-fund-setup@send",
             &json!({"ok": true, "allowance": "0", "fund": NEW, "txs": ["0xcc"]}).to_string(),
+            0,
+        );
+    }
+
+    /// What the old key still allows Eravon's contracts to draw.
+    fn old_allows(&self, now: &str, former: Value) {
+        self.w.fake.answer(
+            "seller-fund-check",
+            &json!({"ok": true, "allowance": now, "balance": "5000000", "fund": SELLER,
+                "former": former})
+            .to_string(),
             0,
         );
     }
@@ -328,6 +341,7 @@ fn a_hand_back_runs_every_step_in_order_and_opens_the_shop() {
             "seller-vault-rotate",
             "seller-vault-rotate",
             "seller-wallet-former-move",
+            "seller-fund-check",
             "seller-wallet-former-move",
             "seller-payout-set",
             "seller-vault-passcode",
@@ -354,17 +368,18 @@ fn a_hand_back_runs_every_step_in_order_and_opens_the_shop() {
         calls[1]
     );
     assert!(calls[2].contains(&format!("--former {SELLER} --token ")));
-    assert!(calls[3].ends_with("--send true"));
+    assert!(calls[3].contains(&format!("--address {SELLER} --token ")));
+    assert!(calls[4].ends_with("--send true"));
     assert!(
-        calls[4].contains(&format!("--address {SPLIT} --again {SPLIT} --who {NEW}")),
+        calls[5].contains(&format!("--address {SPLIT} --again {SPLIT} --who {NEW}")),
         "{}",
-        calls[4]
+        calls[5]
     );
     // The passcode only by file.
     assert!(
-        calls[5].contains("--new-passcode-file <file> --again-file <file>"),
+        calls[6].contains("--new-passcode-file <file> --again-file <file>"),
         "{}",
-        calls[5]
+        calls[6]
     );
     // No seller-vault-phrase: the rotation's own answer had the words.
     assert!(shop.calls_of("seller-vault-phrase").is_empty());
@@ -413,11 +428,15 @@ fn a_hand_back_runs_every_step_in_order_and_opens_the_shop() {
         assert!(!text.contains(w), "{w} in {text}");
     }
 
-    // Run again: everything done earlier, nothing sent or asked.
+    // Run again: everything done earlier, the old key only looked at,
+    // nothing sent or asked.
+    old_key_empty(&shop);
     let before = shop.w.fake.calls().len();
     let again = hand_back(&shop, ran.state, &[], true);
     again.res.unwrap();
-    assert_eq!(shop.w.fake.calls().len(), before);
+    let looked = shop.w.fake.calls().split_off(before);
+    assert_eq!(looked.len(), 2, "{looked:?}");
+    assert!(looked.iter().all(|c| !c.contains("--send")), "{looked:?}");
     assert!(again.asked.is_empty(), "{:?}", again.asked);
 }
 
@@ -1004,9 +1023,12 @@ fn the_new_key_gets_the_allowance_before_the_first_publish() {
         ran.asked
     );
 
+    // Run again: it looks at the old key only, and sends nothing.
     let before = calls.len();
     hand_back(&shop, ran.state, &[], true).res.unwrap();
-    assert_eq!(shop.w.fake.calls().len(), before);
+    let looked = shop.w.fake.calls().split_off(before);
+    assert_eq!(looked.len(), 2, "{looked:?}");
+    assert!(looked.iter().all(|c| !c.contains("--send")), "{looked:?}");
 }
 
 /// A no sends nothing and is asked again by a rerun; nothing is published
@@ -1098,6 +1120,140 @@ fn a_hand_back_finished_under_0_0_3_sets_the_allowance_and_stops_nothing() {
             .fake
             .calls()
             .iter()
+            .filter(|c| c.contains("--send"))
             .all(|c| c.starts_with("seller-fund-setup ")),
+    );
+}
+
+/// A hand-back that finished, on a shop that is open.
+fn finished(shop: &Shop) -> State {
+    let mut st = from_0_0_3(
+        shop,
+        json!([
+            "root", "rotate", "confirm", "move", "payout", "lock", "allow", "plans", "open"
+        ]),
+    );
+    st.unattended = false;
+    st.seller.address = Some(NEW.into());
+    st
+}
+
+fn old_key_empty(shop: &Shop) {
+    shop.w.fake.answer(
+        "seller-wallet-former-move",
+        r#"{"ok":false,"reason":"E_P7_AMOUNT","detail":"nothing that moves"}"#,
+        1,
+    );
+}
+
+const EARLIER: &str = "0x00000000000000000000000000000000000000e1";
+
+fn sent_of(shop: &Shop) -> Vec<String> {
+    let calls = shop.w.fake.calls();
+    calls.into_iter().filter(|c| c.contains("--send")).collect()
+}
+
+/// Both allowances go before the coins: the old key signs, and the ETH that
+/// leaves with the move pays for it.
+#[test]
+fn a_run_after_the_hand_back_collects_what_the_old_key_has() {
+    let shop = Shop::new("hb-old-all");
+    shop.old_allows(
+        "25000000",
+        json!([{"logic": EARLIER, "allowance": "7000000", "bound": false}]),
+    );
+    shop.w
+        .fake
+        .answer("seller-fund-setup@send", r#"{"ok":true,"txs":["0xcc"]}"#, 0);
+    let ran = hand_back(&shop, finished(&shop), &["y", "y", "y"], true);
+    ran.res.unwrap();
+    let sent = sent_of(&shop);
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    for c in &sent[..2] {
+        assert!(
+            c.contains(&format!("--address {SELLER} ")) && c.contains("--amount 0"),
+            "{c}"
+        );
+    }
+    assert!(!sent[0].contains("--logic"), "{}", sent[0]);
+    assert!(
+        sent[1].contains(&format!("--logic {EARLIER}")),
+        "{}",
+        sent[1]
+    );
+    assert!(sent[2].starts_with("seller-wallet-former-move "));
+    assert!(ran.calls.iter().all(|c| !c.contains("systemctl")));
+}
+
+#[test]
+fn each_part_is_left_by_a_no() {
+    let shop = Shop::new("hb-old-no");
+    shop.old_allows("25000000", json!([]));
+    let ran = hand_back(&shop, finished(&shop), &["n", "n"], true);
+    ran.res.unwrap();
+    assert_eq!(ran.asked.len(), 2);
+    assert!(sent_of(&shop).is_empty());
+}
+
+/// The deposits and the allowance of a paid order that has not opened stay.
+#[test]
+fn nothing_is_offered_while_a_paid_order_needs_the_old_key() {
+    let shop = Shop::new("hb-old-kept");
+    shop.old_allows("25000000", json!([]));
+    shop.w.fake.answer(
+        "seller-wallet-former-move",
+        &json!({"ok": true, "sent": false,
+            "kept": [{"chainId": 11155111, "deposit": "2000000", "id": "o1", "token": "0xt"}],
+            "moves": [{"amount": "3000000", "token": "0xt"}]})
+        .to_string(),
+        0,
+    );
+    let ran = hand_back(&shop, finished(&shop), &[], true);
+    ran.res.unwrap();
+    assert!(ran.asked.is_empty(), "{:?}", ran.asked);
+    assert!(sent_of(&shop).is_empty());
+
+    // In step 4 the rest still moves, and the allowance stays.
+    let mut st = finished(&shop);
+    st.hand_back
+        .as_mut()
+        .unwrap()
+        .done
+        .retain(|s| *s != HandStep::Move);
+    let ran = hand_back(&shop, st, &["y"], true);
+    assert_eq!(ran.asked.len(), 1, "{:?}", ran.asked);
+    assert!(
+        sent_of(&shop)
+            .iter()
+            .all(|c| c.starts_with("seller-wallet-former-move "))
+    );
+}
+
+/// The old key pays the fee itself: without ETH the owner is told, not asked.
+#[test]
+fn an_allowance_the_old_key_cannot_pay_for_is_not_asked_about() {
+    let shop = Shop::new("hb-old-no-eth");
+    shop.old_allows("25000000", json!([]));
+    old_key_empty(&shop);
+    let ran = hand_back(&shop, finished(&shop), &[], true);
+    ran.res.unwrap();
+    assert!(ran.asked.is_empty() && sent_of(&shop).is_empty());
+}
+
+#[test]
+fn an_allowance_eravon_does_not_take_back_does_not_stop_the_rest() {
+    let shop = Shop::new("hb-old-refused");
+    shop.old_allows("25000000", json!([]));
+    shop.w.fake.answer(
+        "seller-fund-setup@send",
+        r#"{"ok":false,"reason":"E_V_PRECHECK","gate":"fee","detail":"fee short"}"#,
+        1,
+    );
+    let ran = hand_back(&shop, finished(&shop), &["y", "y"], true);
+    ran.res.unwrap();
+    let sent = sent_of(&shop);
+    assert!(
+        sent[1].starts_with("seller-wallet-former-move "),
+        "{sent:?}"
     );
 }
