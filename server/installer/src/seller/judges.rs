@@ -600,7 +600,7 @@ mod tests {
         let w = World::new("judges-undeclared", true);
         w.fake.answer(
             "seller-candidate-list",
-            &format!(r#"{{"ok":true,"count":1,"candidates":[{{"address":"{J}","kind":"judge","label":"A","pill":"notDeclared"}}],"rows":[]}}"#),
+            &format!(r#"{{"ok":true,"count":1,"candidates":[{{"address":"{J}","kind":"judge","label":"A"}}],"rows":[{{"address":"{J}","pill":"notDeclared"}}]}}"#),
             0,
         );
         w.fake

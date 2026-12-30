@@ -137,7 +137,7 @@ impl Checked {
 }
 
 /// A row of the candidate table (`seller-candidate-list`, `candidates[]`:
-/// `addedAt`, `address`, `kind`, `label`, `pill`).
+/// `addedAt`, `address`, `kind`, `label`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
     pub address: String,
@@ -147,19 +147,29 @@ pub struct Listed {
     pub pill: String,
 }
 
-/// The candidate table from a `seller-candidate-list` answer.
+/// The candidate table from a `seller-candidate-list` answer. What was read
+/// on chain, `pill` among it, is in `rows[]`, one per candidate by address
+/// (Eravon v0.1.7 crates/eravon-cli/src/deskops/candsview.rs `brief_out`).
 pub fn listed(answer: &Value) -> Vec<Listed> {
+    let rows = answer.get("rows").and_then(Value::as_array);
+    let pill = |address: &str| {
+        rows.into_iter()
+            .flatten()
+            .find(|r| text(r, "address").eq_ignore_ascii_case(address))
+            .map_or(String::new(), |r| text(r, "pill"))
+    };
     answer
         .get("candidates")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|c| {
+            let address = c.get("address")?.as_str()?.to_string();
             Some(Listed {
-                address: c.get("address")?.as_str()?.to_string(),
+                pill: pill(&address),
+                address,
                 kind: text(c, "kind"),
                 label: text(c, "label"),
-                pill: text(c, "pill"),
             })
         })
         .collect()
@@ -388,10 +398,11 @@ mod tests {
         guild["detail"]["guild"]["quotes"] = quote(TOKEN, true);
         let c = check(&guild, TOKEN, "noQuote");
         assert!(!c.undeclared && c.line().contains("selectable"));
-        assert_eq!(
-            listed(&json!({"candidates": [{"address": J, "pill": NOT_DECLARED}]}))[0].pill,
-            NOT_DECLARED
-        );
+        let table = listed(&json!({
+            "candidates": [{"address": J, "kind": "judge", "label": "Ann"}],
+            "rows": [{"address": "0x55", "pill": "x"}, {"address": J, "pill": NOT_DECLARED}],
+        }));
+        assert_eq!(table[0].pill, NOT_DECLARED);
     }
 
     #[test]

@@ -3349,8 +3349,9 @@ async fn judges_are_checked_daily_and_shown_in_the_queue() {
     let e2 = Env::new("judge-undeclared", true);
     e2.answer(
         "seller-candidate-list",
-        &json!({"ok": true, "count": 1, "rows": [], "candidates": [
-            {"addedAt": 1, "address": J, "kind": "judge", "label": "Ann", "pill": "notDeclared"}]}),
+        &json!({"ok": true, "count": 1,
+                "rows": [{"address": J, "kind": "judge", "label": "Ann", "pill": "notDeclared"}],
+                "candidates": [{"addedAt": 1, "address": J, "kind": "judge", "label": "Ann"}]}),
         0,
     );
     e2.answer("seller-candidate-show", &shown(false, json!([])), 0);
