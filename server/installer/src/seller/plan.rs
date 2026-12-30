@@ -760,7 +760,7 @@ pub(crate) fn publish(
         )
         .map_err(|e| {
             let mut m = said("seller-product-publish", &e);
-            if matches!(e, Fail::Refused { exit: 1, .. }) {
+            if matches!(e, Fail::Refused { exit: 1, .. }) && !e.unkept() {
                 m.push_str(&format!(
                     "; nothing was posted and the draft is kept; {again} tries again"
                 ));

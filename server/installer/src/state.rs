@@ -618,6 +618,11 @@ pub struct HandBack {
     /// vault before changing anything.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lock_sent: bool,
+    /// The rotation was handed to Eravon and its answer has not been read.
+    /// A rerun that finds nothing left to rotate then knows that it was this
+    /// hand-back that finished it, not someone before it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rotate_sent: bool,
 }
 
 impl HandBack {
@@ -905,6 +910,7 @@ mod tests {
             old: Some("0x00000000000000000000000000000000000000a1".into()),
             new: Some("0x00000000000000000000000000000000000000b2".into()),
             lock_sent: true,
+            rotate_sent: false,
         });
         let json = serde_json::to_string(&s).unwrap();
         for word in ["pass", "phrase", "words", "token", "key\""] {

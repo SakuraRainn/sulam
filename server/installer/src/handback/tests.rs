@@ -8,6 +8,7 @@ use std::rc::Rc;
 use serde_json::json;
 
 use super::*;
+use crate::eravon::testing::undone;
 use crate::fsutil::mode_of;
 use crate::runner::{Output, Script};
 use crate::seller::testing::{SELLER, World, me_passwd};
@@ -525,6 +526,160 @@ fn a_rotation_part_way_shows_the_words_once_and_a_rerun_finishes_it() {
     assert_eq!(ran.state.seller.address.as_deref(), Some(NEW));
 }
 
+/// Eravon 0.1.7 answers a rotation part way as a refusal that keeps its
+/// members: the new key is recorded and its words are shown all the same.
+#[test]
+fn a_rotation_refused_part_way_still_shows_the_words_and_records_the_key() {
+    let shop = Shop::new("hb-undone");
+    let f = &shop.w.fake;
+    f.answer(
+        "seller-vault-rotate@send.2",
+        &undone(
+            &json!({"new": NEW, "old": SELLER, "phrase": WORDS, "sent": [],
+                "left": [{"chainId": 11155111, "id": "hand", "why": "the node did not answer"}]})
+            .to_string(),
+            "rotate",
+            "E_CHAIN_TRANSPORT",
+            "hand: the node did not answer",
+        ),
+        4,
+    );
+    f.answer(
+        "seller-vault-rotate@send.4",
+        &json!({"ok": true, "new": NEW, "old": SELLER, "left": [], "sent": []}).to_string(),
+        0,
+    );
+    let ran = hand_back(
+        &shop,
+        shop.state(),
+        &["none", "skip", "y", "", "", "<word>", "<word>", "<word>"],
+        true,
+    );
+    let e = ran.res.unwrap_err();
+    assert!(e.contains("the node did not answer"), "{e}");
+    assert_eq!(
+        ran.shown.iter().filter(|s| s.contains("abandon")).count(),
+        1
+    );
+    for w in WORDS.split_whitespace() {
+        assert!(!e.contains(w), "{e}");
+        assert!(!saved_text(&shop).contains(&format!("{w} ")));
+    }
+    let hb = ran.state.hand_back.clone().unwrap();
+    assert_eq!(hb.new.as_deref(), Some(NEW));
+    assert!(hb.is_done(HandStep::Confirm) && !hb.is_done(HandStep::Rotate));
+
+    // The rerun finishes it; the words are not shown again.
+    let ran = hand_back(&shop, ran.state, &["y", "y", "y", "y"], true);
+    ran.res.unwrap();
+    assert!(ran.shown.is_empty());
+    assert!(!ran.state.hand_back.unwrap().rotate_sent);
+}
+
+/// Eravon's listing once the rotation has finished: the new key is in
+/// office. A send is refused (0.1.7).
+fn rotation_finished(shop: &Shop) {
+    let f = &shop.w.fake;
+    f.answer(
+        "seller-vault-rotate",
+        &json!({"ok": true, "continue": true, "old": NEW, "unfinished": false, "refused": [],
+            "txs": 1, "txsAtMost": 1})
+        .to_string(),
+        0,
+    );
+    f.answer(
+        "seller-vault-rotate@send",
+        &undone("{}", "rotate", "E_V_ROTATE_NOTHING_LEFT", "done already"),
+        1,
+    );
+}
+
+fn after_root(shop: &Shop, rotate_sent: bool) -> State {
+    let mut st = shop.state();
+    st.hand_back = Some(HandBack {
+        done: vec![HandStep::Root],
+        old: Some(SELLER.into()),
+        rotate_sent,
+        ..HandBack::default()
+    });
+    st
+}
+
+/// Cut off after the rotation finished and before its answer was read: the
+/// rerun sends no second rotation and gets the words from Eravon.
+#[test]
+fn a_rotation_finished_by_a_cut_run_is_not_sent_again() {
+    let shop = Shop::new("hb-cut-rotate");
+    rotation_finished(&shop);
+    let ran = hand_back(
+        &shop,
+        after_root(&shop, true),
+        &["", "", "<word>", "<word>", "<word>", "y", "y", "y"],
+        true,
+    );
+    ran.res.unwrap();
+    assert!(!ran.asked.iter().any(|a| a.contains("Send the rotation")));
+    assert!(
+        shop.calls_of("seller-vault-rotate")
+            .iter()
+            .all(|c| !c.contains("--send"))
+    );
+    assert_eq!(shop.calls_of("seller-vault-phrase").len(), 1);
+    assert_eq!(ran.state.seller.address.as_deref(), Some(NEW));
+}
+
+/// Nothing left to rotate, but this hand-back never sent a rotation: someone
+/// else did, and has the words. It must not count as done.
+#[test]
+fn a_rotation_someone_else_finished_is_not_taken_for_this_one() {
+    let shop = Shop::new("hb-foreign");
+    rotation_finished(&shop);
+    let ran = hand_back(&shop, after_root(&shop, false), &["y"], true);
+    let e = ran.res.unwrap_err();
+    assert!(e.contains("not by this hand-back"), "{e}");
+    let hb = ran.state.hand_back.unwrap();
+    assert!(!hb.is_done(HandStep::Rotate) && hb.new.is_none() && !hb.rotate_sent);
+}
+
+/// ETH worth less than the fee of moving it stays, whether Eravon says so
+/// when it lists the move or when it sends it.
+#[test]
+fn eth_too_small_to_move_is_a_done_move() {
+    for (tag, name) in [
+        ("hb-dust-list", "seller-wallet-former-move"),
+        ("hb-dust-send", "seller-wallet-former-move@send"),
+    ] {
+        let shop = Shop::new(tag);
+        shop.w.fake.answer(
+            name,
+            &undone("{}", "P7", "E_P7_FORMER_FEE", "fee not covered"),
+            1,
+        );
+        let mut answers = ALL_YES.to_vec();
+        if tag == "hb-dust-list" {
+            answers.remove(9);
+        }
+        let ran = hand_back(&shop, shop.state(), &answers, true);
+        ran.res.unwrap();
+        assert!(ran.state.hand_back.unwrap().is_done(HandStep::Move));
+    }
+}
+
+/// A move that landed though Eravon kept no record of it is said to be sent.
+#[test]
+fn a_send_eravon_could_not_record_is_not_called_unsent() {
+    let shop = Shop::new("hb-unkept");
+    shop.w.fake.answer(
+        "seller-wallet-former-move@send",
+        &undone("{}", "P7", "E_LOCAL_AFTER_SEND", "0xbb landed (disk full)"),
+        1,
+    );
+    let e = hand_back(&shop, shop.state(), ALL_YES, true)
+        .res
+        .unwrap_err();
+    assert!(e.contains("it is on the chain"), "{e}");
+}
+
 #[test]
 fn a_rotation_that_answers_another_new_key_stops() {
     let shop = Shop::new("hb-other");
@@ -534,6 +689,7 @@ fn a_rotation_that_answers_another_new_key_stops() {
         old: Some(SELLER.into()),
         new: Some("0x3333333333333333333333333333333333333333".into()),
         lock_sent: false,
+        rotate_sent: false,
     });
     let e = hand_back(&shop, st, &["y"], true).res.unwrap_err();
     assert!(e.contains("an earlier run recorded"), "{e}");
@@ -639,6 +795,7 @@ fn cut_at_lock(shop: &Shop) -> State {
         old: Some(SELLER.into()),
         new: Some(NEW.into()),
         lock_sent: true,
+        rotate_sent: false,
     });
     let side = shop.path(paths::ERAVON_PASS_NEW);
     fs::write(&side, "Zz9yX8wV").unwrap();

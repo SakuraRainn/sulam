@@ -3500,3 +3500,224 @@ async fn the_deposit_allowance_is_read_daily_and_the_queue_warns() {
     assert_eq!(q["allowance"], "25", "{q}");
     assert!(q.get("warning").is_none(), "{q}");
 }
+
+// Refusals of Eravon 0.1.7 that keep their members, and sends that went out
+// though the answer is `ok` false.
+
+const TX: &str = "0xabababababababababababababababababababababababababababababababab";
+
+/// Pays while `seller-watch --id --send true` answers `sent`.
+async fn paid_with(env: &Env, sent: &Value, exit: i32) -> std::sync::Arc<App> {
+    env.order_ready(BUYER);
+    env.answer(&format!("seller-watch@{ORDER_ID}@send"), sent, exit);
+    let app = env.open();
+    let c = checkout(&app).await;
+    call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    app
+}
+
+/// Another product could not be taken down, so the whole answer is a
+/// refusal. This order did open, and is delivered as any other.
+#[tokio::test]
+async fn an_order_that_opened_is_recorded_though_the_answer_is_a_refusal() {
+    let env = Env::new("undone-opened", true);
+    let v = undone_answer(
+        watch_answer("deployed", "0xd0"),
+        "E_CHAIN_TRANSPORT",
+        "p9: node down",
+    );
+    let app = paid_with(&env, &v, 4).await;
+    let o = app.read(|d| d.orders[ORDER_ID].clone()).await;
+    assert_eq!(o.status, OrderStatus::Opened);
+    assert_eq!(o.open_tx.as_deref(), Some("0xd0"));
+    assert!(o.credential_id.is_some());
+}
+
+/// A check stopped the order: its state is what the operator needs.
+#[tokio::test]
+async fn an_order_a_check_stopped_shows_its_state() {
+    let env = Env::new("undone-stale", true);
+    let v = undone_answer(
+        watch_answer("price-stale", ""),
+        "E_WATCH_PRICE_STALE",
+        "old",
+    );
+    let app = paid_with(&env, &v, 1).await;
+    let o = app.read(|d| d.orders[ORDER_ID].clone()).await;
+    assert_eq!(o.status, OrderStatus::Cleared);
+    assert_eq!(o.eravon_state, "price-stale");
+    assert_eq!(o.note.to_string(), "not_opened:price-stale");
+}
+
+#[tokio::test]
+async fn the_nodes_words_are_kept_when_the_name_is_a_down_token() {
+    let env = Env::new("undone-refused", true);
+    let v = undone_answer(
+        watch_answer("ready", ""),
+        "E_SEND_REFUSED",
+        "0xd1: https://n1.example: fee too low",
+    );
+    let app = paid_with(&env, &v, 1).await;
+    assert_eq!(status(&app).await, OrderStatus::Cleared);
+    assert_eq!(
+        note(&app).await,
+        "E_SEND_REFUSED: 0xd1: https://n1.example: fee too low"
+    );
+}
+
+/// The opening is in no block yet: nothing is delivered on it, and the
+/// order opens once the chain shows it.
+#[tokio::test]
+async fn an_unconfirmed_opening_opens_nothing_until_the_chain_shows_it() {
+    let env = Env::new("undone-unconfirmed", true);
+    let v = undone_answer(watch_answer("ready", ""), "E_V_UNCONFIRMED", TX);
+    let app = paid_with(&env, &v, 3).await;
+    assert_eq!(status(&app).await, OrderStatus::Cleared);
+    assert_eq!(note(&app).await, "E_V_DOWN/E_V_UNCONFIRMED");
+    assert!(app.read(|d| d.credentials.is_empty()).await);
+    env.answer(
+        &format!("seller-watch@{ORDER_ID}@send"),
+        &watch_answer("deployed", ""),
+        0,
+    );
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+}
+
+/// The opening landed and Eravon could not keep its record: the order is
+/// read back at once, and the opening is not sent again.
+#[tokio::test]
+async fn an_opening_eravon_could_not_record_is_read_back_and_recorded() {
+    let env = Env::new("unkept-open", true);
+    env.order_ready(BUYER);
+    env.answer(
+        &format!("seller-watch@{ORDER_ID}@send"),
+        &unkept_answer(TX),
+        1,
+    );
+    let app = env.open();
+    let c = checkout(&app).await;
+    // Cleared first, so that the plain read can then show it open.
+    app.eravon.set_send(false);
+    call(
+        &app,
+        "GET",
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(status(&app).await, OrderStatus::Cleared);
+    let mut v = watch_answer("deployed", "");
+    v["deployTx"] = json!("");
+    env.answer(&format!("seller-watch@{ORDER_ID}"), &v, 0);
+    app.eravon.set_send(true);
+    orders::tick_all(&app).await;
+    let o = app.read(|d| d.orders[ORDER_ID].clone()).await;
+    assert_eq!(o.status, OrderStatus::Opened);
+    assert_eq!(o.open_tx.as_deref(), Some(TX));
+    let sends = env
+        .calls()
+        .lines()
+        .filter(|l| l.starts_with("seller-watch") && l.contains("--send true"))
+        .count();
+    assert_eq!(sends, 1);
+}
+
+/// A claim that landed counts as delivered; the manifest Eravon could not
+/// keep is kept here, since the chain has only its hash.
+#[tokio::test]
+async fn a_claim_eravon_could_not_record_counts_as_delivered() {
+    let env = Env::new("unkept-claim", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let mut v = unkept_answer(TX);
+    v["unkept"] = json!({"manifest": "0x01", "note": null, "sheet": "{}"});
+    opened_order(&env, &app, (v, 1)).await;
+    let o = app.read(|d| d.orders[ORDER_ID].clone()).await;
+    assert_eq!(o.status, OrderStatus::Delivered);
+    assert_eq!(o.claim_tx.as_deref(), Some(TX));
+    let kept =
+        std::fs::read_to_string(app.delivery_dir(ORDER_ID).join("eravon-manifest.json")).unwrap();
+    assert!(kept.contains(r#""manifest":"0x01""#), "{kept}");
+    assert_eq!(env.calls().matches("seller-claim").count(), 1);
+}
+
+#[tokio::test]
+async fn an_unconfirmed_claim_is_delivered_only_once_the_chain_shows_it() {
+    let env = Env::new("unconfirmed-claim", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    let v = undone_answer(json!({"txHash": TX}), "E_V_UNCONFIRMED", TX);
+    opened_order(&env, &app, (v, 3)).await;
+    assert_eq!(status(&app).await, OrderStatus::Opened);
+    env.show("awaitConfirm", T0 + 3 * 86400);
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    assert_eq!(env.calls().matches("seller-claim").count(), 1);
+}
+
+/// A refund that went out is given its time before it is sent again, and
+/// ends the order only once the chain shows it.
+#[tokio::test]
+async fn a_refund_that_went_out_is_not_sent_again_at_the_next_pass() {
+    for (name, v, exit) in [
+        (
+            "unconfirmed-refund",
+            undone_answer(json!({"txHash": TX}), "E_V_UNCONFIRMED", TX),
+            3,
+        ),
+        ("unkept-refund", unkept_answer(TX), 1),
+    ] {
+        let env = Env::new(name, true);
+        env.order_ready(BUYER);
+        let app = env.open();
+        let c = delivered_order(&env, &app).await;
+        env.answer(&format!("seller-refund@{INSTANCE}"), &v, exit);
+        assert_eq!(ask_refund(&app, &c).await, (200, None), "{name}");
+        let o = app.read(|d| d.orders[ORDER_ID].clone()).await;
+        assert_eq!(o.status, OrderStatus::RefundRequested, "{name}");
+        assert_eq!(o.note.to_string(), "refund_sent", "{name}");
+        assert_eq!(o.refund_tx.as_deref(), Some(TX), "{name}");
+        orders::tick_all(&app).await;
+        assert_eq!(refund_calls(&env), 1, "{name}");
+        env.show("refunded", 0);
+        orders::tick_all(&app).await;
+        assert_eq!(status(&app).await, OrderStatus::Refunded, "{name}");
+    }
+}
+
+/// Keep and unlock: a confirmation that went out is not called a refused
+/// signature, and the cap waits for the chain.
+#[tokio::test]
+async fn a_relayed_confirmation_that_went_out_waits_for_the_chain() {
+    for (name, v, exit) in [
+        (
+            "unconfirmed-keep",
+            undone_answer(json!({"txHash": TX}), "E_V_UNCONFIRMED", TX),
+            3,
+        ),
+        ("unkept-keep", unkept_answer(TX), 1),
+    ] {
+        let env = Env::new(name, true);
+        env.order_ready(BUYER);
+        let app = env.open();
+        delivered_order(&env, &app).await;
+        env.answer(&format!("seller-confirm-bysig@{INSTANCE}"), &v, exit);
+        let hash = app
+            .read(|d| d.orders[ORDER_ID].checkout.clone())
+            .await
+            .unwrap();
+        let sig = format!("0x{}", "1".repeat(130));
+        let kept = orders::keep(&app, &hash, Some(&sig)).await.unwrap();
+        assert_eq!(kept, orders::Kept::Pending, "{name}");
+        let o = app.read(|d| d.orders[ORDER_ID].clone()).await;
+        assert_eq!(o.status, OrderStatus::Delivered, "{name}");
+        assert_eq!(o.confirm_tx.as_deref(), Some(TX), "{name}");
+    }
+}

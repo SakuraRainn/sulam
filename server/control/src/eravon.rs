@@ -42,6 +42,15 @@
 //!   :1089), as the `downToken` of `E_V_DOWN` run directly (CLI-SCHEMA.md:45).
 //! - `seller-order-list` and `seller-order-show` rows have four overdue
 //!   states ([`known_state`]).
+//!
+//! Eravon 0.1.7 changes Sulam reads (v0.1.7 CLI-SCHEMA.md:1383; crates/
+//! eravon-cli/src/seller/watch.rs `tick_answer`):
+//! - `seller-watch --id --send true` also refuses when a check stopped the
+//!   order, or when another product of this seller could not be taken down,
+//!   whatever became of this order. The order's members are in the refusal,
+//!   and [`Eravon::watch_order`] reads them.
+//! - `E_V_UNCONFIRMED` (exit 3) and `E_LOCAL_AFTER_SEND` (exit 1) both mean
+//!   that something was sent ([`sulam_core::refusal`]).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -51,6 +60,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use serde_json::Value;
+use sulam_core::refusal::{self, Members, UNCONFIRMED, UNKEPT};
 
 use crate::config::EravonConfig;
 use crate::util::{self, Clock};
@@ -71,6 +81,8 @@ pub enum EravonError {
         tx_hash: Option<String>,
         /// `detail`, cleaned ([`said`]); only shown for `E_SEND_REFUSED`.
         detail: String,
+        /// The rest of the answer: what was done all the same.
+        members: Members,
     },
     /// The answer did not read as CLI-SCHEMA.md says.
     BadAnswer(String),
@@ -97,18 +109,73 @@ impl EravonError {
                 detail,
                 ..
             } => match down_token {
-                Some(d) => format!("{reason}/{d}"),
                 // The nodes' own words, for the operator (eravon.md, "Moving
-                // to 0.1.5").
-                None if reason == SEND_REFUSED && !detail.is_empty() => {
-                    format!("{reason}: {detail}")
+                // to 0.1.5"). Eravon 0.1.7 gives the name as `downToken`.
+                _ if self.name() == SEND_REFUSED && !detail.is_empty() => {
+                    format!("{SEND_REFUSED}: {detail}")
                 }
+                Some(d) => format!("{reason}/{d}"),
                 None => reason.clone(),
             },
             EravonError::BadAnswer(_) => "eravon_bad_answer".into(),
             EravonError::Stopping => STOPPING.into(),
             EravonError::Busy => WRITER_BUSY.into(),
         }
+    }
+
+    /// The refusal's own name: `downToken` when there is one, else
+    /// `reason`; empty for anything else.
+    pub fn name(&self) -> &str {
+        match self {
+            EravonError::Refused {
+                down_token: Some(d),
+                ..
+            } => d,
+            EravonError::Refused { reason, .. } => reason,
+            _ => "",
+        }
+    }
+
+    /// The send of a refusal that says it was sent and landed
+    /// ([`UNKEPT`]).
+    fn landed(&self) -> Option<Sent> {
+        let EravonError::Refused {
+            detail, members, ..
+        } = self
+        else {
+            return None;
+        };
+        (self.name() == UNKEPT).then(|| {
+            crate::log::line(
+                "eravon: a transaction landed, but Eravon could not keep its record of it; is the disk full?",
+            );
+            Sent {
+                sent: true,
+                tx_hash: refusal::tx_in(detail),
+                manifest: None,
+                mined: false,
+                unkept: members.get().get("unkept").cloned(),
+            }
+        })
+    }
+
+    /// [`EravonError::landed`], or a send whose end is not known yet
+    /// ([`UNCONFIRMED`]): it went out, and the chain is asked before
+    /// anything is sent again.
+    fn went_out(&self) -> Option<Sent> {
+        if self.name() != UNCONFIRMED {
+            return self.landed();
+        }
+        let EravonError::Refused { tx_hash, .. } = self else {
+            return None;
+        };
+        Some(Sent {
+            sent: true,
+            tx_hash: tx_hash.clone(),
+            manifest: None,
+            mined: false,
+            unkept: None,
+        })
     }
 
     /// Exit 3: it went part way; whether it took is not known yet.
@@ -278,6 +345,24 @@ pub struct Watched {
     pub expire_tx: String,
     /// What was sent in this run, empty if nothing.
     pub sent: String,
+    /// The code of the refusal these members came in, when there was one
+    /// ([`Eravon::watch_order`]).
+    pub refused: Option<String>,
+}
+
+fn watched(v: &Value) -> Result<Watched, EravonError> {
+    Ok(Watched {
+        id: need_str(v, "id")?,
+        state: need_str(v, "state")?,
+        instance: str_of(v, "instance"),
+        case_id: str_of(v, "caseId"),
+        balance: str_of(v, "balance"),
+        need: str_of(v, "need"),
+        deploy_tx: str_of(v, "deployTx"),
+        expire_tx: str_of(v, "expireTx"),
+        sent: str_of(v, "sent"),
+        refused: None,
+    })
 }
 
 /// One row of `seller-order-list`, or the `order` member of `seller-order-show`.
@@ -341,6 +426,10 @@ pub struct Sent {
     /// The transaction was waited for and included with status 1
     /// (`receipt`: `status`, `waited`, CLI-SCHEMA.md send members).
     pub mined: bool,
+    /// `unkept` of [`UNKEPT`]: what Eravon could not keep. For
+    /// `seller-claim` the delivery manifest, of which the chain has only the
+    /// hash.
+    pub unkept: Option<Value>,
 }
 
 impl Eravon {
@@ -751,23 +840,50 @@ impl Eravon {
 
     /// `seller-watch --id <id>`: reads one order's budget address on chain.
     /// With `open` and sending on, opens it once funded (`--send true`).
+    ///
+    /// A refusal that still carries the order (Eravon 0.1.7) is read as the
+    /// answer it is, with [`Watched::refused`] set: the order may have opened
+    /// all the same. After [`UNKEPT`] the order is read again, without
+    /// sending, since that refusal carries no order.
     pub async fn watch_order(&self, id: &str, open: bool) -> Result<Watched, EravonError> {
         let mut args = vec![arg("--id", id)];
         if open {
             args.push(self.send_flag());
         }
-        let v = self.run("seller-watch", &args).await?;
-        Ok(Watched {
-            id: need_str(&v, "id")?,
-            state: need_str(&v, "state")?,
-            instance: str_of(&v, "instance"),
-            case_id: str_of(&v, "caseId"),
-            balance: str_of(&v, "balance"),
-            need: str_of(&v, "need"),
-            deploy_tx: str_of(&v, "deployTx"),
-            expire_tx: str_of(&v, "expireTx"),
-            sent: str_of(&v, "sent"),
-        })
+        let e = match self.run("seller-watch", &args).await {
+            Ok(v) => return watched(&v),
+            Err(e) => e,
+        };
+        if let Some(s) = e.landed() {
+            let v = self.run("seller-watch", &[arg("--id", id)]).await?;
+            let mut w = watched(&v)?;
+            let tx = s.tx_hash.unwrap_or_default();
+            if w.state == "deployed" && w.deploy_tx.is_empty() {
+                w.deploy_tx = tx;
+            } else if matches!(w.state.as_str(), "expired" | "revoked") && w.expire_tx.is_empty() {
+                w.expire_tx = tx;
+            }
+            return Ok(w);
+        }
+        let EravonError::Refused { members, .. } = &e else {
+            return Err(e);
+        };
+        let Ok(mut w) = watched(members.get()) else {
+            return Err(e);
+        };
+        if w.id != id {
+            return Err(e);
+        }
+        if w.state == "deployed" {
+            // The refusal is about something else, such as a sold-out product
+            // that could not be taken down; no order's note shows it.
+            crate::log::line(&format!(
+                "an order is open; Eravon left another step undone: {}",
+                e.code()
+            ));
+        }
+        w.refused = Some(e.code());
+        Ok(w)
     }
 
     /// `seller-watch --scan true`, read only: enrols cases opened on chain.
@@ -836,8 +952,8 @@ impl Eravon {
                     self.send_flag(),
                 ],
             )
-            .await?;
-        Ok(sent_of(&v))
+            .await;
+        sent_or(v, EravonError::landed)
     }
 
     /// `seller-claim`: builds the delivery manifest from the files in
@@ -874,10 +990,9 @@ impl Eravon {
                 files: &files,
             })
             .await?;
-        let v = answer("seller-claim", raw)?;
-        let mut s = sent_of(&v);
-        s.manifest = v.get("manifest").and_then(Value::as_str).map(String::from);
-        Ok(s)
+        // An unconfirmed claim stays an error: the order is delivered only
+        // once the chain shows it.
+        sent_or(answer("seller-claim", raw), EravonError::landed)
     }
 
     /// `seller-refund --instance <addr>`: the seller's unilateral full refund.
@@ -887,8 +1002,8 @@ impl Eravon {
                 "seller-refund",
                 &[arg("--instance", instance), self.send_flag()],
             )
-            .await?;
-        Ok(sent_of(&v))
+            .await;
+        sent_or(v, EravonError::went_out)
     }
 
     /// `seller-confirm-bysig --instance <addr> --sig <hex65>`: checks the
@@ -903,8 +1018,8 @@ impl Eravon {
                     self.send_flag(),
                 ],
             )
-            .await?;
-        Ok(sent_of(&v))
+            .await;
+        sent_or(v, EravonError::went_out)
     }
 }
 
@@ -944,6 +1059,7 @@ fn answer(verb: &str, raw: Raw) -> Result<Value, EravonError> {
             down_token: v.get("downToken").and_then(Value::as_str).map(String::from),
             tx_hash: v.get("txHash").and_then(Value::as_str).map(String::from),
             detail: said(&str_of(&v, "detail")),
+            members: Members::new(v),
         }),
         _ => Err(EravonError::BadAnswer(format!(
             "{verb}: exit {code} with ok not matching"
@@ -1015,11 +1131,23 @@ fn record_events(v: &Value) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// A sending verb's answer, or the send a refusal says went out (`read`).
+fn sent_or(
+    v: Result<Value, EravonError>,
+    read: fn(&EravonError) -> Option<Sent>,
+) -> Result<Sent, EravonError> {
+    match v {
+        Ok(v) => Ok(sent_of(&v)),
+        Err(e) => read(&e).ok_or(e),
+    }
+}
+
 fn sent_of(v: &Value) -> Sent {
     Sent {
         sent: v.get("sent").and_then(Value::as_bool).unwrap_or(false),
         tx_hash: v.get("txHash").and_then(Value::as_str).map(String::from),
-        manifest: None,
+        manifest: v.get("manifest").and_then(Value::as_str).map(String::from),
+        unkept: None,
         mined: v.get("receipt").is_some_and(|r| {
             r.get("waited").and_then(Value::as_bool) == Some(true)
                 && r.get("status").and_then(Value::as_i64) == Some(1)
@@ -1505,6 +1633,7 @@ pub(crate) mod tests {
             down_token: down.map(String::from),
             tx_hash: None,
             detail: said(detail),
+            members: Members::default(),
         };
         let e = refused(
             SEND_REFUSED,

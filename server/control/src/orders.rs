@@ -48,6 +48,10 @@ pub const AWAITING_PER_PASS: usize = 20;
 /// The error code of a return or receipt with several orders.
 pub const SEVERAL_ORDERS: &str = "several_orders";
 
+/// The delivery manifest, in the order's delivery folder, when Eravon could
+/// not keep it (`Sent::unkept`).
+const MANIFEST_FILE: &str = "eravon-manifest.json";
+
 /// How long the dashboard link of an ended order (refunded, rejected…) still shows its outcome.
 const ENDED_CHECKOUT_SECS: i64 = 7 * 86_400;
 
@@ -591,7 +595,12 @@ async fn step(app: &App, id: &str) -> Result<(), FlowError> {
                     end(app, id, OrderStatus::Ended, &w.state).await
                 }
                 other => {
-                    let n = Note::NotOpened(other.to_string());
+                    // `ready` says nothing of why it did not open; the
+                    // refusal does.
+                    let n = match w.refused {
+                        Some(code) if other == "ready" => Note::from(code),
+                        _ => Note::NotOpened(other.to_string()),
+                    };
                     update(app, id, |o| o.note = n).await
                 }
             }
@@ -1177,6 +1186,16 @@ async fn deliver(app: &App, o: &OrderRec) -> Result<(), FlowError> {
         .await?;
     if !s.sent {
         return update(app, &o.id, |o| o.note = Note::ClaimNotSent).await;
+    }
+    if let Some(sheet) = s.unkept {
+        // The chain has only the manifest's hash: keep the manifest itself,
+        // for a dispute. It names the file and its hash, not the link.
+        let kept = util::write_private(&dir.join(MANIFEST_FILE), sheet.to_string().as_bytes());
+        if kept.is_err() {
+            crate::log::line(
+                "the delivery manifest Eravon could not keep was not kept here either",
+            );
+        }
     }
     let now = app.now();
     delivered(app, o, now, s.tx_hash).await

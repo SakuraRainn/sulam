@@ -41,7 +41,10 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
+use sulam_core::refusal::{Members, UNKEPT};
 use sulam_core::writer_lock::{self, WriterLock};
+
+use crate::secret::Phrase;
 
 /// How `eravon` answered when it did not affirm.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +59,9 @@ pub enum Fail {
         reason: String,
         down: Option<String>,
         detail: String,
+        /// The rest of the answer: what was done all the same (Eravon
+        /// 0.1.7). Never the recovery words ([`Answered::phrase`]).
+        members: Members,
     },
     /// The answer did not read as CLI-SCHEMA.md says.
     BadAnswer(String),
@@ -72,6 +78,11 @@ impl Fail {
             Fail::Refused { reason, .. } => reason,
             _ => "",
         }
+    }
+
+    /// It was sent and landed, but Eravon kept no record of it.
+    pub fn unkept(&self) -> bool {
+        self.name() == UNKEPT
     }
 
     /// Exit 4: Eravon could not answer (a node, a lock); try again later.
@@ -94,6 +105,7 @@ impl std::fmt::Display for Fail {
                 reason,
                 down,
                 detail,
+                members: _,
             } => {
                 write!(f, "eravon said {reason}")?;
                 if let Some(d) = down {
@@ -111,6 +123,22 @@ impl std::fmt::Display for Fail {
                 "the control server has used the Eravon data root for {secs} seconds \
                  (its writer lock); nothing was run. Run the command again"
             ),
+        }
+    }
+}
+
+/// An answer with the recovery words taken out of it.
+pub struct Answered {
+    pub answer: Result<Value, Fail>,
+    /// `phrase`, from an affirmed answer or a refusal.
+    pub phrase: Option<Phrase>,
+}
+
+impl Answered {
+    fn only(answer: Result<Value, Fail>) -> Answered {
+        Answered {
+            answer,
+            phrase: None,
         }
     }
 }
@@ -254,6 +282,27 @@ impl Seat {
         passcode: Option<&Path>,
         now: u64,
     ) -> Result<Value, Fail> {
+        self.answered(verb, args, passcode, now).answer
+    }
+
+    /// [`Seat::call`] for a verb that can answer recovery words. Every
+    /// other call drops them.
+    pub fn call_words(
+        &self,
+        verb: &str,
+        args: &[(&str, &str)],
+        passcode: Option<&Path>,
+    ) -> Answered {
+        self.answered(verb, args, passcode, now())
+    }
+
+    fn answered(
+        &self,
+        verb: &str,
+        args: &[(&str, &str)],
+        passcode: Option<&Path>,
+        now: u64,
+    ) -> Answered {
         let mut all: Vec<String> = vec![
             verb.into(),
             "--data".into(),
@@ -273,9 +322,21 @@ impl Seat {
             all.push((*k).into());
             all.push((*v).into());
         }
-        let _held = self.hold()?;
-        let (code, stdout, stderr) = self.exec(&all)?;
-        answer(verb, code, &stdout, &stderr)
+        let ran = self.hold().and_then(|held| {
+            let out = self.exec(&all);
+            drop(held);
+            out
+        });
+        match ran {
+            Ok((code, mut stdout, stderr)) => {
+                let a = answer(verb, code, &stdout, &stderr);
+                // It can hold recovery words.
+                stdout.fill(0);
+                std::hint::black_box(&stdout);
+                a
+            }
+            Err(e) => Answered::only(Err(e)),
+        }
     }
 
     fn exec(&self, args: &[String]) -> Result<(i32, Vec<u8>, String), Fail> {
@@ -340,14 +401,29 @@ pub fn now() -> u64 {
         .unwrap_or(0)
 }
 
-fn answer(verb: &str, code: i32, stdout: &[u8], stderr: &str) -> Result<Value, Fail> {
+fn answer(verb: &str, code: i32, stdout: &[u8], stderr: &str) -> Answered {
     if code == 2 {
-        return Err(Fail::Misuse(
+        return Answered::only(Err(Fail::Misuse(
             stderr.lines().next().unwrap_or("").to_string(),
-        ));
+        )));
     }
-    let v: Value = serde_json::from_slice(stdout)
-        .map_err(|_| Fail::BadAnswer(format!("{verb}: stdout is not JSON (exit {code})")))?;
+    let Ok(mut v) = serde_json::from_slice::<Value>(stdout) else {
+        return Answered::only(Err(Fail::BadAnswer(format!(
+            "{verb}: stdout is not JSON (exit {code})"
+        ))));
+    };
+    // Out of the answer at once: nothing after this can print it.
+    let phrase = match v.as_object_mut().and_then(|o| o.remove("phrase")) {
+        Some(Value::String(p)) => Some(Phrase::new(p)),
+        _ => None,
+    };
+    Answered {
+        answer: read(verb, code, v),
+        phrase,
+    }
+}
+
+fn read(verb: &str, code: i32, v: Value) -> Result<Value, Fail> {
     let s = |k: &str| v.get(k).and_then(Value::as_str).map(String::from);
     match (code, v.get("ok").and_then(Value::as_bool)) {
         (0, Some(true)) => Ok(v),
@@ -356,6 +432,7 @@ fn answer(verb: &str, code: i32, stdout: &[u8], stderr: &str) -> Result<Value, F
             reason: s("reason").unwrap_or_default(),
             down: s("downToken"),
             detail: s("detail").unwrap_or_default(),
+            members: Members::new(v),
         }),
         _ => Err(Fail::BadAnswer(format!(
             "{verb}: exit {code} with ok not matching"
@@ -380,6 +457,22 @@ pub mod testing {
     //! A seat on the fake `eravon`, with canned answers.
     use super::*;
     use std::fs;
+
+    /// A refusal of Eravon 0.1.7 that keeps its members (v0.1.7 crates/
+    /// eravon-cli/src/answer.rs `undone`).
+    pub fn undone(members: &str, layer: &str, down: &str, detail: &str) -> String {
+        let mut v: Value = serde_json::from_str(members).unwrap();
+        for (k, x) in [
+            ("reason", "E_V_DOWN"),
+            ("layer", layer),
+            ("downToken", down),
+            ("detail", detail),
+        ] {
+            v[k] = x.into();
+        }
+        v["ok"] = false.into();
+        v.to_string()
+    }
 
     pub struct Fake {
         pub seat: Seat,
@@ -462,6 +555,48 @@ mod tests {
     use super::testing::Fake;
     use super::*;
     use crate::fsutil::TestDir;
+
+    /// The words come out of an answer, affirmed or refused, and nothing
+    /// that can be printed or saved still holds them.
+    #[test]
+    fn recovery_words_leave_an_answer_only_as_a_secret() {
+        const WORDS: &str = "abandon ability able";
+        let t = TestDir::new("eravon-words");
+        let f = Fake::new(&t.0);
+        for (json, exit) in [
+            (
+                format!(r#"{{"new":"0x22","ok":true,"phrase":"{WORDS}"}}"#),
+                0,
+            ),
+            (
+                testing::undone(
+                    &format!(r#"{{"new":"0x22","phrase":"{WORDS}"}}"#),
+                    "rotate",
+                    "E_SOME_UNDONE",
+                    "hand: node down",
+                ),
+                1,
+            ),
+        ] {
+            f.answer("seller-vault-rotate", &json, exit);
+            let a = f.seat.call_words("seller-vault-rotate", &[], None);
+            let phrase = a.phrase.unwrap();
+            assert_eq!(phrase.list().join(" "), WORDS);
+            let mut printed = format!("{:?} {phrase:?}", a.answer);
+            if let Err(e) = &a.answer {
+                printed.push_str(&e.to_string());
+                let Fail::Refused { members, .. } = e else {
+                    panic!("{e}")
+                };
+                assert_eq!(str_of(members.get(), "new"), "0x22");
+                printed.push_str(&members.get().to_string());
+            }
+            assert!(!printed.contains("abandon"), "{printed}");
+            // Any other call drops them.
+            let printed = format!("{:?}", f.seat.call("seller-vault-rotate", &[], None));
+            assert!(!printed.contains("abandon"), "{printed}");
+        }
+    }
 
     #[test]
     fn affirmed_denied_and_misuse() {

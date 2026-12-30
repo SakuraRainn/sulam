@@ -49,7 +49,15 @@
 //!      asks Eravon for the words.
 //!    - `left` not empty: the rotation is part way. It is reported and a
 //!      rerun continues it; Eravon records each chain's progress ("a run
-//!      again does only the chains left", CLI-SCHEMA.md:1187).
+//!      again does only the chains left", CLI-SCHEMA.md:1187). Eravon 0.1.7
+//!      answers it as a refusal that keeps its members, `new` and `phrase`
+//!      among them (v0.1.7 rotateverb.rs `sent_answer`); they are read the
+//!      same way.
+//!    - A run cut off before its answer was read may have finished. Eravon
+//!      then lists the new key as the one to rotate, and 0.1.7 refuses a
+//!      send with `E_V_ROTATE_NOTHING_LEFT`. It counts as done only when the
+//!      state says this hand-back sent it (`rotate_sent`): a rotation
+//!      someone else finished leaves them the words of the key in office.
 //! 3. **New words** (only when step 2 did not show them):
 //!    `seller-vault-phrase --address <new>` (CLI-SCHEMA.md:1179), shown and
 //!    asked back as above.
@@ -57,7 +65,8 @@
 //!    <old> --token <token>` lists the moves; after a yes, `--send true`
 //!    moves the token, then the ETH, to the new key (CLI-SCHEMA.md:1250;
 //!    crates/eravon-cli/src/buyer/actions.rs:376-436). Nothing to move
-//!    (`E_P7_AMOUNT`) is done.
+//!    (`E_P7_AMOUNT`), or only ETH that does not cover the fee of moving it
+//!    (`E_P7_FORMER_FEE`, v0.1.7 CLI-SCHEMA.md:1136), is done.
 //! 5. **Set the payout again.** After a yes, `seller-payout-set --address
 //!    <split> --again <split> --who <new>` (CLI-SCHEMA.md:1188;
 //!    vaultverbs.rs:283-298): a key made by rotating pays out to itself.
@@ -108,7 +117,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::config::{Config, TOKEN_DECIMALS, decimal};
-use crate::eravon::{Fail, str_of};
+use crate::eravon::{Answered, Fail, str_of};
 use crate::fsutil;
 use crate::install::Ctx;
 use crate::paths::{self, Root};
@@ -620,6 +629,10 @@ fn rotate(ctx: &mut Ctx) -> Result<(), String> {
             why.join("; ")
         ));
     }
+    let in_office = str_of(&listed, "old").to_ascii_lowercase();
+    if listed["unfinished"] != Value::Bool(true) && finished_before(ctx, &in_office)? {
+        return Ok(());
+    }
     sulam_core::outln!(
         "  The rotation of the seller key {}{}:",
         str_of(&listed, "old"),
@@ -652,7 +665,11 @@ fn rotate(ctx: &mut Ctx) -> Result<(), String> {
             count(&listed, "txsAtMost")
         ),
     )?;
-    let sent = s.call(
+    // Recorded before Eravon is asked: a cut from here on is found again.
+    let ours = hand(ctx).rotate_sent;
+    hand(ctx).rotate_sent = true;
+    ctx.save()?;
+    let Answered { answer, phrase } = s.call_words(
         "seller-vault-rotate",
         &[
             ("--continue", "true"),
@@ -661,12 +678,28 @@ fn rotate(ctx: &mut Ctx) -> Result<(), String> {
         ],
     );
     drop(s);
-    let mut v = sent.map_err(|e| said_again("seller-vault-rotate", &e, AGAIN))?;
-    // Out of the answer at once: nothing below can print it.
-    let phrase = v
-        .as_object_mut()
-        .and_then(|o| o.remove("phrase"))
-        .and_then(|p| p.as_str().map(|s| Phrase::new(s.to_string())));
+    let (v, refused) = match answer {
+        Ok(v) => (v, None),
+        Err(e) if e.name() == NOTHING_LEFT => {
+            hand(ctx).rotate_sent = ours;
+            ctx.save()?;
+            return if finished_before(ctx, &in_office)? {
+                Ok(())
+            } else {
+                Err(turned_by_another(&in_office))
+            };
+        }
+        Err(e) => {
+            let said = said_again("seller-vault-rotate", &e, AGAIN);
+            match e {
+                // Part way: the new key exists, whatever is left.
+                Fail::Refused { members, .. } if !str_of(members.get(), "new").is_empty() => {
+                    (members.get().clone(), Some(said))
+                }
+                _ => return Err(said),
+            }
+        }
+    };
     let new = str_of(&v, "new").to_ascii_lowercase();
     if new.is_empty() {
         return Err("seller-vault-rotate answered no new key".into());
@@ -696,10 +729,11 @@ fn rotate(ctx: &mut Ctx) -> Result<(), String> {
         sulam_core::outln!("  left on the old key for step 4: {}", coins.join(", "));
     }
     let left = v["left"].as_array().cloned().unwrap_or_default();
-    if left.is_empty() {
+    if left.is_empty() && refused.is_none() {
         // Done before the words are asked back: a rerun after words that
         // were not confirmed sends nothing again (step 3 shows them).
         hand(ctx).mark_done(HandStep::Rotate);
+        hand(ctx).rotate_sent = false;
         ctx.save()?;
     }
     // The words first: they exist now, whatever else is left.
@@ -719,7 +753,43 @@ fn rotate(ctx: &mut Ctx) -> Result<(), String> {
             why.join("; ")
         ));
     }
-    Ok(())
+    refused.map_or(Ok(()), Err)
+}
+
+/// Eravon 0.1.7 has nothing of the last rotation left to do.
+const NOTHING_LEFT: &str = "E_V_ROTATE_NOTHING_LEFT";
+
+/// Whether an earlier run of this hand-back finished the rotation without
+/// reading its answer: it handed the rotation over, and `in_office`, the key
+/// Eravon now has, is not the old one. Then the new key is recorded and the
+/// step is done; step 3 asks Eravon for its words.
+fn finished_before(ctx: &mut Ctx, in_office: &str) -> Result<bool, String> {
+    let old = recorded_old(ctx)?;
+    if !hand(ctx).rotate_sent || in_office.is_empty() || in_office.eq_ignore_ascii_case(&old) {
+        return Ok(false);
+    }
+    if let Some(had) = hand(ctx).new.clone()
+        && !had.eq_ignore_ascii_case(in_office)
+    {
+        return Err(turned_by_another(in_office));
+    }
+    hand(ctx).new = Some(in_office.to_string());
+    hand(ctx).mark_done(HandStep::Rotate);
+    hand(ctx).rotate_sent = false;
+    ctx.save()?;
+    sulam_core::outln!(
+        "  An earlier run finished the rotation: the new seller key is {in_office}. \
+         Nothing was sent now."
+    );
+    Ok(true)
+}
+
+fn turned_by_another(in_office: &str) -> String {
+    format!(
+        "the seller key was rotated to {in_office}, and not by this hand-back. Whoever did \
+         it has that key's recovery words. Nothing was sent: do not open the shop with \
+         this key"
+    )
 }
 
 /// Shows the new words once and asks three back.
@@ -740,15 +810,10 @@ fn show_words(ctx: &mut Ctx, p: &Phrase) -> Result<(), String> {
 fn confirm(ctx: &mut Ctx) -> Result<(), String> {
     let new = recorded_new(ctx)?;
     let s = seller::open(ctx)?;
-    let got = s.call("seller-vault-phrase", &[("--address", &new)]);
+    let Answered { answer, phrase } = s.call_words("seller-vault-phrase", &[("--address", &new)]);
     drop(s);
-    let mut v = got.map_err(|e| said_again("seller-vault-phrase", &e, AGAIN))?;
-    let phrase = v
-        .as_object_mut()
-        .and_then(|o| o.remove("phrase"))
-        .and_then(|p| p.as_str().map(|s| Phrase::new(s.to_string())))
-        .ok_or("seller-vault-phrase answered no words")?;
-    drop(v);
+    answer.map_err(|e| said_again("seller-vault-phrase", &e, AGAIN))?;
+    let phrase = phrase.ok_or("seller-vault-phrase answered no words")?;
     show_words(ctx, &phrase)
 }
 
@@ -781,6 +846,15 @@ fn shown_move(m: &Value, symbol: &str) -> String {
     }
 }
 
+/// Only ETH is left on the former key, and less than the fee of moving it.
+const FEE_NOT_COVERED: &str = "E_P7_FORMER_FEE";
+
+fn only_dust(old: &str) {
+    sulam_core::outln!(
+        "  What is left on the old key {old} is less than the fee of moving it; it stays there."
+    );
+}
+
 fn move_former(ctx: &mut Ctx) -> Result<(), String> {
     let old = recorded_old(ctx)?;
     let new = recorded_new(ctx)?;
@@ -792,6 +866,10 @@ fn move_former(ctx: &mut Ctx) -> Result<(), String> {
         Ok(v) => v,
         Err(e) if e.name() == "E_P7_AMOUNT" => {
             sulam_core::outln!("  The old key {old} holds nothing to move.");
+            return Ok(());
+        }
+        Err(e) if e.name() == FEE_NOT_COVERED => {
+            only_dust(&old);
             return Ok(());
         }
         Err(e) => return Err(said_again("seller-wallet-former-move", &e, AGAIN)),
@@ -809,9 +887,14 @@ fn move_former(ctx: &mut Ctx) -> Result<(), String> {
     ask_send(ctx, "Move it to the new key")?;
     let mut all = args.to_vec();
     all.push(("--send", "true"));
-    let v = s
-        .call("seller-wallet-former-move", &all)
-        .map_err(|e| said_again("seller-wallet-former-move", &e, AGAIN))?;
+    let v = match s.call("seller-wallet-former-move", &all) {
+        Ok(v) => v,
+        Err(e) if e.name() == FEE_NOT_COVERED => {
+            only_dust(&old);
+            return Ok(());
+        }
+        Err(e) => return Err(said_again("seller-wallet-former-move", &e, AGAIN)),
+    };
     for m in v["moved"].as_array().into_iter().flatten() {
         sulam_core::outln!("    moved {}: {}", shown_move(m, symbol), str_of(m, "tx"));
     }

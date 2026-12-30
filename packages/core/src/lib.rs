@@ -6,6 +6,7 @@ pub mod manual;
 pub mod out;
 pub mod payout;
 pub mod protocol;
+pub mod refusal;
 #[cfg(unix)]
 pub mod writer_lock;
 
