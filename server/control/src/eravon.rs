@@ -1290,6 +1290,27 @@ pub(crate) mod tests {
         assert!(CHILD_ENV.contains(&"HOME"));
     }
 
+    /// Whether the writer lock at `path` is free, or is within 2 seconds.
+    /// Another test thread that starts a program forks a child, which
+    /// shares every open file, the held lock too, until it execs: for that
+    /// moment a released lock still reads as taken. One that was not
+    /// released stays taken and answers `false`.
+    async fn freed(path: &Path) -> bool {
+        let until = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            if sulam_core::writer_lock::try_take(path, None)
+                .unwrap()
+                .is_some()
+            {
+                return true;
+            }
+            if tokio::time::Instant::now() >= until {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
     /// E6 of the pre-mainnet security review: each run takes the data
     /// root's writer lock, waits while the installer holds it, and gives up
     /// after the wait as "try again later" (like `E_STORE_LOCKED`).
@@ -1319,8 +1340,8 @@ pub(crate) mod tests {
             "{v}"
         );
         release.join().unwrap();
-        // Released after the run: the installer can take it at once.
-        assert!(writer_lock::try_take(&lock, None).unwrap().is_some());
+        // Released after the run: the installer can take it.
+        assert!(freed(&lock).await);
     }
 
     #[tokio::test]
