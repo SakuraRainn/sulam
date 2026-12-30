@@ -3459,3 +3459,44 @@ async fn a_paste_of_an_order_opened_here_is_no_alarm() {
     let (s, _, _) = receipt_form(&app, &c, &receipt(TERMS, BUYER)).await;
     assert_eq!(s, 303, "not refused");
 }
+
+/// The watcher reads what Eravon may draw for deposits at start and daily:
+/// the queue warns when the seller key cannot cover an order, not when it
+/// can, and says "unread" when the read failed.
+#[tokio::test]
+async fn the_deposit_allowance_is_read_daily_and_the_queue_warns() {
+    use sulam_control::admin::{Cmd, run};
+    let env = Env::new("deposits", true);
+    let funds = |allowance: &str| {
+        json!({"ok": true, "allowance": allowance, "available": allowance,
+            "balance": "26000000", "fund": "0xfeed", "hints": []})
+    };
+    let app = env.open();
+    // Eravon cannot answer.
+    let down = json!({"ok": false, "reason": "E_NODE", "detail": "down"});
+    env.answer("seller-fund-check", &down, 4);
+    orders::tick_all(&app).await;
+    let q = run(&app, Cmd::Queue).await["deposits"].clone();
+    assert!(q["unread"].is_string() && q.get("warning").is_none(), "{q}");
+    // Tried again at the next pass: the new key has no allowance.
+    env.answer("seller-fund-check", &funds("0"), 0);
+    orders::tick_all(&app).await;
+    let q = run(&app, Cmd::Queue).await["deposits"].clone();
+    assert!(
+        q["warning"].as_str().unwrap().contains("install --resume"),
+        "{q}"
+    );
+    assert!(q.get("unread").is_none());
+    assert!(!q.to_string().contains("0xfeed"), "no address: {q}");
+    let calls = env.calls();
+    assert!(!calls.contains("seller-fund-setup"));
+    // Set since: read once a day.
+    env.answer("seller-fund-check", &funds("25000000"), 0);
+    orders::tick_all(&app).await;
+    assert_eq!(env.calls().matches("seller-fund-check").count(), 2);
+    env.clock.set(T0 + 86_400);
+    orders::tick_all(&app).await;
+    let q = run(&app, Cmd::Queue).await["deposits"].clone();
+    assert_eq!(q["allowance"], "25", "{q}");
+    assert!(q.get("warning").is_none(), "{q}");
+}

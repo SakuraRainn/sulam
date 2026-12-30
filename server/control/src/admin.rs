@@ -150,6 +150,7 @@ pub async fn run(app: &App, cmd: Cmd) -> Value {
                 "payout_address": app.payout_check.status(),
                 "auto_open": app.open_check.status(),
                 "judges": app.judge_check.status(&app.cfg),
+                "deposits": app.deposit_check.status(&app.cfg),
                 "offers_expiring": app.cfg.offers_expiring(now),
                 "orders": list,
                 "trial_nodes": app.read(|d| trial_status(d, now)).await,

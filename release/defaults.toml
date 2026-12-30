@@ -88,6 +88,7 @@ helper_verbs = [
   "seller-payout-show",
   "seller-candidate-list",
   "seller-candidate-show",
+  "seller-fund-check",
   "delivery-list",
   "delivery-forget",
 ]

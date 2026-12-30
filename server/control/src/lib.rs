@@ -6,6 +6,7 @@ pub mod admin;
 pub mod app;
 pub mod checkout;
 pub mod config;
+pub mod deposits;
 pub mod eravon;
 pub mod helper;
 pub mod http;
