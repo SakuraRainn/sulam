@@ -32,7 +32,7 @@
 use serde_json::Value;
 
 use crate::config::Plan;
-use crate::eravon::{Fail, str_of};
+use crate::eravon::{Fail, now, str_of};
 use crate::install::Ctx;
 use crate::state::{EarlierOffer, PublishedPlan};
 
@@ -361,6 +361,7 @@ fn sold_out(ctx: &mut Ctx, id: &str) -> Result<End, String> {
     for p in ctx.state.seller.plans.iter_mut().filter(|p| p.id == id) {
         p.revoked = true;
     }
+    ctx.state.seller.offers_ended(now());
     ctx.save()?;
     Ok(End::Signed)
 }
@@ -445,6 +446,7 @@ fn replace(
     rec.expiry = Some(o.found.expiry);
     rec.contract = contract.map(String::from);
     rec.key = key;
+    ctx.state.seller.offers_ended(now());
     if let Some(d) = deposit {
         ctx.state.seller.deposits.insert(id.into(), d);
     }
@@ -540,6 +542,7 @@ fn all_down(ctx: &mut Ctx, id: &str) -> Result<(), String> {
     for p in ctx.state.seller.plans.iter_mut().filter(|p| p.id == id) {
         p.earlier.iter_mut().for_each(|e| e.up = false);
     }
+    ctx.state.seller.offers_ended(now());
     ctx.save()?;
     sulam_core::outln!("  Plan {id}: no earlier offer is left up.");
     Ok(())

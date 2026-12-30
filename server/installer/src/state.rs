@@ -220,6 +220,12 @@ pub struct Seller {
     /// lists it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judges: Option<Vec<JudgeRecord>>,
+    /// Until when (Unix seconds) an order a buyer signed on an offer since
+    /// taken down can still be paid: the time that was seen, and the offers'
+    /// longest open window. Until then the allowance on Eravon's earlier
+    /// contract stays (seller/opening.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_offers_until: Option<u64>,
     /// The control server's management CA fingerprint (step 10).
     #[serde(default)]
     pub control_ca: Option<String>,
@@ -469,6 +475,13 @@ pub(crate) fn below(a: &str, b: &str) -> bool {
 }
 
 impl Seller {
+    /// An earlier offer is down, or taken for down, from `now` on.
+    pub fn offers_ended(&mut self, now: u64) {
+        let window = self.plans.iter().filter_map(|p| p.open_window_secs).max();
+        let until = now + window.unwrap_or(sulam_core::ERAVON_OPEN_WINDOW_SECS);
+        self.old_offers_until = self.old_offers_until.max(Some(until));
+    }
+
     /// The published plan `id`.
     pub fn published(&self, id: &str) -> Option<&PublishedPlan> {
         self.plans.iter().find(|p| p.id == id)

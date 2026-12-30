@@ -356,6 +356,7 @@ fn set_limit(ctx: &mut Ctx, s: &Session, rec: &PublishedPlan, limit: u64) -> Res
                 rec.id
             );
             ctx.state.seller.plans[i].revoked = true;
+            ctx.state.seller.offers_ended(crate::eravon::now());
             ctx.save()
         }
         (Some("left"), Some(n)) => {

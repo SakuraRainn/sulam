@@ -631,6 +631,7 @@ fn revoke_offer(
     if let Some(p) = ctx.state.seller.plans.iter_mut().find(|p| p.id == rec.id) {
         p.revoked = true;
     }
+    ctx.state.seller.offers_ended(crate::eravon::now());
     ctx.save()?;
     match tx {
         Some(tx) if !tx.is_empty() => sulam_core::outln!("  revoked: {tx}"),
