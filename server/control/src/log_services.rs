@@ -119,7 +119,7 @@ impl LogServices {
             };
             let then = if list.is_some() {
                 "The order list cannot be read, so new orders are not seen, and deliveries, \
-                 unlocks and refunds wait until it can be. If it lasts, add a log service of \
+                 unlocks and refunds may stop until it can be. If it lasts, add a log service of \
                  your own: eravon.log_index_urls in sulam.toml, then `sudo sulam install \
                  --resume`"
             } else if read == Some(true) {
