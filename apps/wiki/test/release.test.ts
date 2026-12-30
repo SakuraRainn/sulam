@@ -33,6 +33,11 @@ test('the release names a version, its tag and 64-hex hashes', () => {
   assert.equal(releaseUrl('SHA256SUMS'), `${RELEASE.download}/SHA256SUMS`);
 });
 
+test('the next release is not the current one: at a version bump, the main page notice is read again', () => {
+  assert.match(RELEASE.next, /^\d+\.\d+\.\d+$/);
+  assert.notEqual(RELEASE.next, RELEASE.version);
+});
+
 test('no page writes a release version or download URL by hand', () => {
   const version = new RegExp(`(?<![0-9.])v?${RELEASE.version.replaceAll('.', '\\.')}(?![0-9])`);
   for (const f of files(src)) {

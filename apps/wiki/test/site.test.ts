@@ -67,6 +67,17 @@ for (const [name, base, prefix] of [
     }
   });
 
+  test(`${name}: the main page says Sulam is on a testnet and not open for trial`, () => {
+    for (const [page, status, notice] of [
+      ['index.html', 'Mainnet is not live', 'Not open for trial yet.'],
+      ['zh/index.html', '主网尚未上线', '暂未开放试用。'],
+    ] as const) {
+      const html = read(out, page);
+      assert.ok(html.includes(status), `${page}: the test status`);
+      assert.ok(html.includes(notice), `${page}: the trial notice`);
+    }
+  });
+
   test(`${name}: the wiki is built under wiki/ and wiki/zh/`, () => {
     for (const p of ['', ...OLD_PATHS]) {
       assert.ok(existsSync(join(out, 'wiki', p, 'index.html')), `wiki/${p} missing`);

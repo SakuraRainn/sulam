@@ -28,6 +28,8 @@ export const RELEASE = {
     en: 'Sepolia rehearsal, not for mainnet',
     zh: 'Sepolia 演练版，不用于主网',
   },
+  /** The release after this one, named in the main page's notice. */
+  next: '0.0.4',
   /** The first release meant for mainnet (not published yet). */
   mainnetFrom: '0.1.0',
   installers: {

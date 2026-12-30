@@ -20,7 +20,11 @@ export const W = {
   },
   service: { en: 'Service', zh: '机场' },
   chain: { en: 'Chain', zh: '链' },
-  seller: { en: 'Seller key', zh: '卖家密钥' },
+  seller: { en: 'Seller’s public address', zh: '卖家公开地址' },
+  sellerHint: {
+    en: 'Starts with 0x, 42 characters. Never enter a private key or recovery words here.',
+    zh: '以 0x 开头，共 42 个字符。不要在这里输入私钥或助记词。',
+  },
   link: { en: 'or an Eravon payment link', zh: '或一个 Eravon 付款链接' },
   fromBlock: { en: 'Start block (optional)', zh: '起始区块（可选）' },
   endpoints: { en: 'Chain endpoints, one per line', zh: '链节点，每行一个' },
@@ -37,8 +41,8 @@ export const W = {
     zh: '浏览器发送的请求头：User-Agent、Accept-Language，以及表明请求来自本页的 Origin；',
   },
   learn3: {
-    en: 'the seller key and split addresses in the queries, so it can link your IP to an interest in this service. In some countries, interest in a proxy service is itself sensitive;',
-    zh: '查询中的卖家密钥和分账合约地址，因此它能把你的 IP 与对这个机场的兴趣联系起来。在有些国家，对代理服务感兴趣本身就是敏感的；',
+    en: 'the seller’s public address and split addresses in the queries, so it can link your IP to an interest in this service. In some countries, interest in a proxy service is itself sensitive;',
+    zh: '查询中的卖家公开地址和分账合约地址，因此它能把你的 IP 与对这个机场的兴趣联系起来。在有些国家，对代理服务感兴趣本身就是敏感的；',
   },
   learn4: {
     en: 'whatever it keeps of that. Each provider has its own logging policy, which Sulam does not control.',
