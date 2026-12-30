@@ -134,6 +134,10 @@ export const CHAINS: readonly Chain[] = [
   },
 ];
 
+/** The chain the form starts on: Sepolia until a release for mainnet is
+ * published, then 'base' (docs/design/check.md#naming-a-service). */
+export const START_CHAIN: ChainKey = 'sepolia';
+
 export function chainByKey(key: string): Chain | undefined {
   return CHAINS.find((c) => c.key === key);
 }

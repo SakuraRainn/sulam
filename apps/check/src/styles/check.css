@@ -131,6 +131,7 @@ dd { margin: 0; }
 
 article { border-top: 1px solid var(--line); padding: 0.25rem 0 0.75rem; }
 article p { margin: 0.2rem 0; }
+.hint { margin: 0 0 0.5rem; color: var(--ink2); font-size: 0.92rem; }
 .meta, .label { color: var(--ink2); font-size: 0.92rem; }
 .i-pass .item { color: var(--good); }
 .i-fail .item { color: var(--bad); }

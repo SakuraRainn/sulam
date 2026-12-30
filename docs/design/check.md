@@ -28,6 +28,8 @@ The page takes either of these:
 
 An optional start block (`#base/0x<seller>/from=<block>`) shortens the scan. The page then says plainly that orders before that block were not read. Without it, the scan starts at the chain's first Eravon block (Eravon v0.1.5 `crates/eravon-literals/src/constants.rs`: Base 70,877,371; OP Mainnet 159,372,716; Ethereum mainnet 26,496,124; Sepolia 11,998,635).
 
+The form starts on Sepolia until a release for mainnet is published, then on Base.
+
 The operator's shop page links to the check page with its own chain and seller address. That link is a follow-up change in the [web app](web.md). The installer's last step then prints the link ([Setup flow](installer.md#setup-flow)).
 
 A seller key that was moved on Galeed's succession book (`eravon.link/1` §10, "Rotation") is out of the MVP. The page reads only the key it was given.

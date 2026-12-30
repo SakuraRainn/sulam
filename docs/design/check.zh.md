@@ -28,6 +28,8 @@
 
 可选的起始区块（`#base/0x<卖家>/from=<区块>`）可以缩短扫描。页面会明说：该区块之前的订单没有读取。不给起始区块时，从该链上第一个 Eravon 区块开始扫描（Eravon v0.1.5 `crates/eravon-literals/src/constants.rs`：Base 70,877,371；OP Mainnet 159,372,716；以太坊主网 26,496,124；Sepolia 11,998,635）。
 
+在主网版本发布之前，表单默认选择 Sepolia，之后默认选择 Base。
+
 运营者的商店页会用自己的链和卖家地址链接到检查页。这个链接是[网页应用](web.zh.md)的后续改动；之后安装器最后一步会打印这个链接（[安装流程](installer.zh.md#安装流程)）。
 
 在 Galeed 继承簿上转移过的卖家密钥（`eravon.link/1` §10，“Rotation”）不在 MVP 内。页面只读它拿到的那个密钥。
