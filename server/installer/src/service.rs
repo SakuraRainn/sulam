@@ -1254,6 +1254,8 @@ fn node_summary(state: &crate::state::State) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    mod from_0_0_3;
+
     #[test]
     fn step_11_says_again_that_the_record_was_not_checked() {
         let mut s = crate::state::State::new(Role::All, sulam_core::Network::Base, None);

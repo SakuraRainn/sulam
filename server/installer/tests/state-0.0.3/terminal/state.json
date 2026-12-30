@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "role": "all",
+  "network": "sepolia",
+  "currency": "usdc",
+  "config": null,
+  "done": [
+    "download",
+    "system",
+    "tls",
+    "seller-key",
+    "funding",
+    "split",
+    "opening",
+    "judges",
+    "plan",
+    "start",
+    "done"
+  ],
+  "components": {
+    "eravon": {
+      "version": "0.1.5",
+      "download_sha256": "aa",
+      "sha256": "aa"
+    }
+  },
+  "tls": {
+    "domain": "vpn.example.org",
+    "directory": "https://acme-v02.api.letsencrypt.org/directory",
+    "not_after": 0,
+    "terms_agreed": true
+  },
+  "seller": {
+    "address": "0x98e503f35d0a019cb0a251ad243a4ccfcf371f46",
+    "split": null,
+    "payout_key_address": null,
+    "drafts": {},
+    "plans": [
+      {
+        "id": "p100",
+        "product": "pd1",
+        "link": "eravon://open?e=L1",
+        "terms_hash": "0x01",
+        "settings": {
+          "title": "100 GB / 30 days",
+          "gb": 100,
+          "days": 30,
+          "price": "5",
+          "delivery_hours": 1,
+          "order_limit": 50
+        },
+        "open_window_secs": 172800,
+        "expiry": 4000000000
+      }
+    ],
+    "for_sale": [
+      "p100"
+    ],
+    "judges": [
+      {
+        "address": "0x4444444444444444444444444444444444444444",
+        "candidate": "0x4444444444444444444444444444444444444444",
+        "kind": "judge",
+        "label": "Ann"
+      }
+    ],
+    "control_ca": "AB:CD",
+    "send_turned_on": true
+  },
+  "start_settings": {
+    "[acme]": "dda874799175f49e7cb8b9086fdf6836c080fe1bbf454e6a1d4d3e7e8f334890",
+    "[control]": "883eea17e7333a9e7e180711ee255f2b84d641f1bbbae5ba2025c040ac5f163d",
+    "[node]": "7963ce24d084f3d1326619ff8d051ecff1c4c6e2d75716a37b8e94e3cc003e85",
+    "[server]": "7a83c2095a88371cd8b57c9b344e73994fa8b649e558708f40eb6967932bd2c9",
+    "[split]": "4b522412b91f744978541aa6128562a1f46cb8222d87c277d5c2fc6d8e5961a9"
+  }
+}
