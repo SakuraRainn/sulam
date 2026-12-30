@@ -336,6 +336,18 @@ pub fn run_with<E: Into<Stop>>(
     // Services whose program step 1 replaced, in this run or one that
     // stopped before restarting them, and that reapply did not restart.
     system::restart::pending(&mut ctx)?;
+    // `eravon.log_index`, before anything below reads the chain.
+    if Step::for_role(ctx.state.role()).contains(&Step::SellerKey)
+        && ctx.state.is_done(Step::SellerKey)
+    {
+        seller::log_index::apply(&mut ctx).map_err(|e| {
+            format!(
+                "{} failed while applying eravon.log_index: {e}\nFix the cause, then run \
+                 `sulam install --resume`.",
+                Step::SellerKey
+            )
+        })?;
+    }
     // Revenue still goes to the split (docs/design/split.md, "Payout
     // address"), before any later step publishes a plan.
     if Step::for_role(ctx.state.role()).contains(&Step::Split) && ctx.state.is_done(Step::Split) {
@@ -563,7 +575,11 @@ pub fn step(step: Step, ctx: &mut Ctx) -> Result<(), Stop> {
         Step::Download => download::run(ctx)?,
         Step::System => system::run(ctx)?,
         Step::Tls => tls::run(ctx)?,
-        Step::SellerKey => seller::key::run(ctx)?,
+        Step::SellerKey => {
+            seller::key::run(ctx)?;
+            // Before anything reads the chain through the new home.
+            seller::log_index::apply(ctx)?;
+        }
         Step::Funding => seller::funding::run(ctx)?,
         Step::Split => {
             seller::split::run(ctx)?;

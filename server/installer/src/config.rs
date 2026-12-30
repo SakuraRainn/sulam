@@ -790,13 +790,17 @@ pub struct Acme {
 }
 
 /// `[eravon]`: step 1's question when a newer Eravon upgrades an existing
-/// seller home for good (docs/design/eravon.md, "Moving to 0.1.5").
+/// seller home for good (docs/design/eravon.md, "Moving to 0.1.5"), and
+/// whether Eravon may ask Galeed's log index.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Eravon {
     /// The operator agrees to the one-way upgrade of the data root. Without
     /// it, step 1 asks on a terminal, and stops where there is none.
     pub upgrade: Option<bool>,
+    /// `false`: Eravon does not look up logs at logs.galeed.xyz
+    /// (`seller/log_index.rs`). Unset or `true`: Eravon's default, which does.
+    pub log_index: Option<bool>,
 }
 
 /// Denial-of-service limits in Sulam's nftables table. They keep no history:

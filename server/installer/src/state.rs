@@ -153,6 +153,10 @@ pub struct Seller {
     /// read it once the vault was made or found (step 4; review E8).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vault_chain_id: Option<u64>,
+    /// The log indexes `eravon.log_index = false` took off the seller's
+    /// home, to put back when it is set to true again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub log_index_removed: Vec<String>,
     /// The split contract, the Eravon payout address (step 6).
     #[serde(default)]
     pub split: Option<String>,

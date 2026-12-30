@@ -169,6 +169,10 @@ key = "eravon.upgrade"
 allowed = "true or false"
 
 [[changeable]]
+key = "eravon.log_index"
+allowed = "true or false"
+
+[[changeable]]
 key = "funding.min_eth"
 allowed = "any amount"
 

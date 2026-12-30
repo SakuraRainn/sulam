@@ -18,6 +18,7 @@ pub mod funding;
 pub mod gas;
 pub mod judges;
 pub mod key;
+pub mod log_index;
 pub mod opening;
 pub mod payout_key;
 pub mod plan;
