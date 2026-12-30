@@ -365,6 +365,17 @@ fn watched(v: &Value) -> Result<Watched, EravonError> {
     })
 }
 
+/// What Eravon does by itself for the seller seat
+/// ([`Eravon::auto_settings`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Auto {
+    /// "Open on payment": it opens a paid order before screening.
+    pub open: bool,
+    /// "Re-sign and relist automatically": it sends transactions and
+    /// changes an offer's terms hash without Sulam.
+    pub relist: bool,
+}
+
 /// One row of `seller-order-list`, or the `order` member of `seller-order-show`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderRow {
@@ -744,16 +755,20 @@ impl Eravon {
         })
     }
 
-    /// Eravon's "Open on payment" for the seller seat: `seller-payways-set`
-    /// with no setting given saves nothing new and answers the saved
-    /// settings (`saved.autoOpen`; v0.1.5 crates/eravon-cli/src/seller/desk.rs
+    /// Eravon's "Open on payment" and "Re-sign and relist automatically" for
+    /// the seller seat: `seller-payways-set` with no setting given saves
+    /// nothing new and answers the saved settings (`saved.autoOpen`,
+    /// `saved.autoRelist`, the second since 0.1.6; v0.1.7 crates/eravon-cli/src/seller/desk.rs
     /// `payways_set`). Local; sends nothing.
-    pub async fn auto_open(&self) -> Result<bool, EravonError> {
+    pub async fn auto_settings(&self) -> Result<Auto, EravonError> {
         let v = self.run("seller-payways-set", &[]).await?;
-        v.get("saved")
-            .and_then(|s| s.get("autoOpen"))
-            .and_then(Value::as_bool)
-            .ok_or_else(|| EravonError::BadAnswer("seller-payways-set: no saved.autoOpen".into()))
+        let saved = |k: &str| v.get("saved")?.get(k)?.as_bool();
+        Ok(Auto {
+            open: saved("autoOpen").ok_or_else(|| {
+                EravonError::BadAnswer("seller-payways-set: no saved.autoOpen".into())
+            })?,
+            relist: saved("autoRelist").unwrap_or(false),
+        })
     }
 
     /// `seller-payout-show`: the payout address in force for the key in

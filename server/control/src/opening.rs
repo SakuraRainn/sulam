@@ -25,7 +25,14 @@
 //! [`crate::eravon::Pasted::opened`]) while this server never cleared it
 //! (orders.rs `cleared_here`).
 //!
-//! While the setting reads on, or after such a paste for a plan's terms,
+//! "Re-sign and relist automatically" (`saved.autoRelist`, since 0.1.6, on
+//! by default) is read with it. Installer step 7 turns it off too: a relist
+//! would send transactions nobody said yes to and give a plan a terms hash
+//! this server does not know. It only warns: this server's own calls never
+//! relist (v0.1.7 crates/eravon-cli/src/seller/watch.rs does it after a scan
+//! with `--send true`, and `watch_scan` sends nothing).
+//!
+//! While "Open on payment" reads on, or after such a paste for a plan's terms,
 //! receipt pastes are refused ("try again") and `sulam-control queue`
 //! shows a warning.
 
@@ -35,17 +42,20 @@ use std::sync::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::App;
+use crate::eravon::Auto;
 
 /// How often the setting is read again.
 pub const EVERY_SECS: i64 = 86_400;
 
 pub const WARNING_ON: &str = "Eravon's Open on payment is on: paid orders would open before screening. Receipts are refused until it is off: run `eravon seller-payways-set --auto-open false` for the seller seat (or sulam install --resume).";
+pub const WARNING_RELIST: &str = "Eravon's Re-sign and relist automatically is on: Eravon could send transactions and put new versions of the plans on sale by itself, which this server would not sell. Turn it off: run `sudo sulam install --resume` (or `eravon seller-payways-set --auto-relist false` for the seller seat).";
 pub const WARNING_OPENED: &str = "Eravon opened an order on payment, before screening: a product has Open on payment on. Receipts for it are refused until the server restarts; turn the product's setting off first.";
 
 #[derive(Default)]
 struct State {
     checked_at: Option<i64>,
     on: Option<bool>,
+    relist: Option<bool>,
     unread: Option<String>,
     opened_terms: BTreeSet<String>,
 }
@@ -69,13 +79,14 @@ impl OpenCheck {
         })
     }
 
-    /// Records a read: `Ok(on)`, or why it could not be read (tried again
+    /// Records a read: the settings, or why it could not be read (tried again
     /// at the next pass).
-    pub fn record(&self, now: i64, r: Result<bool, String>) {
+    pub fn record(&self, now: i64, r: Result<Auto, String>) {
         self.with(|s| match r {
-            Ok(on) => {
+            Ok(auto) => {
                 s.checked_at = Some(now);
-                s.on = Some(on);
+                s.on = Some(auto.open);
+                s.relist = Some(auto.relist);
                 s.unread = None;
             }
             Err(why) => s.unread = Some(why),
@@ -110,19 +121,36 @@ impl OpenCheck {
             v
         })
     }
+
+    /// The other setting, for `sulam-control queue`.
+    pub fn relist_status(&self) -> Value {
+        self.with(|s| {
+            let mut v = json!({"on": s.relist});
+            if s.relist == Some(true) {
+                v["warning"] = json!(WARNING_RELIST);
+            }
+            v
+        })
+    }
 }
 
-/// Reads the setting if a day has passed since the last read (or none was
-/// made); logs when it reads on.
+/// Reads the settings if a day has passed since the last read (or none was
+/// made); logs each one that reads on.
 pub async fn check_if_due(app: &App) {
     let now = app.now();
     if !app.open_check.due(now) {
         return;
     }
-    let r = app.eravon.auto_open().await.map_err(|e| e.code());
+    let r = app.eravon.auto_settings().await.map_err(|e| e.code());
     match &r {
-        Ok(true) => crate::log::line(WARNING_ON),
-        Ok(false) => {}
+        Ok(auto) => {
+            if auto.open {
+                crate::log::line(WARNING_ON);
+            }
+            if auto.relist {
+                crate::log::line(WARNING_RELIST);
+            }
+        }
         Err(e) => crate::log::line(&format!(
             "Open on payment not read: {e}; tried again next pass"
         )),
@@ -134,6 +162,10 @@ pub async fn check_if_due(app: &App) {
 mod tests {
     use super::*;
 
+    fn set(open: bool, relist: bool) -> Auto {
+        Auto { open, relist }
+    }
+
     #[test]
     fn on_blocks_every_paste_and_an_open_paste_its_terms() {
         let c = OpenCheck::default();
@@ -143,12 +175,15 @@ mod tests {
             c.due(1) && !c.blocks("0xaa"),
             "unread: tried again, nothing blocked"
         );
-        c.record(10, Ok(true));
+        c.record(10, Ok(set(true, false)));
         assert!(!c.due(11) && c.blocks("0xaa"));
         assert_eq!(c.status()["warning"], WARNING_ON);
-        c.record(10 + EVERY_SECS, Ok(false));
+        assert_eq!(c.relist_status(), json!({"on": false}));
+        c.record(10 + EVERY_SECS, Ok(set(false, true)));
         assert!(!c.blocks("0xaa"));
         assert!(c.status().get("warning").is_none());
+        // Relisting only warns.
+        assert_eq!(c.relist_status()["warning"], WARNING_RELIST);
         assert!(c.opened_on_paste("0xAA"));
         assert!(!c.opened_on_paste("0xaa"));
         assert!(c.blocks("0xaa") && !c.blocks("0xbb"));

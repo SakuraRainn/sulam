@@ -357,6 +357,17 @@ pub fn run_with<E: Into<Stop>>(
             )
         })?;
     }
+    // Eravon's switches stay off, also one that a newer Eravon brings.
+    if Step::for_role(ctx.state.role()).contains(&Step::Opening) && ctx.state.is_done(Step::Opening)
+    {
+        seller::opening::switches(&mut ctx).map_err(|e| {
+            format!(
+                "{} failed while checking Eravon's switches again: {e}\nFix the cause, then \
+                 run `sulam install --resume`.",
+                Step::Opening
+            )
+        })?;
+    }
     // An allowance that has run short, or that a hand-back of 0.0.3 never
     // set for the new key: without it no buyer can pay.
     if Step::for_role(ctx.state.role()).contains(&Step::Opening) && ctx.state.is_done(Step::Opening)
@@ -1414,6 +1425,11 @@ mod tests {
             0,
         );
         w.fake.answer(
+            "seller-payways-set",
+            r#"{"ok":true,"saved":{"autoOpen":false,"autoRelist":false}}"#,
+            0,
+        );
+        w.fake.answer(
             "seller-fund-check",
             r#"{"ok":true,"allowance":"25000000","balance":"26000000"}"#,
             0,
@@ -1468,6 +1484,11 @@ mod tests {
             published(&mut state, &["p100"]);
             let was = Config::parse(&toml(RPC_A)).unwrap();
             state.start_settings = Some(start_settings(Role::All, &was));
+            w.fake.answer(
+                "seller-payways-set",
+                r#"{"ok":true,"saved":{"autoOpen":false,"autoRelist":false}}"#,
+                0,
+            );
             w.fake
                 .answer("seller-fund-check", r#"{"ok":true,"allowance":"0"}"#, 0);
             w.fake.answer(
@@ -1568,6 +1589,11 @@ mod tests {
                 0,
             );
             // Step 7 is done: its allowance is read again, and is enough.
+            w.fake.answer(
+                "seller-payways-set",
+                r#"{"ok":true,"saved":{"autoOpen":false,"autoRelist":false}}"#,
+                0,
+            );
             w.fake.answer(
                 "seller-fund-check",
                 r#"{"ok":true,"allowance":"25000000"}"#,

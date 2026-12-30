@@ -149,6 +149,7 @@ pub async fn run(app: &App, cmd: Cmd) -> Value {
                 "payout": crate::payout::status(&app.cfg, now),
                 "payout_address": app.payout_check.status(),
                 "auto_open": app.open_check.status(),
+                "auto_relist": app.open_check.relist_status(),
                 "judges": app.judge_check.status(&app.cfg),
                 "deposits": app.deposit_check.status(&app.cfg),
                 "offers_expiring": app.cfg.offers_expiring(now),

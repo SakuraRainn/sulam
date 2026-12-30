@@ -3246,6 +3246,7 @@ async fn open_on_payment_is_checked_daily_and_stops_pastes() {
     assert!(env.calls().contains("seller-payways-set"));
     let q = run(&app, Cmd::Queue).await;
     assert_eq!(q["auto_open"]["on"], true, "{q}");
+    assert_eq!(q["auto_relist"], json!({"on": false}), "{q}");
     assert!(
         q["auto_open"]["warning"]
             .as_str()
@@ -3258,7 +3259,10 @@ async fn open_on_payment_is_checked_daily_and_stops_pastes() {
     assert!(!env.calls().contains("seller-receipt-paste"));
 
     // Turned off: read again a day later; pastes work again.
-    env.answer("seller-payways-set", &payways(false), 0);
+    // Eravon 0.1.7 relists by itself unless told not to: a warning only.
+    let mut relists = payways(false);
+    relists["saved"]["autoRelist"] = json!(true);
+    env.answer("seller-payways-set", &relists, 0);
     orders::tick_all(&app).await;
     assert_eq!(
         env.calls().matches("seller-payways-set").count(),
@@ -3267,7 +3271,12 @@ async fn open_on_payment_is_checked_daily_and_stops_pastes() {
     );
     env.clock.set(T0 + 86_400);
     orders::tick_all(&app).await;
-    assert_eq!(run(&app, Cmd::Queue).await["auto_open"]["on"], false);
+    let q = run(&app, Cmd::Queue).await;
+    assert_eq!(q["auto_open"]["on"], false);
+    assert_eq!(
+        q["auto_relist"]["warning"],
+        sulam_control::opening::WARNING_RELIST
+    );
 
     // A product of its own opened on payment: noted, its terms stopped.
     env.answer(
