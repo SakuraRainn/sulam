@@ -66,5 +66,5 @@ Two clones at different paths, with different `CARGO_HOME`, give the same bytes 
 
 ```sh
 nix develop -c cargo test -p sulam-release           # the manifest and the scripts
-release/check-eravon.sh /path/to/eravon v0.1.5       # chains.toml against Eravon
+release/check-eravon.sh /path/to/eravon v0.1.7       # chains.toml against Eravon
 ```

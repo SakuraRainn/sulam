@@ -66,5 +66,5 @@ Sulam 各程序的可复现构建，以及在 Zikaron 中记录每个版本所�
 
 ```sh
 nix develop -c cargo test -p sulam-release           # 清单与各脚本
-release/check-eravon.sh /path/to/eravon v0.1.5       # 对照 Eravon 检查 chains.toml
+release/check-eravon.sh /path/to/eravon v0.1.7       # 对照 Eravon 检查 chains.toml
 ```

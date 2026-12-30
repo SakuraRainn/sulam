@@ -4,7 +4,7 @@ English | [中文](chains.zh.md)
 
 Part of [DESIGN.md](../../DESIGN.md).
 
-Sulam runs on the chains where Eravon takes orders ([G4](../../PROPOSAL.md#guarantees)). Facts below are from Eravon v0.1.5 (`crates/eravon-literals/src/constants.rs`, `factory.rs`).
+Sulam runs on the chains where Eravon takes orders ([G4](../../PROPOSAL.md#guarantees)). Facts below are from Eravon v0.1.7 (`crates/eravon-literals/src/constants.rs`, `factory.rs`).
 
 | `--network` | Chain | Chain id | Tokens | Use |
 |---|---|---|---|---|
@@ -14,7 +14,8 @@ Sulam runs on the chains where Eravon takes orders ([G4](../../PROPOSAL.md#guara
 | `sepolia` | Sepolia | 11155111 | USDC `0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238`, USDT `0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0` | Testing |
 
 - **One service, one chain.** An install sells on one chain. Its plans, orders, sulam-split and payouts are all on that chain. An operator who wants a second chain runs a second install.
-- **The same contracts everywhere.** The Eravon standard contract (`0x63c2…0875`) and the judge registry (`0x5da2…04d8`) have the same address on every chain. On Base the registry starts at block 70,877,419.
+- **The same contracts everywhere.** The Eravon standard contract (`0xAabe…2F80`) and the judge registry (`0x5da2…04d8`) have the same address on every chain. On Base the registry starts at block 70,877,419.
+- **Two generations.** Each chain has two Eravon contracts: the current one, which takes new orders, and the one before 0.1.7, on which older orders finish. Sepolia also has the trial one. `release/chains.toml` lists them.
 - **The seller home** is made on the install's chain only: `seller-vault-init --chain <chain id>`, and off Sepolia with `--test-mode off`. Step 4 reads the home back (`seller-chain-list`: `home` and `testMode`), whether it made the vault or found one in the data root: its home chain must be the install's chain and, off Sepolia, it must not be in Eravon's test mode. Otherwise step 4 stops: for example, a Sepolia trial's data root left on a server now installed with `--network base`. Use a fresh server, or move the old data root away. The home chain is recorded in the install state (`seller.vault_chain_id`).
 - **Chain reads** use the nodes Eravon lists for the chain (`seller-chain-list`; for Base: `mainnet.base.org`, `base.gateway.tenderly.co`, `base-rpc.publicnode.com`), or the operator's own (step 10).
 - **The default.** Production docs and examples use `--network base`. Without `--network` the installer still means `sepolia`, until the first Sulam release is pinned. A pinned release changes the default to `base`.
