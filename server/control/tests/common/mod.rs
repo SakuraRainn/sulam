@@ -537,6 +537,7 @@ impl Env {
                 open_window_secs: None,
                 expiry: None,
                 order_limit: None,
+                deposit: None,
             }],
             eravon: EravonConfig {
                 bin: fake_bin(),

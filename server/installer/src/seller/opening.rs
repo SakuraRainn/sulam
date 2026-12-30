@@ -13,7 +13,8 @@
 //!    changing it, as USDT on Ethereum mainnet needs (v0.1.5
 //!    crates/eravon-goods/src/fund.rs:115-119 `setup`).
 //!    The allowance belongs to the key that gave it, so `sulam hand-back`
-//!    does the same for its new key ([`allow`]).
+//!    does the same for its new key ([`allow`]), and a later `sulam install
+//!    --resume` renews one that has run short ([`recheck`]).
 //! 2. `seller-payways-set --auto-open false --fund-own true --open-window
 //!    <secs>`: "Open on payment" off, so every paid order waits for
 //!    screening (docs/proposal/operator-duties.md, "Sanctions screening"),
@@ -31,12 +32,18 @@ use sulam_core::ERAVON_OPEN_WINDOW_SECS;
 use crate::config::{TOKEN_DECIMALS, decimal};
 use crate::eravon::Hold;
 use crate::install::Ctx;
+use crate::state::HandStep;
 
+use super::funding::amount;
 use super::{Session, confirm_send, open, said, said_again, token_address};
 
 /// Eravon's "Open on payment" (`--auto-open`): off, so every paid order
 /// waits for screening. release/defaults.toml `[opening] open_on_payment`.
 pub(crate) const AUTO_OPEN: bool = false;
+
+/// Eravon's verb that reads the vault's allowance and balance; it sends
+/// nothing (v0.1.5 CLI-SCHEMA.md:1315).
+const FUND_CHECK: &str = "seller-fund-check";
 
 /// Eravon's verb that lists and sends the vault's allowance (v0.1.5
 /// CLI-SCHEMA.md:1316).
@@ -112,6 +119,59 @@ pub(crate) fn allow(
         sulam_core::outln!("  sent {}", describe(tx));
     }
     Ok(Some(held))
+}
+
+/// Whether an allowance of `have` is short: it cannot cover the largest
+/// deposit of one order (`deposit`, when a plan's was recorded), or less
+/// than half of `[vault] allowance` (`want`) is left. Each case opened
+/// draws its deposit from the allowance, and a returned deposit refills
+/// the balance only (../eravon v0.1.5 base/docs/eravon-standard-v1.md §7a),
+/// so it falls with every order: renewing it on each run would send
+/// transactions for nothing.
+fn short(have: u128, want: u128, deposit: Option<u64>) -> bool {
+    have < want.div_ceil(2) || deposit.is_some_and(|d| have < u128::from(d))
+}
+
+/// On a run after step 7: renews an allowance that has run short
+/// ([`short`]), as step 7 sets it, with step 7's rules for asking. So it
+/// repairs a shop whose hand-back (0.0.3) left the new key without one.
+/// Not while a hand-back is due or under way: it sets the new key's own
+/// (`crate::handback`). A read Eravon could not answer is said and left for
+/// the next run.
+pub fn recheck(ctx: &mut Ctx) -> Result<(), String> {
+    let handing = ctx
+        .state
+        .hand_back
+        .as_ref()
+        .is_some_and(|h| !h.is_done(HandStep::Open));
+    if ctx.state.unattended || handing || ctx.state.seller.address.is_none() {
+        return Ok(());
+    }
+    if ctx.runner.is_dry() {
+        sulam_core::outln!("  vault allowance: not checked in a dry run.");
+        return Ok(());
+    }
+    let want = ctx.config.vault.allowance_units()?;
+    let s = open(ctx)?;
+    let read = match s.call(FUND_CHECK, &[("--token", token_address(ctx))]) {
+        Ok(v) => v,
+        Err(e) if e.unanswered() => {
+            sulam_core::outln!("  vault allowance: not read now ({e}); the next run reads it.");
+            return Ok(());
+        }
+        Err(e) => return Err(said(FUND_CHECK, &e)),
+    };
+    let have = amount(read.get("allowance"))
+        .ok_or_else(|| format!("{FUND_CHECK}: no allowance in its answer"))?;
+    let symbol = ctx.state.token().symbol();
+    let shown = decimal(have, TOKEN_DECIMALS);
+    if !short(have, want, ctx.state.seller.largest_deposit()) {
+        sulam_core::outln!("  vault allowance: {shown} {symbol} left, enough.");
+        return Ok(());
+    }
+    sulam_core::outln!("  vault allowance: {shown} {symbol} left, short: buyers' orders need it.");
+    allow(ctx, &s, None, "`sulam install --resume`", confirm_send)?;
+    Ok(())
 }
 
 pub fn run(ctx: &mut Ctx) -> Result<(), String> {
@@ -235,6 +295,101 @@ mod tests {
             sets.iter().all(|c| c.contains("--open-window 172800")),
             "{sets:?}"
         );
+    }
+
+    /// Runs [`recheck`] on a state past step 7.
+    fn recheck_with(w: &World, f: impl FnOnce(&mut Ctx)) -> Result<(), String> {
+        let root = w.t.root();
+        let mut r = runner();
+        let mut ctx = Ctx::for_test(&root, w.state(true), &mut r);
+        ctx.eravon_bin = Some(w.fake.seat.bin.clone());
+        f(&mut ctx);
+        recheck(&mut ctx)
+    }
+
+    fn left(w: &World, allowance: &str) {
+        w.fake.answer(
+            FUND_CHECK,
+            &format!(r#"{{"ok":true,"allowance":"{allowance}","balance":"26000000"}}"#),
+            0,
+        );
+        w.fake.answer(FUND_SETUP, CALLS, 0);
+        w.fake
+            .answer("seller-fund-setup@send", r#"{"ok":true,"txs":["0xab"]}"#, 0);
+    }
+
+    #[test]
+    fn a_later_run_renews_a_short_allowance_by_step_7s_rules() {
+        // Asked, and sent after a yes.
+        let w = World::new("recheck-ask", true);
+        left(&w, "0");
+        recheck_with(&w, |ctx| ctx.term = Box::new(Scripted::new(&["y"]))).unwrap();
+        let calls = w.fake.calls();
+        assert_eq!(calls.len(), 3, "{calls:?}");
+        assert!(calls[0].starts_with(FUND_CHECK) && !calls[0].contains("--send"));
+        assert!(calls[1].contains("--amount 25000000") && !calls[1].contains("--send"));
+        assert!(calls[2].ends_with("--send true"));
+        // A no sends nothing.
+        let w = World::new("recheck-no", true);
+        left(&w, "0");
+        let e = recheck_with(&w, |ctx| ctx.term = Box::new(Scripted::new(&["n"]))).unwrap_err();
+        assert!(e.contains("nothing sent"), "{e}");
+        assert_eq!(w.fake.calls().len(), 2);
+        // confirm_transactions = false sends without asking.
+        let w = World::new("recheck-auto", true);
+        left(&w, "0");
+        recheck_with(&w, |ctx| ctx.config.install.confirm_transactions = false).unwrap();
+        assert_eq!(w.fake.calls().len(), 3);
+    }
+
+    #[test]
+    fn a_later_run_sends_nothing_when_enough_is_left_or_it_cannot_be_read() {
+        // Drawn by some orders, or unlimited: only read.
+        for (tag, have) in [
+            ("recheck-drawn", "24950000".to_string()),
+            ("recheck-unlimited", "9".repeat(78)),
+        ] {
+            let w = World::new(tag, true);
+            left(&w, &have);
+            recheck_with(&w, |ctx| ctx.config.install.confirm_transactions = false).unwrap();
+            let calls = w.fake.calls();
+            assert_eq!(calls.len(), 1, "{calls:?}");
+        }
+        let w = World::new("recheck-unread", true);
+        w.fake.answer(
+            FUND_CHECK,
+            r#"{"ok":false,"reason":"E_NODE","detail":"down"}"#,
+            4,
+        );
+        recheck_with(&w, |_| {}).unwrap();
+        assert_eq!(w.fake.calls().len(), 1);
+    }
+
+    #[test]
+    fn a_later_run_leaves_the_allowance_to_a_hand_back_that_is_due() {
+        use crate::state::HandBack;
+        let w = World::new("recheck-wait", true);
+        left(&w, "0");
+        recheck_with(&w, |ctx| ctx.state.unattended = true).unwrap();
+        recheck_with(&w, |ctx| ctx.state.hand_back = Some(HandBack::default())).unwrap();
+        assert!(w.fake.calls().is_empty());
+        // Finished by 0.0.3: repaired.
+        recheck_with(&w, |ctx| {
+            let mut h = HandBack::default();
+            h.mark_done(HandStep::Open);
+            ctx.state.hand_back = Some(h);
+            ctx.config.install.confirm_transactions = false;
+        })
+        .unwrap();
+        assert_eq!(w.fake.calls().len(), 3);
+    }
+
+    #[test]
+    fn short_is_under_half_or_under_one_deposit() {
+        assert!(short(0, 25, None) && short(12, 25, None));
+        assert!(!short(13, 25, None) && !short(25, 25, None));
+        assert!(short(20, 25, Some(21)) && !short(21, 25, Some(21)));
+        assert!(!short(0, 0, None), "an allowance of 0 was asked for");
     }
 
     #[test]

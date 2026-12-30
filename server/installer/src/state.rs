@@ -187,6 +187,14 @@ pub struct Seller {
     /// its orders.
     #[serde(default)]
     pub plans: Vec<PublishedPlan>,
+    /// The largest deposit one order of a published plan needs, by plan id,
+    /// in the token's smallest units: the largest `fees[].deposit` of
+    /// `seller-product-publish`'s answer (../eravon v0.1.5
+    /// crates/eravon-cli/src/seller/goods.rs `fee_out`), so an order with
+    /// any of the plan's judges is covered. No entry: not recorded (a plan
+    /// published by an earlier installer, or no judge Eravon could price).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deposits: BTreeMap<String, u64>,
     /// The plan ids step 10 last wrote into the control config as for
     /// sale, in order. `None`: not recorded (an install from before), which
     /// counts as every published plan.
@@ -422,6 +430,16 @@ impl Seller {
     /// The published plan `id`.
     pub fn published(&self, id: &str) -> Option<&PublishedPlan> {
         self.plans.iter().find(|p| p.id == id)
+    }
+
+    /// The largest deposit an order of a plan not revoked needs, as far as
+    /// recorded.
+    pub fn largest_deposit(&self) -> Option<u64> {
+        self.plans
+            .iter()
+            .filter(|p| !p.revoked)
+            .filter_map(|p| self.deposits.get(&p.id).copied())
+            .max()
     }
 
     /// Moves the one plan of a state written before `[[plans]]` (`plan`,
