@@ -366,6 +366,18 @@ fn sold_out(ctx: &mut Ctx, id: &str) -> Result<End, String> {
     Ok(End::Signed)
 }
 
+/// Marks the plans whose product Eravon has already taken down, before a
+/// rotation: it takes the others down itself, and afterwards the two look
+/// the same.
+pub(crate) fn note_taken_down(ctx: &mut Ctx, s: &Session, again: &str) -> Result<(), String> {
+    for rec in ctx.state.seller.plans.clone() {
+        if !rec.revoked && piece(s, &rec, again)?["revoked"] == Value::Bool(true) {
+            sold_out(ctx, &rec.id)?;
+        }
+    }
+    Ok(())
+}
+
 /// The row of `v[list]` whose `key` is `want`; `Null` when none.
 fn row(v: &Value, list: &str, key: &str, want: Value) -> Value {
     let mut rows = v[list].as_array().into_iter().flatten();
@@ -941,5 +953,17 @@ mod tests {
             signed(&s, up);
             assert_eq!(sends(&w).len(), 1);
         }
+    }
+
+    #[test]
+    fn a_product_taken_down_before_a_rotation_is_noted() {
+        let w = world("resign-note");
+        on_board(&w, Some(1), "", true);
+        let (res, s) = with(&w, shop(&w, None), &[], |ctx| {
+            let session = open(ctx)?;
+            note_taken_down(ctx, &session, "`again`")
+        });
+        res.unwrap();
+        assert!(s.seller.plans[0].revoked);
     }
 }

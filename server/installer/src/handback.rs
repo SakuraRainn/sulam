@@ -99,8 +99,12 @@
 //!    the key whoever ran it had. Each plan of sulam.toml not published yet
 //!    is published now, under the new key, after its own yes on the
 //!    terminal, as step 9 does it (`seller::plan`), and recorded at once:
-//!    a rerun does not publish it again. After a terminal install every
-//!    plan is published already and nothing is sent. First the payout
+//!    a rerun does not publish it again. After a terminal install the plans
+//!    are published already, but the rotation took their offers down (since
+//!    Eravon 0.1.6: v0.1.7 CLI-SCHEMA.md:1272, `terms`), so each is signed
+//!    again under the new key (`seller::resign`), except one that was off
+//!    sale before. A paid order that has not opened yet still opens, from
+//!    the old key's deposit. First the payout
 //!    address in force is read back (`seller::split::recheck`): if it is
 //!    not the split, nothing is published.
 //! 9. **Open the shop.** The new seller address goes into the install
@@ -273,6 +277,13 @@ pub fn run_on(ctx: &mut Ctx, out: &mut Outside) -> Result<(), String> {
     if was_open {
         sulam_core::outln!("What the old seller key still has:");
         old_key::again(ctx)?;
+    }
+    let waits = ctx.state.stale_plans(&ctx.config);
+    if !waits.is_empty() {
+        sulam_core::outln!(
+            "Not for sale until they are signed again: {}. Run `sudo sulam install --resume`.",
+            waits.join(", ")
+        );
     }
     let new = hand(ctx).new.clone().unwrap_or_default();
     sulam_core::outln!(
@@ -661,8 +672,9 @@ fn rotate(ctx: &mut Ctx) -> Result<(), String> {
         count(&listed, "txsAtMost")
     );
     sulam_core::outln!(
-        "    Offers are registered for the new key, not signed again: they keep their \
-         terms and links. No offer is revoked. The token stays on the old key until step 4."
+        "    The offers on sale are taken down, but for one a paid order still has to open \
+         on. Step 8 signs the plans again under the new key. The token stays on the old key \
+         until step 4."
     );
     ask_send(
         ctx,
@@ -671,6 +683,14 @@ fn rotate(ctx: &mut Ctx) -> Result<(), String> {
             count(&listed, "txsAtMost")
         ),
     )?;
+    // Which key signed each plan, and which plans are off sale already: the
+    // rotation takes the others down too. Not once one has begun.
+    if listed["unfinished"] != Value::Bool(true) && !hand(ctx).rotate_sent {
+        seller::resign::note_taken_down(ctx, &s, AGAIN)?;
+        for p in ctx.state.seller.plans.iter_mut() {
+            p.key.get_or_insert_with(|| in_office.clone());
+        }
+    }
     // Recorded before Eravon is asked: a cut from here on is found again.
     let ours = hand(ctx).rotate_sent;
     hand(ctx).rotate_sent = true;

@@ -56,6 +56,10 @@ fn fund(allowance: u64, calls: bool) -> String {
     .to_string()
 }
 
+/// The one plan of sulam.toml: Sulam has no default plan.
+const P100: &str =
+    "[[plans]]\nid = \"p100\"\ntitle = \"100 GB / 30 days\"\ngb = 100\ndays = 30\nprice = \"5\"\n";
+
 struct Shop {
     w: World,
 }
@@ -253,10 +257,7 @@ fn hand_back(shop: &Shop, state: State, answers: &[&str], term_on: bool) -> Ran 
     term.interactive = term_on;
     let seen: Rc<RefCell<Seen>> = term.seen.clone();
     // Plan p100: Sulam has no default plan.
-    let mut config = Config::parse(
-        "[[plans]]\nid = \"p100\"\ntitle = \"100 GB / 30 days\"\ngb = 100\ndays = 30\nprice = \"5\"\n",
-    )
-    .unwrap();
+    let mut config = Config::parse(P100).unwrap();
     config.control.rpc_urls = vec!["https://rpc.example.org".into()];
     let (res, state) = {
         let mut ctx = Ctx::new(&root, &mut r, config, state, Box::new(term));
@@ -1256,4 +1257,177 @@ fn an_allowance_eravon_does_not_take_back_does_not_stop_the_rest() {
         sent[1].starts_with("seller-wallet-former-move "),
         "{sent:?}"
     );
+}
+
+/// A shop installed on a terminal, its plan p100 on sale (product `pd1`),
+/// whose owner wants a fresh key.
+fn on_sale(tag: &str) -> (Shop, State) {
+    use crate::state::{NEW_CONTRACT, PlanSettings, PublishedPlan};
+    let shop = Shop::new(tag);
+    let mut s = shop.state().on_eravon("0.1.7");
+    s.unattended = false;
+    s.seller.plans_wait = false;
+    s.seller.for_sale = Some(vec!["p100".into()]);
+    let plan = Config::parse(P100).unwrap().plans()[0].clone();
+    s.seller.plans = vec![PublishedPlan {
+        id: "p100".into(),
+        product: "pd1".into(),
+        link: "eravon://open?e=OLD".into(),
+        terms_hash: "0x0a".into(),
+        settings: PlanSettings::of(&plan),
+        from_file: false,
+        open_window_secs: Some(172_800),
+        expiry: None,
+        revoked: false,
+        contract: Some(NEW_CONTRACT.into()),
+        key: None,
+        earlier: vec![],
+    }];
+    let f = &shop.w.fake;
+    // Before the rotation on sale; after it taken down, with no link.
+    shows(&shop, "seller-product-show.1", "eravon://open?e=OLD", false);
+    shows(&shop, "seller-product-show", "", true);
+    f.answer(
+        "seller-product-save",
+        r#"{"ok":true,"id":"pd1","missing":[],"fees":[]}"#,
+        0,
+    );
+    // First the old key's allowance (step 4), then the new one's.
+    f.answer(
+        "seller-fund-check.1",
+        r#"{"ok":true,"allowance":"0","former":[]}"#,
+        0,
+    );
+    f.answer(
+        "seller-fund-check",
+        r#"{"ok":true,"allowance":"25000000","former":[]}"#,
+        0,
+    );
+    judge(&shop, true);
+    (shop, s)
+}
+
+fn shows(shop: &Shop, name: &str, link: &str, revoked: bool) {
+    let v = json!({"ok": true, "group": {"pieces": [{"id": "pd1", "link": link,
+        "pending": [], "revoked": revoked}]}});
+    shop.w.fake.answer(name, &v.to_string(), 0);
+}
+
+fn judge(shop: &Shop, ready: bool) {
+    let j = "0x4444444444444444444444444444444444444444";
+    let token = sulam_core::Token::Usdc.address(sulam_core::Network::Sepolia);
+    let v = json!({"ok": true, "address": j, "kind": "judge", "label": "Ann", "detail": {"judge": {
+        "accepting": true, "selectable": ready, "quotes": [{"token": token, "usable": ready}],
+        "ledger": {"ok": true, "inLineage": true}}}});
+    shop.w
+        .fake
+        .answer("seller-candidate-show", &v.to_string(), 0);
+}
+
+fn for_sale(shop: &Shop) -> Value {
+    let text = fs::read_to_string(shop.path(paths::CONTROL_CONFIG)).unwrap();
+    serde_json::from_str::<Value>(&text).unwrap()["plans"].clone()
+}
+
+/// The rotation takes the plan's offer down; step 8 publishes the same
+/// product again under the new key, and the shop still knows the old terms.
+#[test]
+fn plans_published_before_the_hand_back_are_signed_again_under_the_new_key() {
+    let (shop, state) = on_sale("hb-resign");
+    let ran = hand_back(&shop, state, ALL_YES, true);
+    ran.res.unwrap();
+    let p = &ran.state.seller.plans[0];
+    assert_eq!((p.id.as_str(), p.product.as_str()), ("p100", "pd1"));
+    assert_eq!(
+        (p.link.as_str(), p.terms_hash.as_str()),
+        ("eravon://open?e=L1", "0x01")
+    );
+    assert_eq!(p.key.as_deref(), Some(NEW));
+    assert_eq!(p.earlier[0].terms_hash, "0x0a");
+    assert!(!p.earlier[0].up && !ran.state.stale(p));
+    assert!(
+        ran.asked
+            .iter()
+            .any(|q| q.contains("Sign plan p100 again (one transaction)?"))
+    );
+    assert_eq!(shop.calls_of("seller-product-new").len(), 0);
+    let sent = shop.calls_of("seller-product-publish");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains("--id pd1 --max-count 1 --send true"));
+    let plans = for_sale(&shop);
+    assert_eq!(plans[0]["for_sale"], true);
+    assert_eq!(plans[0]["terms_hashes"], json!(["0x01", "0x0a"]));
+    // A run again sends nothing.
+    let n = shop
+        .w
+        .fake
+        .calls()
+        .iter()
+        .filter(|c| c.contains("--send"))
+        .count();
+    hand_back(&shop, ran.state, &["n"], true).res.unwrap();
+    let again = shop
+        .w
+        .fake
+        .calls()
+        .iter()
+        .filter(|c| c.contains("--send"))
+        .count();
+    assert_eq!(n, again);
+}
+
+/// Cut off after the publish, before it was recorded: the version on the
+/// board is recorded and nothing is published twice. A no before that stops
+/// the hand-back with the shop closed.
+#[test]
+fn a_cut_or_a_no_while_signing_again_publishes_once() {
+    let (shop, state) = on_sale("hb-resign-cut");
+    let mut yes = ALL_YES.to_vec();
+    *yes.last_mut().unwrap() = "n";
+    let ran = hand_back(&shop, state, &yes, true);
+    let e = ran.res.unwrap_err();
+    assert!(e.contains("you said no to: Sign plan p100 again"), "{e}");
+    assert!(shop.calls_of("seller-product-publish").is_empty());
+    assert_eq!(ran.state.seller.plans[0].terms_hash, "0x0a");
+    // Published by a run whose record was lost.
+    shows(&shop, "seller-product-show", "eravon://open?e=L1", false);
+    let ran = hand_back(&shop, ran.state, &[], true);
+    ran.res.unwrap();
+    assert!(shop.calls_of("seller-product-publish").is_empty());
+    assert_eq!(ran.state.seller.plans[0].terms_hash, "0x01");
+    assert_eq!(for_sale(&shop)[0]["for_sale"], true);
+}
+
+/// Sold out or revoked before the rotation: it stays off sale. The rotation
+/// itself takes the others down, which must not read the same.
+#[test]
+fn a_plan_off_sale_before_the_hand_back_is_not_signed_again() {
+    let (shop, state) = on_sale("hb-resign-sold");
+    shows(&shop, "seller-product-show.1", "", true);
+    let ran = hand_back(&shop, state, &ALL_YES[..ALL_YES.len() - 1], true);
+    ran.res.unwrap();
+    assert!(ran.state.seller.plans[0].revoked);
+    assert!(shop.calls_of("seller-product-publish").is_empty());
+    assert!(shop.calls_of("seller-product-save").is_empty());
+}
+
+/// No judge is ready: the shop opens for its running orders and does not
+/// sell the plan.
+#[test]
+fn with_no_judge_ready_the_hand_back_opens_the_shop_with_the_plan_off_sale() {
+    let (shop, state) = on_sale("hb-resign-judge");
+    judge(&shop, false);
+    let ran = hand_back(&shop, state, &ALL_YES[..ALL_YES.len() - 1], true);
+    ran.res.unwrap();
+    assert!(hand_done(&ran.state));
+    assert!(shop.calls_of("seller-product-publish").is_empty());
+    assert_eq!(for_sale(&shop)[0]["for_sale"], false);
+    assert_eq!(
+        ran.state.stale_plans(&Config::parse(P100).unwrap()),
+        ["p100"]
+    );
+}
+
+fn hand_done(s: &State) -> bool {
+    s.hand_back.as_ref().unwrap().is_done(HandStep::Open)
 }
