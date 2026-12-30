@@ -1,9 +1,11 @@
 //! The one-way upgrade of the seller's Eravon data root (docs/design/eravon.md,
 //! "Moving to 0.1.5").
 //!
-//! Once Eravon 0.1.5 has opened a seller home, 0.1.4 cannot open it again
-//! (v0.1.5 CHANGELOG.en.md, "Upgrading from 0.1.4": "Once upgraded, do not
-//! open the same data with the old version"). The control server starts
+//! Each version in [`ONE_WAY`] changes a seller home for good: once it has
+//! opened the home, an older one must not open it again (v0.1.5
+//! CHANGELOG.en.md, "Upgrading from 0.1.4": "Once upgraded, do not open the
+//! same data with the old version"; v0.1.7 CHANGELOG.en.md says the same
+//! under 0.1.6 and 0.1.7). The control server starts
 //! `eravon` for each call, so the new program opens the home as soon as
 //! step 1 puts it in place. So before step 1 replaces an older `eravon` on
 //! a server that has a seller home, it says so, asks for a yes (or
@@ -17,6 +19,10 @@
 //! installer and the control server run. A home with no version recorded
 //! counts as older.
 //!
+//! A hand-back under way comes first ([`after_hand_back`]): it is finished
+//! with the Eravon it began with, because its rotation is recorded in the
+//! seller home and in the install state step by step.
+//!
 //! The control server is stopped while the copy is made, so no `eravon`
 //! run writes the data root half way through it, and started again after.
 //! Nothing secret is read or printed: the files are copied as they are.
@@ -28,10 +34,13 @@ use std::path::{Path, PathBuf};
 
 use crate::install::Ctx;
 use crate::paths;
+use crate::state::HandStep;
 use crate::system::units;
 
-/// The first Eravon version whose data root an older one cannot open.
-pub const ONE_WAY: &str = "0.1.5";
+/// The Eravon versions whose data root no older version may open again. A
+/// move that reaches or passes one of them asks first and makes a copy.
+/// Checked at every new pin against Eravon's changelog.
+pub const ONE_WAY: [&str; 3] = ["0.1.5", "0.1.6", "0.1.7"];
 
 /// The version the step is about to replace, when installing `to` needs the
 /// operator's yes first: `Some(from)` (`"unknown"` when none is recorded).
@@ -44,9 +53,31 @@ pub fn needed(ctx: &Ctx, to: &str) -> Option<String> {
         .components
         .get("eravon")
         .map(|i| i.version.clone());
-    let older = |v: &str| below(v, ONE_WAY);
-    let crosses = !older(to) && from.as_deref().is_none_or(older);
+    let crosses = ONE_WAY
+        .iter()
+        .any(|v| !below(to, v) && from.as_deref().is_none_or(|f| below(f, v)));
     crosses.then(|| from.unwrap_or_else(|| "unknown".into()))
+}
+
+/// Refuses the move to `to` while a hand-back has begun and not finished.
+/// `install::run_with` asks this before it reopens or records anything: a
+/// hand-back runs only on a finished install, so a step reopened first
+/// would leave neither command able to go on.
+pub fn after_hand_back(ctx: &Ctx, to: &str) -> Result<(), String> {
+    let under_way = ctx
+        .state
+        .hand_back
+        .as_ref()
+        .is_some_and(|h| !h.is_done(HandStep::Open));
+    match needed(ctx, to) {
+        Some(from) if under_way => Err(format!(
+            "a hand-back has begun and not finished, and this release moves Eravon from \
+             {from} to {to}, which changes the seller's data for good. Nothing was changed. \
+             Finish the hand-back first with `sudo sulam hand-back`, then run `sulam install \
+             --resume`"
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Before `eravon` `to` replaces `from` on a server with a seller home:
@@ -256,7 +287,7 @@ mod tests {
     use crate::fsutil::{TestDir, mode_of};
     use crate::preflight::Role;
     use crate::runner::{Output, Script};
-    use crate::state::{Installed, State};
+    use crate::state::{HandBack, Installed, State};
     use crate::term::Scripted;
     use sulam_core::Network;
 
@@ -300,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn asked_only_on_an_existing_home_crossing_0_1_5() {
+    fn asked_only_on_an_existing_home_crossing_a_one_way_version() {
         let t = TestDir::new("upgrade-needed");
         let root = t.root();
         let mut r = Script::ok();
@@ -317,9 +348,47 @@ mod tests {
         assert_eq!(needed(&ctx, "0.1.4"), None, "not to an older one");
         with_eravon(&mut ctx.state, "0.1.5");
         assert_eq!(needed(&ctx, "0.1.5"), None, "upgraded already");
-        assert_eq!(needed(&ctx, "0.1.6"), None, "past the one-way step");
+        assert_eq!(needed(&ctx, "0.1.6").as_deref(), Some("0.1.5"));
+        assert_eq!(needed(&ctx, "0.1.7").as_deref(), Some("0.1.5"));
+        for (from, to, asked) in [
+            ("0.1.4", "0.1.7", true),
+            ("0.1.6", "0.1.7", true),
+            ("0.1.7", "0.1.7", false),
+            ("0.1.7", "0.1.5", false),
+            ("0.1.7", "0.1.8", false),
+        ] {
+            with_eravon(&mut ctx.state, from);
+            assert_eq!(needed(&ctx, to).is_some(), asked, "{from} to {to}");
+        }
         ctx.state.components.remove("eravon");
         assert_eq!(needed(&ctx, "0.1.5").as_deref(), Some("unknown"));
+    }
+
+    #[test]
+    fn a_hand_back_under_way_is_finished_before_the_move() {
+        let t = TestDir::new("upgrade-hand-back");
+        let root = t.root();
+        home(&t);
+        let mut r = Script::ok();
+        let mut state = State::new(Role::All, Network::Sepolia, None);
+        with_eravon(&mut state, "0.1.5");
+        let mut ctx = Ctx::for_test(&root, state, &mut r);
+        assert_eq!(after_hand_back(&ctx, "0.1.7"), Ok(()), "none begun");
+        ctx.state.hand_back = Some(HandBack {
+            done: vec![HandStep::Root, HandStep::Rotate],
+            ..HandBack::default()
+        });
+        let e = after_hand_back(&ctx, "0.1.7").unwrap_err();
+        assert!(e.contains("sudo sulam hand-back"), "{e}");
+        assert!(e.contains("from 0.1.5 to 0.1.7"), "{e}");
+        assert_eq!(after_hand_back(&ctx, "0.1.5"), Ok(()), "no move");
+        // One 0.0.3 finished has no record of the allowance step: finished.
+        ctx.state
+            .hand_back
+            .as_mut()
+            .unwrap()
+            .mark_done(HandStep::Open);
+        assert_eq!(after_hand_back(&ctx, "0.1.7"), Ok(()));
     }
 
     #[test]

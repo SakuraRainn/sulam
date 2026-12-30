@@ -174,6 +174,14 @@ impl Pins {
         &self.1
     }
 
+    /// The version pinned for `name`; `None` when there is none.
+    pub fn version_of(&self, name: &str) -> Option<&str> {
+        self.0
+            .get(name)
+            .map(|p| p.version.as_str())
+            .filter(|v| !v.is_empty() && *v != UNPINNED)
+    }
+
     /// The pins for `role` on `arch`. Refuses, naming every problem at once,
     /// if a program the role needs is unpinned, has no build for `arch`, or
     /// has a malformed URL or hash.

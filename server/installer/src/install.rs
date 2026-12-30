@@ -306,6 +306,9 @@ pub fn run_with<E: Into<Stop>>(
         join,
         record,
     };
+    // Before anything is recorded or reopened: `sulam hand-back` needs the
+    // install to stay finished.
+    crate::download::hand_back_first(&ctx)?;
     // A state from before [[plans]] holds its one plan without an id.
     if ctx.state.seller.migrate_plans(&ctx.config)? {
         sulam_core::outln!("The install state now records plans by id.");
@@ -1061,6 +1064,47 @@ mod tests {
         assert!(steps_to_run(&s, &Config::default()).is_empty());
         let changed = Config::parse("[node]\nsite = \"library\"\n").unwrap();
         assert_eq!(steps_to_run(&s, &changed), [Step::Start, Step::Done]);
+    }
+
+    /// Steps 10 and 11 would be reopened here, and `sulam hand-back` runs
+    /// only on a finished install: the refusal must leave the state as it
+    /// was, or neither command could go on.
+    #[test]
+    fn an_unfinished_hand_back_stops_an_eravon_upgrade_before_anything_is_recorded() {
+        use crate::state::{HandBack, HandStep, Installed};
+        let t = TestDir::new("install-hand-back");
+        let root = t.root();
+        let home = root.path(paths::ERAVON_DATA);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("vault.bin"), b"sealed").unwrap();
+        let mut state = State::new(Role::All, Network::Sepolia, None);
+        for &s in Step::for_role(Role::All) {
+            state.mark_done(s);
+        }
+        state.components.insert(
+            "eravon".into(),
+            Installed {
+                version: "0.1.4".into(),
+                download_sha256: "a".repeat(64),
+                sha256: "b".repeat(64),
+                local: false,
+            },
+        );
+        state.hand_back = Some(HandBack {
+            done: vec![HandStep::Root],
+            ..HandBack::default()
+        });
+        state.save(&root.path(paths::STATE)).unwrap();
+        let before = state.clone();
+        let e = run(state, &root, &mut DryRun, no_reapply, |_, _| {
+            Err("a step ran".into())
+        })
+        .unwrap_err();
+        let e = format!("{e:?}");
+        assert!(e.contains("sudo sulam hand-back"), "{e}");
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert_eq!(saved, before);
+        assert_eq!(saved.next_step(), None);
     }
 
     #[test]

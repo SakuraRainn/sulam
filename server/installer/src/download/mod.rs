@@ -361,10 +361,21 @@ fn agree_upgrade(ctx: &mut Ctx, fetched: &[Fetched]) -> Result<(), String> {
         if f.pin.name == "eravon"
             && let Some(from) = upgrade::needed(ctx, &f.pin.version)
         {
+            upgrade::after_hand_back(ctx, &f.pin.version)?;
             upgrade::agree_and_back_up(ctx, &from, &f.pin.version, unix_now())?;
         }
     }
     Ok(())
+}
+
+/// Whether this release's Eravon may be installed now, as far as a
+/// hand-back under way goes (upgrade.rs `after_hand_back`): asked before a
+/// run records anything.
+pub fn hand_back_first(ctx: &Ctx) -> Result<(), String> {
+    match Pins::parse(RELEASE_PINS)?.version_of("eravon") {
+        Some(to) => upgrade::after_hand_back(ctx, to),
+        None => Ok(()),
+    }
 }
 
 /// Puts each fetched download in place: its data files, then the program.
