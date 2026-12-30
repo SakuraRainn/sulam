@@ -2185,6 +2185,103 @@ async fn dispute_settled_is_handled_as_a_ruling() {
     second_pass_changes_nothing(&env, &app).await;
 }
 
+/// A plan signed again on Eravon's new contract: the shop gives the new
+/// link, and an order paid on the earlier offer is still delivered, under
+/// the same plan.
+#[tokio::test]
+async fn an_order_on_the_plans_earlier_offer_is_still_delivered() {
+    let mut env = Env::new("earlier-offer", true);
+    let plan = &mut env.cfg.plans[0];
+    plan.terms_hashes
+        .insert(0, format!("0x{}", "ab".repeat(32)));
+    let id = plan.id.clone();
+    env.order_ready(BUYER);
+    let app = env.open();
+    // The receipt names the terms of the earlier offer.
+    opened_order(&env, &app, (sent_answer("claimDelivery", "0xc1"), 0)).await;
+    assert_eq!(status(&app).await, OrderStatus::Delivered);
+    let plan = app.read(|d| d.orders[ORDER_ID].plan_id.clone()).await;
+    assert_eq!(plan, Some(id));
+}
+
+/// Since Eravon 0.1.6 a seller can sign a settlement with no dispute, also
+/// before the delivery is claimed. The buyer has the subscription by then:
+/// it gets the seller's share of the traffic, for the plan's days from when
+/// the order opened. A full refund takes it away.
+#[tokio::test]
+async fn a_settlement_without_a_dispute_before_delivery_is_applied_once() {
+    let _one = DISPUTES.lock().await;
+    for (buyer_bps, want) in [(8_000, Some(20)), (0, Some(100)), (10_000, None)] {
+        let env = Env::new(&format!("settled-early-{buyer_bps}"), true);
+        env.order_ready(BUYER);
+        let app = env.open();
+        // The claim does not land: the order stays opened.
+        let down = json!({"ok": false, "reason": "E_NODE", "detail": ""});
+        let c = opened_order(&env, &app, (down, 4)).await;
+        assert_eq!(status(&app).await, OrderStatus::Opened);
+        env.chain.stage(true, buyer_bps);
+        env.show_fee(
+            "settled",
+            0,
+            json!([{"name": "Opened", "tx": "0xd0"}, {"name": "Settled", "tx": "0xd3"},
+                   {"name": "Closed", "tx": "0xd3"}]),
+            fee(Some("1")),
+        );
+        let claims = env.calls().matches("seller-claim").count();
+        orders::tick_all(&app).await;
+        assert_eq!(env.calls().matches("seller-claim").count(), claims);
+        let cred = app
+            .read(|d| {
+                let id = d.orders[ORDER_ID].credential_id.clone()?;
+                d.credentials.get(&id).cloned()
+            })
+            .await;
+        let Some(pct) = want else {
+            assert_eq!(status(&app).await, OrderStatus::Refunded);
+            assert!(app.read(|d| d.credentials.is_empty()).await);
+            continue;
+        };
+        assert_eq!(status(&app).await, OrderStatus::Unlocked);
+        assert_eq!(cap(&app).await, Some(PLAN_BYTES / 100 * pct));
+        assert_eq!(cred.unwrap().expires_at, app.now() + 30 * 86_400);
+        let (_, v, _) = call(&app, "GET", &format!("/api/orders/{c}"), &Value::Null).await;
+        assert_eq!(v["can_refund"], false, "{v}");
+        second_pass_changes_nothing(&env, &app).await;
+    }
+}
+
+/// The same after the delivery: the period that began then stays.
+#[tokio::test]
+async fn a_settlement_without_a_dispute_after_delivery_keeps_the_period() {
+    let _one = DISPUTES.lock().await;
+    let env = Env::new("settled-late", true);
+    env.order_ready(BUYER);
+    let app = env.open();
+    opened_order(&env, &app, (sent_answer("claimDelivery", "0xc1"), 0)).await;
+    let ends = || {
+        app.read(|d| {
+            let id = d.orders[ORDER_ID].credential_id.clone().unwrap();
+            d.credentials[&id].expires_at
+        })
+    };
+    let before = ends().await;
+    assert_eq!(before, T0 + 30 * 86_400);
+    env.clock.set(T0 + 86_400);
+    env.chain.stage(true, 5_000);
+    env.show_fee(
+        "settled",
+        0,
+        json!([{"name": "DeliveryClaimed", "tx": "0xc1"}, {"name": "Settled", "tx": "0xd3"},
+               {"name": "Closed", "tx": "0xd3"}]),
+        fee(Some("1")),
+    );
+    orders::tick_all(&app).await;
+    assert_eq!(status(&app).await, OrderStatus::Unlocked);
+    assert_eq!(cap(&app).await, Some(PLAN_BYTES / 2));
+    assert_eq!(ends().await, before);
+    second_pass_changes_nothing(&env, &app).await;
+}
+
 /// Ruled, but no `Closed` event yet, or the outcome cannot be read from the
 /// chain (no endpoint answers, the call reverts, or `stage()` says not
 /// ended): nothing changes, the buttons stay hidden, the note says why, it
