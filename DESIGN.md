@@ -66,6 +66,7 @@ Each component has its own design file:
 - [Split factory](docs/design/split-factory.md): creating a shop's split with one wallet transaction (proposed).
 - [Core library (`packages/core`)](docs/design/core.md)
 - [Release (`release/`)](docs/design/release.md)
+- [The first mainnet release](docs/design/first-mainnet-release.md)
 
 ## Supplier setup and automation
 

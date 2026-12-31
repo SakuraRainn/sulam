@@ -2,7 +2,7 @@
 
 English | [中文](split-factory.zh.md)
 
-Part of [DESIGN.md](../../DESIGN.md). Status: the factory is built and tested (`contracts/split/src/SulamSplitFactory.sol`); not yet deployed on any chain or audited.
+Part of [DESIGN.md](../../DESIGN.md). Status: the factory is built and tested (`contracts/split/src/SulamSplitFactory.sol`); deployed on Sepolia at `0x779d8e7A67897cF81494f46B3BCaf34683274088`, on no other chain yet ([The first mainnet release](first-mainnet-release.md#the-split-factory)). It has had no external audit.
 
 ## Why
 
