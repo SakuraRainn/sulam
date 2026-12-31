@@ -51,9 +51,18 @@ fn quoted(path: &Path) -> String {
 }
 
 /// The whole command. The options `--resume` does not remember are given
-/// again. A join token is a secret and never one of them.
-pub fn resume(program: &str, binaries: Option<&Path>, record: &RecordOpts) -> String {
+/// again. `config` is a settings file not recorded yet. A join token is a
+/// secret and never one of them.
+pub fn resume(
+    program: &str,
+    config: Option<&Path>,
+    binaries: Option<&Path>,
+    record: &RecordOpts,
+) -> String {
     let mut c = format!("sudo {program} install --resume");
+    if let Some(file) = config {
+        c.push_str(&format!(" --config {}", quoted(file)));
+    }
     if let Some(dir) = binaries {
         c.push_str(&format!(" --binaries {}", quoted(dir)));
     }
@@ -84,13 +93,20 @@ mod tests {
     #[test]
     fn the_command_repeats_what_resume_does_not_remember() {
         let none = RecordOpts::default();
-        assert_eq!(resume("sulam", None, &none), "sudo sulam install --resume");
+        assert_eq!(
+            resume("sulam", None, None, &none),
+            "sudo sulam install --resume"
+        );
+        assert_eq!(
+            resume("sulam", Some(Path::new("/root/my shop.toml")), None, &none),
+            "sudo sulam install --resume --config '/root/my shop.toml'"
+        );
         let record = RecordOpts {
             file: Some("/root/r.zkit".into()),
             skip: true,
         };
         assert_eq!(
-            resume("/b/sulam", Some(Path::new("/b")), &record),
+            resume("/b/sulam", None, Some(Path::new("/b")), &record),
             "sudo /b/sulam install --resume --binaries /b --record /root/r.zkit \
              --no-record-check"
         );

@@ -16,6 +16,7 @@ use crate::preflight::Role;
 use crate::runner::Runner;
 use crate::seller;
 use crate::service;
+use crate::settings;
 use crate::state::{HandStep, State, Step};
 use crate::system;
 use crate::term::{Term, Tty};
@@ -72,7 +73,10 @@ pub enum Start {
         token: Token,
         config: Option<PathBuf>,
     },
-    Resume,
+    Resume {
+        /// The settings file of an install that has none yet.
+        config: Option<PathBuf>,
+    },
 }
 
 /// What every step gets.
@@ -105,7 +109,7 @@ impl<'a> Ctx<'a> {
     /// The command that continues this install, as the operator can type it.
     pub fn resume_command(&self) -> String {
         let binaries = self.binaries.as_deref();
-        crate::again::resume(&crate::again::program(), binaries, &self.record)
+        crate::again::resume(&crate::again::program(), None, binaries, &self.record)
     }
 
     #[cfg(test)]
@@ -180,8 +184,13 @@ fn prepare_state(start: &Start, root: &Root) -> Result<State, String> {
         }
     }
     match (start, recorded) {
-        (Start::Resume, Some(s)) => Ok(s),
-        (Start::Resume, None) => Err(format!(
+        (Start::Resume { config }, Some(mut s)) => {
+            if let Some(file) = config {
+                settings::attach(&mut s, file)?;
+            }
+            Ok(s)
+        }
+        (Start::Resume { .. }, None) => Err(format!(
             "nothing to resume: {} does not exist; start with `sulam install --role …`",
             path.display()
         )),
@@ -194,9 +203,11 @@ fn prepare_state(start: &Start, root: &Root) -> Result<State, String> {
             },
             recorded,
         ) => {
-            let config = config.as_deref().map(absolute).transpose()?;
             match recorded {
-                None => Ok(State::new(*role, *network, config).paid_in(*token)),
+                None => {
+                    let config = config.as_deref().map(absolute).transpose()?;
+                    Ok(State::new(*role, *network, config).paid_in(*token))
+                }
                 // One token per install (docs/design/chains.md, "One token
                 // per install"): like the network, it cannot change.
                 Some(s) if s.token() != *token => Err(format!(
@@ -209,7 +220,14 @@ fn prepare_state(start: &Start, root: &Root) -> Result<State, String> {
                     token.symbol()
                 )),
                 // The same install again: carry on where it stopped.
-                Some(s) if s.role() == *role && s.network() == *network && s.config == config => {
+                Some(mut s)
+                    if s.role() == *role
+                        && s.network() == *network
+                        && (config.is_some() || s.config.is_none()) =>
+                {
+                    if let Some(file) = config {
+                        settings::attach(&mut s, file)?;
+                    }
                     Ok(s)
                 }
                 Some(s) => Err(format!(
@@ -237,7 +255,7 @@ pub fn check_binaries(state: &State, dir: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn absolute(p: &Path) -> Result<PathBuf, String> {
+pub(crate) fn absolute(p: &Path) -> Result<PathBuf, String> {
     p.canonicalize()
         .map_err(|e| format!("cannot read {}: {e}", p.display()))
 }
@@ -770,7 +788,7 @@ mod tests {
     #[test]
     fn resume_needs_a_recorded_install() {
         let t = TestDir::new("install-resume-none");
-        let e = prepare(&Start::Resume, &t.root()).unwrap_err();
+        let e = prepare(&Start::Resume { config: None }, &t.root()).unwrap_err();
         assert!(e.contains("nothing to resume"), "{e}");
     }
 
@@ -796,7 +814,7 @@ mod tests {
         assert_eq!(ran, [Step::Download, Step::System]);
 
         // --resume starts at step 2.
-        let state = prepare(&Start::Resume, &root).unwrap();
+        let state = prepare(&Start::Resume { config: None }, &root).unwrap();
         assert_eq!(state.done, [Step::Download]);
         assert_eq!(state.next_step(), Some(Step::System));
         let mut ran = Vec::new();
@@ -1244,7 +1262,7 @@ mod tests {
         })
         .unwrap_err();
         // Resumed: still USDT.
-        let resumed = prepare(&Start::Resume, &root).unwrap();
+        let resumed = prepare(&Start::Resume { config: None }, &root).unwrap();
         assert_eq!(resumed.token(), Token::Usdt);
         // The same command again carries on.
         assert_eq!(
@@ -1269,7 +1287,12 @@ mod tests {
             r#"{"schema":1,"role":"all","network":"sepolia","config":null,"done":["download"]}"#,
         )
         .unwrap();
-        assert_eq!(prepare(&Start::Resume, &root).unwrap().token(), Token::Usdc);
+        assert_eq!(
+            prepare(&Start::Resume { config: None }, &root)
+                .unwrap()
+                .token(),
+            Token::Usdc
+        );
         assert!(prepare(&fresh_in(Token::Usdc), &root).is_ok());
         let e = prepare(&fresh_in(Token::Usdt), &root).unwrap_err();
         assert!(e.contains("takes payment in USDC"), "{e}");
@@ -1313,7 +1336,7 @@ mod tests {
         let path = root.path(paths::STATE);
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, text.replace("\"sepolia\"", "\"op-mainnet\"")).unwrap();
-        let e = prepare(&Start::Resume, &root).unwrap_err();
+        let e = prepare(&Start::Resume { config: None }, &root).unwrap_err();
         assert!(
             e.contains("local builds of sulam-node on op-mainnet"),
             "{e}"
@@ -1399,7 +1422,7 @@ mod tests {
 
         // A config file that has since gone is an error, not a silent default.
         std::fs::remove_file(&cfg).unwrap();
-        let state = prepare(&Start::Resume, &root).unwrap();
+        let state = prepare(&Start::Resume { config: None }, &root).unwrap();
         let e = run(state, &root, &mut DryRun, no_reapply, |_, _| Ok(())).unwrap_err();
         assert!(e.contains("cannot read"), "{e}");
     }

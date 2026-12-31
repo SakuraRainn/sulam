@@ -18,6 +18,7 @@ mod runner;
 mod secret;
 mod seller;
 mod service;
+mod settings;
 mod site;
 mod state;
 mod system;
@@ -41,8 +42,9 @@ Usage:
                 [--token usdc|usdt] [--config sulam.toml] [--join <token>]
                 [--binaries <dir> | --from-release] [--record <file>]
                 [--no-record-check] [--unattended]
-  sulam install --resume [--join <token>] [--binaries <dir> | --from-release]
-                [--record <file>] [--no-record-check] [--unattended]
+  sulam install --resume [--config sulam.toml] [--join <token>]
+                [--binaries <dir> | --from-release] [--record <file>]
+                [--no-record-check] [--unattended]
   sudo sulam hand-back
   sulam ip-check [--ip <addr>] [--databases] [--config sulam.toml]
   sulam plan list
@@ -60,6 +62,8 @@ install    Runs preflight, then sets up Sulam (docs/design/installer.md).
              usdt. One install takes one token; it cannot change later.
            --config answers the installer's questions from a file.
            --resume continues a failed install from the step that failed.
+             It reads the recorded --config file again. --config is only for
+             an install that has none yet.
            --binaries takes Sulam's own programs (sulam-control,
              sulam-node) from a folder of builds made from source,
              instead of a pinned release. Sepolia only.
@@ -151,8 +155,8 @@ enum Cmd {
 }
 
 /// The one mistake answered with the right command instead of the usage.
-const RESUME_ALONE: &str = "--resume uses the role, network, token and config of the first run. \
-     Leave out --role, --network, --token and --config.";
+const RESUME_ALONE: &str = "--resume uses the role, network and token of the first run. \
+     Leave out --role, --network and --token.";
 
 fn parse(args: &[String]) -> Result<Cmd, String> {
     let Some((cmd, rest)) = args.split_first() else {
@@ -301,8 +305,13 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
             })
         }
         "install" if resume => {
-            if role.is_some() || network.is_some() || token.is_some() || config.is_some() {
-                let mut run = again::resume(&again::program(), binaries.as_deref(), &record);
+            if role.is_some() || network.is_some() || token.is_some() {
+                let mut run = again::resume(
+                    &again::program(),
+                    config.as_deref(),
+                    binaries.as_deref(),
+                    &record,
+                );
                 for (given, option) in [
                     (from_release, " --from-release"),
                     (join.is_some(), " --join <token>"),
@@ -315,7 +324,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                 return Err(format!("{RESUME_ALONE} Run:\n  {run}"));
             }
             Ok(Cmd::Install {
-                start: Start::Resume,
+                start: Start::Resume { config },
                 join,
                 binaries,
                 from_release,
@@ -580,7 +589,7 @@ fn install(
     if join.is_some() && role != Role::Node {
         return Err("--join is only for --role node".into());
     }
-    if let (Start::Resume, Some(next)) = (start, state.next_step()) {
+    if let (Start::Resume { .. }, Some(next)) = (start, state.next_step()) {
         sulam_core::outln!("Resuming the install (role {}) at {next}.", role.name());
     }
     let config = config::Config::load(state.config.as_deref())?;
@@ -757,7 +766,11 @@ mod tests {
             p("install --role node --resume --join secret").unwrap_err(),
             format!("{RESUME_ALONE} Run:\n  sudo sulam install --resume --join <token>")
         );
-        assert!(p("install --resume --config x.toml").is_err());
+        assert_eq!(
+            p("install --resume --config x.toml --role all").unwrap_err(),
+            format!("{RESUME_ALONE} Run:\n  sudo sulam install --resume --config x.toml")
+        );
+        assert!(!RESUME_ALONE.contains("--config"));
         assert!(p("install --resume --token usdt").is_err());
         assert!(p("preflight --token usdt").is_err());
         assert!(p("ip-check --token usdt").is_err());
@@ -836,7 +849,7 @@ mod tests {
         );
         assert_eq!(
             p("install --resume --no-record-check --record /root/sulam-releases.zkit"),
-            want(Start::Resume)
+            want(Start::Resume { config: None })
         );
         assert_eq!(
             p("install --role all --record"),
@@ -872,7 +885,7 @@ mod tests {
         assert_eq!(
             p("install --resume --binaries b"),
             Ok(Cmd::Install {
-                start: Start::Resume,
+                start: Start::Resume { config: None },
                 join: None,
                 binaries: Some("b".into()),
                 from_release: false,
@@ -903,7 +916,7 @@ mod tests {
         assert_eq!(
             p("install --resume --from-release"),
             Ok(Cmd::Install {
-                start: Start::Resume,
+                start: Start::Resume { config: None },
                 join: None,
                 binaries: None,
                 from_release: true,
@@ -1055,7 +1068,7 @@ mod tests {
         assert_eq!(
             p("install --resume --unattended"),
             Ok(Cmd::Install {
-                start: Start::Resume,
+                start: Start::Resume { config: None },
                 join: None,
                 binaries: None,
                 from_release: false,
@@ -1095,7 +1108,7 @@ mod tests {
         assert_eq!(
             p("install --resume"),
             Ok(Cmd::Install {
-                start: Start::Resume,
+                start: Start::Resume { config: None },
                 join: None,
                 binaries: None,
                 from_release: false,
@@ -1106,8 +1119,21 @@ mod tests {
         assert_eq!(
             p("install --resume --join abc"),
             Ok(Cmd::Install {
-                start: Start::Resume,
+                start: Start::Resume { config: None },
                 join: Some("abc".into()),
+                binaries: None,
+                from_release: false,
+                record: Default::default(),
+                unattended: false
+            })
+        );
+        assert_eq!(
+            p("install --resume --config s.toml"),
+            Ok(Cmd::Install {
+                start: Start::Resume {
+                    config: Some("s.toml".into())
+                },
+                join: None,
                 binaries: None,
                 from_release: false,
                 record: Default::default(),
