@@ -15,6 +15,8 @@
 #   leaves its own root untouched. The first that exists of:
 #     <verb>@send.<n>.json, <verb>@send.json   (only with `--send true`)
 #     <verb>.<n>.json, <verb>.json             (<n>: this verb's call count)
+#   (a refusal that keeps its members, as Eravon 0.1.7 answers a send that
+#   left something undone: `eravon::testing::undone`)
 #   with the exit code from the same name's .exit (default 0). None: misuse.
 # - Every call is appended to $HOME/eravon/fake/calls.log, secret files shown
 #   as `<file>`; the environment of the last call is in env.log there. The

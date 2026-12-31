@@ -2,6 +2,7 @@
 // Chinese terms follow PROPOSAL.zh.md: 机场, 判官, 行会, 等级, 自称, 经证明.
 // No judge or guild is ever called recommended, official or Sulam's.
 
+import type { Standard } from './chains.ts';
 import type { Item, OrderRow, Report, Verdict } from './types.ts';
 
 export type Lang = 'en' | 'zh';
@@ -20,7 +21,11 @@ export const W = {
   },
   service: { en: 'Service', zh: '机场' },
   chain: { en: 'Chain', zh: '链' },
-  seller: { en: 'Seller key', zh: '卖家密钥' },
+  seller: { en: 'Seller’s public address', zh: '卖家公开地址' },
+  sellerHint: {
+    en: 'Starts with 0x, 42 characters. Never enter a private key or recovery words here.',
+    zh: '以 0x 开头，共 42 个字符。不要在这里输入私钥或助记词。',
+  },
   link: { en: 'or an Eravon payment link', zh: '或一个 Eravon 付款链接' },
   fromBlock: { en: 'Start block (optional)', zh: '起始区块（可选）' },
   endpoints: { en: 'Chain endpoints, one per line', zh: '链节点，每行一个' },
@@ -37,8 +42,8 @@ export const W = {
     zh: '浏览器发送的请求头：User-Agent、Accept-Language，以及表明请求来自本页的 Origin；',
   },
   learn3: {
-    en: 'the seller key and split addresses in the queries, so it can link your IP to an interest in this service. In some countries, interest in a proxy service is itself sensitive;',
-    zh: '查询中的卖家密钥和分账合约地址，因此它能把你的 IP 与对这个机场的兴趣联系起来。在有些国家，对代理服务感兴趣本身就是敏感的；',
+    en: 'the seller’s public address and split addresses in the queries, so it can link your IP to an interest in this service. In some countries, interest in a proxy service is itself sensitive;',
+    zh: '查询中的卖家公开地址和分账合约地址，因此它能把你的 IP 与对这个机场的兴趣联系起来。在有些国家，对代理服务感兴趣本身就是敏感的；',
   },
   learn4: {
     en: 'whatever it keeps of that. Each provider has its own logging policy, which Sulam does not control.',
@@ -85,6 +90,9 @@ export const W = {
   delivered: { en: 'delivered', zh: '交付' },
   endedAt: { en: 'ended', zh: '结束' },
   paidToSplit: { en: 'paid to the split', zh: '付给分账合约' },
+  standardCurrent: { en: 'on the current Eravon contract', zh: '在现行的 Eravon 合约上' },
+  standardEarlier: { en: 'on an earlier Eravon contract, which takes no new orders', zh: '在旧版 Eravon 合约上，该合约不再接受新订单' },
+  standardTrial: { en: 'on Eravon’s trial contract', zh: '在 Eravon 的试用合约上' },
   judge: { en: 'judge', zh: '判官' },
   guild: { en: 'guild', zh: '行会' },
   copy: { en: 'full address', zh: '完整地址' },
@@ -125,6 +133,13 @@ export const W = {
 } satisfies Words;
 
 export type Key = keyof typeof W;
+
+/** The words for the Eravon contract an order is on. */
+export const STANDARD: Readonly<Record<Standard, Key>> = {
+  current: 'standardCurrent',
+  earlier: 'standardEarlier',
+  trial: 'standardTrial',
+};
 
 export function t(lang: Lang, key: Key): string {
   return W[key][lang];
@@ -281,6 +296,7 @@ export function reportText(lang: Lang, r: Report): string {
     L.push(`  ${o.number}  ${o.order}`);
     L.push(`    ${money(o.amount, o.tokenSymbol)}${o.goods ? ` · ${o.goods}` : ''}`);
     L.push(`    ${stateText(lang, o)}`);
+    L.push(`    ${t(lang, STANDARD[o.standard])}`);
     L.push(`    ${t(lang, 'opened')} ${date(lang, o.openedAt)} · ${t(lang, 'delivered')} ${date(lang, o.deliveredAt)} · ${t(lang, 'endedAt')} ${date(lang, o.endedAt)}`);
     L.push(`    ${t(lang, 'paidToSplit')} ${money(o.paidToSplit, o.tokenSymbol)}`);
     if (o.judge) L.push(`    ${t(lang, 'judge')} ${o.judge}`);

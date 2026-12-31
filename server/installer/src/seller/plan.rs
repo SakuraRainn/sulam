@@ -115,6 +115,14 @@ use super::{Session, chain, confirm_send, gas, nodes_of, open, said};
 /// The confirmation (refund) window: 3 days (G5).
 pub(crate) const CONFIRM_DAYS: u32 = 3;
 
+/// The most a buyer can buy in one payment (`--max-count`, since Eravon
+/// 0.1.6): one, because a Sulam checkout takes one order
+/// (docs/design/checkout.md#several-orders-in-one-payment). It is kept on
+/// the seller's machine and rides on the links Eravon gives out, not in the
+/// signed terms, so the shop's own pay link says it too, and a receipt with
+/// several orders is still refused.
+pub(super) const MAX_COUNT: &str = "1";
+
 /// Refund levels: the buyer's share at each level a judge can rule. 0% and
 /// 100% are G5 (mechanisms.md, "Refund levels: 0% … 100%"); the steps in
 /// between let a judge rule on a partly delivered plan.
@@ -146,7 +154,7 @@ pub fn run(ctx: &mut Ctx) -> Result<(), String> {
     publish_plans(ctx, false, INSTALL_AGAIN)
 }
 
-/// The plans of `sulam hand-back` (its step 7): those of sulam.toml not
+/// The plans of `sulam hand-back` (its step 8): those of sulam.toml not
 /// published yet, each after its own yes on the terminal, whatever
 /// `install.confirm_transactions` says. Each is recorded as soon as it is
 /// published, so a rerun does not publish it again.
@@ -183,12 +191,17 @@ fn publish_plans(ctx: &mut Ctx, always_ask: bool, again: &str) -> Result<(), Str
             ));
         }
     }
+    super::resign::sign_again(ctx, always_ask, again)?;
     // Order limits asked for a published plan: changed, or said why not.
+    // Not for one that still waits: its product may read as taken down.
     let mut limits = None;
     for p in &plans {
         let Some(rec) = ctx.state.seller.published(&p.id).cloned() else {
             continue;
         };
+        if ctx.state.stale(&rec) {
+            continue;
+        }
         if let Some(n) = limit_change(&rec, p) {
             if limits.is_none() {
                 limits = Some(open(ctx)?);
@@ -218,7 +231,7 @@ fn publish_plans(ctx: &mut Ctx, always_ask: bool, again: &str) -> Result<(), Str
         .seller
         .plans
         .iter()
-        .any(|p| p.open_window_secs.is_none());
+        .any(|p| p.open_window_secs.is_none() && !ctx.state.stale(p));
     if new.is_empty() && !unread {
         sulam_core::outln!("  Every plan in sulam.toml is published already.");
         return Ok(());
@@ -343,6 +356,7 @@ fn set_limit(ctx: &mut Ctx, s: &Session, rec: &PublishedPlan, limit: u64) -> Res
                 rec.id
             );
             ctx.state.seller.plans[i].revoked = true;
+            ctx.state.seller.offers_ended(crate::eravon::now());
             ctx.save()
         }
         (Some("left"), Some(n)) => {
@@ -420,7 +434,7 @@ fn read_windows(ctx: &mut Ctx, s: &Session, windows: &mut Windows) -> Result<(),
     let in_file: Vec<String> = ctx.config.plans().into_iter().map(|p| p.id).collect();
     for i in 0..ctx.state.seller.plans.len() {
         let rec = ctx.state.seller.plans[i].clone();
-        if rec.open_window_secs.is_some() {
+        if rec.open_window_secs.is_some() || ctx.state.stale(&rec) {
             continue;
         }
         match read_window(ctx, s, windows, &rec.id) {
@@ -478,6 +492,13 @@ fn expired_note(id: &str) {
     sulam_core::outln!("  Plan {id}: its offer has expired, so no new order can be paid for it.");
 }
 
+/// A published offer, as [`Windows::offer`] read it.
+pub(super) struct Offer {
+    pub link: String,
+    pub terms_hash: String,
+    pub found: Found,
+}
+
 /// What a read of a published offer found.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Found {
@@ -501,7 +522,27 @@ impl Windows {
     /// The open window of `rec`'s published offer, and whether the offer
     /// has expired.
     fn read(&mut self, ctx: &Ctx, s: &Session, rec: &PublishedPlan) -> Result<Found, String> {
-        if rec.link.is_empty() {
+        let (out, now) = self.open(ctx, s, &rec.link)?;
+        found_in(&out, &rec.terms_hash, now)
+    }
+
+    /// The offer `link` leads to, whatever its terms.
+    pub(super) fn offer(&mut self, ctx: &Ctx, s: &Session, link: &str) -> Result<Offer, String> {
+        let (out, now) = self.open(ctx, s, link)?;
+        let terms_hash = str_of(&out, "termsHash").to_string();
+        if terms_hash.is_empty() {
+            return Err("buyer-open: no termsHash in its answer".into());
+        }
+        Ok(Offer {
+            link: link.into(),
+            found: found_in(&out, &terms_hash, now)?,
+            terms_hash,
+        })
+    }
+
+    /// What `buyer-open` answers for `link`, and the `--now` it was given.
+    fn open(&mut self, ctx: &Ctx, s: &Session, link: &str) -> Result<(Value, u64), String> {
+        if link.is_empty() {
             return Err("no payment link recorded".into());
         }
         if self.table.is_none() {
@@ -522,22 +563,18 @@ impl Windows {
             .with_data(scratch.path().to_path_buf())
             .call_at(
                 "buyer-open",
-                &[
-                    ("--link", &rec.link),
-                    ("--chain", &chain),
-                    ("--table", &path),
-                ],
+                &[("--link", link), ("--chain", &chain), ("--table", &path)],
                 None,
                 now,
             )
             .map_err(|e| said("buyer-open", &e))?;
-        found_in(&out, &rec.terms_hash, now)
+        Ok((out, now))
     }
 }
 
 /// The endpoint table file for `buyer-open`: the nodes `seller-chain-list`
 /// lists for the install's chain.
-fn table(ctx: &Ctx, s: &Session) -> Result<SecretFile, String> {
+pub(crate) fn table(ctx: &Ctx, s: &Session) -> Result<SecretFile, String> {
     let network = ctx.state.network();
     let listed = s
         .call("seller-chain-list", &[])
@@ -756,11 +793,15 @@ pub(crate) fn publish(
     let out = s
         .call(
             "seller-product-publish",
-            &[("--id", &id), ("--send", "true")],
+            &[
+                ("--id", &id),
+                ("--max-count", MAX_COUNT),
+                ("--send", "true"),
+            ],
         )
         .map_err(|e| {
             let mut m = said("seller-product-publish", &e);
-            if matches!(e, Fail::Refused { exit: 1, .. }) {
+            if matches!(e, Fail::Refused { exit: 1, .. }) && !e.unkept() {
                 m.push_str(&format!(
                     "; nothing was posted and the draft is kept; {again} tries again"
                 ));
@@ -786,8 +827,14 @@ pub(crate) fn publish(
         open_window_secs: None,
         expiry: None,
         revoked: false,
+        contract: ctx.state.contract().map(String::from),
+        key: ctx.state.seller.address.clone(),
+        earlier: vec![],
     };
     ctx.state.seller.plans.push(rec.clone());
+    if let Some(d) = deposit_of(&out, super::token_address(ctx)) {
+        ctx.state.seller.deposits.insert(p.id.clone(), d);
+    }
     ctx.state.seller.drafts.remove(&p.id);
     ctx.save()?;
     // Recorded as published first: a failed read is retried on the next
@@ -807,6 +854,19 @@ pub(crate) fn publish(
         expired_note(&p.id);
     }
     Ok(())
+}
+
+/// The largest deposit among the plan's judges in `token`, from the `fees`
+/// of a `seller-product-publish` answer: one row per judge and token, with
+/// `deposit` in the token's smallest units, or `why` when Eravon could not
+/// price it (v0.1.5 crates/eravon-cli/src/seller/goods.rs `fee_out`).
+pub(super) fn deposit_of(out: &Value, token: &str) -> Option<u64> {
+    out["fees"]
+        .as_array()?
+        .iter()
+        .filter(|f| str_of(f, "token").eq_ignore_ascii_case(token))
+        .filter_map(|f| str_of(f, "deposit").parse().ok())
+        .max()
 }
 
 /// Shows plan `p` as it will be published (Eravon product `product`, when
@@ -844,8 +904,19 @@ pub(crate) fn show(ctx: &Ctx, p: &Plan, product: Option<&str>) {
     }
 }
 
-/// Saves the plan's draft; answers the product id.
+/// Saves the plan's draft as a new product; answers the product id.
 fn save(ctx: &Ctx, s: &Session, p: &Plan) -> Result<String, String> {
+    save_as(ctx, s, p, None)
+}
+
+/// Saves the plan's draft, with the judges of now, on the product `id` it
+/// already has. Eravon then has shown the fees a publish needs to match
+/// (v0.1.7 crates/eravon-goods/src/goods/save.rs `publish_recorded`).
+pub(super) fn save_again(ctx: &Ctx, s: &Session, p: &Plan, id: &str) -> Result<(), String> {
+    save_as(ctx, s, p, Some(id)).map(drop)
+}
+
+fn save_as(ctx: &Ctx, s: &Session, p: &Plan, product: Option<&str>) -> Result<String, String> {
     // The judges read and the draft saved from them, as one sequence.
     let _held = s.hold()?;
     let listed = s
@@ -859,12 +930,16 @@ fn save(ctx: &Ctx, s: &Session, p: &Plan) -> Result<String, String> {
     let draft = draft(p, domain, &cands, super::token_address(ctx));
     let file = s.dir.write("draft.json", &draft.to_string())?;
     let path = file.path().to_string_lossy().into_owned();
-    let out = s
-        .call(
-            "seller-product-new",
-            &[("--draft-file", &path), ("--chain", &chain(ctx))],
-        )
-        .map_err(|e| said("seller-product-new", &e))?;
+    let on = chain(ctx);
+    let mut args = vec![("--draft-file", path.as_str()), ("--chain", on.as_str())];
+    let verb = match product {
+        None => "seller-product-new",
+        Some(id) => {
+            args.extend([("--id", id), ("--max-count", MAX_COUNT)]);
+            "seller-product-save"
+        }
+    };
+    let out = s.call(verb, &args).map_err(|e| said(verb, &e))?;
     let missing = out.get("missing").cloned().unwrap_or(Value::Null);
     let has_missing = match &missing {
         Value::Array(a) => !a.is_empty(),
@@ -872,13 +947,11 @@ fn save(ctx: &Ctx, s: &Session, p: &Plan) -> Result<String, String> {
         _ => false,
     };
     if has_missing {
-        return Err(format!(
-            "seller-product-new: the plan is incomplete: {missing}"
-        ));
+        return Err(format!("{verb}: the plan is incomplete: {missing}"));
     }
     let id = str_of(&out, "id");
     if id.is_empty() {
-        return Err("seller-product-new: no id in its answer".into());
+        return Err(format!("{verb}: no id in its answer"));
     }
     Ok(id.into())
 }
@@ -1113,6 +1186,31 @@ price = "5"
         answers_for(w, 2);
     }
 
+    /// The largest priced deposit in the shop's token, whatever else the
+    /// answer holds.
+    #[test]
+    fn the_largest_deposit_of_the_plans_judges_is_recorded() {
+        let w = World::new("plan-deposit", true);
+        answers(&w);
+        let token = sulam_core::Token::Usdc.address(sulam_core::Network::Sepolia);
+        w.fake.answer(
+            "seller-product-publish@send.1",
+            &serde_json::json!({"ok": true, "sent": true, "link": "eravon://open?e=L1",
+            "termsHash": "0x01", "fees": [
+                {"candidate": "0xa", "token": token.to_lowercase(), "deposit": "50000"},
+                {"candidate": "0xb", "token": token, "deposit": "70000"},
+                {"candidate": "0xc", "token": "0xother", "deposit": "90000"},
+                {"candidate": "0xd", "token": token, "why": {"name": "E_X"}},
+            ]})
+            .to_string(),
+            0,
+        );
+        let (res, state, _) = run_on(&w, w.state(true), ONE_PLAN, &["yes"]);
+        res.unwrap();
+        assert_eq!(state.seller.deposits.get("p100"), Some(&70_000));
+        assert_eq!(state.seller.largest_deposit(), Some(70_000));
+    }
+
     #[test]
     fn saves_asks_and_publishes() {
         let w = World::new("plan", true);
@@ -1136,7 +1234,7 @@ price = "5"
         let calls = w.fake.calls();
         assert!(calls[1].contains("--draft-file"));
         assert!(calls[1].contains("--chain 11155111"));
-        assert!(calls[2].contains("--id pd1 --send true"));
+        assert!(calls[2].contains("--id pd1 --max-count 1 --send true"));
         // Then the published offer's open window is read and recorded.
         assert!(calls[3].starts_with("seller-chain-list "), "{calls:?}");
         assert!(calls[4].starts_with("buyer-open "), "{calls:?}");
@@ -1196,6 +1294,10 @@ price = "5"
         assert!(e.contains("you said no to: Publish plan p1"), "{e}");
         assert!(ctx.state.seller.plans_wait);
         assert_eq!(count(&w, "seller-product-publish"), 1);
+        // One order per payment.
+        assert!(w.fake.calls().iter().any(|c| {
+            c.starts_with("seller-product-publish") && c.contains("--max-count 1 --send true")
+        }));
         // The rerun publishes only p1.
         let term = Scripted::new(&["yes"]);
         let seen: Rc<RefCell<Seen>> = term.seen.clone();
@@ -1235,6 +1337,9 @@ price = "5"
             open_window_secs: None,
             expiry: None,
             revoked: false,
+            contract: None,
+            key: None,
+            earlier: vec![],
         }
     }
 
@@ -1755,7 +1860,7 @@ price = "5"
             w.fake
                 .calls()
                 .iter()
-                .any(|c| c.contains("--id pd1 --send true"))
+                .any(|c| c.contains("--id pd1 --max-count 1 --send true"))
         );
         let ids: Vec<_> = state.seller.plans.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, ["p100", "p1"]);

@@ -537,6 +537,7 @@ impl Env {
                 open_window_secs: None,
                 expiry: None,
                 order_limit: None,
+                deposit: None,
             }],
             eravon: EravonConfig {
                 bin: fake_bin(),
@@ -698,6 +699,27 @@ pub fn watch_answer(state: &str, sent: &str) -> Value {
            "deployTx": if state == "deployed" { "0xd0" } else { "" }, "expireTx": "", "gap": "", "gapNote": "",
            "id": ORDER_ID, "instance": INSTANCE, "need": "5000000", "note": "", "notice": "",
            "say": "", "state": state, "verdict": "ok", "sent": sent, "txs": []})
+}
+
+/// A refusal of Eravon 0.1.7 that keeps its members (v0.1.7 crates/
+/// eravon-cli/src/answer.rs `undone`): `v` with `ok` false and the name as
+/// `downToken`.
+pub fn undone_answer(mut v: Value, down: &str, detail: &str) -> Value {
+    v["ok"] = json!(false);
+    v["reason"] = json!("E_V_DOWN");
+    v["layer"] = json!("S4");
+    v["downToken"] = json!(down);
+    v["detail"] = json!(detail);
+    v
+}
+
+/// `E_LOCAL_AFTER_SEND`: `tx` landed and Eravon could not keep its record.
+pub fn unkept_answer(tx: &str) -> Value {
+    undone_answer(
+        json!({}),
+        "E_LOCAL_AFTER_SEND",
+        &format!("{tx} landed; not kept here (E_STORE_IO:disk full), do not send it again"),
+    )
 }
 
 pub fn sent_answer(action: &str, tx: &str) -> Value {

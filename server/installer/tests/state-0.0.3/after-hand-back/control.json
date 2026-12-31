@@ -1,0 +1,47 @@
+{
+  "admin_socket": "/var/lib/sulam/control/admin/control.sock",
+  "chain_id": 11155111,
+  "eravon": {
+    "bin": "/opt/sulam/bin/eravon",
+    "data": "/var/lib/sulam/eravon/eravon",
+    "helper_socket": "/run/sulam-eravon/eravon.sock",
+    "passcode_file": "/etc/sulam/control/eravon.pass",
+    "send": false,
+    "timeout_secs": 300
+  },
+  "mgmt_addr": "127.0.0.1:9443",
+  "mgmt_listen": "127.0.0.1:9443",
+  "name": null,
+  "payout": null,
+  "pki_dir": "/var/lib/sulam/control/pki",
+  "plans": [
+    {
+      "bytes": 107374182400,
+      "days": 30,
+      "expiry": 4000000000,
+      "for_sale": true,
+      "id": "p100",
+      "link": "eravon://open?e=L1",
+      "open_window_secs": 172800,
+      "order_limit": 50,
+      "price": "5 USDC",
+      "terms_hashes": [
+        "0x01"
+      ],
+      "title": "100 GB / 30 days"
+    }
+  ],
+  "public_url": "https://vpn.example.org:8443",
+  "rpc_urls": [
+    "https://rpc.example.org"
+  ],
+  "sanctions_list": "/var/lib/sulam/control/sanctions.txt",
+  "state_dir": "/var/lib/sulam/control",
+  "token": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+  "token_symbol": "USDC",
+  "web_listen": "0.0.0.0:8443",
+  "web_tls": {
+    "cert": "/etc/sulam/tls/fullchain.pem",
+    "key": "/etc/sulam/tls/key.pem"
+  }
+}

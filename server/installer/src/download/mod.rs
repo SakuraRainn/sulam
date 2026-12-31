@@ -28,6 +28,7 @@
 
 mod deb;
 mod fetch;
+mod judges_first;
 mod local;
 mod pins;
 mod record;
@@ -47,8 +48,8 @@ pub use fetch::{sha256, sha256_file};
 pub use local::{SEPOLIA_ONLY, check_state as check_local_builds};
 pub use pins::programs;
 use pins::{Arch, Kind, Pin, Pins, RELEASE_PINS};
-pub use record::RecordOpts;
 use record::{Live, Lookup, Query, Release, ReleaseRecord, ZikaronRecord};
+pub use record::{RecordOpts, SITE};
 
 use crate::fsutil;
 use crate::install::Ctx;
@@ -352,7 +353,8 @@ fn fetch_all<'p>(
     Ok(fetched)
 }
 
-/// A newer Eravon upgrades an existing seller home for good: asked and
+/// A newer Eravon upgrades an existing seller home for good: the plans'
+/// judges are checked on its contract (judges_first.rs), then it is asked and
 /// backed up (upgrade.rs) once every download is verified, before any
 /// program is replaced. Without the yes the run stops; the verified
 /// downloads are kept, so `--resume` does not fetch them again.
@@ -361,10 +363,25 @@ fn agree_upgrade(ctx: &mut Ctx, fetched: &[Fetched]) -> Result<(), String> {
         if f.pin.name == "eravon"
             && let Some(from) = upgrade::needed(ctx, &f.pin.version)
         {
+            upgrade::after_hand_back(ctx, &f.pin.version)?;
+            let data =
+                fs::read(&f.verified).map_err(|e| format!("{}: {e}", f.verified.display()))?;
+            let program = program_bytes(f.pin, &data)?;
+            judges_first::check(ctx, &from, &f.pin.version, &program)?;
             upgrade::agree_and_back_up(ctx, &from, &f.pin.version, unix_now())?;
         }
     }
     Ok(())
+}
+
+/// Whether this release's Eravon may be installed now, as far as a
+/// hand-back under way goes (upgrade.rs `after_hand_back`): asked before a
+/// run records anything.
+pub fn hand_back_first(ctx: &Ctx) -> Result<(), String> {
+    match Pins::parse(RELEASE_PINS)?.version_of("eravon") {
+        Some(to) => upgrade::after_hand_back(ctx, to),
+        None => Ok(()),
+    }
 }
 
 /// Puts each fetched download in place: its data files, then the program.

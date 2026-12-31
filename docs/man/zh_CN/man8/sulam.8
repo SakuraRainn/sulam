@@ -6,7 +6,7 @@ sulam \- 安装 Sulam 和管理套餐
 .nf
 sulam preflight [\-\-role all|control|node]
 sulam install \-\-role ROLE [OPTIONS]
-sulam install \-\-resume [\-\-join \-] [\-\-binaries DIR | \-\-from\-release] [\-\-record FILE] [\-\-no\-record\-check] [\-\-unattended]
+sulam install \-\-resume [\-\-config FILE] [\-\-join \-] [\-\-binaries DIR | \-\-from\-release] [\-\-record FILE] [\-\-no\-record\-check] [\-\-unattended]
 sulam hand\-back
 sulam ip\-check [\-\-ip ADDRESS] [\-\-databases] [\-\-config FILE]
 sulam plan list | add OPTIONS | retire ID [\-\-last]
@@ -82,6 +82,8 @@ Sepolia 允许共用一个 IP。
 沿用已记录的角色、网络、收款代币和配置。
 .br
 无需再传这些选项。
+.br
+只有还没有配置文件的安装可以在此加上 \-\-config FILE；此后一直使用该路径。
 .br
 已完成的安装也可借此更新系统文件。
 .IP

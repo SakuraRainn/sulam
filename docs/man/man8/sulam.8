@@ -6,7 +6,7 @@ sulam \- Install Sulam and manage plans
 .nf
 sulam preflight [\-\-role all|control|node]
 sulam install \-\-role ROLE [OPTIONS]
-sulam install \-\-resume [\-\-join \-] [\-\-binaries DIR | \-\-from\-release] [\-\-record FILE] [\-\-no\-record\-check] [\-\-unattended]
+sulam install \-\-resume [\-\-config FILE] [\-\-join \-] [\-\-binaries DIR | \-\-from\-release] [\-\-record FILE] [\-\-no\-record\-check] [\-\-unattended]
 sulam hand\-back
 sulam ip\-check [\-\-ip ADDRESS] [\-\-databases] [\-\-config FILE]
 sulam plan list | add OPTIONS | retire ID [\-\-last]
@@ -45,7 +45,7 @@ Step 1 checks the release against its record in Zikaron. Read the release ledger
 Off Sepolia, install even when the release record cannot be read. Only the pins built into the installer are then checked; the run and step 11 say so. A withdrawn release is never installed.
 .TP
 .B \-\-resume
-Reuse the recorded role, network, token choice and configuration. Omit these options. A completed install can also refresh system files.
+Reuse the recorded role, network, token choice and configuration. Omit these options. Only an install that has no configuration file yet takes \-\-config FILE here; from then on it keeps that path. A completed install can also refresh system files.
 .IP
 Each run reads sulam.toml again. If a setting that step 10 writes has changed since step 10 last ran, the installer names the table and runs steps 10 and 11 again. Step 10 sends no transaction then, and leaves sending on or off as the operator set it. Changed plans follow their own rule: a published plan cannot change, so it needs a new ID. A changed [[judges]] list is applied: a new judge or guild is added and checked, and one taken out is removed, unless a plan on sale names it. Plans on sale keep the judges they were signed with.
 .IP

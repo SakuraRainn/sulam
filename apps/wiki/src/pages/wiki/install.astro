@@ -40,6 +40,7 @@ const resume = `sudo sulam install --resume --record ${record}`;
     { id: 'node', label: 'Add server B as a node' },
     { id: 'one', label: 'One server instead' },
     { id: 'payout', label: 'Fund the payout key' },
+    { id: 'hand-back', label: 'Hand the shop back' },
     { id: 'check', label: 'Check that it works' },
     { id: 'daily', label: 'Day-to-day commands' },
     { id: 'trouble', label: 'When something goes wrong' },
@@ -560,7 +561,8 @@ rpc_urls = [
         <li>
           <strong>Foundry’s cast.</strong> If you have <code>cast</code>, run
           the command step 6 printed. It asks for the private key, so the key
-          is not on the command line or in your shell history.
+          is not on the command line or in your shell history. Run it in a
+          terminal of your own: it waits for you to type the key.
         </li>
       </ul>
       <p>
@@ -681,8 +683,9 @@ sudo sulam install --role node --network sepolia --join - --config ~/sulam.toml 
       server that faces the internet never holds the key and cannot read it.
     </li>
     <li>
-      Send a little Sepolia ETH to the payout key’s address, for gas. It
-      never needs anything else: the split pays only its fixed recipients,
+      Send a little Sepolia ETH to the payout key’s address, for gas; 0.005
+      is plenty for a test. With <code>--unattended</code>, step 6 stops until
+      some is there; send it, then run the resume command. It never needs anything else: the split pays only its fixed recipients,
       so this key cannot move the revenue anywhere else.
     </li>
     <li>
@@ -701,6 +704,53 @@ sudo sulam install --role node --network sepolia --join - --config ~/sulam.toml 
       receipt paste until it is the split again. Orders already made go on.
     </li>
   </ul>
+
+  <h2 id="hand-back">Hand the shop back</h2>
+  <p>
+    Only for an install made with <code>--unattended</code>, where a script
+    or an AI agent had root. Such a shop stays closed, with no plan for sale,
+    until you take it back. Whoever had root could read the seller key, so do
+    this as soon as the install ends.
+  </p>
+  <p>
+    <strong>Release {RELEASE.version} has a fault here.</strong> After a hand-back,
+    buyers cannot pay: the new seller key has no deposit allowance. It is
+    fixed in the next release. Until then, install without{' '}
+    <code>--unattended</code>, and do not run a hand-back on a shop that
+    already sells.
+  </p>
+  <p>In your own SSH session on server A, run:</p>
+  <div class="cmd">
+    <code>sudo sulam hand-back</code>
+  </div>
+  <p>
+    Have paper ready. It asks before each transaction and waits for your
+    answer. It:
+  </p>
+  <ol>
+    <li>
+      lists the SSH keys that can log in, asks which to remove, and has you
+      set a new root password;
+    </li>
+    <li>
+      makes a new seller key, shows its 12 new recovery words once and asks
+      for three of them back;
+    </li>
+    <li>
+      moves the token and ETH to the new key, and sets the split as its
+      payout address again;
+    </li>
+    <li>
+      sets a new vault passcode and deletes the old words’ file,{' '}
+      <code>/root/sulam-recovery-words.txt</code>;
+    </li>
+    <li>publishes your plans under the new key and opens the shop.</li>
+  </ol>
+  <p>
+    If it stops, fix the cause and run it again; it continues where it
+    stopped. The control server is off meanwhile, so finish it in one go. The
+    old 12 words are then worthless: keep only the new ones.
+  </p>
 
   <h2 id="check">Check that it works</h2>
   <p>
@@ -762,7 +812,8 @@ pnpm install
 node apps/check/src/cli.ts --chain sepolia --link "$LINK"`}</code>
   </div>
   <p>
-    Add <code>--lang zh</code> for Chinese. It exits 0 when every check is
+    It can take a few minutes and prints nothing until it is done. Add{' '}
+    <code>--lang zh</code> for Chinese. It exits 0 when every check is
     met, 1 when one is not, and 2 when it could not check. On Sepolia it
     compares against values built into sulam-check and says so; it does not
     read the release record. <strong>L1.2</strong> checks that the

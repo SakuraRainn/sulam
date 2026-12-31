@@ -64,7 +64,7 @@ Each step is recorded in the install state, so a cut-off run continues where it 
 
 An unattended install publishes no plan. Step 9 records that publishing waits for the hand-back and says so: "Plans are published at hand-back, under the new key." Step 10 writes the control config with no plan for sale, and the shop says it is not open yet. `sulam plan add` and `retire` refuse until the hand-back is done. If `sulam.toml` lists no plan, step 9 also says so in one line, without asking: Sulam has no default plan, and the hand-back stops at this step until `[[plans]]` is added.
 
-The hand-back publishes the plans of `sulam.toml` under the new key, as its last step before the shop opens: after the rotation, the token and ETH move, the payout and the passcode. Before the first publish it reads the payout address back and stops, publishing nothing, if it is not the split ([Payout address](split.md#payout-address)). A price that is low for the chain's gas is warned about and asked about first, as in step 9 ([Gas per order](chains.md#gas-per-order)), and each plan gets its order limit as in step 9. Each publish is asked for on the terminal, like every other hand-back transaction, and is recorded in the state at once, so a rerun does not publish it again. Then the control config is written with the plans for sale, and the shop opens.
+The hand-back publishes the plans of `sulam.toml` under the new key, as its last step before the shop opens: after the rotation, the token and ETH move, the payout, the passcode and the vault allowance. Before the first publish it reads the payout address back and stops, publishing nothing, if it is not the split ([Payout address](split.md#payout-address)). A price that is low for the chain's gas is warned about and asked about first, as in step 9 ([Gas per order](chains.md#gas-per-order)), and each plan gets its order limit as in step 9. Each publish is asked for on the terminal, like every other hand-back transaction, and is recorded in the state at once, so a rerun does not publish it again. Then the control config is written with the plans for sale, and the shop opens.
 
 So no offer that can take payment is ever signed by the key the agent had. A terminal install is unchanged: step 9 publishes the plans.
 
@@ -99,6 +99,8 @@ The steps above were written before the build. The installer differs where Eravo
 7. The control config gets a `not_open` key. It holds no seller address: the control server signs with Eravon's current key.
 8. The unattended precheck also asks for `split.donations`. `eravon.upgrade` is left to step 1.
 9. The payout key's ETH is read with `eth_getBalance`.
+10. After the new passcode and before the plans are published, the hand-back lets Eravon draw deposits from the new key: `seller-fund-setup --address <new>` with `[vault] allowance`, as install step 7 does. An allowance belongs to the key that gave it, and the rotation gives none to the new key. It is asked for on the terminal and recorded; if it is there already, nothing is sent. A hand-back begun or finished under 0.0.3, which lacked this step, does it when `sudo sulam hand-back` runs again.
+11. The rotation takes the plans' offers down. Before the shop opens, the hand-back signs each plan again under the new key, with the same id. If no judge is ready, the shop opens with that plan off sale. The old key's allowance is taken back only when no paid order needs it. A buyer who signed before the rotation and pays after it, within the offer's window, gets a full refund.
 
 ## Not in unattended mode
 

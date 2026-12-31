@@ -18,9 +18,11 @@ pub mod funding;
 pub mod gas;
 pub mod judges;
 pub mod key;
+pub mod log_index;
 pub mod opening;
 pub mod payout_key;
 pub mod plan;
+pub mod resign;
 pub mod split;
 pub mod split_check;
 
@@ -29,7 +31,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::eravon::{Fail, Seat};
+use crate::eravon::{Answered, Fail, Seat};
 use crate::fsutil;
 use crate::install::Ctx;
 use crate::paths;
@@ -67,6 +69,12 @@ impl Session {
     pub fn call(&self, verb: &str, args: &[(&str, &str)]) -> Result<Value, Fail> {
         self.seat
             .call(verb, args, self.pass.as_ref().map(SecretFile::path))
+    }
+
+    /// [`Session::call`] for a verb that can answer recovery words.
+    pub fn call_words(&self, verb: &str, args: &[(&str, &str)]) -> Answered {
+        self.seat
+            .call_words(verb, args, self.pass.as_ref().map(SecretFile::path))
     }
 }
 
@@ -234,6 +242,11 @@ pub fn said(verb: &str, e: &Fail) -> String {
 /// [`said`], naming `again` as the command that runs a send again.
 pub fn said_again(verb: &str, e: &Fail, again: &str) -> String {
     let hint = match e {
+        _ if e.unkept() => format!(
+            "; it was sent and it is on the chain, but Eravon could not keep its record \
+             (is the disk full?). Do not send it by hand; free some space, then {again} \
+             reads the chain and goes on"
+        ),
         Fail::Refused { exit: 3, .. } => format!(
             "; it was sent, and whether it landed is not known yet. \
              {again} runs it again, and Eravon first asks the \

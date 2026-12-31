@@ -49,15 +49,24 @@
 //!      asks Eravon for the words.
 //!    - `left` not empty: the rotation is part way. It is reported and a
 //!      rerun continues it; Eravon records each chain's progress ("a run
-//!      again does only the chains left", CLI-SCHEMA.md:1187).
+//!      again does only the chains left", CLI-SCHEMA.md:1187). Eravon 0.1.7
+//!      answers it as a refusal that keeps its members, `new` and `phrase`
+//!      among them (v0.1.7 rotateverb.rs `sent_answer`); they are read the
+//!      same way.
+//!    - A run cut off before its answer was read may have finished. Eravon
+//!      then lists the new key as the one to rotate, and 0.1.7 refuses a
+//!      send with `E_V_ROTATE_NOTHING_LEFT`. It counts as done only when the
+//!      state says this hand-back sent it (`rotate_sent`): a rotation
+//!      someone else finished leaves them the words of the key in office.
 //! 3. **New words** (only when step 2 did not show them):
 //!    `seller-vault-phrase --address <new>` (CLI-SCHEMA.md:1179), shown and
 //!    asked back as above.
-//! 4. **Move what the old key holds.** `seller-wallet-former-move --former
-//!    <old> --token <token>` lists the moves; after a yes, `--send true`
-//!    moves the token, then the ETH, to the new key (CLI-SCHEMA.md:1250;
-//!    crates/eravon-cli/src/buyer/actions.rs:376-436). Nothing to move
-//!    (`E_P7_AMOUNT`) is done.
+//! 4. **Move what the old key holds.** First the allowance it gave Eravon,
+//!    then `seller-wallet-former-move --former <old> --token <token>` lists
+//!    the moves; after a yes, `--send true` moves the token, then the ETH,
+//!    to the new key. The deposits of paid orders not opened yet stay. A
+//!    run after the hand-back has finished offers both again
+//!    (handback/old_key.rs).
 //! 5. **Set the payout again.** After a yes, `seller-payout-set --address
 //!    <split> --again <split> --who <new>` (CLI-SCHEMA.md:1188;
 //!    vaultverbs.rs:283-298): a key made by rotating pays out to itself.
@@ -72,16 +81,33 @@
 //!    wrong (`E_VAULT_PASSCODE`, one wrong try counted; change it again).
 //!    Then `/root/sulam-recovery-words.txt` is deleted: its words no
 //!    longer open anything.
-//! 7. **Publish the plans.** An unattended install published none at step
+//! 7. **Let Eravon draw the deposits.** The allowance of step 7 of the
+//!    install belongs to the old key: an ERC-20 allowance is the giving
+//!    address's (../eravon v0.1.5 base/docs/eravon-standard-v1.md §7a), and
+//!    the rotation sets none for the new key (crates/eravon-cli/src/
+//!    vaultverbs/rotate.rs:1817 `fund_new` stops when the seller key is its
+//!    own vault, `ways.own`). Without it every `buyer-open` is refused and
+//!    nobody can buy. After a yes, `seller-fund-setup --address <new>`
+//!    sets it, as step 7 does (`seller::opening::allow`; the amount is
+//!    `[vault] allowance`); already there, nothing is sent. It comes after
+//!    step 6, which settles which passcode opens the vault, and before any
+//!    plan is published. A state from 0.0.3 has no record of this step, so
+//!    the next run does it, also when that hand-back had finished; the
+//!    control server is then left running.
+//! 8. **Publish the plans.** An unattended install published none at step
 //!    9 (`Seller::plans_wait`): no offer that can take payment is signed by
 //!    the key whoever ran it had. Each plan of sulam.toml not published yet
 //!    is published now, under the new key, after its own yes on the
 //!    terminal, as step 9 does it (`seller::plan`), and recorded at once:
-//!    a rerun does not publish it again. After a terminal install every
-//!    plan is published already and nothing is sent. First the payout
+//!    a rerun does not publish it again. After a terminal install the plans
+//!    are published already, but the rotation took their offers down (since
+//!    Eravon 0.1.6: v0.1.7 CLI-SCHEMA.md:1272, `terms`), so each is signed
+//!    again under the new key (`seller::resign`), except one that was off
+//!    sale before. A paid order that has not opened yet still opens, from
+//!    the old key's deposit. First the payout
 //!    address in force is read back (`seller::split::recheck`): if it is
 //!    not the split, nothing is published.
-//! 8. **Open the shop.** The new seller address goes into the install
+//! 9. **Open the shop.** The new seller address goes into the install
 //!    state, the unattended mark is cleared, the control config is written
 //!    again without `not_open` and with the plans for sale, the control
 //!    server restarts with the new passcode, and sending is turned on
@@ -94,8 +120,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::config::{Config, TOKEN_DECIMALS, decimal};
-use crate::eravon::{Fail, str_of};
+use crate::config::Config;
+use crate::eravon::{Answered, Fail, str_of};
 use crate::fsutil;
 use crate::install::Ctx;
 use crate::paths::{self, Root};
@@ -107,6 +133,8 @@ use crate::service::{self, Probe};
 use crate::state::{HandBack, HandStep, State};
 use crate::system::units;
 use crate::term::{Term, Tty};
+
+mod old_key;
 
 /// What to run to carry on.
 const AGAIN: &str = "`sudo sulam hand-back`";
@@ -122,23 +150,25 @@ fn title(s: HandStep) -> &'static str {
         HandStep::Move => "Hand-back 4 (Move what the old key holds)",
         HandStep::Payout => "Hand-back 5 (Set the payout again)",
         HandStep::Lock => "Hand-back 6 (New vault passcode)",
-        HandStep::Plans => "Hand-back 7 (Publish the plans)",
-        HandStep::Open => "Hand-back 8 (Open the shop)",
+        HandStep::Allow => "Hand-back 7 (Let Eravon draw the deposits)",
+        HandStep::Plans => "Hand-back 8 (Publish the plans)",
+        HandStep::Open => "Hand-back 9 (Open the shop)",
     }
 }
 
-const STEPS: [HandStep; 8] = [
+const STEPS: [HandStep; 9] = [
     HandStep::Root,
     HandStep::Rotate,
     HandStep::Confirm,
     HandStep::Move,
     HandStep::Payout,
     HandStep::Lock,
+    HandStep::Allow,
     HandStep::Plans,
     HandStep::Open,
 ];
 
-/// What comes from outside the install state: the real probe of step 8
+/// What comes from outside the install state: the real probe of step 9
 /// and `SUDO_USER`. Tests give their own.
 pub struct Outside<'a> {
     pub probe: &'a mut dyn Probe,
@@ -214,6 +244,9 @@ pub fn run_on(ctx: &mut Ctx, out: &mut Outside) -> Result<(), String> {
          see. Run it to the end now: until the rotation is done, whoever holds the old \
          key can rotate it to a key of their own, and that cannot be undone."
     );
+    // A finished hand-back of 0.0.3 lacks step 7 only: the shop is open and
+    // stays so, as nothing after it would start the control server again.
+    let was_open = hand(ctx).is_done(HandStep::Open);
     let mut stopped = false;
     for step in STEPS {
         if hand(ctx).is_done(step) {
@@ -221,24 +254,36 @@ pub fn run_on(ctx: &mut Ctx, out: &mut Outside) -> Result<(), String> {
             continue;
         }
         sulam_core::outln!("{}", title(step));
-        if !stopped && step != HandStep::Root && step != HandStep::Open {
-            stop_control(ctx).map_err(|e| failed(step, &e))?;
+        if !was_open && !stopped && step != HandStep::Root && step != HandStep::Open {
+            stop_control(ctx).map_err(|e| failed(step, was_open, &e))?;
             stopped = true;
         }
         let res = match step {
             HandStep::Root => take_root(ctx, out.sudo_user.as_deref()),
             HandStep::Rotate => rotate(ctx),
             HandStep::Confirm => confirm(ctx),
-            HandStep::Move => move_former(ctx),
+            HandStep::Move => old_key::step(ctx),
             HandStep::Payout => payout(ctx),
             HandStep::Lock => passcode(ctx),
+            HandStep::Allow => allowance(ctx),
             HandStep::Plans => plans(ctx),
             HandStep::Open => open(ctx, out.probe),
         };
-        res.map_err(|e| failed(step, &e))?;
+        res.map_err(|e| failed(step, was_open, &e))?;
         hand(ctx).mark_done(step);
         ctx.save()?;
         sulam_core::outln!("{}: done.", title(step));
+    }
+    if was_open {
+        sulam_core::outln!("What the old seller key still has:");
+        old_key::again(ctx)?;
+    }
+    let waits = ctx.state.stale_plans(&ctx.config);
+    if !waits.is_empty() {
+        sulam_core::outln!(
+            "Not for sale until they are signed again: {}. Run `sudo sulam install --resume`.",
+            waits.join(", ")
+        );
     }
     let new = hand(ctx).new.clone().unwrap_or_default();
     sulam_core::outln!(
@@ -248,13 +293,14 @@ pub fn run_on(ctx: &mut Ctx, out: &mut Outside) -> Result<(), String> {
     Ok(())
 }
 
-/// The error of `step`, with what to do next.
-fn failed(step: HandStep, e: &str) -> String {
+/// The error of `step`, with what to do next. `was_open`: the shop was open
+/// before this run, and the control server was not stopped.
+fn failed(step: HandStep, was_open: bool, e: &str) -> String {
     let mut m = format!(
         "{} failed: {e}\nFix the cause, then run {AGAIN} again.",
         title(step)
     );
-    if step != HandStep::Root && step != HandStep::Open {
+    if !was_open && step != HandStep::Root && step != HandStep::Open {
         m.push_str(&format!(
             " The control server stays stopped until the hand-back finishes ({AGAIN} \
              continues where it stopped)."
@@ -559,7 +605,7 @@ fn set_password(ctx: &mut Ctx) -> Result<(), String> {
 
 /// Stops the control server and the seller-key helper so nothing else
 /// uses the vault while its key and passcode change: before the first of
-/// steps 2–7 a run does, so a rerun after a reboot stops them again. Step 8
+/// steps 2–8 a run does, so a rerun after a reboot stops them again. Step 9
 /// starts them, the helper with the new passcode.
 fn stop_control(ctx: &mut Ctx) -> Result<(), String> {
     ctx.runner
@@ -600,6 +646,10 @@ fn rotate(ctx: &mut Ctx) -> Result<(), String> {
             why.join("; ")
         ));
     }
+    let in_office = str_of(&listed, "old").to_ascii_lowercase();
+    if listed["unfinished"] != Value::Bool(true) && finished_before(ctx, &in_office)? {
+        return Ok(());
+    }
     sulam_core::outln!(
         "  The rotation of the seller key {}{}:",
         str_of(&listed, "old"),
@@ -622,8 +672,9 @@ fn rotate(ctx: &mut Ctx) -> Result<(), String> {
         count(&listed, "txsAtMost")
     );
     sulam_core::outln!(
-        "    Offers are registered for the new key, not signed again: they keep their \
-         terms and links. No offer is revoked. The token stays on the old key until step 4."
+        "    The offers on sale are taken down, but for one a paid order still has to open \
+         on. Step 8 signs the plans again under the new key. The token stays on the old key \
+         until step 4."
     );
     ask_send(
         ctx,
@@ -632,7 +683,19 @@ fn rotate(ctx: &mut Ctx) -> Result<(), String> {
             count(&listed, "txsAtMost")
         ),
     )?;
-    let sent = s.call(
+    // Which key signed each plan, and which plans are off sale already: the
+    // rotation takes the others down too. Not once one has begun.
+    if listed["unfinished"] != Value::Bool(true) && !hand(ctx).rotate_sent {
+        seller::resign::note_taken_down(ctx, &s, AGAIN)?;
+        for p in ctx.state.seller.plans.iter_mut() {
+            p.key.get_or_insert_with(|| in_office.clone());
+        }
+    }
+    // Recorded before Eravon is asked: a cut from here on is found again.
+    let ours = hand(ctx).rotate_sent;
+    hand(ctx).rotate_sent = true;
+    ctx.save()?;
+    let Answered { answer, phrase } = s.call_words(
         "seller-vault-rotate",
         &[
             ("--continue", "true"),
@@ -641,12 +704,28 @@ fn rotate(ctx: &mut Ctx) -> Result<(), String> {
         ],
     );
     drop(s);
-    let mut v = sent.map_err(|e| said_again("seller-vault-rotate", &e, AGAIN))?;
-    // Out of the answer at once: nothing below can print it.
-    let phrase = v
-        .as_object_mut()
-        .and_then(|o| o.remove("phrase"))
-        .and_then(|p| p.as_str().map(|s| Phrase::new(s.to_string())));
+    let (v, refused) = match answer {
+        Ok(v) => (v, None),
+        Err(e) if e.name() == NOTHING_LEFT => {
+            hand(ctx).rotate_sent = ours;
+            ctx.save()?;
+            return if finished_before(ctx, &in_office)? {
+                Ok(())
+            } else {
+                Err(turned_by_another(&in_office))
+            };
+        }
+        Err(e) => {
+            let said = said_again("seller-vault-rotate", &e, AGAIN);
+            match e {
+                // Part way: the new key exists, whatever is left.
+                Fail::Refused { members, .. } if !str_of(members.get(), "new").is_empty() => {
+                    (members.get().clone(), Some(said))
+                }
+                _ => return Err(said),
+            }
+        }
+    };
     let new = str_of(&v, "new").to_ascii_lowercase();
     if new.is_empty() {
         return Err("seller-vault-rotate answered no new key".into());
@@ -676,10 +755,11 @@ fn rotate(ctx: &mut Ctx) -> Result<(), String> {
         sulam_core::outln!("  left on the old key for step 4: {}", coins.join(", "));
     }
     let left = v["left"].as_array().cloned().unwrap_or_default();
-    if left.is_empty() {
+    if left.is_empty() && refused.is_none() {
         // Done before the words are asked back: a rerun after words that
         // were not confirmed sends nothing again (step 3 shows them).
         hand(ctx).mark_done(HandStep::Rotate);
+        hand(ctx).rotate_sent = false;
         ctx.save()?;
     }
     // The words first: they exist now, whatever else is left.
@@ -699,7 +779,43 @@ fn rotate(ctx: &mut Ctx) -> Result<(), String> {
             why.join("; ")
         ));
     }
-    Ok(())
+    refused.map_or(Ok(()), Err)
+}
+
+/// Eravon 0.1.7 has nothing of the last rotation left to do.
+const NOTHING_LEFT: &str = "E_V_ROTATE_NOTHING_LEFT";
+
+/// Whether an earlier run of this hand-back finished the rotation without
+/// reading its answer: it handed the rotation over, and `in_office`, the key
+/// Eravon now has, is not the old one. Then the new key is recorded and the
+/// step is done; step 3 asks Eravon for its words.
+fn finished_before(ctx: &mut Ctx, in_office: &str) -> Result<bool, String> {
+    let old = recorded_old(ctx)?;
+    if !hand(ctx).rotate_sent || in_office.is_empty() || in_office.eq_ignore_ascii_case(&old) {
+        return Ok(false);
+    }
+    if let Some(had) = hand(ctx).new.clone()
+        && !had.eq_ignore_ascii_case(in_office)
+    {
+        return Err(turned_by_another(in_office));
+    }
+    hand(ctx).new = Some(in_office.to_string());
+    hand(ctx).mark_done(HandStep::Rotate);
+    hand(ctx).rotate_sent = false;
+    ctx.save()?;
+    sulam_core::outln!(
+        "  An earlier run finished the rotation: the new seller key is {in_office}. \
+         Nothing was sent now."
+    );
+    Ok(true)
+}
+
+fn turned_by_another(in_office: &str) -> String {
+    format!(
+        "the seller key was rotated to {in_office}, and not by this hand-back. Whoever did \
+         it has that key's recovery words. Nothing was sent: do not open the shop with \
+         this key"
+    )
 }
 
 /// Shows the new words once and asks three back.
@@ -720,15 +836,10 @@ fn show_words(ctx: &mut Ctx, p: &Phrase) -> Result<(), String> {
 fn confirm(ctx: &mut Ctx) -> Result<(), String> {
     let new = recorded_new(ctx)?;
     let s = seller::open(ctx)?;
-    let got = s.call("seller-vault-phrase", &[("--address", &new)]);
+    let Answered { answer, phrase } = s.call_words("seller-vault-phrase", &[("--address", &new)]);
     drop(s);
-    let mut v = got.map_err(|e| said_again("seller-vault-phrase", &e, AGAIN))?;
-    let phrase = v
-        .as_object_mut()
-        .and_then(|o| o.remove("phrase"))
-        .and_then(|p| p.as_str().map(|s| Phrase::new(s.to_string())))
-        .ok_or("seller-vault-phrase answered no words")?;
-    drop(v);
+    answer.map_err(|e| said_again("seller-vault-phrase", &e, AGAIN))?;
+    let phrase = phrase.ok_or("seller-vault-phrase answered no words")?;
     show_words(ctx, &phrase)
 }
 
@@ -747,56 +858,8 @@ fn recorded_old(ctx: &mut Ctx) -> Result<String, String> {
 }
 
 // ---------------------------------------------------------------------
-// 4. Move, 5. Payout
+// 5. Payout (4. Move: handback/old_key.rs)
 // ---------------------------------------------------------------------
-
-/// A move of `seller-wallet-former-move`: the token (in its units) or ETH
-/// (`token` empty).
-fn shown_move(m: &Value, symbol: &str) -> String {
-    let amount: u128 = str_of(m, "amount").parse().unwrap_or(0);
-    if str_of(m, "token").is_empty() {
-        format!("{} ETH", decimal(amount, 18))
-    } else {
-        format!("{} {symbol}", decimal(amount, TOKEN_DECIMALS))
-    }
-}
-
-fn move_former(ctx: &mut Ctx) -> Result<(), String> {
-    let old = recorded_old(ctx)?;
-    let new = recorded_new(ctx)?;
-    let token = seller::token_address(ctx).to_string();
-    let symbol = ctx.state.token().symbol();
-    let s = seller::open(ctx)?;
-    let args = [("--former", old.as_str()), ("--token", token.as_str())];
-    let listed = match s.call("seller-wallet-former-move", &args) {
-        Ok(v) => v,
-        Err(e) if e.name() == "E_P7_AMOUNT" => {
-            sulam_core::outln!("  The old key {old} holds nothing to move.");
-            return Ok(());
-        }
-        Err(e) => return Err(said_again("seller-wallet-former-move", &e, AGAIN)),
-    };
-    let moves: Vec<String> = listed["moves"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|m| shown_move(m, symbol))
-        .collect();
-    sulam_core::outln!(
-        "  The old key {old} holds {}; it moves to the new key {new}, the token first.",
-        moves.join(" and ")
-    );
-    ask_send(ctx, "Move it to the new key")?;
-    let mut all = args.to_vec();
-    all.push(("--send", "true"));
-    let v = s
-        .call("seller-wallet-former-move", &all)
-        .map_err(|e| said_again("seller-wallet-former-move", &e, AGAIN))?;
-    for m in v["moved"].as_array().into_iter().flatten() {
-        sulam_core::outln!("    moved {}: {}", shown_move(m, symbol), str_of(m, "tx"));
-    }
-    Ok(())
-}
 
 fn payout(ctx: &mut Ctx) -> Result<(), String> {
     let new = recorded_new(ctx)?;
@@ -974,8 +1037,15 @@ fn change(ctx: &mut Ctx, side: &Path, live: &Path) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------
-// 7. Publish the plans, 8. Open the shop
+// 7. Allowance, 8. Publish the plans, 9. Open the shop
 // ---------------------------------------------------------------------
+
+fn allowance(ctx: &mut Ctx) -> Result<(), String> {
+    let new = recorded_new(ctx)?;
+    let s = seller::open(ctx)?;
+    seller::opening::allow(ctx, &s, Some(&new), AGAIN, ask_send)?;
+    Ok(())
+}
 
 fn plans(ctx: &mut Ctx) -> Result<(), String> {
     // The seat signs with its current key, the new one; recorded first so

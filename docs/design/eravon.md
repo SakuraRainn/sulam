@@ -62,6 +62,16 @@ Sulam does not check a judge itself. It asks Eravon: `seller-candidate-show --ca
 - The control server runs it at start and once a day, for every row of the candidate table (`seller-candidate-list`). `sulam-control queue` shows `judges`: each candidate's label, `pass`, `fail` or `unread`, what failed, and what was not checked. A failing candidate is a warning: the operator replaces it before the next offers are signed. Plans stay on sale.
 - **A judge's new covenant.** When a judge offers a new covenant entry after a plan was signed, the plan's offers name the old one (`amanahHash`), and Eravon lists the products in `resignItems`. A new judge document that keeps the same covenant entry, for example a new name, changes nothing for the plan (Eravon v0.1.5 `crates/eravon-goods/src/resign.rs`, `due_with`; `crates/eravon-cands/src/judge.rs`, `resign_due`). Eravon's command line has no product-level re-sign (`seller-product-resign` needs a terms block; only the desktop app signs again on its own). So `queue` shows `needs_resign` with the plans and the fix: retire the plan and add it again under a new id (`sulam plan retire <id>`, then `sulam plan add …`). `sulam plan list` shows it on the plan's row.
 
+## Log services
+
+Eravon reads the order list by event alone, and asks a log service for it. By default that is Galeed's, `logs.galeed.xyz`. If no log service answers, the order list may not be readable (`E_CHAIN_LOG_INDEX`, or `E_CHAIN_OVER_ASKS` on Base): new orders are not seen, and deliveries, unlocks and refunds can stop until one answers. An order not delivered in time is refunded to the buyer in full. One good service is enough, so the remedy is a second one.
+
+- `[eravon] log_index_urls = ["https://…"]` adds your own beside Galeed's. With `log_index = false`, only yours are used. Change it and run `sudo sulam install --resume`.
+- https only, or http on this server. One entry per host and port. Sulam takes off only what it added.
+- Whoever runs a log service sees the server's IP address and which seller and orders it looks up. `buyer-open`, run once after a plan is published, still asks Galeed's about that public listing.
+- A URL can hold an access token. Sulam prints only scheme and host. The full URL is in `sulam.toml`, in the state file (readable by root only) and in Eravon's own settings, and on Eravon's command line while it is being set. Keep `sulam.toml` readable by its owner only.
+- `sulam-control queue` shows `log_services`: whether the order list is read and, while a read fails, which host, since when and a warning. `sulam plan list` prints the warning. When one service fails and another answers, Eravon does not say so, and Sulam cannot know.
+
 ## What Sulam needs from Eravon
 
 Asked of Eravon's maintainers on 2026-12-13.
@@ -73,7 +83,7 @@ Asked of Eravon's maintainers on 2026-12-13.
 5. A verb that deploys a contract from an initcode file with a seat's key, with the same resend safety as other sends. It was asked so that the installer could deploy sulam-split from the seller key; no verb does this today (`seller-wallet-send` sends tokens only). Asked on 2026-12-14. Answer pending. The split factory makes this unnecessary for Sulam ([Split factory](split-factory.md)); the ask is kept open only as a convenience.
 6. A seller verb that reports a published piece's `openWindow` and `expiry`, for example in `seller-product-show`. Until then the installer reads them with `buyer-open --link` on a separate, empty data root, so nothing can be stored in the seller's data whatever keys exist ([Setup flow](installer.md#setup-flow)). Asked on 2026-12-15. Answer pending.
 7. What an order contract still owes the buyer, in `seller-order-show`. Until then the control server reads `owed` itself with JSON-RPC, at the refund address it reads back from `seatOf` ([Refunds](control.md#refunds)). Eravon 0.1.5 has no seller verb that reports it (`seller-sweep` needs `--who`). Not asked yet.
-8. A per-product maximum quantity on the pay page, so a seller can set 1. In 0.1.5.1 the buyer can raise Quantity to 10 on any product that is not a series, and the order limit does not stop payment: paid orders over it stay unopened ([Several orders in one payment](checkout.md#several-orders-in-one-payment)). Asked on 2026-12-23 (kaptonia/eravon#8). Answer pending.
+8. A per-product maximum quantity on the pay page, so a seller can set 1. In 0.1.5.1 the buyer can raise Quantity to 10 on any product that is not a series, and the order limit does not stop payment: paid orders over it stay unopened ([Several orders in one payment](checkout.md#several-orders-in-one-payment)). Asked on 2026-12-23 (kaptonia/eravon#8). **Delivered:** `--max-count`; Sulam sets 1.
 
 ## Moving to 0.1.5
 
@@ -85,3 +95,14 @@ The installer pins Eravon 0.1.5. Changes in its command line that Sulam handles:
 - An order the judge never accepted (`acceptOverdue`) is ended at once: the control server revokes the credential, marks the order `delivery_lapsed` with the note `judge_not_accepted`, and sends `seller-refund`, which returns the whole price to the buyer on every judge track. It does not send `seller-advance` for this: on a guild with seats left, `advance` draws another judge and the case goes on (Eravon v0.1.5 `base/eravon-standard/src/Eravon.sol`, `_due`, `advance`, `_refund`). A lapsed order that reads `awaitAccept` or `awaitRedraw` is refunded the same way. Only Eravon's overdue state decides, not this server's clock. With sending off or a failed send, the order shows in the operator queue as `judge_not_accepted[:<error>]` and the next pass sends again.
 - `seller-product-publish --send` refuses a piece that was not posted and keeps its draft. Step 9 stops with the reason; the next run tries again.
 - **A data root is upgraded once.** After 0.1.5 has opened a seller home, 0.1.4 cannot open it again. Before step 1 replaces an older `eravon` on a server with a seller home, the installer says so and asks for a yes (or `[eravon] upgrade = true` in sulam.toml). Then it stops the control server, copies the data root next to itself (`eravon.<old version>-backup-<UTC date>`, readable by root only), and starts the server again. Without the yes the step stops; `--resume` asks again. A fresh install is not asked.
+
+## Moving to 0.1.7
+
+- **A new contract.** New orders open on a new contract. Orders begun before stay on the earlier one and run to their end.
+- **Judges first.** A judge quotes on each contract separately. Before the move, the installer asks the plans' judges with the new program, on a throwaway home, and says which are not ready.
+- **The data root is upgraded once**, after a yes, with a backup, as for 0.1.5. It cannot go back.
+- **Plans are signed again** under the same id. Until then a plan is not for sale. Each needs a yes and at most the number of transactions the installer names. A plan with no judge ready waits; `sudo sulam install --resume` tries again.
+- **Allowance.** The new contract needs its own. The earlier contract's is offered back once none of its offers is up and one opening window has passed, on a terminal only.
+- **One order per payment** on every plan (`--max-count 1`).
+- Eravon's automatic relisting stays off.
+- **Not covered.** An offer Eravon leaves up for a paid order can still be bought from a saved link with an app of 0.1.6 or older. The shop never gives that link.

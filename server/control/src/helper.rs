@@ -93,7 +93,7 @@ struct Form {
 
 /// Every verb the helper runs, in every form `serve` gives it. Derived
 /// from each `eravon` call in server/control/src (eravon.rs, judges.rs,
-/// paycheck.rs, opening.rs): nothing else is allowed.
+/// paycheck.rs, opening.rs, deposits.rs): nothing else is allowed.
 const FORMS: &[Form] = &[
     // eravon.rs `contract`: read-only, no data root.
     Form {
@@ -109,7 +109,7 @@ const FORMS: &[Form] = &[
         may: &[],
         files: false,
     },
-    // `auto_open`: with no setting given it saves nothing and answers the
+    // `auto_settings`: with no setting given it saves nothing and answers the
     // saved settings (opening.rs). No setting may be given.
     Form {
         verb: "seller-payways-set",
@@ -199,6 +199,16 @@ const FORMS: &[Form] = &[
     Form {
         verb: "seller-candidate-show",
         need: &[("--candidate", V::Candidate)],
+        may: &[],
+        files: false,
+    },
+    // `funds`: reads the allowance and the balance on one token
+    // (deposits.rs). It sends nothing in any form (../eravon v0.1.5
+    // CLI-SCHEMA.md:1315); no other wallet, seller, company or order may be
+    // named.
+    Form {
+        verb: "seller-fund-check",
+        need: &[("--token", V::Address)],
         may: &[],
         files: false,
     },
@@ -578,6 +588,7 @@ mod tests {
                 &[("--instance", A), ("--sig", &sig), ("--send", "true")],
             ),
             req("seller-payout-show", &[]),
+            req("seller-fund-check", &[("--token", A)]),
             req("seller-candidate-list", &[]),
             req("seller-candidate-show", &[("--candidate", A)]),
             req(
@@ -604,6 +615,7 @@ mod tests {
     fn verbs_that_move_money_or_change_offers_are_refused() {
         for verb in [
             "seller-payout-set",
+            "seller-fund-setup",
             "seller-wallet-send",
             "buyer-wallet-send",
             "seller-product-publish",
@@ -624,6 +636,29 @@ mod tests {
         }
         // The read form only: no setting may be changed.
         assert!(allow(&req("seller-payways-set", &[("--auto-open", "true")])).is_err());
+    }
+
+    /// `seller-fund-check` runs on one token only: no other flag of the verb
+    /// (v0.1.5 crates/eravon-cli/src/verbs_own.rs:163), nor a send.
+    #[test]
+    fn the_fund_check_takes_a_token_and_nothing_else() {
+        let verb = "seller-fund-check";
+        assert!(allow(&req(verb, &[])).is_err());
+        assert!(allow(&req(verb, &[("--token", "USDC")])).is_err());
+        for (k, v) in [
+            ("--address", A),
+            ("--company", A),
+            ("--fund", A),
+            ("--id", "ord1"),
+            ("--registry", A),
+            ("--usd", "true"),
+            ("--desktop", "true"),
+            ("--amount", "1"),
+            ("--send", "true"),
+        ] {
+            let e = allow(&req(verb, &[("--token", A), (k, v)])).unwrap_err();
+            assert!(e.contains("not allowed"), "{k}: {e}");
+        }
     }
 
     #[test]
@@ -732,6 +767,7 @@ mod tests {
                 "seller-payout-show",
                 "seller-candidate-list",
                 "seller-candidate-show",
+                "seller-fund-check",
                 "delivery-list",
                 "delivery-forget",
             ]

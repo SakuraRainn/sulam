@@ -213,6 +213,13 @@ pub struct Plan {
     /// as in Eravon. Read with [`Plan::limit`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order_limit: Option<u64>,
+    /// The largest deposit one order of this plan needs, in the token's
+    /// smallest units, as the installer read it when it published the plan
+    /// (server/installer/src/state.rs `Seller::deposits`). The daily check
+    /// of the seller key's allowance and balance compares them with it
+    /// (`deposits.rs`). Absent: not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deposit: Option<u64>,
 }
 
 /// How long before its offer's expiry a plan leaves the shop: time for a
@@ -658,6 +665,7 @@ pub(crate) mod tests {
             open_window_secs: window,
             expiry: None,
             order_limit: None,
+            deposit: None,
         }
     }
 

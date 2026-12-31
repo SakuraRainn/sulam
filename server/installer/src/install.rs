@@ -16,7 +16,8 @@ use crate::preflight::Role;
 use crate::runner::Runner;
 use crate::seller;
 use crate::service;
-use crate::state::{State, Step};
+use crate::settings;
+use crate::state::{HandStep, State, Step};
 use crate::system;
 use crate::term::{Term, Tty};
 use crate::tls;
@@ -72,7 +73,10 @@ pub enum Start {
         token: Token,
         config: Option<PathBuf>,
     },
-    Resume,
+    Resume {
+        /// The settings file of an install that has none yet.
+        config: Option<PathBuf>,
+    },
 }
 
 /// What every step gets.
@@ -102,6 +106,12 @@ pub struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
+    /// The command that continues this install, as the operator can type it.
+    pub fn resume_command(&self) -> String {
+        let binaries = self.binaries.as_deref();
+        crate::again::resume(&crate::again::program(), None, binaries, &self.record)
+    }
+
     #[cfg(test)]
     pub fn for_test(root: &'a Root, state: State, runner: &'a mut dyn Runner) -> Ctx<'a> {
         Ctx {
@@ -174,8 +184,13 @@ fn prepare_state(start: &Start, root: &Root) -> Result<State, String> {
         }
     }
     match (start, recorded) {
-        (Start::Resume, Some(s)) => Ok(s),
-        (Start::Resume, None) => Err(format!(
+        (Start::Resume { config }, Some(mut s)) => {
+            if let Some(file) = config {
+                settings::attach(&mut s, file)?;
+            }
+            Ok(s)
+        }
+        (Start::Resume { .. }, None) => Err(format!(
             "nothing to resume: {} does not exist; start with `sulam install --role …`",
             path.display()
         )),
@@ -188,9 +203,11 @@ fn prepare_state(start: &Start, root: &Root) -> Result<State, String> {
             },
             recorded,
         ) => {
-            let config = config.as_deref().map(absolute).transpose()?;
             match recorded {
-                None => Ok(State::new(*role, *network, config).paid_in(*token)),
+                None => {
+                    let config = config.as_deref().map(absolute).transpose()?;
+                    Ok(State::new(*role, *network, config).paid_in(*token))
+                }
                 // One token per install (docs/design/chains.md, "One token
                 // per install"): like the network, it cannot change.
                 Some(s) if s.token() != *token => Err(format!(
@@ -203,7 +220,14 @@ fn prepare_state(start: &Start, root: &Root) -> Result<State, String> {
                     token.symbol()
                 )),
                 // The same install again: carry on where it stopped.
-                Some(s) if s.role() == *role && s.network() == *network && s.config == config => {
+                Some(mut s)
+                    if s.role() == *role
+                        && s.network() == *network
+                        && (config.is_some() || s.config.is_none()) =>
+                {
+                    if let Some(file) = config {
+                        settings::attach(&mut s, file)?;
+                    }
                     Ok(s)
                 }
                 Some(s) => Err(format!(
@@ -231,7 +255,7 @@ pub fn check_binaries(state: &State, dir: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn absolute(p: &Path) -> Result<PathBuf, String> {
+pub(crate) fn absolute(p: &Path) -> Result<PathBuf, String> {
     p.canonicalize()
         .map_err(|e| format!("cannot read {}: {e}", p.display()))
 }
@@ -306,6 +330,9 @@ pub fn run_with<E: Into<Stop>>(
         join,
         record,
     };
+    // Before anything is recorded or reopened: `sulam hand-back` needs the
+    // install to stay finished.
+    crate::download::hand_back_first(&ctx)?;
     // A state from before [[plans]] holds its one plan without an id.
     if ctx.state.seller.migrate_plans(&ctx.config)? {
         sulam_core::outln!("The install state now records plans by id.");
@@ -333,6 +360,19 @@ pub fn run_with<E: Into<Stop>>(
     // Services whose program step 1 replaced, in this run or one that
     // stopped before restarting them, and that reapply did not restart.
     system::restart::pending(&mut ctx)?;
+    reopen_stale(&mut ctx)?;
+    // `eravon.log_index` and `log_index_urls`, before anything below reads the chain.
+    if Step::for_role(ctx.state.role()).contains(&Step::SellerKey)
+        && ctx.state.is_done(Step::SellerKey)
+    {
+        seller::log_index::apply(&mut ctx).map_err(|e| {
+            format!(
+                "{} failed while setting the log services: {e}\nFix the cause, then run \
+                 `sulam install --resume`.",
+                Step::SellerKey
+            )
+        })?;
+    }
     // Revenue still goes to the split (docs/design/split.md, "Payout
     // address"), before any later step publishes a plan.
     if Step::for_role(ctx.state.role()).contains(&Step::Split) && ctx.state.is_done(Step::Split) {
@@ -354,15 +394,47 @@ pub fn run_with<E: Into<Stop>>(
             )
         })?;
     }
+    // Eravon's switches stay off, also one that a newer Eravon brings.
+    if Step::for_role(ctx.state.role()).contains(&Step::Opening) && ctx.state.is_done(Step::Opening)
+    {
+        seller::opening::switches(&mut ctx).map_err(|e| {
+            format!(
+                "{} failed while checking Eravon's switches again: {e}\nFix the cause, then \
+                 run `sulam install --resume`.",
+                Step::Opening
+            )
+        })?;
+    }
+    // Earlier offers left up for a paid order when a plan was signed again.
+    if Step::for_role(ctx.state.role()).contains(&Step::Plan) {
+        seller::resign::tidy(&mut ctx).map_err(|e| {
+            format!("Taking down the earlier offers failed: {e}\nFix the cause, then run `sulam install --resume`.")
+        })?;
+    }
+    // An allowance that has run short, or that a hand-back of 0.0.3 never
+    // set for the new key: without it no buyer can pay.
+    if Step::for_role(ctx.state.role()).contains(&Step::Opening) && ctx.state.is_done(Step::Opening)
+    {
+        seller::opening::recheck(&mut ctx).map_err(|e| {
+            format!(
+                "{} failed while checking the vault allowance again: {e}\nFix the cause, \
+                 then run `sulam install --resume`.",
+                Step::Opening
+            )
+        })?;
+    }
     for &step in Step::for_role(ctx.state.role()) {
         if ctx.state.is_done(step) {
             sulam_core::outln!("{step}: done earlier.");
             continue;
         }
         sulam_core::outln!("{step}");
+        let resume = ctx.resume_command();
         steps(step, &mut ctx).map_err(|e| match e.into() {
+            // The message already gives the command, with what to add to it.
+            Stop::Failed(e) if e.contains(&resume) => Stop::Failed(format!("{step} failed: {e}")),
             Stop::Failed(e) => Stop::Failed(format!(
-                "{step} failed: {e}\nFix the cause, then run `sulam install --resume`."
+                "{step} failed: {e}\nFix the cause, then run `{resume}`."
             )),
             // The message already says what to send and what to run.
             Stop::Waiting(m) => Stop::Waiting(format!("{step} waits: {m}")),
@@ -416,6 +488,33 @@ fn reopen_why(state: &State, config: &Config) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Plans whose offers take no order any more ([`State::stale`]): off sale at
+/// once, before anything is asked, and steps 9–11 again, where step 9 signs
+/// them again (`crate::seller::resign`). After step 1, which moves Eravon.
+/// Not during a hand-back: it does this itself.
+fn reopen_stale(ctx: &mut Ctx) -> Result<(), String> {
+    let s = &ctx.state;
+    let handing = s
+        .hand_back
+        .as_ref()
+        .is_some_and(|h| !h.is_done(HandStep::Open));
+    let waits = s.stale_plans(&ctx.config);
+    if waits.is_empty() || handing || s.seller.plans_wait || !s.is_done(Step::Plan) {
+        return Ok(());
+    }
+    if service::take_off_sale(ctx)? {
+        sulam_core::outln!(
+            "Off sale until they are signed again: {}.",
+            waits.join(", ")
+        );
+    }
+    sulam_core::outln!("Plans have to be signed again: running steps 9–11 again.");
+    for s in REOPENED {
+        ctx.state.unmark_done(s);
+    }
+    ctx.save()
 }
 
 /// Steps 10 and 11 again when a setting of sulam.toml that step 10 writes
@@ -537,7 +636,11 @@ pub fn step(step: Step, ctx: &mut Ctx) -> Result<(), Stop> {
         Step::Download => download::run(ctx)?,
         Step::System => system::run(ctx)?,
         Step::Tls => tls::run(ctx)?,
-        Step::SellerKey => seller::key::run(ctx)?,
+        Step::SellerKey => {
+            seller::key::run(ctx)?;
+            // Before anything reads the chain through the new home.
+            seller::log_index::apply(ctx)?;
+        }
         Step::Funding => seller::funding::run(ctx)?,
         Step::Split => {
             seller::split::run(ctx)?;
@@ -687,7 +790,7 @@ mod tests {
     #[test]
     fn resume_needs_a_recorded_install() {
         let t = TestDir::new("install-resume-none");
-        let e = prepare(&Start::Resume, &t.root()).unwrap_err();
+        let e = prepare(&Start::Resume { config: None }, &t.root()).unwrap_err();
         assert!(e.contains("nothing to resume"), "{e}");
     }
 
@@ -712,8 +815,16 @@ mod tests {
         assert!(e.contains("--resume"));
         assert_eq!(ran, [Step::Download, Step::System]);
 
+        // A message that gives the whole command is not followed by another.
+        let state = prepare(&Start::Resume { config: None }, &root).unwrap();
+        let e = run(state, &root, &mut DryRun, no_reapply, |_, ctx| {
+            Err(format!("run `{} --config <file>`.", ctx.resume_command()))
+        })
+        .unwrap_err();
+        assert!(e.ends_with("--resume --config <file>`."), "{e}");
+
         // --resume starts at step 2.
-        let state = prepare(&Start::Resume, &root).unwrap();
+        let state = prepare(&Start::Resume { config: None }, &root).unwrap();
         assert_eq!(state.done, [Step::Download]);
         assert_eq!(state.next_step(), Some(Step::System));
         let mut ran = Vec::new();
@@ -758,6 +869,9 @@ mod tests {
                 open_window_secs: Some(172_800),
                 expiry: None,
                 revoked: false,
+                contract: None,
+                key: None,
+                earlier: vec![],
             })
             .collect();
         state.seller.for_sale = Some(ids.iter().map(|s| s.to_string()).collect());
@@ -1051,6 +1165,47 @@ mod tests {
         assert_eq!(steps_to_run(&s, &changed), [Step::Start, Step::Done]);
     }
 
+    /// Steps 10 and 11 would be reopened here, and `sulam hand-back` runs
+    /// only on a finished install: the refusal must leave the state as it
+    /// was, or neither command could go on.
+    #[test]
+    fn an_unfinished_hand_back_stops_an_eravon_upgrade_before_anything_is_recorded() {
+        use crate::state::{HandBack, HandStep, Installed};
+        let t = TestDir::new("install-hand-back");
+        let root = t.root();
+        let home = root.path(paths::ERAVON_DATA);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("vault.bin"), b"sealed").unwrap();
+        let mut state = State::new(Role::All, Network::Sepolia, None);
+        for &s in Step::for_role(Role::All) {
+            state.mark_done(s);
+        }
+        state.components.insert(
+            "eravon".into(),
+            Installed {
+                version: "0.1.4".into(),
+                download_sha256: "a".repeat(64),
+                sha256: "b".repeat(64),
+                local: false,
+            },
+        );
+        state.hand_back = Some(HandBack {
+            done: vec![HandStep::Root],
+            ..HandBack::default()
+        });
+        state.save(&root.path(paths::STATE)).unwrap();
+        let before = state.clone();
+        let e = run(state, &root, &mut DryRun, no_reapply, |_, _| {
+            Err("a step ran".into())
+        })
+        .unwrap_err();
+        let e = format!("{e:?}");
+        assert!(e.contains("sudo sulam hand-back"), "{e}");
+        let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
+        assert_eq!(saved, before);
+        assert_eq!(saved.next_step(), None);
+    }
+
     #[test]
     fn a_state_from_before_plans_had_ids_is_migrated_and_saved() {
         let t = TestDir::new("install-migrate");
@@ -1117,7 +1272,7 @@ mod tests {
         })
         .unwrap_err();
         // Resumed: still USDT.
-        let resumed = prepare(&Start::Resume, &root).unwrap();
+        let resumed = prepare(&Start::Resume { config: None }, &root).unwrap();
         assert_eq!(resumed.token(), Token::Usdt);
         // The same command again carries on.
         assert_eq!(
@@ -1142,7 +1297,12 @@ mod tests {
             r#"{"schema":1,"role":"all","network":"sepolia","config":null,"done":["download"]}"#,
         )
         .unwrap();
-        assert_eq!(prepare(&Start::Resume, &root).unwrap().token(), Token::Usdc);
+        assert_eq!(
+            prepare(&Start::Resume { config: None }, &root)
+                .unwrap()
+                .token(),
+            Token::Usdc
+        );
         assert!(prepare(&fresh_in(Token::Usdc), &root).is_ok());
         let e = prepare(&fresh_in(Token::Usdt), &root).unwrap_err();
         assert!(e.contains("takes payment in USDC"), "{e}");
@@ -1186,7 +1346,7 @@ mod tests {
         let path = root.path(paths::STATE);
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, text.replace("\"sepolia\"", "\"op-mainnet\"")).unwrap();
-        let e = prepare(&Start::Resume, &root).unwrap_err();
+        let e = prepare(&Start::Resume { config: None }, &root).unwrap_err();
         assert!(
             e.contains("local builds of sulam-node on op-mainnet"),
             "{e}"
@@ -1272,7 +1432,7 @@ mod tests {
 
         // A config file that has since gone is an error, not a silent default.
         std::fs::remove_file(&cfg).unwrap();
-        let state = prepare(&Start::Resume, &root).unwrap();
+        let state = prepare(&Start::Resume { config: None }, &root).unwrap();
         let e = run(state, &root, &mut DryRun, no_reapply, |_, _| Ok(())).unwrap_err();
         assert!(e.contains("cannot read"), "{e}");
     }
@@ -1331,6 +1491,146 @@ mod tests {
         }
     }
 
+    /// A finished install whose key has no allowance (a hand-back of 0.0.3)
+    /// is repaired by `--resume`, before anything else could sell on it; no
+    /// step runs again.
+    #[test]
+    fn a_later_run_renews_the_allowance_of_a_finished_install() {
+        use crate::seller::testing::{World, runner};
+        let w = World::new("install-allowance", true);
+        let root = w.t.root();
+        let bin = root.path(paths::BIN_DIR);
+        std::fs::create_dir_all(&bin).unwrap();
+        std::os::unix::fs::symlink(&w.fake.seat.bin, bin.join("eravon")).unwrap();
+        let toml = format!("{P100}[install]\nconfirm_transactions = false\n");
+        let cfg = w.t.0.join("sulam.toml");
+        std::fs::write(&cfg, &toml).unwrap();
+        let mut state = w.state(true);
+        state.config = Some(cfg);
+        for &s in Step::for_role(Role::All) {
+            state.mark_done(s);
+        }
+        published(&mut state, &["p100"]);
+        state.start_settings = Some(start_settings(Role::All, &Config::parse(&toml).unwrap()));
+        w.fake.answer(
+            "seller-fund-check.1",
+            r#"{"ok":true,"allowance":"0","balance":"26000000"}"#,
+            0,
+        );
+        w.fake.answer(
+            "seller-payways-set",
+            r#"{"ok":true,"saved":{"autoOpen":false,"autoRelist":false}}"#,
+            0,
+        );
+        w.fake.answer(
+            "seller-fund-check",
+            r#"{"ok":true,"allowance":"25000000","balance":"26000000"}"#,
+            0,
+        );
+        w.fake.answer(
+            "seller-fund-setup",
+            r#"{"ok":true,"calls":[{"to":"0xt"}]}"#,
+            0,
+        );
+        w.fake
+            .answer("seller-fund-setup@send", r#"{"ok":true,"txs":["0xab"]}"#, 0);
+        let sends = || {
+            let calls = w.fake.calls();
+            calls.iter().filter(|c| c.contains("--send true")).count()
+        };
+        for _ in 0..2 {
+            let mut r = runner();
+            run(state.clone(), &root, &mut r, no_reapply, |s, _| {
+                panic!("{s} ran again")
+            })
+            .unwrap();
+            assert_eq!(sends(), 1, "sent once, by the first run");
+        }
+    }
+
+    /// A renewal nobody confirms does not hold up the rest of a `--resume`:
+    /// changed RPC URLs still reach steps 10 and 11. A send that fails stops
+    /// the run before them.
+    #[test]
+    fn an_unconfirmed_allowance_does_not_stop_the_later_steps() {
+        use crate::seller::testing::{World, runner};
+        use crate::term::Scripted;
+        for (tag, no, confirm, ok) in [
+            ("install-allowance-no", true, true, true),
+            ("install-allowance-no-terminal", false, true, true),
+            ("install-allowance-send-fails", false, false, false),
+        ] {
+            let w = World::new(tag, true);
+            let root = w.t.root();
+            let bin = root.path(paths::BIN_DIR);
+            std::fs::create_dir_all(&bin).unwrap();
+            std::os::unix::fs::symlink(&w.fake.seat.bin, bin.join("eravon")).unwrap();
+            let toml =
+                |rpc: &str| format!("{P100}{rpc}[install]\nconfirm_transactions = {confirm}\n");
+            let cfg = w.t.0.join("sulam.toml");
+            std::fs::write(&cfg, toml(RPC_B)).unwrap();
+            let mut state = w.state(true);
+            state.config = Some(cfg);
+            for &s in Step::for_role(Role::All) {
+                state.mark_done(s);
+            }
+            published(&mut state, &["p100"]);
+            let was = Config::parse(&toml(RPC_A)).unwrap();
+            state.start_settings = Some(start_settings(Role::All, &was));
+            w.fake.answer(
+                "seller-payways-set",
+                r#"{"ok":true,"saved":{"autoOpen":false,"autoRelist":false}}"#,
+                0,
+            );
+            w.fake
+                .answer("seller-fund-check", r#"{"ok":true,"allowance":"0"}"#, 0);
+            w.fake.answer(
+                "seller-fund-setup",
+                r#"{"ok":true,"calls":[{"to":"0xt"}]}"#,
+                0,
+            );
+            w.fake.answer(
+                "seller-fund-setup@send",
+                r#"{"ok":false,"reason":"E_V_STATE","detail":"no gas"}"#,
+                1,
+            );
+            let mut r = runner();
+            let mut ran = Vec::new();
+            // Never the terminal the tests run on.
+            let res = run_with(
+                state,
+                &root,
+                &mut r,
+                (None, false, None, Default::default()),
+                |ctx| {
+                    ctx.term = Box::new(if no {
+                        Scripted::new(&["n"])
+                    } else {
+                        Scripted::none()
+                    });
+                    Ok(())
+                },
+                no_reapply,
+                |s, _| -> Result<(), String> {
+                    ran.push(s);
+                    Ok(())
+                },
+            );
+            let calls = w.fake.calls();
+            let sent = calls.iter().any(|c| c.contains("--send true"));
+            if ok {
+                res.unwrap();
+                assert_eq!(ran, [Step::Start, Step::Done]);
+                assert!(!sent, "{calls:?}");
+            } else {
+                let e = res.unwrap_err().to_string();
+                assert!(e.contains("checking the vault allowance"), "{e}");
+                assert!(e.contains("no gas"), "{e}");
+                assert!(ran.is_empty() && sent, "{ran:?} {calls:?}");
+            }
+        }
+    }
+
     /// A changed [[judges]] list is applied before the steps left run, and
     /// stops the run when it cannot be.
     #[test]
@@ -1379,6 +1679,17 @@ mod tests {
                     r#"{{"ok":true,"address":"{J}","kind":"judge","label":"A","detail":{{"judge":{{"accepting":true,"selectable":true,"needsResign":false,"resignItems":[],"quotes":[{{"token":"{}","usable":true,"cells":{{}}}}],"ledger":{{"ok":true,"inLineage":true,"amanahFound":true,"unadded":[]}}}}}}}}"#,
                     sulam_core::Token::Usdc.address(Network::Sepolia)
                 ),
+                0,
+            );
+            // Step 7 is done: its allowance is read again, and is enough.
+            w.fake.answer(
+                "seller-payways-set",
+                r#"{"ok":true,"saved":{"autoOpen":false,"autoRelist":false}}"#,
+                0,
+            );
+            w.fake.answer(
+                "seller-fund-check",
+                r#"{"ok":true,"allowance":"25000000"}"#,
                 0,
             );
             let mut state = w.state(true);

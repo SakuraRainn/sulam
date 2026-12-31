@@ -438,7 +438,7 @@ mod tests {
         assert!(saved.tls.is_none());
 
         // The operator answers no on a terminal: still nothing.
-        let state = prepare(&Start::Resume, &root).unwrap();
+        let state = prepare(&Start::Resume { config: None }, &root).unwrap();
         let mut said_no = || acme::agree(None, true, |_| Some("n\n".into()));
         run(
             state,
@@ -454,7 +454,7 @@ mod tests {
         assert!(!root.path(paths::TLS_DIR).exists());
 
         // Then yes: --resume runs step 3 only, and it is done.
-        let state = prepare(&Start::Resume, &root).unwrap();
+        let state = prepare(&Start::Resume { config: None }, &root).unwrap();
         let mut said_yes = || acme::agree(None, true, |_| Some("y\n".into()));
         run(
             state,

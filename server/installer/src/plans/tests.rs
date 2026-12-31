@@ -52,7 +52,8 @@ const QUEUE: &str = r#"{"ok": true, "judges": {"checked_at": 1, "judges": [
     {"label": "Ann", "address": "0x44", "kind": "judge", "result": "pass", "failed": [], "not_checked": []},
     {"label": "G", "address": "0x55", "kind": "guild", "result": "fail", "failed": ["no usable quote"], "not_checked": []}],
   "needs_resign": [{"label": "Ann", "address": "0x44", "products": ["x"], "plans": ["p1"],
-                    "fix": "Retire each plan and add it again under a new id."}]}}"#;
+                    "fix": "Retire each plan and add it again under a new id."}]},
+  "log_services": {"orders_read": false, "warning": "No log service answers Eravon."}}"#;
 
 /// A later order's answers in the control server, as `sulam-control
 /// orders` prints them.
@@ -164,6 +165,9 @@ fn rec(id: &str) -> PublishedPlan {
         open_window_secs: Some(172_800),
         expiry: Some(LATER),
         revoked: false,
+        contract: None,
+        key: None,
+        earlier: vec![],
     }
 }
 
@@ -284,6 +288,24 @@ fn for_sale(control: &Value) -> Vec<(String, bool)> {
         .collect()
 }
 
+/// After the move to a new contract the shop does not sell the plan, and
+/// the list says so and what to run.
+#[test]
+fn list_says_when_a_plan_waits_to_be_signed_again() {
+    let shop = Shop::new("plan-list-waits", FILE);
+    let st = shop.state(&["p100"]).on_eravon("0.1.7");
+    run_on(&shop, st, &[], Some(ORDERS), |ctx| {
+        let text = list(ctx)?.join("\n");
+        assert!(
+            text.contains("not for sale: it waits to be signed again"),
+            "{text}"
+        );
+        Ok(())
+    })
+    .res
+    .unwrap();
+}
+
 #[test]
 fn list_shows_each_plan_its_state_expiry_and_running_orders() {
     let shop = Shop::new("plan-list", FILE);
@@ -337,6 +359,10 @@ fn list_shows_each_plan_its_state_expiry_and_running_orders() {
         assert!(!line("p100").contains("needs_resign"));
         assert!(
             text.contains("Judge check: guild 0x55 (G): fail: no usable quote"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Log services: No log service answers Eravon."),
             "{text}"
         );
         assert!(
@@ -405,7 +431,10 @@ fn add_publishes_appends_writes_the_config_and_restarts() {
         .unwrap();
     assert!(new.contains("--chain 11155111"), "{new}");
     assert!(
-        calls.iter().any(|c| c.starts_with("seller-product-publish ") && c.contains("--id pd9 --send true")),
+        calls
+            .iter()
+            .any(|c| c.starts_with("seller-product-publish ")
+                && c.contains("--id pd9 --max-count 1 --send true")),
         "{calls:?}"
     );
     let drafts = shop.w.fake.drafts();

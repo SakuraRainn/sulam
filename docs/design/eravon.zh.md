@@ -62,6 +62,16 @@ Sulam 不自己检查判官，而是问 Eravon：`seller-candidate-show --candid
 - 控制服务器在启动时和每天一次，对候选表（`seller-candidate-list`）的每一行运行这项检查。`sulam-control queue` 显示 `judges`：每个候选的名称、`pass`、`fail` 或 `unread`、未通过的项目，以及未检查的项目。未通过的候选只是警告：运营者在签下一批要约之前换掉它。套餐照常在售。
 - **判官的新约法。** 套餐签署之后判官提供了新的约法条目，套餐的要约就仍指向旧条目（`amanahHash`），Eravon 在 `resignItems` 里列出这些商品。判官重新发布文件但约法条目不变（例如只改名称），对套餐没有影响（Eravon v0.1.5 `crates/eravon-goods/src/resign.rs`，`due_with`；`crates/eravon-cands/src/judge.rs`，`resign_due`）。Eravon 命令行没有按商品重新签署的命令（`seller-product-resign` 需要条款块文件；只有桌面应用会自己重新签署）。所以 `queue` 显示 `needs_resign`，列出套餐和处理办法：下架该套餐，再用新的 id 重新加入（先 `sulam plan retire <id>`，再 `sulam plan add …`）。`sulam plan list` 在该套餐那一行也会显示。
 
+## 日志服务
+
+Eravon 只按事件读取订单列表，并向日志服务查询。默认是 Galeed 的 `logs.galeed.xyz`。如果没有日志服务应答，订单列表可能读不到（`E_CHAIN_LOG_INDEX`，在 Base 上是 `E_CHAIN_OVER_ASKS`）：看不到新订单，交付、解锁和退款也可能停下，直到有一个应答。未按时交付的订单会全额退给买家。有一个可用就够，所以补救办法是再加一个。
+
+- `[eravon] log_index_urls = ["https://…"]` 在 Galeed 的之外加上你自己的。设 `log_index = false` 时只用你自己的。改完后运行 `sudo sulam install --resume`。
+- 只接受 https，或本机上的 http。每个主机和端口一条。Sulam 只移除它自己加的。
+- 日志服务的运行者能看到服务器的 IP 地址，以及它查询的卖家和订单。套餐发布后运行一次的 `buyer-open` 仍会向 Galeed 的服务查询那个公开商品。
+- URL 里可能有访问令牌。Sulam 只显示协议和主机。完整 URL 存在 `sulam.toml`、状态文件（只有 root 能读）和 Eravon 自己的设置里，设置时也会出现在 Eravon 的命令行上。请让 `sulam.toml` 只有所有者能读。
+- `sulam-control queue` 显示 `log_services`：订单列表是否读得到；读取失败时显示哪个主机、从何时起，并给出警告。`sulam plan list` 会打印这条警告。一个服务失败而另一个应答时，Eravon 不会说明，Sulam 也无从得知。
+
 ## Sulam 需要 Eravon 提供的
 
 已于 2026-12-13 向 Eravon 维护者提出。
@@ -73,7 +83,7 @@ Sulam 不自己检查判官，而是问 Eravon：`seller-candidate-show --candid
 5. 一个用某个席位的密钥、从 initcode 文件部署合约的命令，与其他发送一样防止重复发送。当时提出它，是为了让安装程序用卖家密钥部署 sulam-split；目前没有命令能做到（`seller-wallet-send` 只发送代币）。2026-12-14 提出。尚待答复。分账工厂使 Sulam 不再需要它（[分账工厂](split-factory.zh.md)）；这项请求只作为便利保留。
 6. 一个报告已发布商品 `openWindow` 和 `expiry` 的卖家命令，例如放在 `seller-product-show` 里。在此之前，安装程序在一个单独的空数据目录上用 `buyer-open --link` 读取它们，这样不论有哪些密钥，卖家数据里都不会存下任何东西（[安装流程](installer.zh.md#安装流程)）。2026-12-15 提出。尚待答复。
 7. 在 `seller-order-show` 中报告订单合约仍欠买家的金额。在此之前，控制服务器自行用 JSON-RPC 读取 `owed`，地址是它从 `seatOf` 读回的退款地址（[退款](control.zh.md#退款)）。Eravon 0.1.5 没有报告它的卖家命令（`seller-sweep` 需要 `--who`）。尚未提出。
-8. 付款页上每个商品的最大数量，让卖家可以设为 1。在 0.1.5.1 中，除分期商品外，买家可在任何商品上把数量调到 10；订单上限不阻止付款：超出上限的已付订单保持未开启（[一次付款多个订单](checkout.zh.md#一次付款多个订单)）。2026-12-23 已提出（kaptonia/eravon#8）。尚待答复。
+8. 付款页上每个商品的最大数量，让卖家可以设为 1。在 0.1.5.1 中，除分期商品外，买家可在任何商品上把数量调到 10；订单上限不阻止付款：超出上限的已付订单保持未开启（[一次付款多个订单](checkout.zh.md#一次付款多个订单)）。2026-12-23 已提出（kaptonia/eravon#8）。**已提供：** `--max-count`；Sulam 设为 1。
 
 ## 升级到 0.1.5
 
@@ -85,3 +95,14 @@ Sulam 不自己检查判官，而是问 Eravon：`seller-candidate-show --candid
 - 判官始终未接单的订单（`acceptOverdue`）立即结束：控制服务器吊销凭证，把订单标为 `delivery_lapsed`，备注 `judge_not_accepted`，并发送 `seller-refund`，无论哪种判官方式都把全额退还给买家。这里不发送 `seller-advance`：若选的是行会且还有席位，`advance` 会再抽一名判官，案件继续（Eravon v0.1.5 `base/eravon-standard/src/Eravon.sol`，`_due`、`advance`、`_refund`）。已失效的订单若读到 `awaitAccept` 或 `awaitRedraw`，也同样退款。只看 Eravon 的逾期状态，不看本机时钟。发送关闭或发送失败时，订单以 `judge_not_accepted[:<错误>]` 出现在运营者队列中，下一轮再次发送。
 - `seller-product-publish --send` 拒绝没有发布出去的部分，并保留其草稿。第 9 步说明原因后停止；下次运行再试。
 - **数据目录只升级一次。** 0.1.5 打开过的卖家主目录，0.1.4 无法再打开。服务器上已有卖家主目录、且第 1 步要换掉旧版 `eravon` 时，安装程序先说明这一点，并请运营者同意（或在 sulam.toml 里写 `[eravon] upgrade = true`）。之后它停下控制服务器，把数据目录复制到旁边（`eravon.<旧版本>-backup-<UTC 日期>`，只有 root 能读），再启动控制服务器。没有同意，这一步就停下；`--resume` 会再问一次。全新安装不问。
+
+## 升级到 0.1.7
+
+- **新合约。** 新订单在新合约上开案。之前开始的订单留在旧合约上，直到结束。
+- **先看判官。** 判官在每个合约上分别报价。升级前，安装程序用新版程序在一个临时主目录里查询各套餐的判官，并说明哪些还没准备好。
+- **数据目录只升级一次**，先征得同意并备份，与 0.1.5 相同。升级后不能退回。
+- **套餐重新签名**，id 不变。签名前该套餐不出售。每个套餐需要一次同意，交易数不超过安装程序写明的数目。没有判官就绪的套餐会等待；`sudo sulam install --resume` 会再试。
+- **授权额度。** 新合约需要自己的额度。旧合约的报价全部撤下、并再过一个开案期限后，安装程序才在终端上询问是否收回旧额度。
+- **每次付款一个订单**，适用于每个套餐（`--max-count 1`）。
+- Eravon 的自动重新上架保持关闭。
+- **未覆盖的情况。** Eravon 为已付款订单保留的旧报价，仍可能被 0.1.6 或更旧的应用用保存的链接购买。商店从不给出那个链接。

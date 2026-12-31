@@ -29,7 +29,8 @@ export const SEPOLIA = chainByKey('sepolia')!;
 export const USDC = SEPOLIA.tokens[0]!.address;
 export const XRAY = '0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee';
 const CURRENT = SEPOLIA.eravon[0]!;
-const TRIAL = SEPOLIA.eravon[1]!;
+const EARLIER = SEPOLIA.eravon[1]!;
+const TRIAL = SEPOLIA.eravon[2]!;
 
 /** The proxy runtime Eravon's constructor writes (Eravon.sol: RUNTIME_PREFIX ‖ logic ‖ RUNTIME_SUFFIX). */
 export function proxyCode(logic: string): string {
@@ -67,6 +68,8 @@ export interface OrderSpec {
   paidToSplit?: bigint;
   /** Send init through another contract: `to` is not the order. */
   viaOther?: boolean;
+  /** On the contract before Eravon 0.1.7. */
+  earlier?: boolean;
 }
 
 interface Log { address: string; topics: string[]; data: string; blockNumber: number; transactionHash: string; logIndex: number }
@@ -152,7 +155,7 @@ export class FakeChain {
 
   addOrder(o: OrderSpec): void {
     const shape = o.shape ?? 'current';
-    const row = shape === 'current' ? CURRENT : TRIAL;
+    const row = o.earlier ? EARLIER : shape === 'current' ? CURRENT : TRIAL;
     this.orders.set(lc(o.address), o);
     this.code.set(lc(o.address), proxyCode(row.logic));
     const ladder = o.ladder ?? LADDER2;
@@ -227,7 +230,7 @@ export class FakeChain {
   }
 
   async postListing(opts: {
-    poster?: string; block: number; expiry?: number; confirmWindow?: number; goods?: string; badHash?: boolean; payout?: string; ladder?: Rung[];
+    poster?: string; block: number; expiry?: number; confirmWindow?: number; goods?: string; badHash?: boolean; payout?: string; ladder?: Rung[]; earlier?: boolean;
   }): Promise<{ termsHash: string; tx: string; docHash: string }> {
     const goods = opts.goods ?? 'Monthly plan, 200 GB';
     const block = JSON.stringify({ v: 'eravon.terms/1', goods_md: `${goods}\nmore lines`, chainId: SEPOLIA.id });
@@ -239,8 +242,8 @@ export class FakeChain {
       v: 'eravon.listing/1',
       chainId: SEPOLIA.id,
       token: USDC,
-      logic: CURRENT.logic,
-      proxyCodeHash: CURRENT.proxyCodeHash,
+      logic: (opts.earlier ? EARLIER : CURRENT).logic,
+      proxyCodeHash: (opts.earlier ? EARLIER : CURRENT).proxyCodeHash,
       terms: { hash: termsHash, inline_md: inline },
       order: {
         sellerKey: K.seller, sellerPayout: opts.payout ?? K.split, sellerFund: K.seller, amount: '5000000',
@@ -315,7 +318,7 @@ export class FakeChain {
       }
       return { ok: false, ret: '0x' };
     }
-    if ((lc(to) === lc(CURRENT.logic) || lc(to) === lc(TRIAL.logic)) && sel === SEL.revoked) {
+    if ([CURRENT, EARLIER, TRIAL].some((r) => lc(to) === lc(r.logic)) && sel === SEL.revoked) {
       const [, th] = decode([T.address, T.bytes32], args);
       return { ok: true, ret: encode([T.bool], [this.revokedSet.has(lc(th as string))]) };
     }

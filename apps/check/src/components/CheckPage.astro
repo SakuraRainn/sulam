@@ -3,7 +3,7 @@
 // notice of what each endpoint learns, and an empty place for the report,
 // which src/scripts/app.ts fills after the visitor presses Check (D4).
 import '../styles/check.css';
-import { CHAINS } from '../core/chains.ts';
+import { CHAINS, START_CHAIN, chainByKey } from '../core/chains.ts';
 import { t, type Lang } from '../core/text.ts';
 
 interface Props {
@@ -14,7 +14,7 @@ const base = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL :
 const other: Lang = lang === 'en' ? 'zh' : 'en';
 const hrefOf = (l: Lang) => (l === 'en' ? base : `${base}zh/`);
 const w = (k: Parameters<typeof t>[1]) => t(lang, k);
-const first = CHAINS[0]!;
+const first = chainByKey(START_CHAIN)!;
 // Only https endpoints and this machine (rpc.ts, allowedUrl). No inline
 // script or style: everything comes from the site itself.
 const csp = [
@@ -56,12 +56,13 @@ const csp = [
           <legend>{w('service')}</legend>
           <label>{w('chain')}
             <select name="chain" id="f-chain">
-              {CHAINS.map((c) => <option value={c.key} data-endpoints={c.endpoints.join('\n')}>{c.name[lang]}</option>)}
+              {CHAINS.map((c) => <option value={c.key} selected={c.key === START_CHAIN} data-endpoints={c.endpoints.join('\n')}>{c.name[lang]}</option>)}
             </select>
           </label>
           <label>{w('seller')}
-            <input name="seller" id="f-seller" autocomplete="off" spellcheck="false" placeholder="0x…" />
+            <input name="seller" id="f-seller" autocomplete="off" spellcheck="false" placeholder="0x…" aria-describedby="seller-hint" />
           </label>
+          <p class="hint" id="seller-hint">{w('sellerHint')}</p>
           <label>{w('link')}
             <input name="link" id="f-link" autocomplete="off" spellcheck="false" placeholder="eravon://open?e=…" />
           </label>
