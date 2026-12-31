@@ -15,13 +15,13 @@ Part of [DESIGN.md](../../DESIGN.md).
 - `--from-release`: replaces the local builds an earlier `--binaries` run installed with the release's own programs, downloaded and checked as in step 1. Not with `--binaries`.
 - `--unattended`: asks nothing; every answer comes from `sulam.toml`. The recovery words go to a root-only file, and step 5 stops with exit code 3 until the funds arrive. See [Unattended install](unattended.md).
 - `sulam ip-check`: checks how this server's public IP looks to blacklists and IP databases, and prints links to test it from China. See [IP check](#ip-check).
-- Checks each downloaded build's hash against the release it pins, so it doesn't have to trust the download server; later, against the release recorded in Zikaron on chain. The Sulam releases pinned so far are Sepolia rehearsals, not for mainnet.
+- Checks each downloaded build's hash against the release it pins, so it doesn't have to trust the download server, and the release itself against its record in Zikaron (step 1). No mainnet record is pinned yet. The Sulam releases pinned so far are Sepolia rehearsals, not for mainnet.
 
 ## Setup flow
 
 ```
 sulam install --role all --network sepolia      # one server, for testing
-sulam install --role all --network base         # production, the default chain
+sulam install --role all --network base         # production, once a mainnet release is pinned
 sulam install --role control                    # or the control server alone
 ```
 
@@ -53,7 +53,7 @@ Every later run, `--resume` of a finished install included, reads `sulam.toml` a
 - on a control server (`control`, `all`): `[server]` `name` and `ip`, `[control]` `rpc_urls` and `[split]` `payout_threshold`, which step 10 writes into `/etc/sulam/control/control.json`;
 - on a node (`node`, `all`): `[node]` without `ip_check` (only step 0 reads it), `[acme]` `directory`, and `[server]` `public_ip`, which step 10 gives to `sulam-node join` or `configure`.
 
-If one of them changed, the installer names it and runs steps 10 and 11 again, for example: "[control] in sulam.toml changed since step 10 last ran: running steps 10–11 again." Step 10 sends no transaction, and no other step runs again. Changed plans have their own rule (step 9), and so do changed judges ([A changed judges list](#a-changed-judges-list)). An install whose step 10 ran before this record existed runs steps 10 and 11 once, then records it. An unattended run does the same and asks nothing. A change to any other setting does not make a done step run again.
+If one of them changed, the installer names it and runs steps 10 and 11 again, for example: "[control] in sulam.toml changed since step 10 last ran: running steps 10–11 again." Step 10 sends no transaction, and no other step runs again. Changed plans have their own rule (step 9), and so do changed judges ([A changed judges list](#a-changed-judges-list)). An install whose step 10 ran before this record existed runs steps 10 and 11 once, then records it. An unattended run does the same and asks nothing. A change to any other setting does not make a done step run again. The log services in `[eravon]` need no step: every later run sets them again ([Log services](eravon.md#log-services)).
 
 ### A changed judges list
 

@@ -15,13 +15,13 @@
 - `--from-release`：把之前用 `--binaries` 安装的本地构建换回本发布版本自己的程序，按第 1 步的方法下载并核验。不能与 `--binaries` 同用。
 - `--unattended`：不提任何问题，所有回答都来自 `sulam.toml`。恢复词写入只有 root 能读的文件；在资金到账之前，第 5 步以退出码 3 停止。见[无人值守安装](unattended.zh.md)。
 - `sulam ip-check`：检查本服务器的公网 IP 在黑名单和 IP 数据库中的情况，并给出从中国测试它的链接。见 [IP 检查](#ip-检查)。
-- 将每个下载的构建的哈希与安装程序固定的版本比对，因此无需信任下载服务器；以后改为与链上 Zikaron 记录的版本比对。目前固定的 Sulam 发布版本都是 Sepolia 演练版，不用于主网。
+- 将每个下载的构建的哈希与安装程序固定的版本比对，因此无需信任下载服务器；发布版本本身则与 Zikaron 中的记录核对（第 1 步）。目前还没有固定主网的记录。目前固定的 Sulam 发布版本都是 Sepolia 演练版，不用于主网。
 
 ## 安装流程
 
 ```
 sulam install --role all --network sepolia      # 单台服务器，用于测试
-sulam install --role all --network base         # 生产环境，默认链
+sulam install --role all --network base         # 生产环境，须在固定主网发布版本之后
 sulam install --role control                    # 或只装控制服务器
 ```
 
@@ -53,7 +53,7 @@ sulam install --role control                    # 或只装控制服务器
 - 控制服务器上（`control`、`all`）：`[server]` 的 `name` 和 `ip`、`[control]` 的 `rpc_urls`、`[split]` 的 `payout_threshold`，第 10 步把它们写进 `/etc/sulam/control/control.json`；
 - 节点上（`node`、`all`）：`[node]`（不含 `ip_check`，它只由第 0 步读取）、`[acme]` 的 `directory`，以及 `[server]` 的 `public_ip`，第 10 步把它们交给 `sulam-node join` 或 `configure`。
 
-其中任何一组变了，安装程序会指出是哪一组，并重新执行第 10 和第 11 步，例如：“[control] in sulam.toml changed since step 10 last ran: running steps 10–11 again.” 第 10 步不发送任何交易，其他步骤也不会重新执行。套餐的改动另有规则（第 9 步），判官的改动也是（[修改过的判官列表](#修改过的判官列表)）。第 10 步在有这项记录之前就已完成的安装，会把第 10 和第 11 步执行一次，然后记录下来。无人值守运行也一样，并且什么都不问。改动其他任何设置，都不会让已完成的步骤重新执行。
+其中任何一组变了，安装程序会指出是哪一组，并重新执行第 10 和第 11 步，例如：“[control] in sulam.toml changed since step 10 last ran: running steps 10–11 again.” 第 10 步不发送任何交易，其他步骤也不会重新执行。套餐的改动另有规则（第 9 步），判官的改动也是（[修改过的判官列表](#修改过的判官列表)）。第 10 步在有这项记录之前就已完成的安装，会把第 10 和第 11 步执行一次，然后记录下来。无人值守运行也一样，并且什么都不问。改动其他任何设置，都不会让已完成的步骤重新执行。`[eravon]` 中的日志服务不需要重新执行步骤：之后每次运行都会重新设置（[日志服务](eravon.zh.md#日志服务)）。
 
 ### 修改过的判官列表
 
