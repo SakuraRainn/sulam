@@ -72,7 +72,7 @@ How many nodes are marked for trial and how many are up. If none is up, subscrip
 .RE
 .TP
 .B approve ORDER [\-\-plan ID]
-Approve a flagged order after review. Specify a plan if the order lacks a match. Approval can lead to an on\-chain opening.
+Approve a flagged order after review. Specify a plan if the order lacks a match. Approval can lead to an on\-chain opening. It screens the order again: an order that matches the sanctions list is refused and never opened.
 .TP
 .B reject ORDER
 Decline to open a flagged order.
