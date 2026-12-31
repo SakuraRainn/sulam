@@ -595,7 +595,8 @@ mod tests {
             "Group=sulam-node",
             "Group=sulam",
         );
-        let state = crate::install::prepare(&crate::install::Start::Resume, &root).unwrap();
+        let state = crate::install::prepare(&crate::install::Start::Resume { config: None }, &root)
+            .unwrap();
         let mut r = Script::new(installed);
         crate::install::run(state, &root, &mut r, reapply, |s, _| {
             panic!("{s} ran again")
@@ -887,7 +888,8 @@ mod tests {
         fs::write(&config, text).unwrap();
         assert!(state.start_settings.is_none());
         state.save(&root.path(paths::STATE)).unwrap();
-        let state = crate::install::prepare(&crate::install::Start::Resume, &root).unwrap();
+        let state = crate::install::prepare(&crate::install::Start::Resume { config: None }, &root)
+            .unwrap();
         let mut r = Script::new(|cmd| match cmd {
             "systemctl is-active --quiet sulam-payout.service" => Output::code(3, ""),
             c => installed(c),
