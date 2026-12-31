@@ -58,6 +58,8 @@ Follow the [release workflow](release.md#release-workflow) for `v0.1.0`. What di
      --entry 0x<entry id of the manifest> --by 0x<root> --block <block of the anchoring transaction>
    ```
 
+   The split page uses the same entry: without it, it creates no split on a mainnet chain.
+
    Set `START_CHAIN` in `apps/check/src/core/chains.ts` to `base`.
 2. **Site.** Update `apps/wiki/src/lib/release.ts`, the mainnet install page, the texts that say "planned for 0.1.0", and the main page's status. Keep the notice "Not open for trial yet" until the owner lifts it.
 3. **First small run on Base (owner).** It comes after publishing: off Sepolia the installer takes only published, recorded files. Use a new shop, a plan of a few USDC and an `order_limit` of a few orders. Run one order to a refund, one to Keep and unlock, and one through the daily payout. Then run sulam-check: level 1 must be met on Base.

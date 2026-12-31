@@ -118,24 +118,65 @@ async function anchored(rpc: Rpc, endpoint: number, r: RecordedRelease): Promise
     && Number(BigInt(l.blockNumber)) === r.block);
 }
 
+/** What recorded releases of `chain`, oldest first and at least one, accept together. */
+function merged(chain: Chain, found: readonly RecordedRelease[]): Release {
+  const newest = found.at(-1)!;
+  const each = <T>(f: (r: RecordedRelease) => readonly T[]): T[] => [...new Set(found.flatMap(f))];
+  const names = found.map((r) => r.version).join(', ');
+  return {
+    label: { en: `Sulam ${names}, recorded in Zikaron`, zh: `Sulam ${names}，已记录在 Zikaron 中` },
+    kind: 'zikaron',
+    splitCodeHashes: each((r) => [r.splitCodeHash]),
+    splitCreationCodes: [SPLIT_INITCODE],
+    splitFactories: each((r) => [r.splitFactory]),
+    // A service may run any of these releases: the lists hold what any of
+    // them accepts, the numbers are the newest one's.
+    minDonationBps: newest.minDonationBps,
+    maintainers: found.flatMap((r) => r.chains[chain.key]!.maintainers)
+      .filter((m, i, l) => l.findIndex((x) => x.address.toLowerCase() === m.address.toLowerCase()) === i),
+    confirmWindow: newest.confirmWindow,
+    lastRungBuyerBps: newest.lastRungBuyerBps,
+    tokens: each((r) => r.chains[chain.key]!.tokens),
+    eravonProxyCodeHashes: each((r) => r.chains[chain.key]!.eravonProxyCodeHashes),
+  };
+}
+
+type Usable = { readonly ok: true; readonly releases: readonly RecordedRelease[] } | Extract<ReleaseLookup, { ok: false }>;
+
+/** The recorded releases of `chain` this build can judge by: not withdrawn, of the sulam-split it carries, under the release root's keys. */
+function usable(chain: Chain, records: Records): Usable {
+  const all = covering(chain, records);
+  const live = all.filter((r) => !r.withdrawn);
+  if (all.length > 0 && live.length === 0) return { ok: false, reason: 'release-withdrawn' };
+  const creation = keccakHex(hexToBytes(SPLIT_INITCODE)).toLowerCase();
+  const releases = live.filter((r) => r.splitInitcodeKeccak.toLowerCase() === creation && records.keys.includes(r.anchoredBy.toLowerCase()));
+  return releases.length > 0 ? { ok: true, releases } : { ok: false, reason: 'no-release-recorded' };
+}
+
+/**
+ * The release built into this page for `chain`, without reading its anchor.
+ * For the split page only, which judges nothing: the installer and
+ * sulam-check prove every split it creates. A check uses readRelease.
+ */
+export function builtInRelease(chain: Chain, records: Records = BUILT_IN): ReleaseLookup {
+  if (chain.key === 'sepolia') return releaseFor(chain);
+  const known = usable(chain, records);
+  return known.ok ? { ok: true, release: merged(chain, known.releases) } : known;
+}
+
 /**
  * The release a check of `chain` compares with. Off Sepolia it reads each
  * recorded release's anchor on Ethereum mainnet, from two endpoints that
  * must both show it.
  */
 export async function readRelease(chain: Chain, options: RpcOptions = {}, records: Records = BUILT_IN): Promise<ReleaseLookup> {
-  const all = covering(chain, records);
-  if (all.length === 0) return releaseFor(chain);
-  // A release of another sulam-split or signed by another key is not one this build can judge by.
-  const creation = keccakHex(hexToBytes(SPLIT_INITCODE)).toLowerCase();
-  const live = all.filter((r) => !r.withdrawn);
-  if (live.length === 0) return { ok: false, reason: 'release-withdrawn' };
-  const usable = live.filter((r) => r.splitInitcodeKeccak.toLowerCase() === creation && records.keys.includes(r.anchoredBy.toLowerCase()));
-  if (usable.length === 0) return { ok: false, reason: 'no-release-recorded' };
+  if (chain.key === 'sepolia') return releaseFor(chain);
+  const known = usable(chain, records);
+  if (!known.ok) return known;
   const rpc = new Rpc(anchorEndpoints(chain, records), options);
   const found: RecordedRelease[] = [];
   let unread = false;
-  for (const r of usable) {
+  for (const r of known.releases) {
     try {
       const [a, b] = await Promise.all([anchored(rpc, 0, r), anchored(rpc, 1, r)]);
       if (a && b) found.push(r);
@@ -145,27 +186,6 @@ export async function readRelease(chain: Chain, options: RpcOptions = {}, record
       unread = true;
     }
   }
-  const newest = found.at(-1);
-  if (!newest) return { ok: false, reason: unread ? 'anchor-unread' : 'anchor-not-found' };
-  const each = <T>(f: (r: RecordedRelease) => readonly T[]): T[] => [...new Set(found.flatMap(f))];
-  const names = found.map((r) => r.version).join(', ');
-  return {
-    ok: true,
-    release: {
-      label: { en: `Sulam ${names}, recorded in Zikaron`, zh: `Sulam ${names}，已记录在 Zikaron 中` },
-      kind: 'zikaron',
-      splitCodeHashes: each((r) => [r.splitCodeHash]),
-      splitCreationCodes: [SPLIT_INITCODE],
-      splitFactories: each((r) => [r.splitFactory]),
-      // A service may run any of these releases: the lists hold what any of
-      // them accepts, the numbers are the newest one's.
-      minDonationBps: newest.minDonationBps,
-      maintainers: found.flatMap((r) => r.chains[chain.key]!.maintainers)
-        .filter((m, i, l) => l.findIndex((x) => x.address.toLowerCase() === m.address.toLowerCase()) === i),
-      confirmWindow: newest.confirmWindow,
-      lastRungBuyerBps: newest.lastRungBuyerBps,
-      tokens: each((r) => r.chains[chain.key]!.tokens),
-      eravonProxyCodeHashes: each((r) => r.chains[chain.key]!.eravonProxyCodeHashes),
-    },
-  };
+  if (found.length === 0) return { ok: false, reason: unread ? 'anchor-unread' : 'anchor-not-found' };
+  return { ok: true, release: merged(chain, found) };
 }
