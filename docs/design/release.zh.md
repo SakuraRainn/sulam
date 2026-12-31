@@ -145,8 +145,8 @@ sulam-check 只读清单和 `defaults-<ver>.toml`，从不需要程序文件本�
 
 ### sulam-check 如何使用记录
 
-- sulam-check 是静态页面，不能运行 `zikaron`。wiki 页面工作流在构建页面时运行上述检查，把每份已记录且未撤回的清单和 `defaults` 文件连同其条目 id 和锚定交易打包进页面。`apps/check/src/core/release.ts` 读取它们；检查的其他部分不变。
-- 页面随后自己核对每份打包清单的锚定，在以太坊主网上做一次 `eth_getLogs`（`Anchored(author, hash)`，两个字段都有索引），所以访问者不必信任工作流的构建。即使检查的是 Base 上的机场，也需要一个以太坊主网节点。
+- sulam-check 是静态页面，不能运行 `zikaron`。作者运行上述检查，然后用 `sulam-release check-record` 把该版本的值加入 `apps/check/src/core/recorded.ts`，连同条目 id、密钥和锚定所在的区块（[它需要发布记录提供什么](check.zh.md#它需要发布记录提供什么)）。
+- 页面随后自己读取锚定：向两个以太坊主网节点各发一次 `eth_getLogs`，检查 Base 上的机场时也一样。这说明根锚定了该条目。至于该条目记录的就是这份清单、且没有被撤回，则以作者的核对为准。
 - 等级 1 接受代码哈希和创建代码出现在任一这类清单中的分账合约；维护者地址、代币和 Eravon 代码哈希取自所检查的那条链在清单中的值。
 
 ### 撤回或替换一个版本

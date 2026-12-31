@@ -662,3 +662,114 @@ pub fn pinned_unavailable(pins_text: &str) -> Result<Vec<(String, String)>, Stri
     }
     Ok(control)
 }
+
+/// Where a release's manifest was recorded: the ledger entry, the key that
+/// anchored it and the block of that transaction on Ethereum mainnet.
+pub struct Anchor<'a> {
+    pub entry: &'a str,
+    pub by: &'a str,
+    pub block: u64,
+}
+
+fn hex_word(s: &str, digits: usize, what: &str) -> Result<String, String> {
+    let ok = s
+        .strip_prefix("0x")
+        .is_some_and(|h| h.len() == digits && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    if !ok {
+        return Err(format!("{what}: 0x and {digits} hex digits"));
+    }
+    Ok(s.to_ascii_lowercase())
+}
+
+/// A recorded release as sulam-check bundles it: one object for the list in
+/// apps/check/src/core/recorded.ts (docs/design/check.md, "What it needs
+/// from the release record"). The defaults must be the file the manifest
+/// names. That the entry holds this manifest is release/verify-record.sh's
+/// check, not this one's.
+pub fn check_record(manifest: &str, defaults: &str, at: &Anchor) -> Result<String, String> {
+    let entry = hex_word(at.entry, 64, "--entry")?;
+    let by = hex_word(at.by, 40, "--by")?;
+    let m = parse(manifest, "the manifest")?;
+    let d = parse(defaults, "the defaults")?;
+    let get = |t: &Table, path: &[&str]| -> Result<Value, String> {
+        let missing = || format!("{} is missing", path.join("."));
+        let (first, rest) = path.split_first().ok_or_else(missing)?;
+        let mut v = t.get(*first).ok_or_else(missing)?;
+        for k in rest {
+            v = v.get(*k).ok_or_else(missing)?;
+        }
+        Ok(v.clone())
+    };
+    let text = |v: Value, what: &str| {
+        v.as_str()
+            .map(str::to_string)
+            .ok_or(format!("{what} is not a text"))
+    };
+    let int = |v: Value, what: &str| v.as_integer().ok_or(format!("{what} is not a number"));
+    if text(get(&m, &["format"])?, "format")? != "sulam.release/1" {
+        return Err("the manifest has another format".into());
+    }
+    let list = |t: &Value, k: &str| -> Result<Vec<Value>, String> {
+        t.get(k)
+            .and_then(Value::as_array)
+            .cloned()
+            .ok_or(format!("{k} is not a list"))
+    };
+    let field = |t: &Value, k: &str| -> Result<String, String> {
+        t.get(k)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or(format!("{k} is not a text"))
+    };
+    let whole = Value::Table(m.clone());
+    let sum = sha256_hex(defaults.as_bytes());
+    let named = list(&whole, "file")?.iter().any(|f| {
+        f.get("kind").and_then(Value::as_str) == Some("defaults")
+            && f.get("sha256").and_then(Value::as_str) == Some(&sum)
+    });
+    if !named {
+        return Err("the defaults are not the file the manifest names".into());
+    }
+    let levels = list(&get(&d, &["terms"])?, "refund_levels_percent")?;
+    let last = levels
+        .last()
+        .and_then(Value::as_integer)
+        .ok_or("refund_levels_percent has no last level")?;
+    let mut chains = serde_json::Map::new();
+    for c in list(&whole, "chain")? {
+        let addresses = |k: &str, of: &str| -> Result<Vec<String>, String> {
+            list(&c, k)?.iter().map(|t| field(t, of)).collect()
+        };
+        let mut maintainers = Vec::new();
+        for x in list(&c, "maintainers")? {
+            maintainers.push(
+                serde_json::json!({"address": field(&x, "address")?, "name": field(&x, "name")?}),
+            );
+        }
+        chains.insert(
+            field(&c, "network")?,
+            serde_json::json!({
+                "tokens": addresses("tokens", "address")?,
+                "maintainers": maintainers,
+                "eravonProxyCodeHashes": addresses("eravon", "proxy_code_hash")?,
+            }),
+        );
+    }
+    let split = |k: &str| text(get(&m, &["split", k])?, k);
+    let v = serde_json::json!({
+        "version": text(get(&m, &["version"])?, "version")?,
+        "manifestSha256": sha256_hex(manifest.as_bytes()),
+        "entryId": entry,
+        "anchoredBy": by,
+        "block": at.block,
+        "withdrawn": false,
+        "splitCodeHash": split("code_hash")?,
+        "splitInitcodeKeccak": split("initcode_keccak")?,
+        "splitFactory": split("factory")?,
+        "minDonationBps": int(get(&d, &["donation", "min_bps"])?, "min_bps")?,
+        "confirmWindow": int(get(&d, &["terms", "confirm_window_secs"])?, "confirm_window_secs")?,
+        "lastRungBuyerBps": last * 100,
+        "chains": chains,
+    });
+    serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
+}

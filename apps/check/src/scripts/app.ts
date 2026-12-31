@@ -5,6 +5,7 @@
 
 import { chainByKey } from '../core/chains.ts';
 import { InputError, chainOfLink, fragmentOf, parseFragment, parseLink, resolveLink } from '../core/input.ts';
+import { anchorEndpoints } from '../core/release.ts';
 import { runCheck } from '../core/report.ts';
 import { Rpc, allowedUrl } from '../core/rpc.ts';
 import { reason, t, type Lang } from '../core/text.ts';
@@ -32,7 +33,10 @@ function endpointLines(): string[] {
 
 /** The notice lists exactly the endpoints the reads would go to. */
 function showNotice(): void {
-  const items = endpointLines().map((u) => {
+  // Off Sepolia, two Ethereum mainnet endpoints are asked for the release record.
+  const chain = chainByKey(chainSel.value);
+  const urls = [...new Set([...endpointLines(), ...(chain ? anchorEndpoints(chain) : [])])];
+  const items = urls.map((u) => {
     const li = document.createElement('li');
     const code = document.createElement('code');
     code.textContent = u;
@@ -98,6 +102,7 @@ form.addEventListener('submit', async (e) => {
       const link = parseLink(linkIn.value.trim());
       chain = chainOfLink(link);
       chainSel.value = chain.key;
+      showNotice();
       rpc = rpcFor(urls);
       sellerKey = (await resolveLink(rpc, link)).seller;
       seller.value = sellerKey;

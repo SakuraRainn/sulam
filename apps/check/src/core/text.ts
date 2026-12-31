@@ -147,6 +147,9 @@ export function t(lang: Lang, key: Key): string {
 
 const REASONS: Words = {
   'no-release-recorded': { en: 'no release recorded in Zikaron yet', zh: 'Zikaron 中尚无发布记录' },
+  'release-withdrawn': { en: 'every release recorded for this chain was withdrawn', zh: '为这条链记录的版本都已撤回' },
+  'anchor-unread': { en: 'the release record could not be read on Ethereum mainnet', zh: '无法在以太坊主网上读取发布记录' },
+  'anchor-not-found': { en: 'the release record was not found on Ethereum mainnet', zh: '在以太坊主网上没有找到发布记录' },
   'terms-not-readable': { en: 'terms not readable', zh: '读不到条款' },
   'read-failed': { en: 'a read failed', zh: '读取失败' },
   'view-reverted': { en: 'a view call reverted', zh: '视图调用被回退' },
