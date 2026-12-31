@@ -536,6 +536,26 @@ em:lang(zh) {
   color: var(--ink);
 }
 
+/* ---------- Texts to copy (templates, checklist) ---------- */
+
+.art .copytext {
+  margin-top: 0.9rem;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 8px;
+  padding: 1rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+  line-height: 1.65;
+  color: var(--ink);
+}
+
+:lang(zh) .art .copytext,
+.art .copytext:lang(zh) {
+  font-family: var(--mono-cjk);
+}
+
 /* ---------- Diagrams (plain text, not something to type) ---------- */
 
 .diagram {
