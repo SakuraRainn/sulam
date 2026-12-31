@@ -102,6 +102,12 @@ pub struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
+    /// The command that continues this install, as the operator can type it.
+    pub fn resume_command(&self) -> String {
+        let binaries = self.binaries.as_deref();
+        crate::again::resume(&crate::again::program(), binaries, &self.record)
+    }
+
     #[cfg(test)]
     pub fn for_test(root: &'a Root, state: State, runner: &'a mut dyn Runner) -> Ctx<'a> {
         Ctx {
@@ -405,9 +411,10 @@ pub fn run_with<E: Into<Stop>>(
             continue;
         }
         sulam_core::outln!("{step}");
+        let resume = ctx.resume_command();
         steps(step, &mut ctx).map_err(|e| match e.into() {
             Stop::Failed(e) => Stop::Failed(format!(
-                "{step} failed: {e}\nFix the cause, then run `sulam install --resume`."
+                "{step} failed: {e}\nFix the cause, then run `{resume}`."
             )),
             // The message already says what to send and what to run.
             Stop::Waiting(m) => Stop::Waiting(format!("{step} waits: {m}")),

@@ -1,5 +1,6 @@
 //! Linux installer: sulam install --role all|control|node (docs/design/installer.md).
 
+mod again;
 mod config;
 mod download;
 mod eravon;
@@ -149,6 +150,10 @@ enum Cmd {
     Plan(plans::PlanCmd),
 }
 
+/// The one mistake answered with the right command instead of the usage.
+const RESUME_ALONE: &str = "--resume uses the role, network, token and config of the first run. \
+     Leave out --role, --network, --token and --config.";
+
 fn parse(args: &[String]) -> Result<Cmd, String> {
     let Some((cmd, rest)) = args.split_first() else {
         return Ok(Cmd::Help);
@@ -297,10 +302,17 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
         }
         "install" if resume => {
             if role.is_some() || network.is_some() || token.is_some() || config.is_some() {
-                return Err(
-                    "--resume takes the role, network, token and config recorded by the first run"
-                        .into(),
-                );
+                let mut run = again::resume(&again::program(), binaries.as_deref(), &record);
+                for (given, option) in [
+                    (from_release, " --from-release"),
+                    (join.is_some(), " --join <token>"),
+                    (unattended, " --unattended"),
+                ] {
+                    if given {
+                        run.push_str(option);
+                    }
+                }
+                return Err(format!("{RESUME_ALONE} Run:\n  {run}"));
             }
             Ok(Cmd::Install {
                 start: Start::Resume,
@@ -347,6 +359,10 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = match parse(&args) {
         Ok(cmd) => cmd,
+        Err(e) if e.starts_with(RESUME_ALONE) => {
+            eprintln!("sulam: {e}");
+            return ExitCode::from(2);
+        }
         Err(e) => {
             eprintln!("sulam: {e}\n\n{USAGE}");
             return ExitCode::from(2);
@@ -529,6 +545,10 @@ fn install(
         );
     }
     let mut state = install::prepare(start, &root)?;
+    let program = again::program();
+    if program != "sulam" {
+        sulam_core::outln!("Where a message says `sulam`, type {program} on this server.");
+    }
     // Recorded once preflight has passed, with the state; kept until the
     // hand-back finishes (docs/design/unattended.md).
     if unattended && !state.unattended {
@@ -729,6 +749,14 @@ mod tests {
         assert!(p("install --role all --network goerli").is_err());
         assert!(p("install --role all --resume").is_err());
         assert!(p("install --resume --network sepolia").is_err());
+        assert_eq!(
+            p("install --role all --network sepolia --binaries /b --resume").unwrap_err(),
+            format!("{RESUME_ALONE} Run:\n  sudo sulam install --resume --binaries /b")
+        );
+        assert_eq!(
+            p("install --role node --resume --join secret").unwrap_err(),
+            format!("{RESUME_ALONE} Run:\n  sudo sulam install --resume --join <token>")
+        );
         assert!(p("install --resume --config x.toml").is_err());
         assert!(p("install --resume --token usdt").is_err());
         assert!(p("preflight --token usdt").is_err());

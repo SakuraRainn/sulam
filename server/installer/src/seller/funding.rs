@@ -100,7 +100,8 @@ pub fn run(ctx: &mut Ctx) -> Result<(), Stop> {
         };
     }
     sulam_core::outln!(
-        "  Waiting for the funds. Ctrl-C stops; `sulam install --resume` waits again."
+        "  Waiting for the funds. Ctrl-C stops. To wait again, run:\n    {}",
+        ctx.resume_command()
     );
 
     let mut last = None;
