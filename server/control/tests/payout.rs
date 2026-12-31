@@ -117,6 +117,40 @@ fn in_its_own_folder_the_status_is_readable_by_the_group_and_the_state_untouched
     assert_eq!(status(&env)["outcome"], "below_threshold");
 }
 
+/// The payout's unit sets `UMask=0077`, which takes the group's bit from a
+/// file made as 0640. The control server's user then could not read the
+/// status: the console said the payout had never run, and showed none of
+/// its warnings.
+#[test]
+fn the_group_reads_the_status_under_the_units_umask_too() {
+    const NAME: &str = "the_group_reads_the_status_under_the_units_umask_too";
+    const CHILD: &str = "SULAM_TEST_UNDER_UMASK";
+    if std::env::var_os(CHILD).is_none() {
+        // The umask is the whole process's: a process of its own.
+        let out = std::process::Command::new("sh")
+            .args(["-c", "umask 0077; exec \"$0\" --exact \"$1\" --nocapture"])
+            .arg(std::env::current_exe().unwrap())
+            .arg(NAME)
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).to_string();
+        assert!(out.status.success(), "{said}");
+        assert!(said.contains("1 passed"), "{said}");
+        return;
+    }
+    let mut env = setup("payout-umask", 100 * ONE_TOKEN);
+    let own = env.root.join("payout");
+    // As the unit's StateDirectoryMode makes it.
+    std::fs::create_dir(&own).unwrap();
+    std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o750)).unwrap();
+    env.cfg.payout.as_mut().unwrap().dir = Some(own.clone());
+    assert_eq!(run(&env).outcome, Outcome::Paid);
+    let mode = |f: &str| std::fs::metadata(own.join(f)).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(payout::STATUS_FILE), 0o640);
+    assert_eq!(mode("payout.lock"), 0o600);
+}
+
 #[test]
 fn at_the_threshold_it_distributes_then_withdraws_in_order() {
     let env = setup("payout-paid", 100 * ONE_TOKEN);
