@@ -87,7 +87,7 @@ Asked of Eravon's maintainers on 2026-12-13.
 
 ## Moving to 0.1.5
 
-The installer pins Eravon 0.1.5. Changes in its command line that Sulam handles:
+The installer now pins Eravon 0.1.7 ([Moving to 0.1.7](#moving-to-017)). Changes in the command line of 0.1.5 that Sulam handles:
 - `seller-watch --send true` answers `ok:false` for an order whose open or send-back was tried and not sent, with the reason in `reason`. The watcher treats this as a failed step for that order only, notes it on the order and tries again on the next pass.
 - A send that every node refuses answers `E_SEND_REFUSED` (before: `E_UNREACHABLE`). It is shown to the operator with the nodes' words. The order's pending transaction is dropped, so the next pass sends again.
 - `seller-claim` refuses a late or early delivery up front (`E_DELIVER_LATE`, `E_DELIVER_PHASE`); nothing is sent. The control server shows these as order notes.
