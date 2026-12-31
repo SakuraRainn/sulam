@@ -274,8 +274,8 @@ fn text(service: &str, lang: Lang, q: Quarter, c: &Counts, since: Option<&str>) 
                  |---|---|\n\
                  | 收到的滥用投诉 | {complaints} |\n\
                  | 停用的订阅 | {sus} |\n\
-                 | 收到的法律请求 | {legal} |\n\
-                 | 交出了数据的法律请求 | {handed} |\n\
+                 | 收到的司法请求 | {legal} |\n\
+                 | 交出了数据的司法请求 | {handed} |\n\
                  | 收到的申诉 | {appeals} |\n\
                  | 恢复的订阅 | {rein} |\n\n\
                  {since}\

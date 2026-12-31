@@ -137,6 +137,15 @@
   没有端点应答时不做改变，下次检查时重试。
 - 买家签署的和解（`settled`）按同样方式处理。判官未按时裁决（`lapsed`）时只提示运营者；链上之后如何进行尚未核实。
 
+## 透明度报告
+
+- G10 要求每季度一份报告，含六项总数：投诉、停用、司法请求、交出了数据的请求、申诉和恢复。`sulam-control report` 保存这些数字并生成文本（[运营者的责任](../proposal/operator-duties.zh.md#处理滥用)）。
+- 停用或恢复生效时，服务器计一次；重复操作只计一次。其余四项服务器无从得知，由运营者用 `report add` 或 `report set` 填写，0 也要填。缺少任何一项时拒绝起草（`counts_not_entered`），因此报告中不会出现没人填过的 0。
+- 季度按 UTC 的日历季度计算。季度未结束时拒绝起草（`quarter_not_over`）；服务器开始统计之前就已结束的季度也拒绝（`quarter_not_counted`）。开始统计的那个季度，报告会写明从哪一天起。
+- 按季度只保存总数：不保存订单、钱包、日期或证据。
+- 相同的数字生成相同的字节，可选英文或中文。报告写到标准输出，SHA-256 写到标准错误输出。
+- 该命令不发布，也不上链。运营者公布文件，并用机场的身份把哈希记录到 Zikaron。
+
 ## 制裁名单
 
 - 名单为美国财政部 OFAC SDN 名单（[制裁筛查](../proposal/operator-duties.zh.md#制裁筛查)）。每个运营者的服务器每天由 systemd 定时器直接从财政部获取（`https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML`），不经过 Sulam 作者。

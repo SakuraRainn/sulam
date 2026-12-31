@@ -137,6 +137,15 @@ Buyers' apps send traffic for Chinese sites and addresses direct, not through a 
   If no endpoint answers, nothing changes and the next check tries again.
 - A settlement the buyer signed (`settled`) is handled the same way. A judge who does not rule in time (`lapsed`) is only shown to the operator; what follows on chain is not checked yet.
 
+## Transparency reports
+
+- G10 asks for a report each quarter with six totals: complaints, suspensions, legal requests, requests for which data was handed over, appeals and reinstatements. `sulam-control report` keeps the counts and writes the text ([Operator duties](../proposal/operator-duties.md#handling-abuse)).
+- The server counts a suspension or a reinstatement when it takes effect; asking twice counts once. It cannot know the other four, so the operator enters them with `report add` or `report set`, 0 included. A draft is refused while one is missing (`counts_not_entered`), so no report shows a 0 nobody entered.
+- Quarters are calendar quarters in UTC. A draft is refused while its quarter runs (`quarter_not_over`), and for a quarter that ended before the server began counting (`quarter_not_counted`). For the quarter in which it began, the report says from which day.
+- Only totals are stored, per quarter: no order, wallet, date or evidence.
+- The same counts give the same bytes, in English or Chinese. The report goes to standard output and its SHA-256 to standard error.
+- The command publishes and records nothing. The operator publishes the file and records its hash in Zikaron with an identity of the shop's.
+
 ## Sanctions list
 
 - The list is the US Treasury's OFAC SDN list ([Sanctions screening](../proposal/operator-duties.md#sanctions-screening)). Each operator's server fetches it from the Treasury itself (`https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML`), once a day, by a systemd timer. Nothing passes through the Sulam authors.
