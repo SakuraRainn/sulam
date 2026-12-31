@@ -618,6 +618,14 @@ impl Site<'_> {
                 "The operator suspended this subscription. The link does not work.",
                 "运营者停用了这份订阅。链接已不能使用。",
             ));
+            // A suspension does not take the refund away (G5).
+            if v.can_refund {
+                let says = match self.lang {
+                    Lang::En => format!("You can still get {price} back."),
+                    Lang::Zh => format!("你仍可以拿回 {price}。"),
+                };
+                b.push_str(&self.refund_box(c, &says));
+            }
             b.push_str(&order_h2);
             b.push_str(&self.facts(v, false, None));
             return (false, b);
@@ -1000,18 +1008,14 @@ impl Site<'_> {
         if v.can_refund || v.can_keep {
             b.push_str("<div class=\"two\">\n");
             if v.can_refund {
-                b.push_str(&format!(
-                    "<div class=\"box\"><h3>{}</h3><p>{}</p>\
-                     <form method=\"get\" action=\"/order/refund\">{}<button class=\"btn2\">{}</button></form></div>\n",
-                    self.t("Refund", "退款"),
-                    match self.lang {
+                b.push_str(&self.refund_box(
+                    c,
+                    &match self.lang {
                         Lang::En => format!(
                             "Get {price} back. The subscription link stops working at once."
                         ),
                         Lang::Zh => format!("退回 {price}。订阅链接随即失效。"),
                     },
-                    self.hidden(c),
-                    self.t("Refund…", "退款…")
                 ));
             }
             if v.can_keep {
@@ -1049,6 +1053,17 @@ impl Site<'_> {
         b.push_str(&format!("<h2>{}</h2>\n", self.t("Order", "订单")));
         b.push_str(&self.facts(v, true, None));
         b
+    }
+
+    /// The Refund button, to the page that asks once more.
+    fn refund_box(&self, c: &str, says: &str) -> String {
+        format!(
+            "<div class=\"box\"><h3>{}</h3><p>{says}</p>\
+             <form method=\"get\" action=\"/order/refund\">{}<button class=\"btn2\">{}</button></form></div>\n",
+            self.t("Refund", "退款"),
+            self.hidden(c),
+            self.t("Refund…", "退款…")
+        )
     }
 
     fn link_block(&self, v: &OrderView, hint: bool) -> String {
