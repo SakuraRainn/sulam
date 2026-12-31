@@ -45,7 +45,8 @@ impl App {
         let pki = Pki::ensure(&cfg.pki_dir, &cfg.mgmt_addr, clock.now())?;
         let checkout_key = crate::checkout::Key::load_or_make(&cfg.state_dir)?;
         let store = Store::new(&cfg.state_dir);
-        let data = store.load()?;
+        let mut data = store.load()?;
+        data.counting_since.get_or_insert(clock.now());
         store.save(&data)?;
         let eravon = Eravon::new(cfg.eravon.clone(), &cfg.state_dir, clock.clone())
             .map_err(|e| format!("cannot make the eravon work folder: {e}"))?;

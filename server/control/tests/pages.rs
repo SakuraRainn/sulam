@@ -215,6 +215,95 @@ async fn every_order_state_has_its_english_and_chinese_heading() {
     assert_eq!(heading(&en), "Suspended");
     assert_eq!(heading(&zh), "已停用");
     assert!(!en.contains("/sub/"), "{en}");
+    // The window is over: no refund here.
+    assert!(!en.contains("action=\"/order/refund\""), "{en}");
+}
+
+/// A suspension inside the 3-day window leaves the refund (G5): the page
+/// offers it, and it goes through.
+#[tokio::test]
+async fn a_suspended_order_can_still_be_refunded_in_the_window() {
+    use sulam_control::admin::{self, Cmd};
+    let (_env, app, c) = opened("pages-suspended-refund").await;
+    set(&app, |o| {
+        o.status = OrderStatus::Delivered;
+        o.delivered_at = Some(T0);
+    })
+    .await;
+    let suspend = |on| Cmd::Suspend {
+        order: ORDER_ID.into(),
+        on,
+    };
+    // Counted once for the quarter's report, however often it is asked.
+    for _ in 0..2 {
+        assert_eq!(admin::run(&app, suspend(true)).await["ok"], true);
+    }
+    let (en, zh) = both(&app, &c).await;
+    assert_eq!(heading(&en), "Suspended");
+    for (p, says) in [
+        (&en, "You can still get 5 USDC back."),
+        (&zh, "你仍可以拿回 5 USDC。"),
+    ] {
+        assert!(p.contains("action=\"/order/refund\""), "{p}");
+        assert!(p.contains(says), "{p}");
+        assert!(!p.contains("/sub/"), "{p}");
+    }
+    assert_eq!(admin::run(&app, suspend(false)).await["ok"], true);
+    let v = admin::run(&app, Cmd::ReportShow { quarter: None }).await;
+    assert_eq!(v["counts"]["suspensions"], 1, "{v}");
+    assert_eq!(v["counts"]["reinstatements"], 1, "{v}");
+    admin::run(&app, suspend(true)).await;
+
+    let r = web::handle(
+        app.clone(),
+        Req::new("POST", "/order/refund", format!("c={c}").as_bytes()),
+    )
+    .await;
+    assert!(r.status < 400, "{} {}", r.status, r.body_str());
+    let status = app.read(|d| d.orders[ORDER_ID].status).await;
+    assert!(
+        matches!(
+            status,
+            OrderStatus::RefundRequested | OrderStatus::RefundOwed | OrderStatus::Refunded
+        ),
+        "{status:?}"
+    );
+}
+
+/// The report from the console's commands to its text; no address in it.
+#[tokio::test]
+async fn a_quarter_is_reported_from_the_commands() {
+    use sulam_control::admin::{self, Cmd};
+    let (env, app, _c) = opened("pages-report").await;
+    let cmd = |v: Value| serde_json::from_value::<Cmd>(v).unwrap();
+    let q = admin::run(&app, cmd(json!({"cmd": "report_show"}))).await["quarter"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for what in sulam_control::report::ENTERED {
+        let v = admin::run(
+            &app,
+            cmd(json!({"cmd": "report_enter", "what": what, "n": 0})),
+        )
+        .await;
+        assert_eq!(v["ok"], true, "{v}");
+    }
+    let early = admin::run(&app, cmd(json!({"cmd": "report_draft", "quarter": q}))).await;
+    assert_eq!(early["error"], "quarter_not_over");
+    // The next quarter, after a restart: the counts are on disk.
+    env.clock.set(T0 + 93 * 86_400);
+    let app = env.open();
+    for lang in ["en", "zh"] {
+        let v = admin::run(
+            &app,
+            cmd(json!({"cmd": "report_draft", "quarter": q, "lang": lang})),
+        )
+        .await;
+        let t = v["report"].as_str().unwrap_or_else(|| panic!("{v}"));
+        assert!(t.contains(&q) && !t.contains("0x"), "{t}");
+    }
+    let v = admin::run(&app, cmd(json!({"cmd": "report_draft", "lang": "fr"}))).await;
+    assert_eq!(v["error"], "bad_lang");
 }
 
 /// A flagged order whose payers could not be read is screened again by
