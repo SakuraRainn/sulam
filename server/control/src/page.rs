@@ -764,7 +764,10 @@ impl Site<'_> {
                 b.push_str(&self.traffic(v, None));
                 b.push_str(&self.node_list(v));
                 b.push_str(&order_h2);
+                // Kept early (or closed by a dispute): the date the window
+                // would have ended is still ahead, so it is not shown.
                 let ended = v.refund_until.map(|t| match self.lang {
+                    _ if t > now => self.t("Ended", "已结束").to_string(),
                     Lang::En => format!("Ended {}", date(t)),
                     Lang::Zh => format!("已于 {} 结束", date(t)),
                 });
@@ -1591,6 +1594,28 @@ mod tests {
                 "{:?}",
                 v.status
             );
+        }
+    }
+
+    #[test]
+    fn a_window_closed_early_shows_no_date() {
+        let v = view(OrderStatus::Unlocked, None);
+        let until = v.refund_until.unwrap();
+        for (lang, early, late) in [
+            (Lang::En, "<dd>Ended</dd>", "<dd>Ended 20"),
+            (Lang::Zh, "<dd>已结束</dd>", "<dd>已于 20"),
+        ] {
+            let s = Site {
+                lang,
+                name: "shop.example",
+                chain_id: 11_155_111,
+                token: "USDC",
+                import_apps: Vec::new(),
+            };
+            let kept = s.order_state("c", &v, "", until - 1).1;
+            assert!(kept.contains(early) && !kept.contains(late), "{kept}");
+            let over = s.order_state("c", &v, "", until).1;
+            assert!(over.contains(late) && !over.contains(early), "{over}");
         }
     }
 
