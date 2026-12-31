@@ -12,7 +12,9 @@
 #      meta- rule. The scan cannot check this alone: a bare one at the top of
 #      a file or at the end of a line also turns off the rule that would
 #      report it. In YAML files only the meta rules apply, so none is allowed.
-#   4. Every rule has a test file with valid and invalid code, and every test
+#   4. GitHub workflows: every action is pinned to a full commit hash. A tag can
+#      be moved to other code. ast-grep does not read .github/.
+#   5. Every rule has a test file with valid and invalid code, and every test
 #      file has a rule.
 # It only reads. Step 3 reads what git tracks and new files git does not ignore.
 set -euo pipefail
@@ -63,6 +65,15 @@ suppressions() {
   return "$bad"
 }
 
+actions() {
+  local loose
+  loose=$(find_lines '^[[:space:]-]*uses:' -- '.github/*.yml' '.github/*.yaml') || return 1
+  loose=$(grep -Ev 'uses:[[:space:]]*(\./|[^@[:space:]]+@[0-9a-f]{40}([[:space:]]|$))' <<<"$loose") || return 0
+  echo "$loose"
+  echo "  Pin the action to a full commit hash, with the version in a comment: owner/name@<40 hex digits> # v1.2.3"
+  return 1
+}
+
 # The ids at the top level of the YAML files in a directory, sorted.
 ids() {
   find "$1" -type f \( -name '*.yml' -o -name '*.yaml' \) -exec awk '
@@ -105,6 +116,7 @@ step() {
 step "rule tests" ast-grep test --skip-snapshot-tests
 step "scan" ast-grep scan --error=unused-suppression
 step "suppressions" suppressions
+step "pinned workflow actions" actions
 step "a test for every rule" pairs
 
 if ((${#failed[@]})); then
