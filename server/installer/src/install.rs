@@ -431,6 +431,8 @@ pub fn run_with<E: Into<Stop>>(
         sulam_core::outln!("{step}");
         let resume = ctx.resume_command();
         steps(step, &mut ctx).map_err(|e| match e.into() {
+            // The message already gives the command, with what to add to it.
+            Stop::Failed(e) if e.contains(&resume) => Stop::Failed(format!("{step} failed: {e}")),
             Stop::Failed(e) => Stop::Failed(format!(
                 "{step} failed: {e}\nFix the cause, then run `{resume}`."
             )),
@@ -812,6 +814,14 @@ mod tests {
         assert!(e.contains("Step 2 (System) failed: nft is missing"), "{e}");
         assert!(e.contains("--resume"));
         assert_eq!(ran, [Step::Download, Step::System]);
+
+        // A message that gives the whole command is not followed by another.
+        let state = prepare(&Start::Resume { config: None }, &root).unwrap();
+        let e = run(state, &root, &mut DryRun, no_reapply, |_, ctx| {
+            Err(format!("run `{} --config <file>`.", ctx.resume_command()))
+        })
+        .unwrap_err();
+        assert!(e.ends_with("--resume --config <file>`."), "{e}");
 
         // --resume starts at step 2.
         let state = prepare(&Start::Resume { config: None }, &root).unwrap();

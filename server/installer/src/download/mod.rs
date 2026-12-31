@@ -48,8 +48,8 @@ pub use fetch::{sha256, sha256_file};
 pub use local::{SEPOLIA_ONLY, check_state as check_local_builds};
 pub use pins::programs;
 use pins::{Arch, Kind, Pin, Pins, RELEASE_PINS};
-pub use record::RecordOpts;
 use record::{Live, Lookup, Query, Release, ReleaseRecord, ZikaronRecord};
+pub use record::{RecordOpts, SITE};
 
 use crate::fsutil;
 use crate::install::Ctx;

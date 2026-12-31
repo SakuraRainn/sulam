@@ -1,12 +1,17 @@
 //! The settings file (`--config sulam.toml`) of an install that started
 //! without one (docs/design/installer.md, "Setup flow"): it can be given on
-//! a later run.
+//! a later run, and a run without one says at the start what will need it.
 
 use std::path::Path;
 
+use sulam_core::Network;
+
 use crate::config::Config;
+use crate::download::SITE;
 use crate::install::absolute;
-use crate::state::State;
+use crate::preflight::Role;
+use crate::state::{State, Step};
+use crate::term::Term;
 
 /// Puts the file the owner named into `state`, if it reads. An install keeps
 /// one file: another path than the recorded one is refused. Writes nothing;
@@ -32,20 +37,73 @@ pub fn attach(state: &mut State, given: &Path) -> Result<(), String> {
     }
 }
 
+/// What to say at the start of a run that has no settings file and will need
+/// one; `None` when there is nothing to say. `resume` is the command that
+/// continues this install. Names only settings that no step asks for.
+fn notice(state: &State, resume: &str) -> Option<String> {
+    // An unattended run lists every missing answer itself.
+    if state.config.is_some()
+        || state.unattended
+        || state.role() == Role::Node
+        || state.is_done(Step::Split)
+    {
+        return None;
+    }
+    let node = if state.role() == Role::All && state.network() != Network::Sepolia {
+        "  - the shop's and the node's own addresses: ip under [server] and under [node] \
+         (preflight)\n  \
+         - the node's domain and its site: domain, and site or site_target, under [node] \
+         (step 10)\n"
+    } else {
+        ""
+    };
+    Some(format!(
+        "This install has no settings file (sulam.toml). The installer does not ask for these \
+         settings, and stops without them:\n{node}  \
+         - the donation recipients: [[split.donations]] (step 6)\n  \
+         - at least one plan: [[plans]] (step 9)\n\
+         An example file is at {SITE}/wiki/install/#config-a\n\
+         Give the file now with --config <file>, or later with:\n  \
+         {resume} --config <file>"
+    ))
+}
+
+/// Prints [`notice`], and with `ask` (a run that is not `--resume`) asks on a
+/// terminal whether to go on. Before preflight and before anything is written.
+pub fn say_if_missing(
+    state: &State,
+    resume: &str,
+    ask: bool,
+    term: &mut dyn Term,
+) -> Result<(), String> {
+    let Some(notice) = notice(state, resume) else {
+        return Ok(());
+    };
+    sulam_core::outln!("{notice}");
+    if ask && term.interactive() && !term.yes("Go on without it?") {
+        return Err(
+            "stopped. Nothing was changed. Write the file, then run the same \
+                    command with --config <file>."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::fsutil::TestDir;
     use crate::install::{Ctx, Start, prepare, run, start_settings};
     use crate::paths;
-    use crate::preflight::Role;
     use crate::runner::DryRun;
-    use crate::state::Step;
+    use crate::term::Scripted;
     use std::path::PathBuf;
-    use sulam_core::{Network, Token};
+    use sulam_core::Token;
 
     const TOML: &str = "[control]\nrpc_urls = [\"https://rpc.example.org\"]\n\n[[plans]]\n\
                         id = \"p1\"\ntitle = \"t\"\ngb = 1\ndays = 30\nprice = \"5\"\n";
+    const RESUME: &str = "sudo sulam install --resume";
 
     fn fresh(config: Option<PathBuf>) -> Start {
         Start::Fresh {
@@ -194,5 +252,66 @@ mod tests {
         })
         .unwrap();
         assert_eq!(ran, [Step::Start, Step::Done]);
+    }
+
+    #[test]
+    fn the_notice_names_what_no_step_asks_for() {
+        let s = State::new(Role::Control, Network::Sepolia, None);
+        let n = notice(&s, RESUME).unwrap();
+        for want in [
+            "[[split.donations]]",
+            "[[plans]]",
+            "https://sulamproject.org/wiki/install/#config-a",
+            "sudo sulam install --resume --config <file>",
+        ] {
+            assert!(n.contains(want), "{want} in {n}");
+        }
+        // Asked at a prompt, or with a default.
+        for asked in ["judges", "contributors", "rpc_urls", "[node]", "[server]"] {
+            assert!(!n.contains(asked), "{asked} in {n}");
+        }
+        // One server on a mainnet needs two addresses and the node's site.
+        let n = notice(&State::new(Role::All, Network::Base, None), RESUME).unwrap();
+        assert!(n.contains("[server]") && n.contains("site_target"), "{n}");
+    }
+
+    #[test]
+    fn no_notice_where_no_file_is_needed() {
+        let none = |s: &State| assert_eq!(notice(s, RESUME), None);
+        none(&State::new(Role::Node, Network::Sepolia, None));
+        none(&State::new(
+            Role::All,
+            Network::Sepolia,
+            Some("/root/sulam.toml".into()),
+        ));
+        let mut s = State::new(Role::All, Network::Sepolia, None);
+        s.mark_done(Step::Split);
+        none(&s);
+        let mut s = State::new(Role::All, Network::Sepolia, None);
+        s.unattended = true;
+        none(&s);
+    }
+
+    #[test]
+    fn a_first_run_asks_and_only_a_yes_goes_on() {
+        let s = State::new(Role::All, Network::Sepolia, None);
+        for (answer, goes_on) in [("y", true), ("n", false), ("", false)] {
+            let mut term = Scripted::new(&[answer]);
+            let res = say_if_missing(&s, RESUME, true, &mut term);
+            assert_eq!(res.is_ok(), goes_on, "{answer:?}");
+            assert_eq!(term.seen.borrow().asked, ["Go on without it? [y/N] "]);
+            if let Err(e) = res {
+                assert!(e.contains("Nothing was changed"), "{e}");
+            }
+        }
+    }
+
+    #[test]
+    fn resume_and_a_run_without_a_terminal_ask_nothing() {
+        let s = State::new(Role::All, Network::Sepolia, None);
+        for (ask, mut term) in [(false, Scripted::new(&[])), (true, Scripted::none())] {
+            say_if_missing(&s, RESUME, ask, &mut term).unwrap();
+            assert!(term.seen.borrow().asked.is_empty());
+        }
     }
 }

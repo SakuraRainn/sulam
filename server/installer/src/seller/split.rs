@@ -136,12 +136,7 @@ pub fn run_on(
 
     let donations = ctx.config.split.donations.clone();
     if donations.is_empty() {
-        return Err(
-            "no donation recipients: add [[split.donations]] (address, bps, label) \
-             to sulam.toml, then run `sulam install --resume`. The maintainers' \
-             addresses are not set by default (docs/proposal/mechanisms.md)."
-                .into(),
-        );
+        return Err(no_donations(ctx).into());
     }
     check_maintainers(ctx, &donations)?;
     let asked = ctx.config.split.contributors.is_empty();
@@ -240,6 +235,26 @@ pub fn run_on(
             )
         }
     }
+}
+
+/// The step's error when no donation recipient is set, with the command that
+/// goes on: with `--config` when the install has no settings file yet.
+fn no_donations(ctx: &Ctx) -> String {
+    let resume = ctx.resume_command();
+    let what = match &ctx.state.config {
+        Some(file) => format!(
+            "add [[split.donations]] (address, bps, label) to {}, then run `{resume}`.",
+            file.display()
+        ),
+        None => format!(
+            "this install has no settings file. Write a sulam.toml with [[split.donations]] \
+             (address, bps, label), then run `{resume} --config <file>`."
+        ),
+    };
+    format!(
+        "no donation recipients: {what} The maintainers' addresses are not set by default \
+         (docs/proposal/mechanisms.md)."
+    )
 }
 
 /// release/chains.toml: per chain, the maintainers' donation addresses
@@ -691,6 +706,23 @@ mod tests {
         let e = old(&mut ctx).unwrap_err();
         assert!(e.contains("not available yet"), "{e}");
         assert!(e.contains("split.address and split.tx"), "{e}");
+    }
+
+    #[test]
+    fn without_donations_the_error_names_the_file_or_how_to_give_one() {
+        let w = World::new("split-no-donations", true);
+        let e = run_with(&w, |ctx| ctx.state.config = None).unwrap_err();
+        assert!(e.contains("no settings file"), "{e}");
+        assert!(
+            e.contains("`sudo sulam install --resume --config <file>`"),
+            "{e}"
+        );
+        let e = run_with(&w, |ctx| {
+            ctx.state.config = Some("/root/shop.toml".into());
+        })
+        .unwrap_err();
+        assert!(e.contains("to /root/shop.toml, then run"), "{e}");
+        assert!(e.contains("`sudo sulam install --resume`"), "{e}");
     }
 
     #[test]

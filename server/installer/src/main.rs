@@ -593,6 +593,12 @@ fn install(
         sulam_core::outln!("Resuming the install (role {}) at {next}.", role.name());
     }
     let config = config::Config::load(state.config.as_deref())?;
+    settings::say_if_missing(
+        &state,
+        &again::resume(&program, None, binaries.as_deref(), &record),
+        matches!(start, Start::Fresh { .. }),
+        &mut term::Tty,
+    )?;
     if state.unattended {
         let missing = unattended::missing(&state, &config, &root);
         if !missing.is_empty() {
