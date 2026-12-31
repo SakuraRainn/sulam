@@ -39,8 +39,12 @@ import { RELEASE } from '../../../lib/release';
           <td data-label="状态">尚未部署；Sepolia 上已有</td>
         </tr>
         <tr>
-          <td>可直接使用的使用政策、服务条款和法律请求文本</td>
-          <td data-label="状态">尚未编写。使用政策的内容见<a href={`${pageHref('zh', 'operators')}#aup`}>“运营者的责任”</a></td>
+          <td>可直接使用的使用政策、服务条款和司法请求文本</td>
+          <td data-label="状态">已有草稿：<a href={pageHref('zh', 'templates')}>“运营者文本模板”</a>。没有律师审阅过</td>
+        </tr>
+        <tr>
+          <td>分账合约及其工厂的外部审计</td>
+          <td data-label="状态">尚未进行，目前推迟。只做过测试和静态分析。托管资金的是 <b class="zk">Eravon</b> 的合约，Sulam 同样没有审计过它们</td>
         </tr>
         <tr>
           <td>在 Base 上的首次小规模试运行</td>

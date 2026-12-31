@@ -72,7 +72,7 @@ How many nodes are marked for trial and how many are up. If none is up, subscrip
 .RE
 .TP
 .B approve ORDER [\-\-plan ID]
-Approve a flagged order after review. Specify a plan if the order lacks a match. Approval can lead to an on\-chain opening.
+Approve a flagged order after review. Specify a plan if the order lacks a match. Approval can lead to an on\-chain opening. It screens the order again: an order that matches the sanctions list is refused and never opened.
 .TP
 .B reject ORDER
 Decline to open a flagged order.
@@ -85,6 +85,18 @@ Disable access for this order.
 .TP
 .B reinstate ORDER
 Lift the suspension.
+.TP
+.B report show [\-\-quarter 2027\-Q1]
+Show the counts for the quarterly transparency report, this quarter's by default, and the counts not entered yet. The server counts suspensions and reinstatements itself.
+.TP
+.B report add COUNT [\-\-quarter 2027\-Q1]
+Add one to a count: complaints, legal\-requests, data\-handed\-over or appeals.
+.TP
+.B report set COUNT NUMBER [\-\-quarter 2027\-Q1]
+Enter or correct a count. Enter 0 if there was none.
+.TP
+.B report draft [\-\-quarter 2027\-Q1] [\-\-lang en|zh]
+Print the report of a quarter that is over, the last one by default, and its SHA\-256 on standard error. It refuses while a count is not entered. Read it before you publish it. It publishes and records nothing.
 .TP
 .B send [on|off]
 Without an argument, read the sending state. With on or off, save the new setting for order transactions. This does not control the separate payout job.

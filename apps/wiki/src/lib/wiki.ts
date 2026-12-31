@@ -11,6 +11,8 @@ export type PageSlug =
   | 'features'
   | 'conformance'
   | 'operators'
+  | 'templates'
+  | 'audit'
   | 'limits';
 
 export interface WikiPageMeta {
@@ -117,6 +119,26 @@ export const WIKI_PAGES: WikiPageMeta[] = [
     summary: {
       en: 'Use policy, network defaults, data retention, sanctions, and abuse',
       zh: '使用政策、网络默认限制、数据保留、制裁筛查与滥用处理',
+    },
+  },
+  {
+    slug: 'templates',
+    group: 'reference',
+    title: { en: 'Texts for operators', zh: '运营者文本模板' },
+    navLabel: { en: 'Texts for operators', zh: '运营者文本模板' },
+    summary: {
+      en: 'Use policy, terms and legal-request guide to fill in and publish',
+      zh: '可填写并公布的使用政策、服务条款与司法请求处理指南',
+    },
+  },
+  {
+    slug: 'audit',
+    group: 'reference',
+    title: { en: 'Level-2 audit checklist', zh: '等级 2 审核清单' },
+    navLabel: { en: 'Level-2 audit checklist', zh: '等级 2 审核清单' },
+    summary: {
+      en: 'What a guild tests, how, and what it publishes',
+      zh: '行会测试什么、如何测试、公布什么',
     },
   },
   {

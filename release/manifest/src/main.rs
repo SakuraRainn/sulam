@@ -11,19 +11,25 @@
 //! sulam-release pinned-unavailable --pins <release-pins.toml>
 //!     prints `--unavailable <arch>=<reason>` for each architecture the pins
 //!     mark unavailable, as build.sh takes it
+//! sulam-release check-record --manifest <file> --defaults <file> --entry <0x id> --by <0x key> --block <n>
+//!     prints a recorded release for apps/check/src/core/recorded.ts
 //! ```
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use sulam_release::{Inputs, check_pins, hex_to_bin, manifest, manifest_file, pinned_unavailable};
+use sulam_release::{
+    Anchor, Inputs, check_pins, check_record, hex_to_bin, manifest, manifest_file,
+    pinned_unavailable,
+};
 
 const USAGE: &str = "usage:
   sulam-release manifest --version <v> --commit <sha> --assets <dir> --repo <dir> \\
       --rustc <text> --cargo <text> --forge <text> [--unavailable <arch>=<reason>]...
   sulam-release check-pins --version <v> --assets <dir> --pins <file>
   sulam-release hex-to-bin <in.hex> <out.bin>
-  sulam-release pinned-unavailable --pins <file>";
+  sulam-release pinned-unavailable --pins <file>
+  sulam-release check-record --manifest <file> --defaults <file> --entry <0x id> --by <0x key> --block <n>";
 
 /// `--flag value` pairs; each flag once, except `--unavailable`.
 fn flags(args: &[String], known: &[&str]) -> Result<Vec<(String, String)>, String> {
@@ -124,6 +130,28 @@ fn run(args: &[String]) -> Result<(), String> {
                 println!("--unavailable");
                 println!("{arch}={why}");
             }
+            Ok(())
+        }
+        Some("check-record") => {
+            let f = flags(
+                &args[1..],
+                &["manifest", "defaults", "entry", "by", "block"],
+            )?;
+            let file = |k: &str| {
+                let p = one(&f, k)?;
+                std::fs::read_to_string(&p).map_err(|e| format!("{p}: {e}"))
+            };
+            let at = Anchor {
+                entry: &one(&f, "entry")?,
+                by: &one(&f, "by")?,
+                block: one(&f, "block")?
+                    .parse()
+                    .map_err(|_| "--block: a block number")?,
+            };
+            println!(
+                "{}",
+                check_record(&file("manifest")?, &file("defaults")?, &at)?
+            );
             Ok(())
         }
         Some("hex-to-bin") if args.len() == 3 => {

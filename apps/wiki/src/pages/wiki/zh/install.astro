@@ -520,7 +520,7 @@ node apps/check/src/cli.ts --chain sepolia --link "$LINK" --lang zh`}</code>
     </div>
     <div>
       <dt><code>sulam-control approve &lt;id&gt; [--plan &lt;套餐&gt;]</code></dt>
-      <dd>放行一笔等待中的订单，让它开单并交付。服务器不知道订单属于哪个套餐时，用 <code>--plan</code> 指明。</dd>
+      <dd>放行一笔等待中的订单，让它开单并交付。服务器不知道订单属于哪个套餐时，用 <code>--plan</code> 指明。命中制裁名单的订单不能放行。</dd>
     </div>
     <div>
       <dt><code>sulam-control reject &lt;id&gt;</code></dt>

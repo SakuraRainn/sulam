@@ -116,14 +116,18 @@ L1.3 读的是订单真实的条款，不是挂单。合约不检查报价与它
 2. 这份记录的哈希由作者的 Zikaron 身份锚定，并能判断它未被撤销。Zikaron 在以太坊主网上的登记合约为 `0x36Ea…809A`，起始区块 26,087,229（Zikaron v0.2.4 `README.en.md`，“Networks”）。它的 `Anchored(author, hash)` 事件两个字段都是 indexed（`ZikaronRegistry.sol`），一次 `eth_getLogs` 即可核对。
 3. 作者的 Zikaron 身份地址，发布在本仓库中，供检查页的构建固定下来。
 
-检查页的构建把记录的字节打包进去，所以页面运行时不取任何文件。它用一次 `eth_getLogs` 在以太坊主网上核对锚定。因此即使检查 Base 上的机场，也需要一个主网节点。
+构建把每个已记录版本的值放在 `apps/check/src/core/recorded.ts` 中，由 `sulam-release check-record` 从该版本的清单文件和默认配置打印出来，所以页面运行时不取任何文件。发布根的密钥也固定在这个文件里。检查 Sepolia 以外的机场时，页面向两个以太坊主网节点各发一次 `eth_getLogs`，询问根的密钥是否在所写的区块锚定了该条目。两个节点都必须显示它，否则 L1.1 至 L1.3 为“无法检查”。页面的提示会把这两个节点和其他节点一起列出。
+
+页面自己不检查的是：该条目记录的就是这份清单文件，以及它没有被撤回。这两点在账本里，不在链上。作者在加入一个版本之前用 `release/verify-record.sh` 核对，撤回的版本由作者手动标记。
+
+有多个版本时，其中任何一个认可的分账合约、工厂、代币、维护者或 Eravon 代次都算认可；捐赠份额、期限和最后一档退款以最新版本为准。
 
 在第一个版本被记录之前：
 
 - **Sepolia：** 页面对照本仓库构建出的值（`contracts/split/README.md` 中的分账合约代码哈希，`server/installer/assets/sulam-split.initcode.hex` 中的分账合约创建代码，[分账（G2）](../proposal/mechanisms.zh.md#分账g2)中的 Xray 地址），并标为“Sepolia 测试：对照 sulam-check 内置的值，不是从发布记录读取的”（D11）。
 - **Base、OP Mainnet、以太坊主网：** L1.1 和 L1.2 显示“无法检查：Zikaron 中尚无发布记录”。
 
-在代码中，只有 `apps/check/src/core/release.ts` 保存这些值。它对每条链返回一份发布记录，或者没有记录的原因。发布记录的设计写成之后，这个文件改为读取打包的记录和它的锚定，检查的其余部分不变。
+在代码中，只有 `apps/check/src/core/release.ts` 保存这些值。它对每条链返回一份发布记录，或者没有记录的原因。检查的其余部分不知道这些值从哪里来。
 
 ## 链节点与访问者的隐私
 

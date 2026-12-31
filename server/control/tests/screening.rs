@@ -288,3 +288,45 @@ async fn other_flags_are_not_screened_again() {
     );
     assert_eq!(env.chain.asked().len(), asked);
 }
+
+/// A match cannot be approved, not even once the list can no longer be
+/// used: only a full screening that finds nothing lets the order pass.
+#[tokio::test]
+async fn a_match_is_never_opened_by_an_approval() {
+    let env = Env::new("match-approve", true);
+    env.chain.pay(BAD_PAYER);
+    let app = paid(&env).await;
+    let refused = Err(orders::FlowError::Conflict("sanctions_list_match"));
+    assert_eq!(orders::decide(&app, ORDER_ID, true, None).await, refused);
+    // The list is now too old to screen with.
+    env.clock.set(T0 + 30 * 86_400);
+    assert_eq!(orders::decide(&app, ORDER_ID, true, None).await, refused);
+    assert_eq!(
+        outcome(&app).await,
+        (OrderStatus::Flagged, Some("sanctions_list_match".into()))
+    );
+    assert!(!env.calls().contains("--send true"), "never opened");
+    // Rejecting still works.
+    orders::decide(&app, ORDER_ID, false, None).await.unwrap();
+    assert_eq!(outcome(&app).await.0, OrderStatus::Rejected);
+}
+
+/// An order flagged because its payers could not be read shows a match on
+/// approval if they can be read by then.
+#[tokio::test]
+async fn an_approval_screens_again() {
+    let env = Env::new("approve-screens", true);
+    env.chain.state.lock().unwrap().down = true;
+    let app = paid(&env).await;
+    assert_eq!(
+        outcome(&app).await,
+        (OrderStatus::Flagged, Some("payer_unread".into()))
+    );
+    env.chain.state.lock().unwrap().down = false;
+    env.chain.pay(BAD_PAYER);
+    assert_eq!(
+        orders::decide(&app, ORDER_ID, true, None).await,
+        Err(orders::FlowError::Conflict("sanctions_list_match"))
+    );
+    assert!(!env.calls().contains("--send true"), "never opened");
+}

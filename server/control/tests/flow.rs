@@ -831,16 +831,18 @@ async fn a_revoked_order_waits_while_sending_is_off() {
     assert_eq!(watch_sends(&env, 0), 1);
 }
 
+/// The payers cannot be read: the operator may approve all the same.
 #[tokio::test]
 async fn operator_approves_a_flagged_order() {
     let env = Env::new("approve", true);
-    env.order_ready(BAD_BUYER);
+    env.chain.state.lock().unwrap().down = true;
+    env.order_ready(BUYER);
     let app = env.open();
     let c = checkout(&app).await;
     call(
         &app,
         "GET",
-        &paid_url(&c, &receipt(TERMS, BAD_BUYER), INSTANCE, "11155111"),
+        &paid_url(&c, &receipt(TERMS, BUYER), INSTANCE, "11155111"),
         &Value::Null,
     )
     .await;
@@ -3270,8 +3272,8 @@ async fn a_pass_reads_only_a_few_unpaid_orders() {
 /// Finding 5 of the 2026-12-18 review: an order found on chain whose plan
 /// is not known is screened all the same. Its flag carries both reasons,
 /// the queue says its refund address is not known, and approving it with
-/// a plan does not approve its screening: it stays flagged until the
-/// operator approves again.
+/// a plan does not approve its screening: it stays flagged. A match is
+/// never opened, however often it is approved.
 #[tokio::test]
 async fn an_order_of_an_unknown_plan_is_still_screened() {
     use sulam_control::admin::{Cmd, run};
@@ -3296,7 +3298,7 @@ async fn an_order_of_an_unknown_plan_is_still_screened() {
 
     assert_eq!(
         orders::decide(&app, ORDER_ID, true, Some("p100")).await,
-        Err(orders::FlowError::Conflict("flagged_by_screening"))
+        Err(orders::FlowError::Conflict("sanctions_list_match"))
     );
     assert_eq!(status(&app).await, OrderStatus::Flagged);
     assert_eq!(flag().await.as_deref(), Some("sanctions_list_match"));
@@ -3307,9 +3309,12 @@ async fn an_order_of_an_unknown_plan_is_still_screened() {
         Some("p100")
     );
     assert!(!env.calls().contains("--send true"), "never opened");
-    // A second approval is the operator's decision on the match itself.
-    orders::decide(&app, ORDER_ID, true, None).await.unwrap();
-    assert_eq!(status(&app).await, OrderStatus::Opened);
+    assert_eq!(
+        orders::decide(&app, ORDER_ID, true, None).await,
+        Err(orders::FlowError::Conflict("sanctions_list_match"))
+    );
+    assert_eq!(status(&app).await, OrderStatus::Flagged);
+    assert!(!env.calls().contains("--send true"), "never opened");
 }
 
 /// Finding 8 of the 2026-12-18 review: Keep and unlock lifts the cap only

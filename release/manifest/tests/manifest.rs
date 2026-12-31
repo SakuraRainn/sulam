@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use sulam_release::{
-    ARCHES, BUILD_COMMANDS, Inputs, PROGRAMS, assets, check_pins, factory_address, hex_to_bin,
-    keccak_hex, manifest, pinned_unavailable, program_file, sha256_hex,
+    ARCHES, Anchor, BUILD_COMMANDS, Inputs, PROGRAMS, assets, check_pins, check_record,
+    factory_address, hex_to_bin, keccak_hex, manifest, pinned_unavailable, program_file,
+    sha256_hex,
 };
 use toml::{Table, Value};
 
@@ -464,4 +465,50 @@ fn unavailable_from_the_pins() {
     let placeholder =
         fs::read_to_string(repo().join("server/installer/release-pins.toml")).unwrap();
     assert!(pinned_unavailable(&placeholder).unwrap().is_empty());
+}
+
+/// What sulam-check bundles for a recorded release (apps/check/src/core/recorded.ts).
+#[test]
+fn a_recorded_release_for_sulam_check() {
+    let d = release(&["x86_64", "aarch64"]);
+    let text = manifest(&inputs(&d)).unwrap();
+    let defaults = fs::read_to_string(repo().join("release/defaults.toml")).unwrap();
+    let (entry, by) = (
+        format!("0x{}", "Cd".repeat(32)),
+        format!("0x{}", "aB".repeat(20)),
+    );
+    let at = |entry, by| Anchor {
+        entry,
+        by,
+        block: 27_000_000,
+    };
+    let v: serde_json::Value =
+        serde_json::from_str(&check_record(&text, &defaults, &at(&entry, &by)).unwrap()).unwrap();
+    assert_eq!(v["version"], V);
+    assert_eq!(v["entryId"], entry.to_lowercase());
+    assert_eq!(v["anchoredBy"], by.to_lowercase());
+    assert_eq!(v["manifestSha256"], sha256_hex(text.as_bytes()));
+    assert_eq!(
+        v["splitCodeHash"],
+        keccak_hex(&asset("sulam-split.runtime.hex"))
+    );
+    assert_eq!(
+        v["splitFactory"],
+        factory_address(&asset("sulam-split-factory.initcode.hex"))
+    );
+    assert_eq!(v["minDonationBps"], 300);
+    assert_eq!(v["confirmWindow"], 259_200);
+    assert_eq!(v["lastRungBuyerBps"], 10_000);
+    for c in ["base", "op-mainnet", "mainnet"] {
+        let c = &v["chains"][c];
+        assert_eq!(c["tokens"].as_array().unwrap().len(), 2);
+        assert!(!c["maintainers"].as_array().unwrap().is_empty());
+        assert!(!c["eravonProxyCodeHashes"].as_array().unwrap().is_empty());
+    }
+
+    // Other defaults than the manifest names, and a malformed id or key.
+    let other = defaults.replace("min_bps = 300", "min_bps = 200");
+    assert!(check_record(&text, &other, &at(&entry, &by)).is_err());
+    assert!(check_record(&text, &defaults, &at("0x12", &by)).is_err());
+    assert!(check_record(&text, &defaults, &at(&entry, "0x12")).is_err());
 }

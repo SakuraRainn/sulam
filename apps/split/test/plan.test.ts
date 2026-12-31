@@ -5,7 +5,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { makePlan, percent, setupFor, MAX_RECIPIENTS } from '../src/core/plan.ts';
 import { BASE, GOOD, MAINTAINER, OTHER, SEPOLIA, STRANGER, USDC, XRAY, testLookup, testSetup } from './fixtures.ts';
+import { hexToBytes, keccakHex } from '../../check/src/core/abi.ts';
 import { FACTORY_ADDRESS, FACTORY_CODE_HASH } from '../../check/src/core/factory.ts';
+import type { RecordedRelease } from '../../check/src/core/recorded.ts';
+import { SPLIT_INITCODE } from '../../check/src/core/split-initcode.ts';
 
 const plan = (over: Partial<typeof GOOD> = {}) => makePlan({ ...GOOD, ...over }, testLookup());
 const addr = (n: number) => `0x${n.toString(16).padStart(40, '0')}`;
@@ -63,6 +66,36 @@ test('this build: the factory is recorded on Sepolia, no release on the other ch
   assert.ok(!p.problems.includes('factory-not-recorded'));
   assert.ok(p.predicted);
   assert.ok(makePlan({ ...GOOD, chainId: BASE.id, token: BASE.tokens[0]!.address }).problems.includes('no-release-recorded'));
+});
+
+test('off Sepolia, the recorded release built into the page is what a split is made with', () => {
+  const KEY = `0x${'ab'.repeat(20)}`;
+  const recorded = (over: Partial<RecordedRelease> = {}): RecordedRelease => ({
+    version: '9.9.9', manifestSha256: '11'.repeat(32), entryId: `0x${'cd'.repeat(32)}`, anchoredBy: KEY, block: 1, withdrawn: false,
+    splitCodeHash: `0x${'ef'.repeat(32)}`, splitInitcodeKeccak: keccakHex(hexToBytes(SPLIT_INITCODE)), splitFactory: FACTORY_ADDRESS,
+    minDonationBps: 400, confirmWindow: 259_200, lastRungBuyerBps: 10_000,
+    chains: { base: { tokens: [BASE.tokens[0]!.address], maintainers: [{ address: XRAY, name: 'Xray (XTLS)' }], eravonProxyCodeHashes: [] } },
+    ...over,
+  });
+  const on = (...releases: RecordedRelease[]) => setupFor(BASE, { releases, keys: [KEY] });
+  const s = on(recorded());
+  assert.ok(s.ok);
+  assert.equal(s.setup.minDonationBps, 400);
+  assert.deepEqual(s.setup.splitCodeHashes, [`0x${'ef'.repeat(32)}`]);
+  const make = (bps: number) => makePlan({
+    chainId: BASE.id, token: BASE.tokens[0]!.address,
+    donation: [{ address: XRAY, shareBps: bps }], contributors: [{ address: OTHER, shareBps: 10_000 - bps }],
+  }, () => s);
+  assert.deepEqual(make(400).problems, []);
+  assert.ok(make(400).predicted);
+  assert.deepEqual(make(300).problems, ['donation-low']);
+
+  const why = (r: RecordedRelease) => { const l = on(r); return l.ok ? 'ok' : l.reason; };
+  assert.equal(why(recorded({ withdrawn: true })), 'release-withdrawn');
+  assert.equal(why(recorded({ anchoredBy: `0x${'01'.repeat(20)}` })), 'no-release-recorded', 'not a key of the root');
+  assert.equal(why(recorded({ splitInitcodeKeccak: `0x${'00'.repeat(32)}` })), 'no-release-recorded', 'another sulam-split');
+  assert.equal(why(recorded({ chains: {} })), 'no-release-recorded', 'not for this chain');
+  assert.equal(why(recorded({ splitFactory: OTHER })), 'factory-not-recorded');
 });
 
 test('percent', () => {

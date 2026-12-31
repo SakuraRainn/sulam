@@ -151,7 +151,7 @@ Sulam is closest to **panel software plus Eravon escrow, Galeed judges and publi
 | **Few guilds doing audits** | Levels 2 and 3 need guilds willing to audit operators. Without them, only level 1 exists. |
 | **Authors' legal exposure** | Writing and publishing code is generally protected, but developers have been prosecuted where they also operated, profited from each use, or marketed for misuse. The authors operate no service, get nothing from the split, and describe the software only for lawful use. |
 | **Upstream acceptance** | Maintainers may not want donations from commercial proxy services, or may have no address to receive them. |
-| **Dependence on Eravon and Galeed** | Both are at version 0.1.0. Sulam inherits their bugs and any contract changes. |
+| **Dependence on Eravon and Galeed** | Both are young: Eravon is at 0.1.7 and Galeed at 0.1.5.3. Sulam has not audited either, and inherits their bugs and any contract changes. |
 
 ## MVP scope
 

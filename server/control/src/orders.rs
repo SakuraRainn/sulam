@@ -1075,27 +1075,33 @@ pub async fn decide(
         if approve && plan_id.is_none() {
             return Err(FlowError::BadRequest("plan_needed"));
         }
-        // Approving an order flagged only for its plan is not an approval
-        // of its screening (Finding 5): it is screened again now, with the
-        // plan set. A new flag leaves it for the operator, who decides on
-        // that flag in turn.
-        if approve
-            && o.flag
-                .as_deref()
-                .is_some_and(|f| f.starts_with(PLAN_UNKNOWN))
-        {
-            let again = screen_addresses(app, &o).await;
-            if let Some(reason) = again {
-                let r = reason.clone();
+        // Every approval screens the order again: the list or the payers may
+        // read otherwise than when it was flagged. A match is never opened
+        // (docs/design/control.md, "Sanctions list"), whatever the operator
+        // says; an order flagged as one passes only once a full screening
+        // finds nothing. Approving an order flagged only for its plan is
+        // not an approval of its screening either (Finding 5): any new flag
+        // leaves it for the operator, who decides on that flag in turn.
+        if approve && let Some(now) = screen_addresses(app, &o).await {
+            let was = o.flag.as_deref().unwrap_or("");
+            let matched = now == screening::MATCH || was.ends_with(screening::MATCH);
+            if matched || was.starts_with(PLAN_UNKNOWN) {
+                let flag = if matched {
+                    screening::MATCH.to_string()
+                } else {
+                    now
+                };
+                crate::log::line(&format!("the order stays flagged by screening: {flag}"));
                 update(app, id, |o| {
                     o.plan_id = plan_id;
-                    o.flag = Some(r);
+                    o.flag = Some(flag);
                 })
                 .await?;
-                crate::log::line(&format!(
-                    "plan set; the order stays flagged by screening: {reason}"
-                ));
-                return Err(FlowError::Conflict("flagged_by_screening"));
+                return Err(FlowError::Conflict(if matched {
+                    screening::MATCH
+                } else {
+                    "flagged_by_screening"
+                }));
             }
         }
         update(app, id, |o| {

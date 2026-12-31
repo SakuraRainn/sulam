@@ -62,6 +62,13 @@ pub struct Data {
     /// it wins over `eravon.send` in the config; unset, the config holds.
     #[serde(default)]
     pub send: Option<bool>,
+    /// Quarter (`2027-Q1`) → its totals for the transparency report
+    /// (`report.rs`). Totals only.
+    #[serde(default)]
+    pub reports: BTreeMap<String, crate::report::Counts>,
+    /// When this server began to count suspensions (Unix seconds).
+    #[serde(default)]
+    pub counting_since: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

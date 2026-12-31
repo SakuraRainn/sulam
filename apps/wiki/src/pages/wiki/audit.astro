@@ -1,0 +1,38 @@
+---
+import WikiLayout from '../../layouts/WikiLayout.astro';
+import { pageHref } from '../../lib/wiki';
+import checklist from '../../templates/audit-checklist.md?raw';
+---
+
+<WikiLayout
+  lang="en"
+  slug="audit"
+  description="The published checklist a guild uses for Sulam level-2 conformance: chain, purchase, refund, nodes, published texts and claims."
+  toc={[
+    { id: 'before', label: 'Before you use it' },
+    { id: 'checklist', label: 'The checklist' },
+  ]}
+>
+  <h1>Level-2 audit checklist</h1>
+  <p class="lede">What a <b class="zk">Galeed</b> guild tests before it says a shop reached level 2, and how. Anyone can repeat it.</p>
+
+  <h2 id="before">Before you use it</h2>
+  <ul>
+    <li>
+      This is a draft for the first mainnet release. It counts for a release
+      once that release names it.
+    </li>
+    <li>
+      Sulam’s authors run no audits as Sulam and recommend no guild. What the
+      three levels mean is in{' '}
+      <a href={pageHref('en', 'conformance')}>Conformance levels</a>.
+    </li>
+    <li>
+      The figures are the defaults of the release. If a later release changes
+      them, the checklist for that release changes too.
+    </li>
+  </ul>
+
+  <h2 id="checklist">The checklist</h2>
+  <pre class="copytext" tabindex="0">{checklist.trim()}</pre>
+</WikiLayout>

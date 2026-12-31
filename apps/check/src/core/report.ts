@@ -8,7 +8,7 @@ import {
   type Found, type Listing, type OrderEvents, type OrderState, type TermsRead,
 } from './eravon.ts';
 import { checkL11, checkL12, checkL13, crossChecked, hashListed, verdict, type SplitEvidence } from './level1.ts';
-import { releaseFor, type ReleaseLookup } from './release.ts';
+import { readRelease, type ReleaseLookup } from './release.ts';
 import { Rpc, RpcError, getLogs, pinned, type RpcOptions } from './rpc.ts';
 import { TOPIC, addressTopic } from './abi.ts';
 import { BOARD } from './chains.ts';
@@ -56,7 +56,7 @@ export async function runCheck(
   const { chain, seller } = input;
   const progress: Progress = options.progress ?? (() => {});
   const rpc = options.rpc ?? new Rpc(input.endpoints, options);
-  const release = options.release ?? releaseFor(chain);
+  const release = options.release ?? await readRelease(chain, options);
 
   progress('head');
   const head = Number(BigInt((await rpc.list('eth_blockNumber', [])) as string));

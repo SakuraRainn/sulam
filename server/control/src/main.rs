@@ -15,6 +15,9 @@
 //! sulam-control payout                        pay out the split (daily timer)
 //! sulam-control approve <order> [--plan <id>] | reject <order>
 //! sulam-control orders | suspend <order> | reinstate <order> | tick
+//! sulam-control report show | add <count> | set <count> <n> | draft
+//!                                             the quarterly transparency report
+//!                                             (`--quarter 2027-Q1`, `--lang en|zh`)
 //! sulam-control eravon-helper                 the seller-key helper (its own service)
 //! ```
 //!
@@ -37,7 +40,7 @@ use sulam_control::{admin, http, log, mgmt, orders, web};
 /// Where the config is when `--config` is not given.
 const DEFAULT_CONFIG: &str = sulam_core::CONTROL_CONFIG;
 
-const USAGE: &str = "usage: sulam-control [--config <path>] init | serve | node add [--name <label>] [--trial] [--region <text>] | node set <node_id> [--trial on|off] [--region <text>] | node tokens | node revoke-token <handle> | node remove <node_id> | node list | queue | sanctions-fetch | payout | approve <order> [--plan <id>] | reject <order> | orders | suspend <order> | reinstate <order> | tick | send [on|off] | eravon-helper";
+const USAGE: &str = "usage: sulam-control [--config <path>] init | serve | node add [--name <label>] [--trial] [--region <text>] | node set <node_id> [--trial on|off] [--region <text>] | node tokens | node revoke-token <handle> | node remove <node_id> | node list | queue | sanctions-fetch | payout | approve <order> [--plan <id>] | reject <order> | orders | suspend <order> | reinstate <order> | report show [--quarter <q>] | report add <count> [--quarter <q>] | report set <count> <n> [--quarter <q>] | report draft [--quarter <q>] [--lang en|zh] | tick | send [on|off] | eravon-helper";
 
 fn usage() -> ! {
     eprintln!("{USAGE}");
@@ -64,13 +67,25 @@ const COMMANDS: &[&str] = &[
     "orders",
     "suspend",
     "reinstate",
+    "report show",
+    "report add",
+    "report set",
+    "report draft",
     "tick",
     "send",
 ];
 
 /// Every option `parse` takes; [`take_flag`] and [`take_trial`] take only
 /// these.
-const OPTIONS: &[&str] = &["--config", "--name", "--plan", "--region", "--trial"];
+const OPTIONS: &[&str] = &[
+    "--config",
+    "--lang",
+    "--name",
+    "--plan",
+    "--quarter",
+    "--region",
+    "--trial",
+];
 
 /// A command line, understood.
 #[derive(Debug, PartialEq)]
@@ -147,10 +162,12 @@ fn parse(mut args: Vec<String>) -> Option<(PathBuf, Cmd)> {
     let name = take_flag(&mut args, "--name")?.unwrap_or_default();
     let plan = take_flag(&mut args, "--plan")?;
     let region = take_flag(&mut args, "--region")?;
+    let quarter = take_flag(&mut args, "--quarter")?;
+    let lang = take_flag(&mut args, "--lang")?;
     let trial = take_trial(&mut args)?;
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let command = match words.as_slice() {
-        ["node", sub, ..] => format!("node {sub}"),
+        [first @ ("node" | "report"), sub, ..] => format!("{first} {sub}"),
         [first, ..] => first.to_string(),
         [] => return None,
     };
@@ -193,6 +210,17 @@ fn parse(mut args: Vec<String>) -> Option<(PathBuf, Cmd)> {
         ["orders"] => admin(json!({"cmd": "orders"})),
         ["suspend", o] => admin(json!({"cmd": "suspend", "order": o, "on": true})),
         ["reinstate", o] => admin(json!({"cmd": "suspend", "order": o, "on": false})),
+        ["report", "show"] => admin(json!({"cmd": "report_show", "quarter": quarter})),
+        ["report", "add", what] => {
+            admin(json!({"cmd": "report_enter", "what": what, "quarter": quarter}))
+        }
+        ["report", "set", what, n] => {
+            let n: u64 = n.parse().ok()?;
+            admin(json!({"cmd": "report_enter", "what": what, "n": n, "quarter": quarter}))
+        }
+        ["report", "draft"] => {
+            admin(json!({"cmd": "report_draft", "quarter": quarter, "lang": lang}))
+        }
         ["tick"] => admin(json!({"cmd": "tick"})),
         ["send"] => admin(json!({"cmd": "send"})),
         ["send", "on"] => admin(json!({"cmd": "send", "on": true})),
@@ -287,6 +315,15 @@ fn client(cfg: &Config, cmd: &Value) -> i32 {
                 // Root's terminal: no control characters from the server.
                 let t: String = t.chars().filter(|c| !c.is_control()).collect();
                 sulam_core::outln!("{t}");
+            } else if let Some(t) = v.get("report").and_then(Value::as_str) {
+                // The report alone on stdout, so that `> report.md` is the
+                // file its hash names.
+                let t: String = t
+                    .chars()
+                    .filter(|c| *c == '\n' || !c.is_control())
+                    .collect();
+                sulam_core::out!("{t}");
+                eprintln!("SHA-256: {}", sulam_control::util::sha256_hex(t.as_bytes()));
             } else {
                 sulam_core::outln!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
             }
@@ -501,6 +538,8 @@ mod tests {
                 "node set" => "node set n1 --trial on".to_string(),
                 "node revoke-token" | "node remove" => format!("{c} x"),
                 "approve" | "reject" | "suspend" | "reinstate" => format!("{c} o1"),
+                "report add" => "report add appeals".to_string(),
+                "report set" => "report set appeals 0".to_string(),
                 _ => c.to_string(),
             };
             assert!(parse(args(&line)).is_some(), "{line}");
@@ -559,6 +598,10 @@ mod tests {
             "node revoke-token h",
             "node remove n",
             "node list",
+            "report show",
+            "report add complaints --quarter 2027-Q1",
+            "report set complaints 3",
+            "report draft --lang zh",
         ] {
             assert_eq!(kind(c), Kind::Admin, "{c}");
         }
@@ -595,7 +638,17 @@ mod tests {
             cmd,
             Cmd::Admin(json!({"cmd": "node_add", "name": "", "trial": false, "region": null}))
         );
-        for bad in ["", "queue --config", "frobnicate", "send maybe", "approve"] {
+        for bad in [
+            "",
+            "queue --config",
+            "frobnicate",
+            "send maybe",
+            "approve",
+            "report",
+            "report set appeals",
+            "report set appeals x",
+            "report set appeals -1",
+        ] {
             assert!(parse(args(bad)).is_none(), "{bad}");
         }
     }

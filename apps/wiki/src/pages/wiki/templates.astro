@@ -1,0 +1,96 @@
+---
+import WikiLayout from '../../layouts/WikiLayout.astro';
+import { pageHref } from '../../lib/wiki';
+import { RELEASE } from '../../lib/release';
+import legal from '../../templates/legal-requests.md?raw';
+import policy from '../../templates/use-policy.md?raw';
+import terms from '../../templates/terms.md?raw';
+---
+
+<WikiLayout
+  lang="en"
+  slug="templates"
+  description="Texts an operator fills in and publishes: acceptable use policy, terms with the 3-day refund, and a guide to legal requests. Also how to make the quarterly report."
+  toc={[
+    { id: 'use', label: 'How to use them' },
+    { id: 'policy', label: 'Acceptable use policy' },
+    { id: 'terms', label: 'Terms' },
+    { id: 'legal', label: 'Legal requests' },
+    { id: 'report', label: 'Quarterly report' },
+  ]}
+>
+  <h1>Texts for operators</h1>
+  <p class="lede">
+    Fill these in and publish them on your own site. They match what Sulam’s
+    software does by default.
+  </p>
+  <div class="call">
+    <p>
+      <strong>This is not legal advice, and no lawyer has reviewed these
+      texts.</strong> Have a lawyer where you operate check them before you
+      sell.
+    </p>
+  </div>
+
+  <h2 id="use">How to use them</h2>
+  <ol>
+    <li>Copy a text and replace everything in [SQUARE BRACKETS].</li>
+    <li>
+      If you changed a default, such as the delivery window or trial nodes,
+      change the text to match.
+    </li>
+    <li>
+      Do not write a bare “no logs”. Below conformance level 3 the status is
+      “claimed”.
+    </li>
+    <li>
+      Publish them at an address buyers can read without paying. Sulam’s shop
+      pages do not show or link them yet.
+    </li>
+  </ol>
+
+  <h2 id="policy">Acceptable use policy</h2>
+  <pre class="copytext" tabindex="0">{policy.trim()}</pre>
+
+  <h2 id="terms">Terms</h2>
+  <pre class="copytext" tabindex="0">{terms.trim()}</pre>
+
+  <h2 id="legal">Legal requests</h2>
+  <pre class="copytext" tabindex="0">{legal.trim()}</pre>
+
+  <h2 id="report">Quarterly report</h2>
+  <p>
+    These commands come with Sulam {RELEASE.mainnetFrom}. Release {RELEASE.version} does not have them.
+    Run them with <code>sudo</code> on the control server.
+  </p>
+  <ol>
+    <li>
+      During the quarter, add one when something happens:{' '}
+      <code>sulam-control report add complaints</code>. The counts you enter
+      are <code>complaints</code>, <code>legal-requests</code>,{' '}
+      <code>data-handed-over</code> and <code>appeals</code>. The server counts
+      suspensions and reinstatements itself.
+    </li>
+    <li>
+      After the quarter, enter 0 for what did not happen:{' '}
+      <code>sulam-control report set appeals 0 --quarter 2027-Q1</code>.{' '}
+      <code>sulam-control report show --quarter 2027-Q1</code> lists what is
+      missing.
+    </li>
+    <li>
+      Write the report to a file:{' '}
+      <code>sulam-control report draft --quarter 2027-Q1 &gt; report-2027-Q1.md</code>.
+      Add <code>--lang zh</code> for Chinese. Its SHA-256 is printed next to it.
+    </li>
+    <li>Read it, then publish that file unchanged.</li>
+    <li>
+      Record the file in the <b class="zk">Zikaron</b> app under an identity of
+      the shop’s, and put the record on chain. This costs a little ETH. Publish
+      the record next to the report.
+    </li>
+  </ol>
+  <p>
+    The report holds totals only. Never add a name, wallet, order or evidence.
+    See <a href={`${pageHref('en', 'operators')}#abuse`}>Handling abuse</a>.
+  </p>
+</WikiLayout>
