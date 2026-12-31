@@ -11,7 +11,7 @@ export interface Installer {
   readonly sha256: string;
 }
 
-const version = '0.0.3';
+const version = '0.0.4';
 const tag = `v${version}`;
 const repo = 'https://github.com/SakuraRainn/sulam';
 const download = `${repo}/releases/download/${tag}`;
@@ -29,17 +29,17 @@ export const RELEASE = {
     zh: 'Sepolia 演练版，不用于主网',
   },
   /** The release after this one, named in the main page's notice. */
-  next: '0.0.4',
+  next: '0.1.0',
   /** The first release meant for mainnet (not published yet). */
   mainnetFrom: '0.1.0',
   installers: {
     x86_64: {
       name: `sulam-${version}-linux-x86_64`,
-      sha256: '57d91773050b9f3759a5eb4ba15be8efa5128a06fa65a17d77393556665c3a2c',
+      sha256: 'ef49b450fa0b5f308377f454751ca19e88e79b6993b8b4ae881926d873357f4f',
     },
     aarch64: {
       name: `sulam-${version}-linux-aarch64`,
-      sha256: '8ad9ffd6df5ac0dc85fe872f0b34336ae20aab8e780845e7c8927e3eb0860a08',
+      sha256: 'bef371e47ed8879eeee8ba2937718029389678fa9c3cd6c7484439e6f565dcb7',
     },
   } satisfies Record<Arch, Installer>,
   /** The installer's name with the architecture left to `$(uname -m)`. */
