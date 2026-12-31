@@ -417,6 +417,16 @@ rpc_urls = [
       buyer money one plan can put into <b class="zk">Eravon</b>’s contracts.
       When it is reached, the shop shows the plan as Sold out.
     </li>
+    <li>
+      <strong>A second log service (optional).</strong> Your server finds
+      orders through a log service, by default Galeed’s. If it is down, new
+      orders may not be seen, and an order not delivered in time is refunded
+      in full. To add another, put{' '}
+      <code>log_index_urls = ["https://…"]</code> under{' '}
+      <code>[eravon]</code> in <code>sulam.toml</code> and run{' '}
+      <code>{resume}</code>. Whoever runs it sees your server’s IP address
+      and which seller and orders it looks up.
+    </li>
   </ul>
 
   <h2 id="install-a">Install server A</h2>
@@ -712,13 +722,6 @@ sudo sulam install --role node --network sepolia --join - --config ~/sulam.toml 
     until you take it back. Whoever had root could read the seller key, so do
     this as soon as the install ends.
   </p>
-  <p>
-    <strong>Release {RELEASE.version} has a fault here.</strong> After a hand-back,
-    buyers cannot pay: the new seller key has no deposit allowance. It is
-    fixed in the next release. Until then, install without{' '}
-    <code>--unattended</code>, and do not run a hand-back on a shop that
-    already sells.
-  </p>
   <p>In your own SSH session on server A, run:</p>
   <div class="cmd">
     <code>sudo sulam hand-back</code>
@@ -1006,6 +1009,16 @@ node apps/check/src/cli.ts --chain sepolia --link "$LINK"`}</code>
         <code>queue</code> says, under <code>payout_address</code>. The next
         daily check, or a restart of <code>sulam-control</code>, opens the
         shop again.
+      </dd>
+    </div>
+    <div>
+      <dt>Updating from 0.0.3</dt>
+      <dd>
+        This moves <b class="zk">Eravon</b> to a new contract and can’t be
+        undone. First ask your judges to publish their quote on the new
+        contract. The installer asks before the move and before signing each
+        plan again. Your plans are off sale until then; orders already paid
+        go on. Finish any hand-back before you update.
       </dd>
     </div>
     <div>
