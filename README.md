@@ -35,6 +35,10 @@ pnpm install       # TypeScript workspace
 
 Run `man sulam`, `man sulam-control` or `man sulam-node`. To read the Chinese manual, run `man -L zh_CN.UTF-8 sulam`. If `man` cannot find a page, add `-M /usr/local/share/man`. From the repository root, use `man -M "$PWD/docs/man" sulam`. For Chinese, use `man -M "$PWD/docs/man/zh_CN" sulam`.
 
+## Release identity
+
+Sulam releases are signed by this Zikaron identity (root on Ethereum mainnet): `zikaron:0x56e432add0c5dd38816c095ce4ef9e07ae5680d7`
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE).

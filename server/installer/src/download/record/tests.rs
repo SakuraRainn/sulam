@@ -296,7 +296,6 @@ impl RecordEnv for Panics {
 #[test]
 fn with_no_root_pinned_nothing_is_read() {
     let w = world("rec-noroot");
-    let z = ZikaronRecord { env: Panics };
     assert_eq!(
         read_with(
             &Panics,
@@ -306,7 +305,8 @@ fn with_no_root_pinned_nothing_is_read() {
         Lookup::NotRecorded("Sulam's releases are not recorded in Zikaron yet".into())
     );
     for n in [Network::Base, Network::OpMainnet, Network::EthereumMainnet] {
-        let Lookup::NotRecorded(why) = z.read(&query(&w, n, None, &[])) else {
+        let q = query(&w, n, None, &[]);
+        let Lookup::NotRecorded(why) = read_with(&Panics, &q, trusting("", &[], MAINNET)) else {
             panic!("{n:?}")
         };
         assert!(why.starts_with("no release record yet"), "{why}");
@@ -341,9 +341,11 @@ fn the_roots_and_chains_are_the_designs() {
             11_715_660
         )
     );
-    // No mainnet release identity exists yet: its root is empty, so no
-    // network but Sepolia installs without --no-record-check.
-    assert!(RELEASE_ROOT.is_empty() && RELEASE_KEYS.is_empty());
+    // The mainnet release root is pinned, lower case, its key history the
+    // root key alone, and it is not the test root.
+    assert_eq!(RELEASE_ROOT, "0x56e432add0c5dd38816c095ce4ef9e07ae5680d7");
+    assert_eq!(RELEASE_KEYS, &[RELEASE_ROOT]);
+    assert_ne!(RELEASE_ROOT, SEPOLIA_TEST_ROOT);
     // The Sepolia test root is pinned, lower case, its key history the root
     // key alone.
     assert_eq!(

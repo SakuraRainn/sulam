@@ -702,9 +702,18 @@ mod tests {
         }
     }
 
-    /// The real check, which reads nothing here: off Sepolia no root is
-    /// pinned (a stop), and on Sepolia no `--record` kit is given (a note).
+    /// The real check on Sepolia, which reads nothing here: no `--record`
+    /// kit is given (a note).
     const NO_NET: ZikaronRecord<Untouched> = ZikaronRecord { env: Untouched };
+
+    /// A record that cannot be read: what the real check answers off Sepolia
+    /// when, say, no node gives the chain.
+    struct Unread;
+    impl ReleaseRecord for Unread {
+        fn read(&self, _: &Query) -> Lookup {
+            Lookup::NotRecorded("no release record yet".into())
+        }
+    }
 
     /// A release record whose manifest names this installer's pins and the
     /// given files.
@@ -873,7 +882,7 @@ mod tests {
             let root = t.root();
             let mut ctx = ctx_on(&root, network);
             let p = file_pin(&t, "hysteria", b"h");
-            let e = install_all(&mut ctx, std::slice::from_ref(&p), &fetch::agent(), &NO_NET)
+            let e = install_all(&mut ctx, std::slice::from_ref(&p), &fetch::agent(), &Unread)
                 .unwrap_err();
             assert!(e.starts_with("no release record yet"), "{e}");
             assert!(e.contains("--no-record-check"), "{e}");
@@ -887,7 +896,7 @@ mod tests {
 
             // --no-record-check: installed with the pins only, and recorded.
             ctx.record.skip = true;
-            install_all(&mut ctx, std::slice::from_ref(&p), &fetch::agent(), &NO_NET).unwrap();
+            install_all(&mut ctx, std::slice::from_ref(&p), &fetch::agent(), &Unread).unwrap();
             assert!(root.path("/opt/sulam/bin/hysteria").exists());
             let why = ctx.state.record_unchecked.clone().unwrap();
             assert!(why.starts_with("no release record yet"), "{why}");
@@ -978,7 +987,7 @@ mod tests {
         let mut ctx = ctx_on(&root, Network::Base);
         ctx.record.skip = true;
         let old = file_pin(&t, "hysteria", b"old");
-        install_all(&mut ctx, &[old], &fetch::agent(), &NO_NET).unwrap();
+        install_all(&mut ctx, &[old], &fetch::agent(), &Unread).unwrap();
         ctx.state.done.push(Step::Download);
         let dest = root.path("/opt/sulam/bin/hysteria");
         let before = fs::read(&dest).unwrap();

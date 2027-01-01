@@ -44,19 +44,18 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use sulam_core::Network;
 
-/// The "Sulam releases" root, pinned here once the release identity exists
-/// (docs/design/release.md, "Who signs"). Empty: no release is recorded
-/// yet, and every network but Sepolia stops step 1 unless the operator
-/// gives `--no-record-check`.
-pub const RELEASE_ROOT: &str = "";
+/// The "Sulam releases" root on Ethereum mainnet (docs/design/release.md,
+/// "Who signs"), lower case. Every network but Sepolia checks against it:
+/// a version it has not recorded stops step 1 unless the operator gives
+/// `--no-record-check`.
+pub const RELEASE_ROOT: &str = "0x56e432add0c5dd38816c095ce4ef9e07ae5680d7";
 
 /// The keys of the release root whose anchors the installer reads: the
 /// root key and every key it has handed over to since. zikaron's `scan`
 /// reads only the senders its basis names (`zikaron-v2.md` 9.4), so a key
 /// change needs a new installer release that adds the new key
-/// (docs/design/release.md, "Who signs"). Today the root key alone; empty
-/// until the release identity exists.
-pub const RELEASE_KEYS: &[&str] = &[];
+/// (docs/design/release.md, "Who signs"). Today the root key alone.
+pub const RELEASE_KEYS: &[&str] = &["0x56e432add0c5dd38816c095ce4ef9e07ae5680d7"];
 
 /// The test root of the Sepolia rehearsal (docs/design/release.md, "What
 /// stays on Sepolia"), used only with `--network sepolia`. It is public by
