@@ -2,7 +2,7 @@
 
 English | [中文](split-factory.zh.md)
 
-Part of [DESIGN.md](../../DESIGN.md). Status: the factory is built and tested (`contracts/split/src/SulamSplitFactory.sol`); deployed on Sepolia (release 0.0.3), on no other chain yet, and not audited.
+Part of [DESIGN.md](../../DESIGN.md). Status: the factory is built and tested (`contracts/split/src/SulamSplitFactory.sol`); deployed on Sepolia at `0x779d8e7A67897cF81494f46B3BCaf34683274088`, on no other chain yet ([The first mainnet release](first-mainnet-release.md#the-split-factory)). It has had no external audit.
 
 ## Why
 
@@ -45,7 +45,7 @@ If they match, the split was created by the factory from exactly that code and t
 - **Checks before it offers to send:** the shares add up to 10000 and the donation is at least 300 bps. The wallet is on the right chain; if not, it asks the wallet to switch. The code at the factory's address has the recorded code hash. Off Sepolia, every donation recipient is a maintainer the release lists for that chain; on Sepolia another address only gets a warning (sulam-check's L1.2 will fail). If any check fails, it says which and sends nothing.
 - **Sending:** through the browser wallet (EIP-1193, such as MetaMask or Rabby). The wallet shows the call and the gas, and the operator confirms there. The page never asks for a private key or recovery words, and holds no key.
 - **After:** it shows the transaction and, once mined, the split's address and that its code hash is the released one. The installer finds the split by itself.
-- **Nothing else:** no account, no analytics, no script or font from another site. It reads the chain only through the wallet, or a public RPC URL the operator types in.
+- **Nothing else:** no account, no analytics, no script or font from another site. It reads the chain only through the wallet, or a public RPC URL the operator types in. Off Sepolia it uses the recorded releases built into the page (`apps/check/src/core/recorded.ts`) and does not read their anchor; without one, it sends nothing.
 - The page cannot make a wrong split pass: the installer and sulam-check prove every split from the chain, whatever sent the call.
 
 ## Installer step 6

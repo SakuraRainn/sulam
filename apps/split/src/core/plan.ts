@@ -9,7 +9,7 @@
 import { sameAddress } from '../../../check/src/core/abi.ts';
 import { chainById, tokenOf, type Chain, type Token } from '../../../check/src/core/chains.ts';
 import { FACTORY_ADDRESS, FACTORY_CODE_HASH, factoryRecorded, predictSplit } from '../../../check/src/core/factory.ts';
-import { releaseFor, type Maintainer } from '../../../check/src/core/release.ts';
+import { builtInRelease, type Maintainer, type Records } from '../../../check/src/core/release.ts';
 import type { Recipient, SplitInput } from './fragment.ts';
 
 /** SulamSplit.MAX_RECIPIENTS: donation recipients and co-owners together. */
@@ -31,14 +31,15 @@ export interface Setup {
 
 export type SetupLookup =
   | { readonly ok: true; readonly setup: Setup }
-  | { readonly ok: false; readonly reason: 'no-release-recorded' | 'factory-not-recorded' };
+  | { readonly ok: false; readonly reason: 'no-release-recorded' | 'release-withdrawn' | 'factory-not-recorded' };
 
 /** The setup this build has for a chain: its release record and the factory in apps/check/src/core/factory.ts. */
-export function setupFor(chain: Chain): SetupLookup {
-  const r = releaseFor(chain);
-  if (!r.ok) return { ok: false, reason: 'no-release-recorded' };
-  const factory = r.release.splitFactories[0];
-  if (!factory || !factoryRecorded(factory, FACTORY_CODE_HASH) || !sameAddress(factory, FACTORY_ADDRESS)) {
+export function setupFor(chain: Chain, records?: Records): SetupLookup {
+  const r = builtInRelease(chain, records);
+  if (!r.ok) return { ok: false, reason: r.reason === 'release-withdrawn' ? r.reason : 'no-release-recorded' };
+  // This build knows one factory's code: a release that records another needs another build.
+  const factory = r.release.splitFactories.find((f) => sameAddress(f, FACTORY_ADDRESS));
+  if (!factory || !factoryRecorded(factory, FACTORY_CODE_HASH)) {
     return { ok: false, reason: 'factory-not-recorded' };
   }
   return {
@@ -55,7 +56,7 @@ export function setupFor(chain: Chain): SetupLookup {
 }
 
 export type Problem =
-  | 'unknown-chain' | 'no-release-recorded' | 'factory-not-recorded' | 'unknown-token' | 'no-donation'
+  | 'unknown-chain' | 'no-release-recorded' | 'release-withdrawn' | 'factory-not-recorded' | 'unknown-token' | 'no-donation'
   | 'too-many' | 'zero-address' | 'zero-share' | 'token-recipient' | 'duplicate' | 'shares-not-whole' | 'donation-low'
   | 'not-maintainer';
 
@@ -86,7 +87,7 @@ export interface Plan {
  * computes the split's address. `lookup` is replaced in tests (a factory this
  * build does not record yet).
  */
-export function makePlan(input: SplitInput, lookup: (c: Chain) => SetupLookup = setupFor): Plan {
+export function makePlan(input: SplitInput, lookup: (c: Chain) => SetupLookup = (c) => setupFor(c)): Plan {
   const problems: Problem[] = [];
   const chain = chainById(input.chainId) ?? null;
   const found = chain ? lookup(chain) : null;
@@ -110,8 +111,7 @@ export function makePlan(input: SplitInput, lookup: (c: Chain) => SetupLookup = 
   const min = setup?.minDonationBps ?? 300;
   if (donationBps < min) problems.push('donation-low');
 
-  const release = chain ? releaseFor(chain) : null;
-  const maintainers = setup?.maintainers ?? (release?.ok ? release.release.maintainers : []);
+  const maintainers = setup?.maintainers ?? [];
   const nameOf = (a: string) => maintainers.find((m) => sameAddress(m.address, a))?.name ?? null;
   const rows: Row[] = [
     ...input.donation.map((r) => ({ ...r, kind: 'donation' as const, maintainer: nameOf(r.address) })),

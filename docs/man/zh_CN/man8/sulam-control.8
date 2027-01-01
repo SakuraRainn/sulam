@@ -146,6 +146,8 @@ Eravon 可从卖家密钥支取的额度和该密钥的余额，启动时和每�
 若未匹配到套餐，指定套餐 ID。
 .br
 批准后可能在链上开单。
+.br
+批准时会重新筛查：命中制裁名单的订单会被拒绝，永不开单。
 .TP
 .B reject ORDER
 拒绝为被标记的订单开单。
@@ -158,6 +160,24 @@ Eravon 可从卖家密钥支取的额度和该密钥的余额，启动时和每�
 .TP
 .B reinstate ORDER
 解除暂停。
+.TP
+.B report show [\-\-quarter 2027\-Q1]
+显示季度透明度报告的各项数字（默认本季度），以及尚未填写的项目。
+.br
+停用和恢复的次数由服务器自动统计。
+.TP
+.B report add COUNT [\-\-quarter 2027\-Q1]
+把一项数字加一：complaints（滥用投诉）、legal\-requests（司法请求）、data\-handed\-over（交出数据的请求）或 appeals（申诉）。
+.TP
+.B report set COUNT NUMBER [\-\-quarter 2027\-Q1]
+填写或更正一项数字。没有发生过就填 0。
+.TP
+.B report draft [\-\-quarter 2027\-Q1] [\-\-lang en|zh]
+输出已结束季度的报告（默认上一季度），并在标准错误输出中给出它的 SHA\-256。
+.br
+还有数字没有填写时会拒绝。
+.br
+发布前请先读一遍。此命令不发布，也不上链。
 .TP
 .B send [on|off]
 不带参数时查看发送状态。

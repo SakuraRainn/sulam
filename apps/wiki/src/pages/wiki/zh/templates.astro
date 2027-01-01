@@ -1,0 +1,72 @@
+---
+import WikiLayout from '../../../layouts/WikiLayout.astro';
+import { pageHref } from '../../../lib/wiki';
+import { RELEASE } from '../../../lib/release';
+import legal from '../../../templates/legal-requests.zh.md?raw';
+import policy from '../../../templates/use-policy.zh.md?raw';
+import terms from '../../../templates/terms.zh.md?raw';
+---
+
+<WikiLayout
+  lang="zh"
+  slug="templates"
+  description="供运营者填写并公布的文本：可接受使用政策、含 3 天退款的服务条款、司法请求处理指南，以及如何制作季度报告。"
+  toc={[
+    { id: 'use', label: '如何使用' },
+    { id: 'policy', label: '可接受使用政策' },
+    { id: 'terms', label: '服务条款' },
+    { id: 'legal', label: '司法请求' },
+    { id: 'report', label: '季度报告' },
+  ]}
+>
+  <h1>运营者文本模板</h1>
+  <p class="lede">填写后公布在你自己的网站上。文本与 Sulam 软件的默认行为一致。</p>
+  <div class="call">
+    <p>
+      <strong>这不是法律意见，也没有律师审阅过这些文本。</strong>
+      销售之前，请让你经营所在地的律师核对。
+    </p>
+  </div>
+
+  <h2 id="use">如何使用</h2>
+  <ol>
+    <li>复制文本，替换所有【方括号】中的内容。</li>
+    <li>如果你改过默认设置，例如交付期限或试用节点，请相应修改文本。</li>
+    <li>不要单独写“不记日志”。规范符合等级 3 以下，状态只能写“自称”。</li>
+    <li>公布在买家无需付款就能阅读的地址。Sulam 的商店页目前不显示这些文本，也没有链接。</li>
+  </ol>
+
+  <h2 id="policy">可接受使用政策</h2>
+  <pre class="copytext" tabindex="0">{policy.trim()}</pre>
+
+  <h2 id="terms">服务条款</h2>
+  <pre class="copytext" tabindex="0">{terms.trim()}</pre>
+
+  <h2 id="legal">司法请求</h2>
+  <pre class="copytext" tabindex="0">{legal.trim()}</pre>
+
+  <h2 id="report">季度报告</h2>
+  <p>以下命令随 Sulam {RELEASE.mainnetFrom} 提供，{RELEASE.version} 没有。在控制服务器上加 <code>sudo</code> 运行。</p>
+  <ol>
+    <li>
+      季度之中，每发生一件就加一：<code>sulam-control report add complaints</code>。由你填写的项目有
+      <code>complaints</code>（滥用投诉）、<code>legal-requests</code>（司法请求）、<code>data-handed-over</code>（交出了数据的请求）和
+      <code>appeals</code>（申诉）。停用和恢复的次数由服务器统计。
+    </li>
+    <li>
+      季度结束后，没有发生的填 0：<code>sulam-control report set appeals 0 --quarter 2027-Q1</code>。<code>sulam-control report show --quarter 2027-Q1</code>
+      会列出还缺哪些。
+    </li>
+    <li>
+      把报告写入文件：<code>sulam-control report draft --quarter 2027-Q1 --lang zh &gt; report-2027-Q1.md</code>。屏幕上会同时显示它的
+      SHA-256。
+    </li>
+    <li>读一遍，然后原样公布该文件。</li>
+    <li>
+      在 <b class="zk">Zikaron</b> 应用中，用机场的身份记录该文件，并把记录上链。这需要少量 ETH。把记录和报告一起公布。
+    </li>
+  </ol>
+  <p>
+    报告只含总数。不要加入姓名、钱包、订单或证据。见<a href={`${pageHref('zh', 'operators')}#abuse`}>“处理滥用”</a>。
+  </p>
+</WikiLayout>

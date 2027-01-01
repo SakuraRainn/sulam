@@ -26,6 +26,7 @@ pub mod payout;
 pub mod pki;
 pub mod qr;
 pub mod refunds;
+pub mod report;
 pub mod rpc;
 pub mod runas;
 pub mod sanctions;

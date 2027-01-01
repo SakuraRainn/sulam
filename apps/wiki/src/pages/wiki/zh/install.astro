@@ -299,6 +299,11 @@ rpc_urls = [
       <strong>订单上限。</strong><code>order_limit</code> 限制一个套餐最多能把多少买家的钱放进 <b class="zk">Eravon</b>{' '}
       的合约。达到上限后，商店把该套餐显示为“已售罄”。
     </li>
+    <li>
+      <strong>第二个日志服务（可选）。</strong>你的服务器通过日志服务找到订单，默认用 Galeed 的。它停机时，可能看不到新订单；未按时交付的订单会全额退款。要再加一个，在{' '}
+      <code>sulam.toml</code> 的 <code>[eravon]</code> 下写 <code>log_index_urls = ["https://…"]</code>，然后运行{' '}
+      <code>{resume}</code>。运行该服务的人能看到你服务器的 IP 地址，以及它查询的卖家和订单。
+    </li>
   </ul>
 
   <h2 id="install-a">安装服务器 A</h2>
@@ -436,9 +441,6 @@ sudo sulam install --role node --network sepolia --join - --config ~/sulam.toml 
   <p>
     只适用于用 <code>--unattended</code> 完成的安装，也就是由脚本或 AI 代理使用 root 权限安装的情况。在你收回之前，商店保持关闭，也没有套餐出售。拿到过 root 的人能读到卖家密钥，所以安装一结束就应立即收回。
   </p>
-  <p>
-    <strong>{RELEASE.version} 版在这里有一个缺陷。</strong>收回之后买家无法付款：新的卖家密钥没有押金授权额度。下一个版本会修复。在那之前，安装时不要用 <code>--unattended</code>，也不要在已经营业的商店上运行收回。
-  </p>
   <p>在服务器 A 上，用你自己的 SSH 会话运行：</p>
   <div class="cmd">
     <code>sudo sulam hand-back</code>
@@ -518,7 +520,7 @@ node apps/check/src/cli.ts --chain sepolia --link "$LINK" --lang zh`}</code>
     </div>
     <div>
       <dt><code>sulam-control approve &lt;id&gt; [--plan &lt;套餐&gt;]</code></dt>
-      <dd>放行一笔等待中的订单，让它开单并交付。服务器不知道订单属于哪个套餐时，用 <code>--plan</code> 指明。</dd>
+      <dd>放行一笔等待中的订单，让它开单并交付。服务器不知道订单属于哪个套餐时，用 <code>--plan</code> 指明。命中制裁名单的订单不能放行。</dd>
     </div>
     <div>
       <dt><code>sulam-control reject &lt;id&gt;</code></dt>
@@ -598,6 +600,12 @@ node apps/check/src/cli.ts --chain sepolia --link "$LINK" --lang zh`}</code>
       <dt>收款地址不是分账合约</dt>
       <dd>
         有人改了 <b class="zk">Eravon</b> 的收款地址。在它重新是分账合约之前，店铺不再接受新的结账。按 <code>queue</code> 在 <code>payout_address</code> 下的说明把它改回去。下一次每日检查，或重启 <code>sulam-control</code>，店铺就会重新开放。
+      </dd>
+    </div>
+    <div>
+      <dt>从 0.0.3 更新</dt>
+      <dd>
+        这会把 <b class="zk">Eravon</b> 升级到新合约，无法退回。请先让你的判官在新合约上发布报价。安装程序会在升级前、以及重新签名每个套餐前询问你。在那之前套餐不出售，已付款的订单照常进行。如有未完成的收回，请先完成再更新。
       </dd>
     </div>
     <div>

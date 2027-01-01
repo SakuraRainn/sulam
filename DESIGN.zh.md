@@ -68,6 +68,7 @@ sulam/
 - [分账工厂](docs/design/split-factory.zh.md)：用一笔钱包交易创建机场的分账合约（已实现，仅部署在 Sepolia 上）。
 - [核心库（`packages/core`）](docs/design/core.zh.md)
 - [发布（`release/`）](docs/design/release.zh.md)
+- [第一个主网版本](docs/design/first-mainnet-release.zh.md)
 
 ## 供应方的安装与自动化
 

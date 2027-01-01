@@ -105,6 +105,7 @@ export const REASONS: Words = {
   // plan problems (plan.ts)
   'unknown-chain': { en: 'not a chain Sulam sells on', zh: '不是 Sulam 支持的链' },
   'no-release-recorded': { en: 'no release is recorded for this chain yet', zh: '这条链还没有记录任何发布' },
+  'release-withdrawn': { en: 'every release recorded for this chain was withdrawn', zh: '为这条链记录的版本都已撤回' },
   'factory-not-recorded': {
     en: 'this build of the page records no split factory for this chain yet',
     zh: '本页的这个版本还没有记录这条链上的分账工厂',

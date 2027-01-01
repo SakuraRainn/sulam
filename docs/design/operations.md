@@ -15,7 +15,7 @@ Part of [DESIGN.md](../../DESIGN.md).
 | Buyer confirms in Eravon ("Keep and unlock"), or 3 days pass | The buyer's confirmation lands on chain, sent by the buyer or relayed by the server from Eravon's signed confirmation (`seller-confirm-bysig`), or the window ends; payment released to the split, cap lifted to the full plan |
 | Node unreachable | Removed from subscriptions until it recovers; buyers' apps switch to another node |
 | Order released | Funds go to sulam-split; each recipient withdraws their share |
-| End of quarter | Transparency report drafted for the operator to review and publish |
+| End of quarter | Nothing by itself. The server has counted suspensions; the operator enters the other counts, drafts the report with `sulam-control report draft`, reviews and publishes it ([Transparency reports](control.md#transparency-reports)) |
 
 ## Keys and signing
 

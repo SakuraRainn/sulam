@@ -116,14 +116,18 @@ Results are kept in memory for the visit only (D7). Leaving the page forgets the
 2. The record's hash anchored by the authors' Zikaron identity, and a way to tell that it was not revoked. Zikaron's registry on Ethereum mainnet is `0x36Ea…809A`, from block 26,087,229 (Zikaron v0.2.4 `README.en.md`, "Networks"). Its `Anchored(author, hash)` event has both fields indexed (`ZikaronRegistry.sol`), so one `eth_getLogs` checks it.
 3. The authors' Zikaron identity address, published in this repository, so the check build can pin it.
 
-The check build bundles the record's bytes, so the page fetches no file at run time. It verifies the anchor on Ethereum mainnet with one `eth_getLogs`. It needs a mainnet endpoint even for a Base service.
+The build holds each recorded release's values in `apps/check/src/core/recorded.ts`, printed by `sulam-release check-record` from the release's manifest and defaults, so the page fetches no file at run time. The release root's keys are pinned in the same file. For a service off Sepolia, the page asks two Ethereum mainnet endpoints, one `eth_getLogs` each, whether the root's key anchored the entry in the block named there. Both must show it: otherwise L1.1 to L1.3 are "could not check". The page's notice lists these two endpoints with the others.
+
+What the page does not check itself: that the entry records this manifest, and that it was not withdrawn. Both are in the ledger, not on the chain. The authors check them with `release/verify-record.sh` before adding a release, and mark a withdrawn one by hand.
+
+With several releases, a split, factory, token, maintainer or Eravon generation that any of them accepts is accepted; the donation share, window and last refund level are the newest one's.
 
 Until a release is recorded:
 
 - **Sepolia:** the page compares against the values built from this repository (the split code hash in `contracts/split/README.md`, the split creation code in `server/installer/assets/sulam-split.initcode.hex`, the Xray address in [Revenue split (G2)](../proposal/mechanisms.md#revenue-split-g2)). It labels them "Sepolia test: compared with values built into sulam-check, not read from a release record" (D11).
 - **Base, OP Mainnet, Ethereum mainnet:** L1.1 and L1.2 are "could not check: no release recorded in Zikaron yet".
 
-In the code, `apps/check/src/core/release.ts` is the only place that holds these values. It returns, per chain, either a release record or the reason there is none. Once a release is recorded, that file reads the bundled record and its anchor ([How sulam-check uses the record](release.md#how-sulam-check-uses-the-record)), and nothing else in the check changes.
+In the code, `apps/check/src/core/release.ts` is the only place that holds these values. It returns, per chain, either a release record or the reason there is none. Nothing else in the check knows where they come from.
 
 ## Chain endpoints and the visitor's privacy
 

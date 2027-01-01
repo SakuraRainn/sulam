@@ -1,0 +1,30 @@
+---
+import WikiLayout from '../../../layouts/WikiLayout.astro';
+import { pageHref } from '../../../lib/wiki';
+import checklist from '../../../templates/audit-checklist.zh.md?raw';
+---
+
+<WikiLayout
+  lang="zh"
+  slug="audit"
+  description="行会审核 Sulam 等级 2 规范符合性所用的公开清单：链上、购买、退款、节点、公布的文本与说法。"
+  toc={[
+    { id: 'before', label: '使用之前' },
+    { id: 'checklist', label: '清单' },
+  ]}
+>
+  <h1>等级 2 审核清单</h1>
+  <p class="lede"><b class="zk">Galeed</b> 行会在认定机场达到等级 2 之前测试什么、如何测试。任何人都可以重做一遍。</p>
+
+  <h2 id="before">使用之前</h2>
+  <ul>
+    <li>这是为第一个主网版本准备的草稿。某个版本指明采用它之后，它才适用于该版本。</li>
+    <li>
+      Sulam 的作者不以 Sulam 的名义做审核，也不推荐任何行会。三个等级的含义见<a href={pageHref('zh', 'conformance')}>“规范符合等级”</a>。
+    </li>
+    <li>其中的数字是该版本的默认值。以后的版本若有改动，适用的清单也随之更改。</li>
+  </ul>
+
+  <h2 id="checklist">清单</h2>
+  <pre class="copytext" tabindex="0">{checklist.trim()}</pre>
+</WikiLayout>

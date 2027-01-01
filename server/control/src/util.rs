@@ -224,7 +224,7 @@ fn write_private_via(
     mode: u32,
 ) -> std::io::Result<()> {
     use std::io::Write as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
     let dir = path.parent().unwrap_or(std::path::Path::new("."));
     let tmp = temp_name(path, tag);
     {
@@ -234,6 +234,8 @@ fn write_private_via(
             .truncate(true)
             .mode(mode)
             .open(&tmp)?;
+        // The process umask may have cleared bits of `mode`.
+        f.set_permissions(std::fs::Permissions::from_mode(mode))?;
         f.write_all(data)?;
         f.sync_all()?;
     }

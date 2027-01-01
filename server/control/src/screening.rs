@@ -76,8 +76,11 @@ fn hit(set: &BTreeSet<String>, addresses: &[&str]) -> Option<String> {
         .iter()
         .filter(|a| !a.is_empty())
         .any(|a| set.contains(&a.to_ascii_lowercase()))
-        .then(|| "sanctions_list_match".to_string())
+        .then(|| MATCH.to_string())
 }
+
+/// The flag of an order with an address on the list. It is never opened.
+pub const MATCH: &str = "sanctions_list_match";
 
 /// The flag when the payers could not be read: screened again later
 /// (`crate::orders::RESCREEN_SECS`).

@@ -145,8 +145,8 @@ Tests: the runner that calls `zikaron` is a trait, faked in unit tests; recorded
 
 ### How sulam-check uses the record
 
-- sulam-check is a static page and cannot run `zikaron`. The wiki-pages workflow runs the check above when it builds the page and bundles each recorded, not withdrawn, manifest and `defaults` file, with its entry id and anchoring transaction. `apps/check/src/core/release.ts` reads them; nothing else in the check changes.
-- The page then checks each bundled manifest's anchor itself, with one `eth_getLogs` on Ethereum mainnet (`Anchored(author, hash)`, both indexed), so a visitor does not have to trust the workflow's build. It needs a mainnet endpoint even for a Base service.
+- sulam-check is a static page and cannot run `zikaron`. The authors run the check above, then add the release's values to `apps/check/src/core/recorded.ts` with `sulam-release check-record`, with its entry id, the key and the block of its anchor ([What it needs from the release record](check.md#what-it-needs-from-the-release-record)).
+- The page then reads the anchor itself, with one `eth_getLogs` on each of two Ethereum mainnet endpoints, even for a Base service. That shows the root anchored the entry. That the entry records this manifest, and was not withdrawn, rests on the authors' check.
 - Level 1 accepts a split whose code hash and creation code are in any such manifest, and maintainer addresses, tokens and Eravon code hashes from the manifest of the chain checked.
 
 ### Withdrawing or replacing a release

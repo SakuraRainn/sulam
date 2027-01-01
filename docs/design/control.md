@@ -138,6 +138,15 @@ Buyers' apps send traffic for Chinese sites and addresses direct, not through a 
   If no endpoint answers, nothing changes and the next check tries again.
 - A settlement the buyer signed (`settled`) is handled the same way. A judge who does not rule in time (`lapsed`) is only shown to the operator; what follows on chain is not checked yet.
 
+## Transparency reports
+
+- G10 asks for a report each quarter with six totals: complaints, suspensions, legal requests, requests for which data was handed over, appeals and reinstatements. `sulam-control report` keeps the counts and writes the text ([Operator duties](../proposal/operator-duties.md#handling-abuse)).
+- The server counts a suspension or a reinstatement when it takes effect; asking twice counts once. It cannot know the other four, so the operator enters them with `report add` or `report set`, 0 included. A draft is refused while one is missing (`counts_not_entered`), so no report shows a 0 nobody entered.
+- Quarters are calendar quarters in UTC. A draft is refused while its quarter runs (`quarter_not_over`), and for a quarter that ended before the server began counting (`quarter_not_counted`). For the quarter in which it began, the report says from which day.
+- Only totals are stored, per quarter: no order, wallet, date or evidence.
+- The same counts give the same bytes, in English or Chinese. The report goes to standard output and its SHA-256 to standard error.
+- The command publishes and records nothing. The operator publishes the file and records its hash in Zikaron with an identity of the shop's.
+
 ## Sanctions list
 
 - The list is the US Treasury's OFAC SDN list ([Sanctions screening](../proposal/operator-duties.md#sanctions-screening)). Each operator's server fetches it from the Treasury itself (`https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML`), once a day, by a systemd timer. Nothing passes through the Sulam authors.
@@ -145,4 +154,5 @@ Buyers' apps send traffic for Chinese sites and addresses direct, not through a 
 - If a fetch fails, the last good list stays in use and the console warns the operator. If the list is older than 7 days, or there is none, every paid order waits in the console for the operator, as a match does.
 - Screening checks three kinds of address against the list: the buyer's key and payout address from the receipt, and every wallet that sent the service's token to the order's budget address before screening. Eravon does not report senders ([How Sulam uses Eravon](eravon.md)), so the control server reads the token's `Transfer` logs to the budget address itself, through the RPC endpoints in its own config (set by the installer; Eravon does not share its endpoints). If no endpoint answers (`payer_unread`), the order waits in `queue` and is screened again every 5 minutes, until it clears or another flag appears. The operator can still decide by hand. A refund always goes to the payout address, never to the sender, so both sides are checked.
 - `token`, `token_symbol`: the address and symbol of the token the service is paid in ([One token per install](chains.md#one-token-per-install)), written by the installer. Payer screening reads that token's `Transfer` logs; pages and payout logs show the symbol. The older key `usdc` is still read as `token`; both set to different addresses stops the config from loading. Without `token_symbol` the symbol is USDC.
+- `approve` screens the order again and refuses a match (`sanctions_list_match`). An order once flagged as a match passes only if a full screening then finds nothing. The operator can still approve an order whose payers could not be read, or while the list is missing or old.
 - A match is never opened and its delivery window lapses, which returns the money through the escrow. Whether a regime requires freezing and reporting instead is open, per operator ([Sanctions screening](../proposal/operator-duties.md#sanctions-screening)).

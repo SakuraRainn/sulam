@@ -110,7 +110,7 @@ fn html(status: u16, doc: String) -> Resp {
 }
 
 /// The header's name: the service's name, else the host of its address.
-fn site_name(app: &App) -> &str {
+pub(crate) fn site_name(app: &App) -> &str {
     if let Some(n) = app.cfg.name.as_deref() {
         return n;
     }

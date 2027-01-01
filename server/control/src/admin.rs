@@ -16,6 +16,8 @@ use tokio::net::UnixListener;
 
 use crate::app::App;
 use crate::orders::{self, FlowError};
+use crate::page::Lang;
+use crate::report;
 use crate::store::{Data, OrderStatus, clean_region};
 
 #[derive(Debug, Deserialize)]
@@ -59,6 +61,25 @@ pub enum Cmd {
         on: bool,
     },
     Tick,
+    /// The counts of a quarter's transparency report (`report.rs`).
+    ReportShow {
+        #[serde(default)]
+        quarter: Option<String>,
+    },
+    /// Enters one count: `n`, or one more without it.
+    ReportEnter {
+        what: String,
+        #[serde(default)]
+        n: Option<u64>,
+        #[serde(default)]
+        quarter: Option<String>,
+    },
+    ReportDraft {
+        #[serde(default)]
+        quarter: Option<String>,
+        #[serde(default)]
+        lang: Option<String>,
+    },
     /// Shows the sending switch; with `on`, sets it and keeps it in the
     /// state, so it survives a restart. The installer turns it on after
     /// its self-check.
@@ -176,7 +197,12 @@ pub async fn run(app: &App, cmd: Cmd) -> Value {
             let r = app
                 .write(|d| {
                     let c = d.orders.get(&order).and_then(|o| o.credential_id.clone());
-                    c.map(|c| d.set_suspended(&c, on))
+                    c.map(|c| {
+                        // Asked again, nothing changes and nothing is counted.
+                        if d.set_suspended(&c, on) {
+                            report::count_suspension(d, on, now);
+                        }
+                    })
                 })
                 .await;
             match r {
@@ -189,6 +215,28 @@ pub async fn run(app: &App, cmd: Cmd) -> Value {
         Cmd::Tick => {
             orders::tick_all(app).await;
             json!({"ok": true})
+        }
+        Cmd::ReportShow { quarter } => app.read(|d| report::show(d, quarter.as_deref(), now)).await,
+        Cmd::ReportEnter { what, n, quarter } => {
+            match app
+                .write(|d| report::enter(d, &what, n, quarter.as_deref(), now))
+                .await
+            {
+                Ok(v) => v,
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
+        Cmd::ReportDraft { quarter, lang } => {
+            let lang = match lang.as_deref() {
+                None => Lang::En,
+                Some(l) => match Lang::from_code(l) {
+                    Some(l) => l,
+                    None => return json!({"ok": false, "error": "bad_lang"}),
+                },
+            };
+            let service = crate::web::site_name(app).to_string();
+            app.read(|d| report::draft(d, &service, lang, quarter.as_deref(), now))
+                .await
         }
         Cmd::Send { on: None } => json!({"ok": true, "send": app.eravon.sends()}),
         Cmd::Send { on: Some(on) } => match app.write(|d| d.send = Some(on)).await {
