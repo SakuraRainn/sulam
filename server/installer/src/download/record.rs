@@ -8,7 +8,7 @@
 //! 1. `zikaron scan --basis <file> --endpoint <chain>=<url>` (twice): the
 //!    root's anchors on chain, read from two nodes (`CLI-SCHEMA.md`
 //!    section 5 `scan`, section 8 `--basis`, `--endpoint`). The basis is the
-//!    chain, the registry from its start block, the root's pinned keys as
+//!    chain, the registry from the first block read, the root's pinned keys as
 //!    senders and a head both nodes have passed (`base/docs/zikaron-v2.md` 9.4).
 //! 2. `zikaron audit --ledger <copy> --root <root> --fragment <reading>`:
 //!    the copy against that reading must be `COMPLETE` (section 6). `GAPS`
@@ -85,6 +85,9 @@ pub struct Chain {
     pub id: u64,
     /// Lower case: the basis spells addresses so (`zikaron-v2.md` 9.4).
     pub registry: &'static str,
+    /// The first block read. Never later than the first anchor of the root
+    /// checked there: `audit` cannot tell that an older anchor was left out,
+    /// and still answers `COMPLETE`.
     pub from_block: u64,
     /// Zikaron's built-in nodes, from two providers.
     pub nodes: [&'static str; 2],
@@ -93,7 +96,11 @@ pub struct Chain {
 pub const MAINNET: Chain = Chain {
     id: 1,
     registry: "0x36ea8a857a5fe813429d4d9947000c644a88809a",
-    from_block: 26_087_229,
+    // The release root's first transaction (0x34dae110…b6ce), not the
+    // registry's first block (26 087 229): free nodes refuse the longer
+    // range. Another release root needs its own block here and in
+    // release/verify-record.sh.
+    from_block: 26_688_841,
     nodes: [
         "https://mainnet.gateway.tenderly.co",
         "https://rpc.mevblocker.io",
@@ -229,6 +236,9 @@ pub enum Lookup {
     Withdrawn(Option<String>),
     /// No record to check against; why.
     NotRecorded(String),
+    /// The nodes did not give the chain the record is on; why. Treated as
+    /// [`Lookup::NotRecorded`], but the operator can give other nodes.
+    ChainUnread(String),
     /// The record was read and does not hold: stop.
     Refused(String),
 }
@@ -313,6 +323,10 @@ struct Reader<'a> {
 
 fn not_recorded(why: impl Into<String>) -> Lookup {
     Lookup::NotRecorded(why.into())
+}
+
+fn chain_unread(why: impl Into<String>) -> Lookup {
+    Lookup::ChainUnread(why.into())
 }
 
 impl<'a> Reader<'a> {
@@ -400,7 +414,7 @@ impl<'a> Reader<'a> {
         for (i, url) in nodes.iter().enumerate() {
             // The URL may carry an access key: never repeated.
             let h = self.env.head(url).map_err(|e| {
-                not_recorded(format!(
+                chain_unread(format!(
                     "node {} of {} did not give its latest block: {e}",
                     i + 1,
                     nodes.len()
@@ -410,8 +424,8 @@ impl<'a> Reader<'a> {
         }
         let to = head.saturating_sub(HEAD_MARGIN);
         if to < self.chain.from_block {
-            return Err(not_recorded(format!(
-                "the nodes' latest block {head} is before the registry's start block"
+            return Err(chain_unread(format!(
+                "the nodes' latest block {head} is before the first block to read"
             )));
         }
         let basis = self.work.0.join("basis.json");
@@ -425,13 +439,13 @@ impl<'a> Reader<'a> {
         let (code, json, out) = self.run(&args)?;
         let json = json.unwrap_or(Value::Null);
         if code != 0 || json["ok"] != Value::Bool(true) {
-            return Err(not_recorded(format!(
+            return Err(chain_unread(format!(
                 "the chain could not be read (zikaron scan: exit {code}{})",
                 said(&json)
             )));
         }
         if json["singleSource"] != Value::Bool(false) {
-            return Err(not_recorded(
+            return Err(chain_unread(
                 "only one node answered the chain reading; two are needed",
             ));
         }
@@ -461,7 +475,7 @@ impl<'a> Reader<'a> {
                 ));
             }
             Some("UNPROVEN") => {
-                return Err(not_recorded(
+                return Err(chain_unread(
                     "a node could not prove an anchor (zikaron audit: UNPROVEN)",
                 ));
             }
@@ -685,7 +699,7 @@ pub fn manifest_name(version: &str) -> String {
     format!("sulam-release-{version}.toml")
 }
 
-/// The scan basis: one chain from the registry's start block to `to`, the
+/// The scan basis: one chain from the first block read to `to`, the
 /// registry, and the root's pinned keys as senders, lower case in byte
 /// order (`zikaron-v2.md` 9.4; members in byte order, as zikaron spells it).
 pub fn basis_json(chain: Chain, senders: &[String], to: u64) -> String {

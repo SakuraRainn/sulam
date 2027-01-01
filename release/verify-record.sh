@@ -73,9 +73,10 @@ done
   echo "--root: 0x and 40 hex digits" >&2
   exit 2
 }
-# The chain, registry and start block: record.rs MAINNET and SEPOLIA.
+# The chain, registry and first block read: record.rs MAINNET and SEPOLIA.
+# On mainnet it is the release root's first transaction; never a later block.
 case $network in
-  mainnet) chain=1 registry=0x36ea8a857a5fe813429d4d9947000c644a88809a from_block=26087229 ;;
+  mainnet) chain=1 registry=0x36ea8a857a5fe813429d4d9947000c644a88809a from_block=26688841 ;;
   sepolia) chain=11155111 registry=0xc29410b882c4c3b77e33659d2f06ac563e7b08a3 from_block=11715660 ;;
   *) usage ;;
 esac
