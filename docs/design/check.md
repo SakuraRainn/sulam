@@ -125,7 +125,7 @@ With several releases, a split, factory, token, maintainer or Eravon generation 
 Until a release is recorded:
 
 - **Sepolia:** the page compares against the values built from this repository (the split code hash in `contracts/split/README.md`, the split creation code in `server/installer/assets/sulam-split.initcode.hex`, the Xray address in [Revenue split (G2)](../proposal/mechanisms.md#revenue-split-g2)). It labels them "Sepolia test: compared with values built into sulam-check, not read from a release record" (D11).
-- **Base, OP Mainnet, Ethereum mainnet:** L1.1 and L1.2 are "could not check: no release recorded in Zikaron yet".
+- **Base, OP Mainnet, Ethereum mainnet:** L1.1 to L1.3 are "could not check: no release recorded in Zikaron yet".
 
 In the code, `apps/check/src/core/release.ts` is the only place that holds these values. It returns, per chain, either a release record or the reason there is none. Nothing else in the check knows where they come from.
 

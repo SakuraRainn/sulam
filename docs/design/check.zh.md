@@ -125,7 +125,7 @@ L1.3 读的是订单真实的条款，不是挂单。合约不检查报价与它
 在第一个版本被记录之前：
 
 - **Sepolia：** 页面对照本仓库构建出的值（`contracts/split/README.md` 中的分账合约代码哈希，`server/installer/assets/sulam-split.initcode.hex` 中的分账合约创建代码，[分账（G2）](../proposal/mechanisms.zh.md#分账g2)中的 Xray 地址），并标为“Sepolia 测试：对照 sulam-check 内置的值，不是从发布记录读取的”（D11）。
-- **Base、OP Mainnet、以太坊主网：** L1.1 和 L1.2 显示“无法检查：Zikaron 中尚无发布记录”。
+- **Base、OP Mainnet、以太坊主网：** L1.1 至 L1.3 显示“无法检查：Zikaron 中尚无发布记录”。
 
 在代码中，只有 `apps/check/src/core/release.ts` 保存这些值。它对每条链返回一份发布记录，或者没有记录的原因。检查的其余部分不知道这些值从哪里来。
 
