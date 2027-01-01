@@ -32,7 +32,7 @@ export interface RecordedRelease {
 }
 
 /** The keys of the "Sulam releases" root (the installer's RELEASE_KEYS), lower case. */
-export const RELEASE_KEYS: readonly string[] = [];
+export const RELEASE_KEYS: readonly string[] = ['0x56e432add0c5dd38816c095ce4ef9e07ae5680d7'];
 
 /** Oldest first. */
 export const RECORDED: readonly RecordedRelease[] = [];
