@@ -28,7 +28,7 @@
 
 可选的起始区块（`#base/0x<卖家>/from=<区块>`）可以缩短扫描。页面会明说：该区块之前的订单没有读取。不给起始区块时，从该链上第一个 Eravon 区块开始扫描（Eravon v0.1.7 `crates/eravon-literals/src/constants.rs`：Base 70,877,371；OP Mainnet 159,372,716；以太坊主网 26,496,124；Sepolia 11,998,635）。
 
-在主网版本发布之前，表单默认选择 Sepolia，之后默认选择 Base。
+表单默认选择 Base。
 
 运营者的商店页会用自己的链和卖家地址链接到检查页。这个链接是[网页应用](web.zh.md)的后续改动；之后安装器最后一步会打印这个链接（[安装流程](installer.zh.md#安装流程)）。
 
@@ -122,10 +122,10 @@ L1.3 读的是订单真实的条款，不是挂单。合约不检查报价与它
 
 有多个版本时，其中任何一个认可的分账合约、工厂、代币、维护者或 Eravon 代次都算认可；捐赠份额、期限和最后一档退款以最新版本为准。
 
-在第一个版本被记录之前：
+每条链对照什么：
 
 - **Sepolia：** 页面对照本仓库构建出的值（`contracts/split/README.md` 中的分账合约代码哈希，`server/installer/assets/sulam-split.initcode.hex` 中的分账合约创建代码，[分账（G2）](../proposal/mechanisms.zh.md#分账g2)中的 Xray 地址），并标为“Sepolia 测试：对照 sulam-check 内置的值，不是从发布记录读取的”（D11）。
-- **Base、OP Mainnet、以太坊主网：** L1.1 至 L1.3 显示“无法检查：Zikaron 中尚无发布记录”。
+- **Base、OP Mainnet、以太坊主网：** 对照已记录的版本，从 0.1.0 起。没有覆盖该链的版本时，L1.1 至 L1.3 显示“无法检查：Zikaron 中尚无发布记录”。
 
 在代码中，只有 `apps/check/src/core/release.ts` 保存这些值。它对每条链返回一份发布记录，或者没有记录的原因。检查的其余部分不知道这些值从哪里来。
 
