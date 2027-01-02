@@ -101,6 +101,21 @@ test('two live releases are both accepted, a withdrawn one is left out', async (
   assert.doesNotMatch(l.release.label.en, /1\.0\.1/);
 });
 
+test('this build: 0.1.0 is the release each mainnet chain is judged by, once its anchor is read', async () => {
+  const r = RECORDED.find((x) => x.version === '0.1.0');
+  assert.ok(r);
+  for (const key of ['base', 'op-mainnet', 'mainnet'] as const) {
+    const c = chainByKey(key)!;
+    assert.equal(anchorEndpoints(c).length, 2, key);
+    const l = await readRelease(c, chain([[log(r)], [log(r)]]));
+    assert.ok(l.ok, key);
+    assert.match(l.release.label.en, /0\.1\.0/, key);
+    assert.deepEqual(l.release.splitFactories, [FACTORY_ADDRESS], key);
+    const none = await readRelease(c, chain([[], []]));
+    assert.ok(!none.ok && none.reason === 'anchor-not-found', key);
+  }
+});
+
 test('what is built in is well formed, and every reason has words', () => {
   for (const k of RELEASE_KEYS) assert.match(k, /^0x[0-9a-f]{40}$/);
   for (const r of RECORDED) {

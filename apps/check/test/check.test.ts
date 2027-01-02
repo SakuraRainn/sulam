@@ -268,11 +268,11 @@ test('one endpoint only: the level-1 items cannot be cross-checked', async () =>
   assert.equal(report.level1.verdict, 'unknown');
 });
 
-test('a chain with no release record: could not check, never met', async () => {
+test('a chain whose release anchor is not found: could not check, never met', async () => {
   const c = await shop();
   const base = (await import('../src/core/chains.ts')).chainByKey('base')!;
   const { report } = await runCheck({ chain: base, seller: K.seller!, from: 12_000_000, endpoints: EPS }, { fetchImpl: c.fetch(), sleep: noSleep });
-  assert.equal(report.release.reason, 'no-release-recorded');
+  assert.equal(report.release.reason, 'anchor-not-found');
   assert.equal(report.level1.verdict, 'unknown');
 });
 

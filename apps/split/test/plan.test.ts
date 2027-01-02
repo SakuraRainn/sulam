@@ -7,6 +7,7 @@ import { makePlan, percent, setupFor, MAX_RECIPIENTS } from '../src/core/plan.ts
 import { BASE, GOOD, MAINTAINER, OTHER, SEPOLIA, STRANGER, USDC, XRAY, testLookup, testSetup } from './fixtures.ts';
 import { hexToBytes, keccakHex } from '../../check/src/core/abi.ts';
 import { FACTORY_ADDRESS, FACTORY_CODE_HASH } from '../../check/src/core/factory.ts';
+import { chainByKey } from '../../check/src/core/chains.ts';
 import type { RecordedRelease } from '../../check/src/core/recorded.ts';
 import { SPLIT_INITCODE } from '../../check/src/core/split-initcode.ts';
 
@@ -56,16 +57,24 @@ test('share rules: sum 10000, donation at least 300, at most 32, no duplicate, n
   assert.equal(plan({ token: addr(0x70c) }).predicted, null);
 });
 
-test('this build: the factory is recorded on Sepolia, no release on the other chains', () => {
+test('this build: a split can be planned on Sepolia, and with release 0.1.0 on each mainnet chain', () => {
   const s = setupFor(SEPOLIA);
   assert.ok(s.ok);
   assert.equal(s.setup.factory, FACTORY_ADDRESS);
   assert.equal(s.setup.factoryCodeHash, FACTORY_CODE_HASH);
-  assert.deepEqual(setupFor(BASE), { ok: false, reason: 'no-release-recorded' });
   const p = makePlan(GOOD);
   assert.ok(!p.problems.includes('factory-not-recorded'));
   assert.ok(p.predicted);
-  assert.ok(makePlan({ ...GOOD, chainId: BASE.id, token: BASE.tokens[0]!.address }).problems.includes('no-release-recorded'));
+  for (const key of ['base', 'op-mainnet', 'mainnet']) {
+    const c = chainByKey(key)!;
+    const on = setupFor(c);
+    assert.ok(on.ok, key);
+    assert.equal(on.setup.factory, FACTORY_ADDRESS, key);
+    const q = makePlan({ ...GOOD, chainId: c.id, token: c.tokens[0]!.address });
+    assert.deepEqual(q.problems, [], key);
+    assert.ok(q.predicted, key);
+    assert.deepEqual(setupFor(c, { releases: [], keys: [] }), { ok: false, reason: 'no-release-recorded' }, key);
+  }
 });
 
 test('off Sepolia, the recorded release built into the page is what a split is made with', () => {
@@ -103,7 +112,7 @@ test('percent', () => {
 });
 
 test('off Sepolia, a donation to an address the release does not list blocks sending; on Sepolia it is a warning only', () => {
-  // A Base release that lists Xray, as a future record would (this build records none for Base).
+  // A Base release that lists Xray, on a test setup.
   const baseLookup = (c: { key: string }) => (c.key === 'base'
     ? { ok: true as const, setup: testSetup({ maintainers: [{ address: XRAY, name: 'Xray (XTLS)' }] }) }
     : { ok: false as const, reason: 'no-release-recorded' as const });
