@@ -2,7 +2,7 @@
 
 English | [中文](split-factory.zh.md)
 
-Part of [DESIGN.md](../../DESIGN.md). Status: the factory is built and tested (`contracts/split/src/SulamSplitFactory.sol`); deployed on Sepolia at `0x779d8e7A67897cF81494f46B3BCaf34683274088`, on no other chain yet ([The first mainnet release](first-mainnet-release.md#the-split-factory)). It has had no external audit.
+Part of [DESIGN.md](../../DESIGN.md). Status: the factory is built and tested (`contracts/split/src/SulamSplitFactory.sol`); deployed at `0x779d8e7A67897cF81494f46B3BCaf34683274088` on Base, OP Mainnet, Ethereum mainnet and Sepolia, as the 0.1.0 release notes say ([The first mainnet release](first-mainnet-release.md#the-split-factory)). It has had no external audit.
 
 ## Why
 

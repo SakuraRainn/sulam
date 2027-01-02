@@ -65,7 +65,7 @@ Each component has its own design file:
 - [Installer (`server/installer`)](docs/design/installer.md)
 - [Unattended install](docs/design/unattended.md): installing without a terminal, for a script or an agent.
 - [sulam-split (`contracts/split`)](docs/design/split.md)
-- [Split factory](docs/design/split-factory.md): creating a shop's split with one wallet transaction (built; deployed on Sepolia only).
+- [Split factory](docs/design/split-factory.md): creating a shop's split with one wallet transaction (built and deployed).
 - [Core library (`packages/core`)](docs/design/core.md)
 - [Release (`release/`)](docs/design/release.md)
 - [The first mainnet release](docs/design/first-mainnet-release.md)

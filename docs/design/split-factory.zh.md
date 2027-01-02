@@ -2,7 +2,7 @@
 
 [English](split-factory.md) | 中文
 
-本文件是 [DESIGN.zh.md](../../DESIGN.zh.md) 的一部分。状态：工厂已实现并测试（`contracts/split/src/SulamSplitFactory.sol`）；已部署在 Sepolia 上，地址为 `0x779d8e7A67897cF81494f46B3BCaf34683274088`，其他链上还没有（[第一个主网版本](first-mainnet-release.zh.md#分账工厂)）。没有做过外部审计。
+本文件是 [DESIGN.zh.md](../../DESIGN.zh.md) 的一部分。状态：工厂已实现并测试（`contracts/split/src/SulamSplitFactory.sol`）；已部署在 Base、OP Mainnet、以太坊主网和 Sepolia 上，地址均为 `0x779d8e7A67897cF81494f46B3BCaf34683274088`，见 0.1.0 的发布说明（[第一个主网版本](first-mainnet-release.zh.md#分账工厂)）。没有做过外部审计。
 
 ## 为什么
 
