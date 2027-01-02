@@ -72,7 +72,7 @@ test('test 17: two builds give the same bytes', () => {
   for (const [f, h] of a) assert.equal(b.get(f), h, f);
 });
 
-test('the form starts on Sepolia and warns against entering a secret (docs/design/check.md, "Naming a service")', () => {
+test('the form starts on Base and warns against entering a secret (docs/design/check.md, "Naming a service")', () => {
   for (const [page, warning] of [
     ['index.html', 'Never enter a private key or recovery words here.'],
     ['zh/index.html', '不要在这里输入私钥或助记词。'],
@@ -80,11 +80,11 @@ test('the form starts on Sepolia and warns against entering a secret (docs/desig
     const html = readFileSync(join(first, page), 'utf8');
     const chosen = [...html.matchAll(/<option\b[^>]*>/g)].map((m) => m[0]).filter((o) => /\sselected\b/.test(o));
     assert.equal(chosen.length, 1, `${page}: one chain is selected`);
-    assert.match(chosen[0]!, /value="sepolia"/, page);
+    assert.match(chosen[0]!, /value="base"/, page);
     // The endpoints shown before anything is sent are the selected chain's.
     const notice = /<ul id="notice-endpoints">([\s\S]*?)<\/ul>/.exec(html)![1]!;
-    assert.match(notice, /sepolia/, page);
-    assert.doesNotMatch(notice, /base/, page);
+    assert.match(notice, /base/, page);
+    assert.doesNotMatch(notice, /sepolia/, page);
     assert.match(html, /aria-describedby="seller-hint"/, page);
     assert.ok(html.includes(warning), `${page}: the warning`);
   }
