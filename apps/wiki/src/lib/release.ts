@@ -30,7 +30,7 @@ export const RELEASE = {
   },
   /** The release after this one, named in the main page's notice. */
   next: '0.1.0',
-  /** The first release meant for mainnet (not published yet). */
+  /** The first release meant for mainnet. */
   mainnetFrom: '0.1.0',
   installers: {
     x86_64: {

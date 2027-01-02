@@ -7,7 +7,7 @@ Part of [DESIGN.md](../../DESIGN.md).
 **MVP: Eravon call and return** (Eravon manual §5.13). No Sulam code runs the payment.
 
 - "Pay with Eravon" links to `eravon://launch?e=<payment link>&back=<return address>`.
-- The return address is the control server's return page ([Control server (`server/control`)](control.md)), carrying Sulam's own order number.
+- The return address is the control server's return page ([Control server (`server/control`)](control.md)), carrying a checkout secret ([Storage and access](control.md#storage-and-access)).
 - The Eravon app (desktop or Android) runs its own checks, and the buyer pays from its built-in wallet, or by QR code / "Open in wallet" from another wallet.
 - If Eravon isn't installed, the page shows how to install it.
 

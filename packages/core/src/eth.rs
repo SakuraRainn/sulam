@@ -1,5 +1,5 @@
 //! Ethereum building blocks shared by the control server and the installer
-//! (docs/design/core.md, "Chain client"): Keccak-256, hex, addresses, ABI
+//! (docs/design/core.md): Keccak-256, hex, addresses, ABI
 //! call data, RLP and, with the `signer` feature, a secp256k1 key that signs
 //! transactions (EIP-155 legacy and EIP-1559).
 //!

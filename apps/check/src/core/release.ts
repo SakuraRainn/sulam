@@ -68,7 +68,7 @@ function sepoliaPreview(chain: Chain): Release {
     kind: 'sepolia-preview',
     splitCodeHashes: [SPLIT_CODE_HASH_PREVIEW],
     splitCreationCodes: [SPLIT_INITCODE],
-    // None until the factory is merged and recorded (factory.ts).
+    // None while factory.ts holds no factory.
     splitFactories: factoryRecorded() ? [FACTORY_ADDRESS] : [],
     minDonationBps: 300,
     // Hysteria (apernet) has published no EVM address yet; until it does the

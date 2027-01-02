@@ -86,7 +86,6 @@ export const SUCCESSION_BOOK = '0x3db7c505dd25361f1a66f6c5bd96b48df27f668c';
 
 /** Zikaron's registry on Ethereum mainnet (Zikaron v0.2.4 README.en.md, "Networks"). */
 export const ZIKARON_REGISTRY = '0x36Ea8A857a5FE813429d4D9947000C644A88809A';
-export const ZIKARON_FIRST_BLOCK = 26_087_229;
 
 export const CHAINS: readonly Chain[] = [
   {

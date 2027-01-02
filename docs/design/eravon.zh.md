@@ -26,7 +26,7 @@ Sulam 通过 Eravon 托管收款。每个运营者用自己的 Eravon 卖家密�
 | 步骤 | Eravon 命令（卖家席位） |
 |---|---|
 | 发布套餐（如 “100 GB / 30 天 / 5 USDC 或 USDT”；交付期限 1 小时，确认期限 3 天，退款等级） | `seller-product-new`、`seller-product-publish --send true` |
-| “付款即开启”关闭，每笔订单先经筛查 | `seller-payways-set` |
+| “付款即开案”关闭，每笔订单先经筛查 | `seller-payways-set` |
 | 买家在 Eravon 应用中付款，带回执返回（Eravon 手册 §5.13） | `seller-receipt-paste` |
 | 筛查通过；订单到账后开启 | `seller-watch --id … --send true` |
 | 交付订阅链接；只有清单哈希上链 | `seller-claim --manifest-dir …` |
@@ -42,7 +42,7 @@ Sulam 通过 Eravon 托管收款。每个运营者用自己的 Eravon 卖家密�
 - 非交互，服务器上没有桌面，由卖家密钥助手以 `sulam-eravon` 用户替控制服务器运行（[卖家密钥助手](control.zh.md#卖家密钥助手)）。只允许控制服务器需要的命令。
 - 每个命令都带 `--data <目录> --now <unix 时间>`。口令来自 `--passcode-file`，只有属主可读，经 systemd `LoadCredential=` 交给助手的服务单元。
 - 运营者打开发送之后才发送（`--send true`）。重试是安全的，因为重复发送会先核对上一次（Eravon `CLI-SCHEMA.md` §12）。
-- 服务器程序是静态编译的（musl），支持 x86_64 和 aarch64。安装程序按固定值核对每个下载文件的 SHA-256（[安装流程](installer.zh.md#安装流程)）。在 Eravon 的服务器构建出来之前，`eravon` 取自其 x86_64 `.deb`（同一节）。
+- 服务器程序是静态编译的（musl），支持 x86_64 和 aarch64。安装程序按固定值核对每个下载文件的 SHA-256（[安装流程](installer.zh.md#安装流程)）。`eravon` 取自 Eravon 自己的服务器压缩包（[Sulam 需要 Eravon 提供的](#sulam-需要-eravon-提供的)，第 1 项）。
 
 ## 每个数据目录只有一个写入者
 
@@ -80,14 +80,14 @@ Eravon 只按事件读取订单列表，并向日志服务查询。默认是 Gal
 2. 找到已付款但买家没有返回的订单。没有回执，卖家就不知道订单的预算地址，而 `seller-watch --scan` 只能找到它已经知道的订单。钱不会丢（订单期满退回买家），但该买家得不到服务。解决办法只能来自买家一侧（例如留下卖家能找到的通知）；这由 Eravon 设计决定。
 3. 为订单付款的地址，使筛查核对真正的付款人（[制裁筛查](../proposal/operator-duties.zh.md#制裁筛查)）。2026-12-15 已答复：没有命令报告这些地址，Eravon 只把资金当作余额读取。Sulam 自行读取转入预算地址的代币 `Transfer` 日志（[制裁名单](control.zh.md#制裁名单)）。退款总是退到 `buyerPayout`。
 4. 在 `seller-order-list` 的每一行加上 `termsHash`，以便把订单对应到套餐。尚待答复。
-5. 一个用某个席位的密钥、从 initcode 文件部署合约的命令，与其他发送一样防止重复发送。安装程序要用卖家密钥部署 sulam-split（[安装流程](installer.zh.md#安装流程)）；目前没有命令能做到（`seller-wallet-send` 只发送代币）。2026-12-14 提出。尚待答复。分账工厂使 Sulam 不再需要它（[分账工厂](split-factory.zh.md)）；这项请求只作为便利保留。
+5. 一个用某个席位的密钥、从 initcode 文件部署合约的命令，与其他发送一样防止重复发送。当时提出它，是为了让安装程序用卖家密钥部署 sulam-split；目前没有命令能做到（`seller-wallet-send` 只发送代币）。2026-12-14 提出。尚待答复。分账工厂使 Sulam 不再需要它（[分账工厂](split-factory.zh.md)）；这项请求只作为便利保留。
 6. 一个报告已发布商品 `openWindow` 和 `expiry` 的卖家命令，例如放在 `seller-product-show` 里。在此之前，安装程序在一个单独的空数据目录上用 `buyer-open --link` 读取它们，这样不论有哪些密钥，卖家数据里都不会存下任何东西（[安装流程](installer.zh.md#安装流程)）。2026-12-15 提出。尚待答复。
 7. 在 `seller-order-show` 中报告订单合约仍欠买家的金额。在此之前，控制服务器自行用 JSON-RPC 读取 `owed`，地址是它从 `seatOf` 读回的退款地址（[退款](control.zh.md#退款)）。Eravon 0.1.5 没有报告它的卖家命令（`seller-sweep` 需要 `--who`）。尚未提出。
 8. 付款页上每个商品的最大数量，让卖家可以设为 1。在 0.1.5.1 中，除分期商品外，买家可在任何商品上把数量调到 10；订单上限不阻止付款：超出上限的已付订单保持未开启（[一次付款多个订单](checkout.zh.md#一次付款多个订单)）。2026-12-23 已提出（kaptonia/eravon#8）。**已提供：** `--max-count`；Sulam 设为 1。
 
 ## 升级到 0.1.5
 
-安装程序固定 Eravon 0.1.5。Sulam 要处理的命令行变化：
+安装程序现在固定 Eravon 0.1.7（[升级到 0.1.7](#升级到-017)）。Sulam 要处理的 0.1.5 命令行变化：
 - `seller-watch --send true` 对尝试过开案或退回、但没有发出的订单回答 `ok:false`，原因写在 `reason` 中。订单监视器只把它当作该订单这一步失败，在订单上记下，下一轮再试。
 - 所有节点都拒绝的发送回答 `E_SEND_REFUSED`（以前是 `E_UNREACHABLE`）。连同各节点的原话显示给运营者。该订单待发的交易被丢弃，所以下一轮会重新发送。
 - `seller-claim` 事先拒绝过晚或过早的交付（`E_DELIVER_LATE`、`E_DELIVER_PHASE`）；什么都不发送。控制服务器把它们显示为订单备注。

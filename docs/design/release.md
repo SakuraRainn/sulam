@@ -127,7 +127,7 @@ The release is public only after it is recorded.
 The pins already check each download. The record adds: the files are the ones the release root recorded on chain; a withdrawn release is refused; a ledger copy that hides a later entry is noticed.
 
 - **Tool.** The `zikaron` command line is pinned in `release-pins.toml` like Eravon (static musl tarballs, checked against their pin before use), and runs with `ZIKARON_DATA` set to an empty folder that is removed afterwards. It is a new download on every role; the reason is AGENTS.md's rule to call a sibling's command line instead of reimplementing its checks.
-- **Constants** compiled in: the release root, chain id 1, the registry and its start block; a separate test root and the Sepolia registry, used only with `--network sepolia`.
+- **Constants** compiled in: the release root, chain id 1, the registry and the first block to read; a separate test root and the Sepolia registry, used only with `--network sepolia`.
 - **Ledger copy:** from the [site](site.md) path, or `--record <file>`. It has no pin: signatures and the chain prove it. On Sepolia only `--record <file>` is read, a kit of the test root: the site's copy is the mainnet root's ledger.
 - **Chain:** two Ethereum mainnet RPC nodes, Zikaron's built-in ones or `[release] rpc_urls`. They learn this server's IP and the root it looks up. Nothing reaches the authors. The reading starts at the release root's first transaction (block 26688841), not at the registry's first block, because free nodes refuse long ranges. It must never start later: the audit would still say `COMPLETE` with an older entry left out. If the nodes do not answer, step 1 stops and says how to set others.
 

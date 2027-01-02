@@ -28,7 +28,7 @@ The page takes either of these:
 
 An optional start block (`#base/0x<seller>/from=<block>`) shortens the scan. The page then says plainly that orders before that block were not read. Without it, the scan starts at the chain's first Eravon block (Eravon v0.1.7 `crates/eravon-literals/src/constants.rs`: Base 70,877,371; OP Mainnet 159,372,716; Ethereum mainnet 26,496,124; Sepolia 11,998,635).
 
-The form starts on Sepolia until a release for mainnet is published, then on Base.
+The form starts on Base.
 
 The operator's shop page links to the check page with its own chain and seller address. That link is a follow-up change in the [web app](web.md). The installer's last step then prints the link ([Setup flow](installer.md#setup-flow)).
 
@@ -122,10 +122,10 @@ What the page does not check itself: that the entry records this manifest, and t
 
 With several releases, a split, factory, token, maintainer or Eravon generation that any of them accepts is accepted; the donation share, window and last refund level are the newest one's.
 
-Until a release is recorded:
+What each chain is compared with:
 
 - **Sepolia:** the page compares against the values built from this repository (the split code hash in `contracts/split/README.md`, the split creation code in `server/installer/assets/sulam-split.initcode.hex`, the Xray address in [Revenue split (G2)](../proposal/mechanisms.md#revenue-split-g2)). It labels them "Sepolia test: compared with values built into sulam-check, not read from a release record" (D11).
-- **Base, OP Mainnet, Ethereum mainnet:** L1.1 and L1.2 are "could not check: no release recorded in Zikaron yet".
+- **Base, OP Mainnet, Ethereum mainnet:** the recorded releases, 0.1.0 first. Without one that covers the chain, L1.1 to L1.3 are "could not check: no release recorded in Zikaron yet".
 
 In the code, `apps/check/src/core/release.ts` is the only place that holds these values. It returns, per chain, either a release record or the reason there is none. Nothing else in the check knows where they come from.
 
@@ -167,7 +167,7 @@ The page sets `Referrer-Policy: no-referrer` and a Content Security Policy (as `
 - Unlike the wiki, the check page needs JavaScript: the reads run in the browser. Without JavaScript it shows one paragraph that says so and how to run the command line.
 - It follows the wiki's look: system fonts, light or dark from the reader's setting, text contrast of at least 4.5:1.
 - **Run locally:** `nix develop -c pnpm --filter @sulam/check build`, then `nix develop -c pnpm --filter @sulam/check preview`. This serves the page on `127.0.0.1`, so no web host is involved.
-- **Command line:** `nix develop -c node apps/check/src/cli.ts --chain <chain> --seller <address> [--rpc <url>]… [--from-block <n>] [--json]`. Node 24 runs the TypeScript directly. It prints the same results as the page, as text or JSON, and exits 0 for met, 1 for not met, 2 for could not check.
+- **Command line:** `nix develop -c node apps/check/src/cli.ts --chain <chain> --seller <address> [--rpc <url>]… [--from-block <n>] [--json] [--lang en|zh]`. `--link <eravon://…>` names the service by an Eravon payment link instead of `--seller`. Node 24 runs the TypeScript directly. It prints the same results as the page, as text or JSON, and exits 0 for met, 1 for not met, 2 for could not check, 64 for bad arguments.
 - The build is reproducible: two builds from one commit give the same bytes.
 
 ## Dependencies

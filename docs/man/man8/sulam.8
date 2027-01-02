@@ -73,7 +73,7 @@ Starts the services and checks them. Only the first time it passes does it turn 
 .SH "PLANS"
 .TP
 .B plan list
-Show prices and availability, offer expiry and running orders without changing them. A plan whose offers name a judge's old document is marked needs_resign, with the fix: retire it and add it again under a new ID. Judges and guilds that fail the judge check are listed after the plans.
+Show prices and availability, offer expiry and running orders without changing them. A plan whose offers name a judge's old document is marked needs_resign, with the fix: retire it and add it again under a new ID. A plan that waits to be signed again is not for sale until sudo sulam install \-\-resume signs it. Judges and guilds that fail the judge check are listed after the plans, with a warning when no log service answers.
 .TP
 .B plan add \-\-id ID \-\-title TEXT \-\-gb N \-\-days N \-\-price AMOUNT
 Publish a new plan with an unused ID. The delivery window defaults to one hour (\-\-delivery\-hours N). The order limit defaults to 50 (\-\-order\-limit N, 0 for unlimited). Review each transaction before confirming.

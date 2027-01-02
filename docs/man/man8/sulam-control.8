@@ -55,6 +55,15 @@ Whether Eravon pays the seller's revenue to the split contract, read at start an
 .B auto_open
 Eravon's Open on payment setting, read at start and once a day. Installer step 7 turns it off, so every paid order is screened before it opens. If it reads on, receipt pastes are refused until it is off: run sudo sulam install \-\-resume. If a paste shows an order that Eravon opened on payment, before screening, the warning says a product has Open on payment on. Pastes for that plan are then refused until the control server restarts. Turn the product's setting off first, then restart.
 .TP
+.B auto_relist
+Eravon's Re\-sign and relist automatically setting, read with auto_open. Installer step 7 turns it off. If it reads on, run sudo sulam install \-\-resume.
+.TP
+.B deposits
+What Eravon may draw from the seller key and what the key holds, read at start and once a day. A warning means that buyers cannot pay, and says how to fix it.
+.TP
+.B log_services
+Whether the order list can be read. If no log service answers, new orders are not seen: the warning names the host and the setting to add one of your own.
+.TP
 .B judges
 The daily check of each judge and guild in the shop's offers: pass, fail or unread, what failed and what was not checked. A failing one is a warning; plans stay on sale. Replace it in sulam.toml and run sudo sulam install \-\-resume before the next offers are signed.
 .TP

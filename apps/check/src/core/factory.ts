@@ -5,7 +5,7 @@
 // This is the only place in apps/ that holds the factory's address and code
 // hash. A test (test/factory.test.ts) compares both with the release assets
 // server/installer/assets/sulam-split-factory.address and
-// sulam-split-factory.runtime.hex once they exist.
+// sulam-split-factory.runtime.hex.
 
 import { T, encode, encodeCall, hexToBytes, isAddress, keccakHex, selector } from './abi.ts';
 import type { Proof, SplitViews } from './split.ts';

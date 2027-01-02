@@ -6,7 +6,7 @@ Static Astro site for the Sulam project site: the main page and the wiki, in Eng
 - Wiki, English: `/wiki/`, `/wiki/vision/`, `/wiki/buy/`, `/wiki/install/`, `/wiki/features/`, `/wiki/conformance/`, `/wiki/operators/`, `/wiki/limits/`
 - Wiki, Chinese: `/wiki/zh/`, `/wiki/zh/vision/`, … (the same pages under `/wiki/zh/`)
 - Old wiki addresses (`/install/`, `/zh/install/`, …) are static redirect pages to their `/wiki/` address (`src/lib/redirects.mjs`).
-- sulam-check (`apps/check`) is built separately and copied to `check/` by the Pages workflow.
+- sulam-check (`apps/check`) and the split page (`apps/split`) are built separately and copied to `check/` and `split/` by the Pages workflow.
 
 All paths are under the base path (`BASE_PATH`, below).
 

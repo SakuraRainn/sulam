@@ -42,7 +42,7 @@ During the 3 days the subscription is capped at 10% of the plan's traffic. The c
 - Non-interactive, on a server with no desktop, run by the seller-key helper as the `sulam-eravon` user, for the control server ([Seller-key helper](control.md#seller-key-helper)). Only the verbs the control server needs are allowed.
 - `--data <dir> --now <unix>` on every verb. The passcode comes from `--passcode-file`, owner-only, handed to the helper's unit with systemd `LoadCredential=`.
 - Sending (`--send true`) only after the operator turns it on. Retries are safe because a repeated send first checks the earlier one (Eravon `CLI-SCHEMA.md` §12).
-- Server programs are static (musl), for x86_64 and aarch64. The installer checks each download's SHA-256 against pinned values ([Setup flow](installer.md#setup-flow)). Until Eravon's server build exists, `eravon` comes from its x86_64 `.deb` (same section).
+- Server programs are static (musl), for x86_64 and aarch64. The installer checks each download's SHA-256 against pinned values ([Setup flow](installer.md#setup-flow)). `eravon` comes from Eravon's own server archives ([What Sulam needs from Eravon](#what-sulam-needs-from-eravon), item 1).
 
 ## One writer per data root
 
@@ -80,14 +80,14 @@ Asked of Eravon's maintainers on 2026-12-13.
 2. A way to find paid orders whose buyer never came back. Without the receipt the seller doesn't know the order's budget address, and `seller-watch --scan` only finds orders it already knows. No money is lost (the order lapses back to the buyer), but that buyer is not served. The fix has to come from the buyer's side (for example, a notice the seller can find); that is Eravon's design decision.
 3. The address(es) that funded an order, so screening checks the real payer ([Sanctions screening](../proposal/operator-duties.md#sanctions-screening)). Answered on 2026-12-15: no verb reports them, and Eravon reads funding only as a balance. Sulam reads the token's `Transfer` logs to the budget address itself ([Sanctions list](control.md#sanctions-list)). Refunds always go to `buyerPayout`.
 4. `termsHash` in each `seller-order-list` row, to match orders to plans. Answer pending.
-5. A verb that deploys a contract from an initcode file with a seat's key, with the same resend safety as other sends. The installer deploys sulam-split from the seller key ([Setup flow](installer.md#setup-flow)); no verb does this today (`seller-wallet-send` sends tokens only). Asked on 2026-12-14. Answer pending. The split factory makes this unnecessary for Sulam ([Split factory](split-factory.md)); the ask is kept open only as a convenience.
+5. A verb that deploys a contract from an initcode file with a seat's key, with the same resend safety as other sends. It was asked so that the installer could deploy sulam-split from the seller key; no verb does this today (`seller-wallet-send` sends tokens only). Asked on 2026-12-14. Answer pending. The split factory makes this unnecessary for Sulam ([Split factory](split-factory.md)); the ask is kept open only as a convenience.
 6. A seller verb that reports a published piece's `openWindow` and `expiry`, for example in `seller-product-show`. Until then the installer reads them with `buyer-open --link` on a separate, empty data root, so nothing can be stored in the seller's data whatever keys exist ([Setup flow](installer.md#setup-flow)). Asked on 2026-12-15. Answer pending.
 7. What an order contract still owes the buyer, in `seller-order-show`. Until then the control server reads `owed` itself with JSON-RPC, at the refund address it reads back from `seatOf` ([Refunds](control.md#refunds)). Eravon 0.1.5 has no seller verb that reports it (`seller-sweep` needs `--who`). Not asked yet.
 8. A per-product maximum quantity on the pay page, so a seller can set 1. In 0.1.5.1 the buyer can raise Quantity to 10 on any product that is not a series, and the order limit does not stop payment: paid orders over it stay unopened ([Several orders in one payment](checkout.md#several-orders-in-one-payment)). Asked on 2026-12-23 (kaptonia/eravon#8). **Delivered:** `--max-count`; Sulam sets 1.
 
 ## Moving to 0.1.5
 
-The installer pins Eravon 0.1.5. Changes in its command line that Sulam handles:
+The installer now pins Eravon 0.1.7 ([Moving to 0.1.7](#moving-to-017)). Changes in the command line of 0.1.5 that Sulam handles:
 - `seller-watch --send true` answers `ok:false` for an order whose open or send-back was tried and not sent, with the reason in `reason`. The watcher treats this as a failed step for that order only, notes it on the order and tries again on the next pass.
 - A send that every node refuses answers `E_SEND_REFUSED` (before: `E_UNREACHABLE`). It is shown to the operator with the nodes' words. The order's pending transaction is dropped, so the next pass sends again.
 - `seller-claim` refuses a late or early delivery up front (`E_DELIVER_LATE`, `E_DELIVER_PHASE`); nothing is sent. The control server shows these as order notes.

@@ -4,7 +4,7 @@ English | [中文](first-mainnet-release.zh.md)
 
 Part of [DESIGN.md](../../DESIGN.md). The steps that happen once, for 0.1.0, around the usual [release workflow](release.md#release-workflow).
 
-Nothing here is done yet. Steps marked **owner** need SakuraRainn: a key, a transaction with real money, or something published. Each transaction needs its own yes.
+0.1.0 was published on 2027-01-02 (UTC), and its record is in `apps/check/src/core/recorded.ts`. The first small run on Base is not done yet. Steps marked **owner** need SakuraRainn: a key, a transaction with real money, or something published. Each transaction needs its own yes.
 
 ## Before the release commit
 
@@ -36,7 +36,7 @@ Its address is the same on every chain: `0x779d8e7A67897cF81494f46B3BCaf34683274
 3. Run the script again. It must say that the factory is deployed with the checked-in runtime code.
 4. Verify the source on the chain's block explorer.
 
-Read on 2026-12-31: the CREATE2 deployer is on all three chains and the factory on none.
+Read on 2026-12-31: the CREATE2 deployer is on all three chains and the factory on none. The 0.1.0 release notes say that it is now on all three.
 
 A chain without the factory still works: the operator deploys the split by hand. The factory can come first or last, but the site must not call a chain ready before step 3 passes there.
 

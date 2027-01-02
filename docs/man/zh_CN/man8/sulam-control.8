@@ -101,6 +101,21 @@ Eravon 的「付款即开案」设置，启动时和每天读取一次。
 .br
 先关闭该商品的设置，再重启。
 .TP
+.B auto_relist
+Eravon 的自动重新签名并上架设置，与 auto_open 一起读取。
+.br
+安装程序第 7 步会关闭它。若读到它已开启，运行 sudo sulam install \-\-resume。
+.TP
+.B deposits
+Eravon 可从卖家密钥支取的额度和该密钥的余额，启动时和每天读取一次。
+.br
+出现警告表示买家无法付款，并说明解决办法。
+.TP
+.B log_services
+订单列表能否读到。没有日志服务应答时，看不到新订单。
+.br
+警告会写明主机，以及添加自己的日志服务所用的设置。
+.TP
 .B judges
 每天对本店要约中每个判官和行会的检查：pass、fail 或 unread，未通过的项目，以及未检查的项目。
 .br

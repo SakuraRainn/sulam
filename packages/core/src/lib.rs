@@ -1,4 +1,4 @@
-//! Sulam core: chain client and shared types (docs/design/core.md).
+//! Sulam core: shared types, Ethereum building blocks and shared checks (docs/design/core.md).
 
 pub mod eth;
 pub mod judges;
@@ -35,9 +35,9 @@ pub const CONTROL_CONFIG: &str = "/etc/sulam/control/control.json";
 /// Networks a Sulam service can run on (PROPOSAL G4, docs/design/installer.md, "Setup flow").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Network {
-    /// Test network; the default until the operator switches.
+    /// Test network.
     Sepolia,
-    /// Base: the default live network (docs/design/chains.md).
+    /// Base: the default network (docs/design/chains.md).
     Base,
     OpMainnet,
     EthereumMainnet,
