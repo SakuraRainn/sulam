@@ -162,7 +162,7 @@ sulam-check 只读清单和 `defaults-<ver>.toml`，从不需要程序文件本�
 
 - Sepolia 预览版仍不固定、不记录；`--binaries` 仍只用于 Sepolia。
 - 整个流程先在 Sepolia 上演练：一个测试模式的 Zikaron 身份、一个候选版本标签、同样的流程，以及只在 `--network sepolia` 时接受该测试根的安装程序。
-- 主网记录由作者决定，要花真实的 ETH。在第一份记录之前，默认网络仍是 `sepolia`；之后改为 `base`。
+- 主网记录由作者决定，要花真实的 ETH。0.1.0 是第一个有主网记录的版本，从它开始默认网络为 `base`。
 
 ### 保证
 
