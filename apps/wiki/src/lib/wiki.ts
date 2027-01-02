@@ -77,8 +77,8 @@ export const WIKI_PAGES: WikiPageMeta[] = [
     title: { en: 'Install on mainnet', zh: '在主网上安装' },
     navLabel: { en: 'Install on mainnet', zh: '在主网上安装' },
     summary: {
-      en: 'What is ready, what is missing, and what to prepare before the first mainnet release',
-      zh: '哪些已就绪、哪些还缺，以及第一个主网版本发布前可以准备什么',
+      en: 'What is ready, what is missing, and what to prepare before you sell on mainnet',
+      zh: '哪些已就绪、哪些还缺，以及在主网上销售前可以准备什么',
     },
   },
   {
