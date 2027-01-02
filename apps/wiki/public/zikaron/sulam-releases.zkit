@@ -1,0 +1,751 @@
+zikaron-kit-file/1
+manifest.json
+6840
+{"anchoredOn":{"chainId":1,"fromBlock":26087229,"registry":"0x36ea8a857a5fe813429d4d9947000c644a88809a"},"anchors":[{"chainId":1,"entry_id":"0x12b4c1d4a8a8c0fb5e250f44f797fd592ef59b5d05dbd0b2e85e0d11f08d5577","tx":"0xfbaca99f9c31e36654950823ec66d4ab52402c0ab090357bcee122801a3b8377"},{"chainId":1,"entry_id":"0x25cd2604f139b5408c786f9e4fc9093897204e988a55f9cde3150d83054049e3","tx":"0x0835f6325d796f63e858aec8842533c0a4d09d1e71466cc259e0850dcc7dc551"},{"chainId":1,"entry_id":"0x33c47d054424546ffbe59f76c363cd1f90d114c0d5a931ea6b574310cf149713","tx":"0xfbaca99f9c31e36654950823ec66d4ab52402c0ab090357bcee122801a3b8377"},{"chainId":1,"entry_id":"0x3b76a34ae57638e52ae37c9d215132a0fbd3174c8ead44553a21b0ff2dc002df","tx":"0xfbaca99f9c31e36654950823ec66d4ab52402c0ab090357bcee122801a3b8377"},{"chainId":1,"entry_id":"0x3e9268f2fa401592a93200cf4dfbc2d9f739942e03f8bfbda6e396a6fd8600e9","tx":"0xfbaca99f9c31e36654950823ec66d4ab52402c0ab090357bcee122801a3b8377"},{"chainId":1,"entry_id":"0x4a87145e93682caf8f2294fbc01dec7fb79d0987b830a7376f3a6f996066aee8","tx":"0x27e540a88ec390c208c7a2aa7233ea0189dc7a14e2a734a8be4f90e2a631d289"},{"chainId":1,"entry_id":"0x5d25a7a7cab034a1bc8db508674e021e472c22f22f35c45c2aad78bed0c00116","tx":"0xfbaca99f9c31e36654950823ec66d4ab52402c0ab090357bcee122801a3b8377"},{"chainId":1,"entry_id":"0x5ef1f001ee81ef954482fc952a48724f75189f4c0d74570926ffd8e76c81b3d9","tx":"0x34dae110d17d34b5b63378e8aead6d940fe304d5f4d1d925aeaee47f2501b6ce"},{"chainId":1,"entry_id":"0x7092e16beb272302e0192eac1d5ee3bc579bd403eabd7afff7f3803296938f77","tx":"0xfbaca99f9c31e36654950823ec66d4ab52402c0ab090357bcee122801a3b8377"},{"chainId":1,"entry_id":"0x9d87b7e5595bd73b7df08c793353ea063efcbb61823338a298e60a91c4fe2e49","tx":"0xfbaca99f9c31e36654950823ec66d4ab52402c0ab090357bcee122801a3b8377"},{"chainId":1,"entry_id":"0xa5825128c11a6064a6f3f2d2b5beed96849ef5a72519ccebb5aaabdd15dd2c39","tx":"0x9f5fba8691a378a34fc2a0e15c643c41cfa8472c98326ae8d71331ac700b7eaf"},{"chainId":1,"entry_id":"0xa97a7d55f54719e15eae0b02948687583a776c9a0b6136ee6f2158efabee3ffc","tx":"0xfbaca99f9c31e36654950823ec66d4ab52402c0ab090357bcee122801a3b8377"},{"chainId":1,"entry_id":"0xbcf08d8eace4cce94318313fa08f31b9b820f68dbc631b60ba105344224170a7","tx":"0xfbaca99f9c31e36654950823ec66d4ab52402c0ab090357bcee122801a3b8377"},{"chainId":1,"entry_id":"0xc50eb0d3cfc63d24dc4dedf3053ce0181c296def312c099d2334b7563f5c5071","tx":"0xfbaca99f9c31e36654950823ec66d4ab52402c0ab090357bcee122801a3b8377"},{"chainId":1,"entry_id":"0xc74f75b9dc93d36e70340c513d72d68809257c3079bf6b9faa7ca5feb6472f78","tx":"0xfbaca99f9c31e36654950823ec66d4ab52402c0ab090357bcee122801a3b8377"},{"chainId":1,"entry_id":"0xcd54f583fedf679ee96e287c3bc52ba43f0599a188f8475060bacd70ac68ecee","tx":"0xd93dcac691d9bff2d3d61f5d3243e6922de3b792bbebea7d67995464c6163a81"},{"chainId":1,"entry_id":"0xec3f2f019814b1a72f3f023efcfa185dc4cefef03db4ed1a9cd8a7b6bf7a989b","tx":"0xfbaca99f9c31e36654950823ec66d4ab52402c0ab090357bcee122801a3b8377"},{"chainId":1,"entry_id":"0xf6c1d21e8cdf6217a5e7012af6d5951ba94de5b4ca36d5ab56fd682dbb50a809","tx":"0xfbaca99f9c31e36654950823ec66d4ab52402c0ab090357bcee122801a3b8377"},{"chainId":1,"entry_id":"0xfccf52c08bd7e14524f33468da58320ed58390e3fb80524d33d1c9a2bf106802","tx":"0xfbaca99f9c31e36654950823ec66d4ab52402c0ab090357bcee122801a3b8377"}],"contents":[{"content":"0x03ea5a0343cce93d6ede50f4e87a9d62afa18f9e7acd623e1ceb82e4a11473ec","path":"changeable-0.1.0.toml"},{"content":"0x08fb715596ed03197e7a4e866daef4565228efe4fe94216201ec572d149c15cc","path":"defaults-0.1.0.toml"},{"content":"0x4e9701ceaa57330396f205301d7234e146b4624b5da343889ac996c7956f6d84","path":"sulam-release-0.1.0.toml"},{"content":"0x60b2ad6fa6dac3ce4e0ce04325f56229705eafae5d6b5d7ec537dbc0014d3dcb","path":"sulam-split-0.1.0.runtime.bin"},{"content":"0xa80bba9964e98cc14cb56c8a63b5fefabd09d241447f70692dd7c81951fbf267","path":"sulam-split-0.1.0.initcode.bin"},{"content":"0xd84b1f492ae88f7a3562e288b9e2af6248cd8a0b2d41dec53bc208ee0008c5df","path":"sulam-split-factory-0.1.0.initcode.bin"},{"content":"0xeb9292ca484dc0074af77690c47612e463afcff054fbae00598c12c4542c8d5f","path":"sulam-split-factory-0.1.0.runtime.bin"},{"content":"0xf4421e42e7c5ee8a3a24230f5668b5d2e25c760f7514626486da73b2f5e2f95c","path":"release-pins-0.1.0.toml"}],"entries":["0x12b4c1d4a8a8c0fb5e250f44f797fd592ef59b5d05dbd0b2e85e0d11f08d5577","0x25cd2604f139b5408c786f9e4fc9093897204e988a55f9cde3150d83054049e3","0x33c47d054424546ffbe59f76c363cd1f90d114c0d5a931ea6b574310cf149713","0x3b76a34ae57638e52ae37c9d215132a0fbd3174c8ead44553a21b0ff2dc002df","0x3e9268f2fa401592a93200cf4dfbc2d9f739942e03f8bfbda6e396a6fd8600e9","0x4a87145e93682caf8f2294fbc01dec7fb79d0987b830a7376f3a6f996066aee8","0x5d25a7a7cab034a1bc8db508674e021e472c22f22f35c45c2aad78bed0c00116","0x5ef1f001ee81ef954482fc952a48724f75189f4c0d74570926ffd8e76c81b3d9","0x7092e16beb272302e0192eac1d5ee3bc579bd403eabd7afff7f3803296938f77","0x9d87b7e5595bd73b7df08c793353ea063efcbb61823338a298e60a91c4fe2e49","0xa5825128c11a6064a6f3f2d2b5beed96849ef5a72519ccebb5aaabdd15dd2c39","0xa97a7d55f54719e15eae0b02948687583a776c9a0b6136ee6f2158efabee3ffc","0xbcf08d8eace4cce94318313fa08f31b9b820f68dbc631b60ba105344224170a7","0xc50eb0d3cfc63d24dc4dedf3053ce0181c296def312c099d2334b7563f5c5071","0xc74f75b9dc93d36e70340c513d72d68809257c3079bf6b9faa7ca5feb6472f78","0xcd54f583fedf679ee96e287c3bc52ba43f0599a188f8475060bacd70ac68ecee","0xec3f2f019814b1a72f3f023efcfa185dc4cefef03db4ed1a9cd8a7b6bf7a989b","0xf6c1d21e8cdf6217a5e7012af6d5951ba94de5b4ca36d5ab56fd682dbb50a809","0xfccf52c08bd7e14524f33468da58320ed58390e3fb80524d33d1c9a2bf106802"],"files":[{"path":"changeable-0.1.0.toml","sha256":"0x03ea5a0343cce93d6ede50f4e87a9d62afa18f9e7acd623e1ceb82e4a11473ec","size":5558},{"path":"defaults-0.1.0.toml","sha256":"0x08fb715596ed03197e7a4e866daef4565228efe4fe94216201ec572d149c15cc","size":3125},{"path":"release-pins-0.1.0.toml","sha256":"0xf4421e42e7c5ee8a3a24230f5668b5d2e25c760f7514626486da73b2f5e2f95c","size":6455},{"path":"sulam-release-0.1.0.toml","sha256":"0x4e9701ceaa57330396f205301d7234e146b4624b5da343889ac996c7956f6d84","size":10567},{"path":"sulam-split-0.1.0.initcode.bin","sha256":"0xa80bba9964e98cc14cb56c8a63b5fefabd09d241447f70692dd7c81951fbf267","size":4252},{"path":"sulam-split-0.1.0.runtime.bin","sha256":"0x60b2ad6fa6dac3ce4e0ce04325f56229705eafae5d6b5d7ec537dbc0014d3dcb","size":2453},{"path":"sulam-split-factory-0.1.0.initcode.bin","sha256":"0xd84b1f492ae88f7a3562e288b9e2af6248cd8a0b2d41dec53bc208ee0008c5df","size":5336},{"path":"sulam-split-factory-0.1.0.runtime.bin","sha256":"0xeb9292ca484dc0074af77690c47612e463afcff054fbae00598c12c4542c8d5f","size":5310},{"path":"verify.md","sha256":"0xc09c2b7aad6bc55d84bc2af0799db8a493057b4ae7bdb0ba8346ffff746eba5d","size":984}],"note_md":"","root":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","spec":"zikaron.kit/2"}
+entries/12b4c1d4a8a8c0fb5e250f44f797fd592ef59b5d05dbd0b2e85e0d11f08d5577.zk1
+548
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"content":"0xd84b1f492ae88f7a3562e288b9e2af6248cd8a0b2d41dec53bc208ee0008c5df","mode":{"mark":"bytes-sha256/1","toolchain":"0xb7f3c4a226684d6da684b0ac82d36ed5bcba7bb61d09c955bff9437f84a52a4d"},"note_md":"Sulam 0.1.0"},"entryType":"history","prev":"0xec3f2f019814b1a72f3f023efcfa185dc4cefef03db4ed1a9cd8a7b6bf7a989b","seq":17,"sig":"0x6be4c2685bdab4b1d3d692f16fa969e4d0f368b2c95c8b1f7a9f155ccb4e789a19697aaa19b3012d95d68e665a4731289c54fff733bf154772c367fcb0f5fe1f1c","spec":"zikaron/2"}
+entries/25cd2604f139b5408c786f9e4fc9093897204e988a55f9cde3150d83054049e3.zk1
+462
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"act":"bind","handle":"SakuraRainn","kind":"account","platform":"github","root":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7"},"entryType":"zikaron.face/1","prev":"0xa5825128c11a6064a6f3f2d2b5beed96849ef5a72519ccebb5aaabdd15dd2c39","seq":4,"sig":"0xb7583dbe2e591c9bdd8540aac6ee1ec78b63ae942f147751801381a721dc0e9664b9487d2f8e349d09254a1b5d2887d82022c868bb143747b13cb65b4006b5a31b","spec":"zikaron/2"}
+entries/33c47d054424546ffbe59f76c363cd1f90d114c0d5a931ea6b574310cf149713.zk1
+548
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"content":"0xa80bba9964e98cc14cb56c8a63b5fefabd09d241447f70692dd7c81951fbf267","mode":{"mark":"bytes-sha256/1","toolchain":"0xb7f3c4a226684d6da684b0ac82d36ed5bcba7bb61d09c955bff9437f84a52a4d"},"note_md":"Sulam 0.1.0"},"entryType":"history","prev":"0x9d87b7e5595bd73b7df08c793353ea063efcbb61823338a298e60a91c4fe2e49","seq":15,"sig":"0x0ce51bced38c02a4f651c5ecb3e9197bf1f656ca76cd7bb27f4a32407475409b3f7cbbbc8ea3ff89f6a00d2fcd67cbf3ac1756c7d14851bd1136705369e3d8621c","spec":"zikaron/2"}
+entries/3b76a34ae57638e52ae37c9d215132a0fbd3174c8ead44553a21b0ff2dc002df.zk1
+548
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"content":"0xeb9292ca484dc0074af77690c47612e463afcff054fbae00598c12c4542c8d5f","mode":{"mark":"bytes-sha256/1","toolchain":"0xb7f3c4a226684d6da684b0ac82d36ed5bcba7bb61d09c955bff9437f84a52a4d"},"note_md":"Sulam 0.1.0"},"entryType":"history","prev":"0x12b4c1d4a8a8c0fb5e250f44f797fd592ef59b5d05dbd0b2e85e0d11f08d5577","seq":18,"sig":"0x7829ac382e8a5a0ceea0d011932eeadc600e972089e634131b20fa30a619997734244abe391a25c8a98bac5cb210d856f7fdb4d78af1024801327b90b019f9411b","spec":"zikaron/2"}
+entries/3e9268f2fa401592a93200cf4dfbc2d9f739942e03f8bfbda6e396a6fd8600e9.zk1
+547
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"content":"0x03ea5a0343cce93d6ede50f4e87a9d62afa18f9e7acd623e1ceb82e4a11473ec","mode":{"mark":"bytes-sha256/1","toolchain":"0xb7f3c4a226684d6da684b0ac82d36ed5bcba7bb61d09c955bff9437f84a52a4d"},"note_md":"Sulam 0.1.0"},"entryType":"history","prev":"0x25cd2604f139b5408c786f9e4fc9093897204e988a55f9cde3150d83054049e3","seq":5,"sig":"0x9ce0c3a5ba71d380ede144c2679ab494f9cef3260de02abf27e5ef4ad02950be4b236269b4d3b14a10a17c8f487d30a4c81ecdab5c342809d075bb3804f2505b1c","spec":"zikaron/2"}
+entries/4a87145e93682caf8f2294fbc01dec7fb79d0987b830a7376f3a6f996066aee8.zk1
+412
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"act":"home","chain":1,"root":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7"},"entryType":"zikaron.face/1","prev":"0x5ef1f001ee81ef954482fc952a48724f75189f4c0d74570926ffd8e76c81b3d9","seq":1,"sig":"0x33b8f1147c5949a8ea1de040bc526e8da6ed04054ee0c2f0646184eb9dbaba3b6b57bd4bca2f5bcb337d15ff7a3c32e436d2a493435d79d67a66cea2f3e243ed1b","spec":"zikaron/2"}
+entries/5d25a7a7cab034a1bc8db508674e021e472c22f22f35c45c2aad78bed0c00116.zk1
+547
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"content":"0x5167d2831a6d7f4745335bf2c3dd057f8ab5e5fc00e87f4470ea7a9cc5c9f261","mode":{"mark":"bytes-sha256/1","toolchain":"0xb7f3c4a226684d6da684b0ac82d36ed5bcba7bb61d09c955bff9437f84a52a4d"},"note_md":"Sulam 0.1.0"},"entryType":"history","prev":"0xc50eb0d3cfc63d24dc4dedf3053ce0181c296def312c099d2334b7563f5c5071","seq":8,"sig":"0x94471fefa4421a9951125f37656de81fb5e9fabb94252f22650ca07beaca2b0f58f04af194b4c8a4a0b740c447da3a1ea225fc8ad374f79158be56397e90633e1b","spec":"zikaron/2"}
+entries/5ef1f001ee81ef954482fc952a48724f75189f4c0d74570926ffd8e76c81b3d9.zk1
+307
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"statement_md":"ËÆ∞ÂΩïsulamÂèëÂ∏ÉÁâàÊú¨"},"entryType":"genesis","prev":null,"seq":0,"sig":"0x1386da97ac260842db81c4db299908d24be110d569aa0af722c76b69605acf993c674b2cccb1a98239e3b109db5eb25717cccb2de603f3f2602c59ffebc384481b","spec":"zikaron/2"}
+entries/7092e16beb272302e0192eac1d5ee3bc579bd403eabd7afff7f3803296938f77.zk1
+548
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"content":"0xed083d14994fbb1305795ed79f17d13ef40784b0fb2aef8cec6cbc21951bb83f","mode":{"mark":"bytes-sha256/1","toolchain":"0xb7f3c4a226684d6da684b0ac82d36ed5bcba7bb61d09c955bff9437f84a52a4d"},"note_md":"Sulam 0.1.0"},"entryType":"history","prev":"0xc74f75b9dc93d36e70340c513d72d68809257c3079bf6b9faa7ca5feb6472f78","seq":13,"sig":"0x47f575b05f585728767cb35a615f63b9bb7f3b86aafdd0aa783aecd9f01b69687f720648a1dd3d1fad3ceb5fc045de3029255d615be3e06c812ce345c51797931c","spec":"zikaron/2"}
+entries/9d87b7e5595bd73b7df08c793353ea063efcbb61823338a298e60a91c4fe2e49.zk1
+548
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"content":"0x4e9701ceaa57330396f205301d7234e146b4624b5da343889ac996c7956f6d84","mode":{"mark":"bytes-sha256/1","toolchain":"0xb7f3c4a226684d6da684b0ac82d36ed5bcba7bb61d09c955bff9437f84a52a4d"},"note_md":"Sulam 0.1.0"},"entryType":"history","prev":"0x7092e16beb272302e0192eac1d5ee3bc579bd403eabd7afff7f3803296938f77","seq":14,"sig":"0xc702439ac7c83b2f6fc006d5b01384a70091c7059d7e149949eb59a27d12cada1cf8662895c0723730268aa3b1aab2713898090883cbd9dac8a92279e5d7954a1c","spec":"zikaron/2"}
+entries/a5825128c11a6064a6f3f2d2b5beed96849ef5a72519ccebb5aaabdd15dd2c39.zk1
+484
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"act":"release","root":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","subject":"0xcd54f583fedf679ee96e287c3bc52ba43f0599a188f8475060bacd70ac68ecee"},"entryType":"zikaron.face/1","prev":"0xcd54f583fedf679ee96e287c3bc52ba43f0599a188f8475060bacd70ac68ecee","seq":3,"sig":"0x92700e747f8c927fa560e906ba9f7c7341eb620ed181356832d34ec4d0c8c3270d5ecd4faa4ea6ab56a9748b8abea1cb2b98e535a5086b557944b5c34ecbfc761b","spec":"zikaron/2"}
+entries/a97a7d55f54719e15eae0b02948687583a776c9a0b6136ee6f2158efabee3ffc.zk1
+548
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"content":"0x67ee1ad1ebec3cd5cd379c13c1acbec3af9c79cf66313675438f8a96decf726d","mode":{"mark":"bytes-sha256/1","toolchain":"0xb7f3c4a226684d6da684b0ac82d36ed5bcba7bb61d09c955bff9437f84a52a4d"},"note_md":"Sulam 0.1.0"},"entryType":"history","prev":"0xf6c1d21e8cdf6217a5e7012af6d5951ba94de5b4ca36d5ab56fd682dbb50a809","seq":10,"sig":"0x048fcc1d1db42d0664d9c65ecd8bd6e507cbfedaf168c59e525f63c1d26586ee2ee5feb388c21ea07ce95f61d5473e0e5c670a7d6b608fbef2554776099afdb51b","spec":"zikaron/2"}
+entries/bcf08d8eace4cce94318313fa08f31b9b820f68dbc631b60ba105344224170a7.zk1
+548
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"content":"0xb524aff601153aa923977f00647a2cb800122d8a44876ace50c4fb994e77d06f","mode":{"mark":"bytes-sha256/1","toolchain":"0xb7f3c4a226684d6da684b0ac82d36ed5bcba7bb61d09c955bff9437f84a52a4d"},"note_md":"Sulam 0.1.0"},"entryType":"history","prev":"0xa97a7d55f54719e15eae0b02948687583a776c9a0b6136ee6f2158efabee3ffc","seq":11,"sig":"0xf4a3cd18cad9c439f2028721d68a71585aa469f13fcbf88c39e59fdf2172751b1df172921a9c7aac58f63dc711e0acf17172b3829d7e7bc0a1672250458834c01c","spec":"zikaron/2"}
+entries/c50eb0d3cfc63d24dc4dedf3053ce0181c296def312c099d2334b7563f5c5071.zk1
+547
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"content":"0xf4421e42e7c5ee8a3a24230f5668b5d2e25c760f7514626486da73b2f5e2f95c","mode":{"mark":"bytes-sha256/1","toolchain":"0xb7f3c4a226684d6da684b0ac82d36ed5bcba7bb61d09c955bff9437f84a52a4d"},"note_md":"Sulam 0.1.0"},"entryType":"history","prev":"0xfccf52c08bd7e14524f33468da58320ed58390e3fb80524d33d1c9a2bf106802","seq":7,"sig":"0x53de34c749fb13fe6d6de4d968a2f229bc6d20b5418eb15edd5c47c6bfc875920d2981306b63735949ffab96c321d3c031e47e37369e7c59bd8970f92da6a9771b","spec":"zikaron/2"}
+entries/c74f75b9dc93d36e70340c513d72d68809257c3079bf6b9faa7ca5feb6472f78.zk1
+548
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"content":"0xc4dd8f37e546a95111e7e724b1a86a86d652b453591eb80b01bc83b8024c5077","mode":{"mark":"bytes-sha256/1","toolchain":"0xb7f3c4a226684d6da684b0ac82d36ed5bcba7bb61d09c955bff9437f84a52a4d"},"note_md":"Sulam 0.1.0"},"entryType":"history","prev":"0xbcf08d8eace4cce94318313fa08f31b9b820f68dbc631b60ba105344224170a7","seq":12,"sig":"0xac6dbeda955b0d0c6baf6dad863f9ddcb85e1936913f1c31a666ec2ded7dbb757864475d48ce1358f081a1bd413ea2b2093e4b0850217bf89ea1cfd42e070d5b1c","spec":"zikaron/2"}
+entries/cd54f583fedf679ee96e287c3bc52ba43f0599a188f8475060bacd70ac68ecee.zk1
+462
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"act":"bind","handle":"sakurarainn","kind":"account","platform":"github","root":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7"},"entryType":"zikaron.face/1","prev":"0x4a87145e93682caf8f2294fbc01dec7fb79d0987b830a7376f3a6f996066aee8","seq":2,"sig":"0x9979c743394cafd5311f5792deb130b41fac44428d61319ff753b260c1dc7690604b2011c68ce343b29b52468e351296cfae9620639e9436dce6c9cda9078af41b","spec":"zikaron/2"}
+entries/ec3f2f019814b1a72f3f023efcfa185dc4cefef03db4ed1a9cd8a7b6bf7a989b.zk1
+548
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"content":"0x60b2ad6fa6dac3ce4e0ce04325f56229705eafae5d6b5d7ec537dbc0014d3dcb","mode":{"mark":"bytes-sha256/1","toolchain":"0xb7f3c4a226684d6da684b0ac82d36ed5bcba7bb61d09c955bff9437f84a52a4d"},"note_md":"Sulam 0.1.0"},"entryType":"history","prev":"0x33c47d054424546ffbe59f76c363cd1f90d114c0d5a931ea6b574310cf149713","seq":16,"sig":"0x698b7c15c08a3fda06b9749d387dcc2ba2400441aa9be1abb2f673a9b5b5528d691d83000ddf89042dd6be44fdf7b4e9f0b484e9bec475a7b3eb1d2f8dd63f121c","spec":"zikaron/2"}
+entries/f6c1d21e8cdf6217a5e7012af6d5951ba94de5b4ca36d5ab56fd682dbb50a809.zk1
+547
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"content":"0x88dd05fd30fee9fb4021586362b6f1c80d428f461003385ec8d1544d4fa8546d","mode":{"mark":"bytes-sha256/1","toolchain":"0xb7f3c4a226684d6da684b0ac82d36ed5bcba7bb61d09c955bff9437f84a52a4d"},"note_md":"Sulam 0.1.0"},"entryType":"history","prev":"0x5d25a7a7cab034a1bc8db508674e021e472c22f22f35c45c2aad78bed0c00116","seq":9,"sig":"0x5d85561219aa0921f2580a5d2d95149cfb64d338d5939beb6cb81783d28059d866c2218c14fb74dd5702ea04d59bba96619de9490b19a03288031a2b4d2e618a1c","spec":"zikaron/2"}
+entries/fccf52c08bd7e14524f33468da58320ed58390e3fb80524d33d1c9a2bf106802.zk1
+547
+{"author":"0x56e432add0c5dd38816c095ce4ef9e07ae5680d7","body":{"content":"0x08fb715596ed03197e7a4e866daef4565228efe4fe94216201ec572d149c15cc","mode":{"mark":"bytes-sha256/1","toolchain":"0xb7f3c4a226684d6da684b0ac82d36ed5bcba7bb61d09c955bff9437f84a52a4d"},"note_md":"Sulam 0.1.0"},"entryType":"history","prev":"0x3e9268f2fa401592a93200cf4dfbc2d9f739942e03f8bfbda6e396a6fd8600e9","seq":6,"sig":"0x44c4732c247ab575aa986c62b3ad826689a6a774290f542fe8544ab71cf108773b7023ecd3f310024c9a043fea1aa9ea2c4eb67d21ed722a3f88b5a988f403021b","spec":"zikaron/2"}
+files/changeable-0.1.0.toml
+5558
+# The settings an operator may change without it counting as a deviation
+# (docs/design/release.md, "Recording a release in Zikaron"; PROPOSAL.md,
+# "Open questions", Q6). Published with each release as
+# changeable-<version>.toml and recorded in Zikaron.
+#
+# `[[changeable]]`: a sulam.toml key (`section.key`, `section[].key` for a
+# list of tables) or an installer flag (`--name`), and what it may be.
+# `[[fixed]]`: what may not change; the value is in defaults-<version>.toml.
+# A service is judged by the release it runs: a later release may change
+# these lists.
+#
+# A test (server/installer/src/release_defaults.rs) checks that every
+# sulam.toml key named here exists, and that every key sulam.toml takes is
+# named here, either as changeable or as fixed.
+format = "sulam.changeable/1"
+
+# The chain and the token.
+
+[[changeable]]
+key = "--network"
+allowed = "one of base, op-mainnet, mainnet (sepolia for tests only); one per install (docs/design/chains.md)"
+
+[[changeable]]
+key = "--token"
+allowed = "usdc or usdt; one per install"
+
+# Domains, names and addresses.
+
+[[changeable]]
+key = "server.name"
+allowed = "one line of 1 to 60 characters, no control characters"
+
+[[changeable]]
+key = "server.domain"
+allowed = "any domain the operator controls"
+
+[[changeable]]
+key = "server.public_ip"
+allowed = "an IP address"
+
+[[changeable]]
+key = "server.ip"
+allowed = "an IP address of this server"
+
+[[changeable]]
+key = "node.ip"
+allowed = "an IP address of this server"
+
+[[changeable]]
+key = "node.ip_check"
+allowed = "off, blacklists or all"
+
+# The node's site.
+
+[[changeable]]
+key = "node.domain"
+allowed = "a domain not under the shop's domain"
+
+[[changeable]]
+key = "node.site"
+allowed = "a folder of static files, or library"
+
+[[changeable]]
+key = "node.site_target"
+allowed = "a loopback host:port"
+
+[[changeable]]
+key = "node.site_name"
+allowed = "any title"
+
+# Plans.
+
+[[changeable]]
+key = "plan"
+allowed = "the older single plan; the same keys as plans[]"
+
+[[changeable]]
+key = "plans[].id"
+allowed = "1 to 32 of a-z, 0-9 and -"
+
+[[changeable]]
+key = "plans[].title"
+allowed = "any title"
+
+[[changeable]]
+key = "plans[].gb"
+allowed = "1 or more"
+
+[[changeable]]
+key = "plans[].days"
+allowed = "1 or more"
+
+[[changeable]]
+key = "plans[].price"
+allowed = "any amount of the token"
+
+[[changeable]]
+key = "plans[].order_limit"
+allowed = "0 (no limit) to 9223372036854775807"
+
+[[changeable]]
+key = "plans[].delivery_hours"
+allowed = "1 to 168"
+
+# Judges and guilds.
+
+[[changeable]]
+key = "judges[].address"
+allowed = "any judge's address"
+
+[[changeable]]
+key = "judges[].guild"
+allowed = "any guild (galeed:guild:<n>:0x...)"
+
+[[changeable]]
+key = "judges[].label"
+allowed = "any text"
+
+# The split: co-owners and their shares. The donation is fixed below.
+
+[[changeable]]
+key = "split.contributors"
+allowed = "any co-owners, with shares that sum with the donation to 10000 bps"
+
+[[changeable]]
+key = "split.address"
+allowed = "a sulam-split of this release, created by `tx`"
+
+[[changeable]]
+key = "split.tx"
+allowed = "the transaction that created split.address"
+
+[[changeable]]
+key = "split.rpc_url"
+allowed = "any http:// or https:// URL"
+
+[[changeable]]
+key = "split.payout_threshold"
+allowed = "any amount of the token"
+
+# RPC endpoints and the operator's own steps.
+
+[[changeable]]
+key = "control.rpc_urls"
+allowed = "any http:// or https:// URLs"
+
+[[changeable]]
+key = "release.rpc_urls"
+allowed = "none, or two or more http:// or https:// URLs"
+
+[[changeable]]
+key = "control.sanctions_list"
+allowed = "ignored (still read)"
+
+[[changeable]]
+key = "acme.directory"
+allowed = "production, staging or an ACME directory URL"
+
+[[changeable]]
+key = "acme.accept_terms"
+allowed = "true or false"
+
+[[changeable]]
+key = "install.confirm_transactions"
+allowed = "true or false"
+
+[[changeable]]
+key = "eravon.upgrade"
+allowed = "true or false"
+
+[[changeable]]
+key = "eravon.log_index"
+allowed = "true or false"
+
+[[changeable]]
+key = "eravon.log_index_urls"
+allowed = "a list of https:// URLs, one per host; http:// on this server only; none on logs.galeed.xyz"
+
+[[changeable]]
+key = "funding.min_eth"
+allowed = "any amount"
+
+[[changeable]]
+key = "funding.min_token"
+allowed = "any amount"
+
+[[changeable]]
+key = "funding.min_usdc"
+allowed = "any amount (the older name of min_token)"
+
+[[changeable]]
+key = "funding.poll_seconds"
+allowed = "any number of seconds"
+
+[[changeable]]
+key = "vault.allowance"
+allowed = "any amount of the token"
+
+# Fixed: changing these is a deviation. `default` names the value in
+# defaults-<version>.toml; `setting`, when there is one, the sulam.toml key
+# that could change it.
+
+[[fixed]]
+default = "donation"
+setting = "split.donations"
+rule = "at least donation.min_bps in all, only to donation.recipients"
+
+[[fixed]]
+default = "terms.confirm_window_secs"
+rule = "exactly this"
+
+[[fixed]]
+default = "terms.refund_levels_percent"
+rule = "the last level is 100"
+
+[[fixed]]
+default = "trial.cap_percent"
+rule = "exactly this"
+
+[[fixed]]
+default = "opening"
+rule = "open_on_payment off; screening before every opening"
+
+[[fixed]]
+default = "logs"
+rule = "access logs off"
+
+[[fixed]]
+default = "network.block_outbound_ports"
+rule = "exactly this"
+
+[[fixed]]
+default = "network.drop_forwarded"
+rule = "exactly this"
+
+[[fixed]]
+default = "network.syn_per_second"
+setting = "limits.syn_per_second"
+rule = "exactly this"
+
+[[fixed]]
+default = "network.syn_burst"
+setting = "limits.syn_burst"
+rule = "exactly this"
+
+[[fixed]]
+default = "network.connections_per_source"
+setting = "limits.connections_per_source"
+rule = "exactly this"
+
+files/defaults-0.1.0.toml
+3125
+# The default configuration conformance is judged by
+# (docs/design/release.md, "Recording a release in Zikaron").
+# Published with each release as defaults-<version>.toml and recorded in
+# Zikaron. sulam-check and level 1 read it.
+#
+# Each value is also in the code. A test in the crate that uses it reads this
+# file (include_str!) and fails if the two differ:
+#   server/installer/src/release_defaults.rs
+#   server/control/tests/release_defaults.rs
+#   server/node/src/xray.rs and server/node/src/hysteria.rs, `release_defaults`
+# sulam-check's release values are held the same way, by a test that reads
+# this file (no include_str! in TypeScript):
+#   apps/check/test/release-defaults.test.ts
+format = "sulam.defaults/1"
+
+# G2: the donation to the upstream maintainers. At least this many basis
+# points of every released payment, to the maintainer addresses the
+# release's manifest names for the chain (`[[chain]]` `maintainers`).
+[donation]
+min_bps = 300
+recipients = "manifest"
+
+# G5: the Eravon terms of every plan.
+[terms]
+# The delivery window (Eravon `deliveryWindow`), in seconds: 1 hour.
+delivery_window_secs = 3600
+# The confirmation window (Eravon `confirmWindow`), in seconds: 3 days.
+confirm_window_secs = 259200
+# The refund levels a judge can rule, the buyer's share in percent, in order.
+# The last one is 100%.
+refund_levels_percent = [0, 25, 50, 75, 100]
+
+# G5: during the confirmation window.
+[trial]
+# The traffic cap, in percent of the plan.
+cap_percent = 10
+# When the operator marks trial nodes, a subscription lists only them until
+# the payment is released (docs/design/control.md#trial-nodes).
+trial_nodes_only = true
+
+# Opening a paid order.
+[opening]
+# Eravon's "Open on payment" (`seller-payways-set --auto-open`).
+open_on_payment = false
+# The control server screens the payer before it opens any order.
+screen_before_opening = true
+
+# G6: no logs of buyers' traffic.
+[logs]
+# Xray's `log.access`.
+xray_access = "none"
+# Hysteria's `--log-level` (it has no access log; at info and warn it logs
+# client addresses).
+hysteria_log_level = "error"
+
+# The network defaults (docs/proposal/operator-duties.md, "Network defaults").
+[network]
+# Outbound TCP port 25 is refused.
+block_outbound_ports = [25]
+# Port-forwarded (DNAT) packets are dropped.
+drop_forwarded = true
+# `[limits]` in sulam.toml, when not given.
+syn_per_second = 50
+syn_burst = 200
+connections_per_source = 512
+
+# Plans.
+[plans]
+# Orders Eravon opens for a plan before it takes it off sale, when the plan
+# gives no `order_limit`.
+order_limit = 50
+
+# The seller key is reachable only through the seller-key helper, which runs
+# only these Eravon commands, and two of its own for its delivery folders
+# (server/control/src/helper.rs, `FORMS`).
+[seller_key]
+helper_verbs = [
+  "contract",
+  "seller-receipt-paste",
+  "seller-payways-set",
+  "seller-watch",
+  "seller-order-list",
+  "seller-order-show",
+  "seller-advance",
+  "seller-claim",
+  "seller-refund",
+  "seller-confirm-bysig",
+  "seller-payout-show",
+  "seller-candidate-list",
+  "seller-candidate-show",
+  "seller-fund-check",
+  "delivery-list",
+  "delivery-forget",
+]
+
+files/release-pins-0.1.0.toml
+6455
+# Release pins: what step 1 of the setup flow downloads
+# (docs/design/installer.md, "Setup flow"). This file is compiled into the
+# installer, so the installer's own hash covers it.
+#
+# One table per program, with the version and, per architecture, the URL and
+# the SHA-256 of the file at that URL. The installer refuses a download whose
+# SHA-256 differs, and never runs a file it has not checked.
+# `archive = "zip"`, `"deb"` or `"tar.gz"` means the URL is an archive and the
+# program is the file at `member` in it; `member_sha256` is that file's own
+# SHA-256, checked before it is installed (required for deb and tar.gz).
+# `assets = { "<name>" = "<sha256>", ... }` names data files at the top of the
+# same archive, installed next to the program after their own hash matched.
+# `unavailable = { <arch> = "<reason>" }` says why an architecture has no build;
+# step 1 refuses with that reason.
+#
+# version = "UNPINNED" marks a placeholder: step 1 refuses to run while a
+# program the role needs is unpinned. The versions of Xray, Hysteria and the
+# Eravon command line are chosen by the user (AGENTS.md, "Decisions"); Sulam's
+# own programs are pinned when a release is built (docs/design/release.md).
+
+[sulam-control]
+version = "0.1.0"
+x86_64 = { url = "https://github.com/SakuraRainn/sulam/releases/download/v0.1.0/sulam-control-0.1.0-linux-x86_64", sha256 = "b524aff601153aa923977f00647a2cb800122d8a44876ace50c4fb994e77d06f" }
+aarch64 = { url = "https://github.com/SakuraRainn/sulam/releases/download/v0.1.0/sulam-control-0.1.0-linux-aarch64", sha256 = "67ee1ad1ebec3cd5cd379c13c1acbec3af9c79cf66313675438f8a96decf726d" }
+
+[sulam-node]
+version = "0.1.0"
+x86_64 = { url = "https://github.com/SakuraRainn/sulam/releases/download/v0.1.0/sulam-node-0.1.0-linux-x86_64", sha256 = "ed083d14994fbb1305795ed79f17d13ef40784b0fb2aef8cec6cbc21951bb83f" }
+aarch64 = { url = "https://github.com/SakuraRainn/sulam/releases/download/v0.1.0/sulam-node-0.1.0-linux-aarch64", sha256 = "c4dd8f37e546a95111e7e724b1a86a86d652b453591eb80b01bc83b8024c5077" }
+
+# The eravon command line: Eravon's static musl server archives, approved
+# by the user. Each archive's SHA-256 matches the release's SHA256SUMS.txt;
+# member_sha256 is the hash of the `eravon` program inside each archive
+# (`tar xzOf <archive> <member> | sha256sum`, checked 2026-12-30).
+# Release: https://github.com/kaptonia/eravon/releases/tag/v0.1.7
+[eravon]
+version = "0.1.7"
+x86_64 = { url = "https://github.com/kaptonia/eravon/releases/download/v0.1.7/eravon-0.1.7-linux-x86_64-musl.tar.gz", sha256 = "a25b110a09f2a5a70a1313effb1ce5d160330a892a48bec3b01e89befcc5cc03", archive = "tar.gz", member = "eravon-0.1.7-linux-x86_64-musl/eravon", member_sha256 = "549881ccce9643d8b8c8ff54b630ede7cd601b50bfc29b1228f1926db3c08b5c" }
+aarch64 = { url = "https://github.com/kaptonia/eravon/releases/download/v0.1.7/eravon-0.1.7-linux-aarch64-musl.tar.gz", sha256 = "c38730c008160a427c1eda926cc829ab2edecafd6f0f38c332adc72f24169a1b", archive = "tar.gz", member = "eravon-0.1.7-linux-aarch64-musl/eravon", member_sha256 = "23897f1695fb4b5fcb649c78e291a6088905fa07104aed1490bf082f952cd609" }
+
+# The zikaron command line: Zikaron's static musl server archives. Step 1
+# runs it from the downloads folder to check the release record
+# (docs/design/release.md, "How the installer checks a release"); it is not
+# installed. Each archive's SHA-256 matches both SHA256SUMS.txt and
+# SHA256SUMS-server-linux.txt of the release, and the digest GitHub lists for
+# the asset; member_sha256 is the hash of the `zikaron` program inside each
+# archive (`tar xzOf <archive> <member> | sha256sum`, checked 2026-12-21).
+# Release: https://github.com/kaptonia/zikaron/releases/tag/v0.2.4
+[zikaron]
+version = "0.2.4"
+x86_64 = { url = "https://github.com/kaptonia/zikaron/releases/download/v0.2.4/zikaron-0.2.4-linux-x86_64-musl.tar.gz", sha256 = "18f93e597ced804c290415de13d8af33b6d3d0b56589adc258a68d49d0db2824", archive = "tar.gz", member = "zikaron-0.2.4-linux-x86_64-musl/zikaron", member_sha256 = "df85f47253b6c7a7bc466232493d0607e0aa3cff7b44f3c0238b69b726f4a170" }
+aarch64 = { url = "https://github.com/kaptonia/zikaron/releases/download/v0.2.4/zikaron-0.2.4-linux-aarch64-musl.tar.gz", sha256 = "2c53057e7afdc20496aca5dd75647b75f9fecd5140b8d0abb55d5b13039a2cc8", archive = "tar.gz", member = "zikaron-0.2.4-linux-aarch64-musl/zikaron", member_sha256 = "f67e6b31aa718f10bab92b92333670c8c93355d3b9b07c3d718152341d0213f7" }
+
+# Xray and Hysteria: approved by the user 2026-12-13. Each archive's or
+# binary's SHA-256 matches the release's own checksum file (.dgst for Xray,
+# hashes.txt for Hysteria); neither project signs its releases, so these are
+# only as trustworthy as the GitHub release. member_sha256 is the hash of the
+# `xray` program inside each zip.
+# Xray's assets are its geo data (docs/design/node.md, "Traffic to China"):
+# both zips hold the same geoip.dat and geosite.dat. Their hashes are
+# `unzip -p <zip> <name> | sha256sum` of the two pinned zips, whose own
+# SHA-256 matched the pins above (checked 2026-12-17).
+[xray]
+version = "v26.11.9"
+x86_64 = { url = "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip", sha256 = "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82", archive = "zip", member = "xray", member_sha256 = "e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a66d", assets = { "geoip.dat" = "283119b5c7679d3cc9a750e1b6da693ecfd42e5d5036b57f0c2d0505f76e36f4", "geosite.dat" = "daaae9760ab5e687845817967257a6e9883d42ac9c09f4b774a32bd5cb39b4d7" } }
+aarch64 = { url = "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-arm64-v8a.zip", sha256 = "64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be", archive = "zip", member = "xray", member_sha256 = "c2d1e66a130556d32089adcf38202fcb6f9027e41fb456cc2cda9a5fabdc093a", assets = { "geoip.dat" = "283119b5c7679d3cc9a750e1b6da693ecfd42e5d5036b57f0c2d0505f76e36f4", "geosite.dat" = "daaae9760ab5e687845817967257a6e9883d42ac9c09f4b774a32bd5cb39b4d7" } }
+
+[hysteria]
+version = "app/v2.14.0"
+x86_64 = { url = "https://github.com/apernet/hysteria/releases/download/app%2Fv2.14.0/hysteria-linux-amd64", sha256 = "fc25edff9948708cb00a4ff01f3bccde677660aca050133bb1ad46c6860362d2" }
+aarch64 = { url = "https://github.com/apernet/hysteria/releases/download/app%2Fv2.14.0/hysteria-linux-arm64", sha256 = "e7c52241299fe85aba11e9d36e85d8d88ddbb5799ac0e33d272219d20e313bab" }
+
+files/sulam-release-0.1.0.toml
+10567
+# The manifest of a Sulam release (docs/design/release.md, "Recording a release in Zikaron").
+# Written by release/manifest; recorded in Zikaron with the files it names.
+format = "sulam.release/1"
+version = "0.1.0"
+tag = "v0.1.0"
+commit = "f6d0f6d022a3088ab1ddec0388a0714ea4ce5584"
+
+[build]
+rustc = "rustc 1.97.1 (8bab26f4f 2026-07-14)"
+cargo = "cargo 1.97.1 (c980f4866 2026-06-30)"
+nixpkgs = "NixOS/nixpkgs f13cc2263db2091fb4650f8029eb334455cbde33"
+targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]
+commands = [
+  "cargo build --release --locked --target x86_64-unknown-linux-musl -p sulam-installer -p sulam-control -p sulam-node",
+  "cargo build --release --locked --target aarch64-unknown-linux-musl -p sulam-installer -p sulam-control -p sulam-node",
+  "forge build --root contracts/split",
+  "forge inspect --root contracts/split SulamSplit deployedBytecode",
+  "forge inspect --root contracts/split SulamSplit bytecode",
+  "forge inspect --root contracts/split SulamSplitFactory deployedBytecode",
+  "forge inspect --root contracts/split SulamSplitFactory bytecode",
+]
+
+[build.split]
+forge = "forge Version: 1.8.6-dev"
+solc = "0.8.28"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
+via_ir = true
+bytecode_hash = "none"
+cbor_metadata = false
+
+[[file]]
+name = "sulam-0.1.0-linux-x86_64"
+kind = "sulam"
+arch = "x86_64"
+size = 13775272
+sha256 = "88dd05fd30fee9fb4021586362b6f1c80d428f461003385ec8d1544d4fa8546d"
+
+[[file]]
+name = "sulam-0.1.0-linux-aarch64"
+kind = "sulam"
+arch = "aarch64"
+size = 12521320
+sha256 = "5167d2831a6d7f4745335bf2c3dd057f8ab5e5fc00e87f4470ea7a9cc5c9f261"
+
+[[file]]
+name = "sulam-control-0.1.0-linux-x86_64"
+kind = "sulam-control"
+arch = "x86_64"
+size = 11640832
+sha256 = "b524aff601153aa923977f00647a2cb800122d8a44876ace50c4fb994e77d06f"
+
+[[file]]
+name = "sulam-control-0.1.0-linux-aarch64"
+kind = "sulam-control"
+arch = "aarch64"
+size = 10523592
+sha256 = "67ee1ad1ebec3cd5cd379c13c1acbec3af9c79cf66313675438f8a96decf726d"
+
+[[file]]
+name = "sulam-node-0.1.0-linux-x86_64"
+kind = "sulam-node"
+arch = "x86_64"
+size = 12764056
+sha256 = "ed083d14994fbb1305795ed79f17d13ef40784b0fb2aef8cec6cbc21951bb83f"
+
+[[file]]
+name = "sulam-node-0.1.0-linux-aarch64"
+kind = "sulam-node"
+arch = "aarch64"
+size = 11783112
+sha256 = "c4dd8f37e546a95111e7e724b1a86a86d652b453591eb80b01bc83b8024c5077"
+
+[[file]]
+name = "sulam-split-0.1.0.runtime.bin"
+kind = "split-runtime"
+size = 2453
+sha256 = "60b2ad6fa6dac3ce4e0ce04325f56229705eafae5d6b5d7ec537dbc0014d3dcb"
+
+[[file]]
+name = "sulam-split-0.1.0.initcode.bin"
+kind = "split-initcode"
+size = 4252
+sha256 = "a80bba9964e98cc14cb56c8a63b5fefabd09d241447f70692dd7c81951fbf267"
+
+[[file]]
+name = "sulam-split-factory-0.1.0.runtime.bin"
+kind = "split-factory-runtime"
+size = 5310
+sha256 = "eb9292ca484dc0074af77690c47612e463afcff054fbae00598c12c4542c8d5f"
+
+[[file]]
+name = "sulam-split-factory-0.1.0.initcode.bin"
+kind = "split-factory-initcode"
+size = 5336
+sha256 = "d84b1f492ae88f7a3562e288b9e2af6248cd8a0b2d41dec53bc208ee0008c5df"
+
+[[file]]
+name = "release-pins-0.1.0.toml"
+kind = "release-pins"
+size = 6455
+sha256 = "f4421e42e7c5ee8a3a24230f5668b5d2e25c760f7514626486da73b2f5e2f95c"
+
+[[file]]
+name = "defaults-0.1.0.toml"
+kind = "defaults"
+size = 3125
+sha256 = "08fb715596ed03197e7a4e866daef4565228efe4fe94216201ec572d149c15cc"
+
+[[file]]
+name = "changeable-0.1.0.toml"
+kind = "changeable"
+size = 5558
+sha256 = "03ea5a0343cce93d6ede50f4e87a9d62afa18f9e7acd623e1ceb82e4a11473ec"
+
+[split]
+# keccak-256 of the runtime code (what eth_getCode gives) and of the creation code.
+code_hash = "0xcd264560e0f828f81b48c1c589f31c5d1c5925ba132b3612b9a15d404caddaab"
+initcode_keccak = "0xd22a20d493b5079d4b0af5e215d4e16b9b553b71bfff5bea4877f6a096e6e484"
+# The factory: its address (CREATE2 by 0x4e59b44847b379578588920cA78FbF26c0B4956C, salt 0)
+# and the keccak-256 of its runtime and creation code.
+factory = "0x779d8e7A67897cF81494f46B3BCaf34683274088"
+factory_runtime_hash = "0x7a16526ed281cc49aae777b8bfd57f4c432239d885fef7c6625e9d2c295a3c0a"
+factory_initcode_hash = "0xf9183948922e1f7152c1356a61c3bdd293ba21f10704ce6c127fc9bd8fe75c75"
+
+[[chain]]
+network = "mainnet"
+name = "Ethereum mainnet"
+chain_id = 1
+tokens = [
+  { symbol = "USDC", address = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" },
+  { symbol = "USDT", address = "0xdAC17F958D2ee523a2206206994597C13D831ec7" },
+]
+maintainers = [
+  { name = "Xray (XTLS)", address = "0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee" },
+]
+eravon = [
+  { logic = "0xAabe2B547b555d08c26ad09CEc4D9436bD5C2F80", proxy_code_hash = "0x231091139f91a9d0914d6e477cb7b93aaac3dc3bbffd0cf452fe6f1fd0cf5519", logic_initcode_hash = "0xf53728c787f5f39858e5cfa3eac4e947cc42bad32d928569762549ab663e03e9" },
+  { logic = "0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875", proxy_code_hash = "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", logic_initcode_hash = "0xc20db87ece6f54bbb9bdea43994aeeb7e8ff48dfaf24852626b16d2529f4aa14" },
+]
+
+[[chain]]
+network = "op-mainnet"
+name = "OP Mainnet"
+chain_id = 10
+tokens = [
+  { symbol = "USDC", address = "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85" },
+  { symbol = "USDT", address = "0x94b008aA00579c1307B0EF2c499aD98a8ce58e58" },
+]
+maintainers = [
+  { name = "Xray (XTLS)", address = "0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee" },
+]
+eravon = [
+  { logic = "0xAabe2B547b555d08c26ad09CEc4D9436bD5C2F80", proxy_code_hash = "0x231091139f91a9d0914d6e477cb7b93aaac3dc3bbffd0cf452fe6f1fd0cf5519", logic_initcode_hash = "0xf53728c787f5f39858e5cfa3eac4e947cc42bad32d928569762549ab663e03e9" },
+  { logic = "0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875", proxy_code_hash = "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", logic_initcode_hash = "0xc20db87ece6f54bbb9bdea43994aeeb7e8ff48dfaf24852626b16d2529f4aa14" },
+]
+
+[[chain]]
+network = "base"
+name = "Base"
+chain_id = 8453
+tokens = [
+  { symbol = "USDC", address = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" },
+  { symbol = "USDT", address = "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2" },
+]
+maintainers = [
+  { name = "Xray (XTLS)", address = "0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee" },
+]
+eravon = [
+  { logic = "0xAabe2B547b555d08c26ad09CEc4D9436bD5C2F80", proxy_code_hash = "0x231091139f91a9d0914d6e477cb7b93aaac3dc3bbffd0cf452fe6f1fd0cf5519", logic_initcode_hash = "0xf53728c787f5f39858e5cfa3eac4e947cc42bad32d928569762549ab663e03e9" },
+  { logic = "0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875", proxy_code_hash = "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", logic_initcode_hash = "0xc20db87ece6f54bbb9bdea43994aeeb7e8ff48dfaf24852626b16d2529f4aa14" },
+]
+
+[[chain]]
+network = "sepolia"
+name = "Sepolia"
+chain_id = 11155111
+tokens = [
+  { symbol = "USDC", address = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238" },
+  { symbol = "USDT", address = "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0" },
+]
+maintainers = [
+  { name = "Xray (XTLS)", address = "0xDc3Fe44F0f25D13CACb1C4896CD0D321df3146Ee" },
+]
+eravon = [
+  { logic = "0xAabe2B547b555d08c26ad09CEc4D9436bD5C2F80", proxy_code_hash = "0x231091139f91a9d0914d6e477cb7b93aaac3dc3bbffd0cf452fe6f1fd0cf5519", logic_initcode_hash = "0xf53728c787f5f39858e5cfa3eac4e947cc42bad32d928569762549ab663e03e9" },
+  { logic = "0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875", proxy_code_hash = "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", logic_initcode_hash = "0xc20db87ece6f54bbb9bdea43994aeeb7e8ff48dfaf24852626b16d2529f4aa14" },
+  { logic = "0x092d6f5B8078441958cD165919041e3AeEA01Bca", proxy_code_hash = "0xabf13145f75f09139e0ff2b1ad9f379869ca80fa93451e22ea6dde467938ed47", logic_initcode_hash = "0xce856742d2e7d00a3b4fa13714cdbfbeff4b9109e5c3d0a674efded7bb8d5f16" },
+]
+
+[pins.eravon]
+aarch64 = { archive = "tar.gz", member = "eravon-0.1.7-linux-aarch64-musl/eravon", member_sha256 = "23897f1695fb4b5fcb649c78e291a6088905fa07104aed1490bf082f952cd609", sha256 = "c38730c008160a427c1eda926cc829ab2edecafd6f0f38c332adc72f24169a1b", url = "https://github.com/kaptonia/eravon/releases/download/v0.1.7/eravon-0.1.7-linux-aarch64-musl.tar.gz" }
+version = "0.1.7"
+x86_64 = { archive = "tar.gz", member = "eravon-0.1.7-linux-x86_64-musl/eravon", member_sha256 = "549881ccce9643d8b8c8ff54b630ede7cd601b50bfc29b1228f1926db3c08b5c", sha256 = "a25b110a09f2a5a70a1313effb1ce5d160330a892a48bec3b01e89befcc5cc03", url = "https://github.com/kaptonia/eravon/releases/download/v0.1.7/eravon-0.1.7-linux-x86_64-musl.tar.gz" }
+
+[pins.hysteria]
+aarch64 = { sha256 = "e7c52241299fe85aba11e9d36e85d8d88ddbb5799ac0e33d272219d20e313bab", url = "https://github.com/apernet/hysteria/releases/download/app%2Fv2.14.0/hysteria-linux-arm64" }
+version = "app/v2.14.0"
+x86_64 = { sha256 = "fc25edff9948708cb00a4ff01f3bccde677660aca050133bb1ad46c6860362d2", url = "https://github.com/apernet/hysteria/releases/download/app%2Fv2.14.0/hysteria-linux-amd64" }
+
+[pins.xray]
+aarch64 = { archive = "zip", assets = { "geoip.dat" = "283119b5c7679d3cc9a750e1b6da693ecfd42e5d5036b57f0c2d0505f76e36f4", "geosite.dat" = "daaae9760ab5e687845817967257a6e9883d42ac9c09f4b774a32bd5cb39b4d7" }, member = "xray", member_sha256 = "c2d1e66a130556d32089adcf38202fcb6f9027e41fb456cc2cda9a5fabdc093a", sha256 = "64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be", url = "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-arm64-v8a.zip" }
+version = "v26.11.9"
+x86_64 = { archive = "zip", assets = { "geoip.dat" = "283119b5c7679d3cc9a750e1b6da693ecfd42e5d5036b57f0c2d0505f76e36f4", "geosite.dat" = "daaae9760ab5e687845817967257a6e9883d42ac9c09f4b774a32bd5cb39b4d7" }, member = "xray", member_sha256 = "e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a66d", sha256 = "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82", url = "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip" }
+
+[pins.zikaron]
+aarch64 = { archive = "tar.gz", member = "zikaron-0.2.4-linux-aarch64-musl/zikaron", member_sha256 = "f67e6b31aa718f10bab92b92333670c8c93355d3b9b07c3d718152341d0213f7", sha256 = "2c53057e7afdc20496aca5dd75647b75f9fecd5140b8d0abb55d5b13039a2cc8", url = "https://github.com/kaptonia/zikaron/releases/download/v0.2.4/zikaron-0.2.4-linux-aarch64-musl.tar.gz" }
+version = "0.2.4"
+x86_64 = { archive = "tar.gz", member = "zikaron-0.2.4-linux-x86_64-musl/zikaron", member_sha256 = "df85f47253b6c7a7bc466232493d0607e0aa3cff7b44f3c0238b69b726f4a170", sha256 = "18f93e597ced804c290415de13d8af33b6d3d0b56589adc258a68d49d0db2824", url = "https://github.com/kaptonia/zikaron/releases/download/v0.2.4/zikaron-0.2.4-linux-x86_64-musl.tar.gz" }
+
+files/sulam-split-0.1.0.initcode.bin
+4252
+`Ä`@R4aÄWaúÄ8Äa ÅaÑV[íÉ9Å`†ÇÇaÄWa 1Ça©V[` ÉQêíê```@ÅaÄWÇa SëÉa‘V[`@ÇQêëê```@ÅaÄWÉa uëÉa4V[``ÇQêëê```@ÅaÄWÑa óëÉa‘V[`ÄÇQêîê```@ÅaÄWa ∑ía4V[```†ÖîêíêÖaqW;acWÄQÇQaTWÉQÉQaTWÄQaEW` a ˘ÇQÜQêaáV[a6W_ÄT```†ÜÅUíÉ[ÇQÖa0W```†a-ÜÖa®V[Qa9ÜÜa®V[QÅa!W0ÇÄaW[aWÄaÚWa'Åa‡WÅ_R`` R`@_ TaÕWëÅ_Q` a|_9_Qê_R`@`ïa≈ï_R`` RÄÇ_ UÉ_R`` RÅ_ á`ˇÇTêUÅQêÅRÜ` ÇR¢aæááa®V[QêaáV[îìaV[Pc>ëÖy`‡_R`R`$_˝[c“ºE{`‡_R`R`$_˝[Pc
+Jﬂ`‡_R`R`$_˝[Pcbñﬂ/`·_R`R`$_˝[PàÇaJV[c“{DC`‡_R`_˝[îëìPëÑì_î[ÉQÜaıW```†aUáÜa®V[Qaaááa®V[QÅa!W0ÇÄaÏW[aWÄaÚWa'Åa‡WÅ_R`` R`@_ TaÕWëÅ_Q` a|_9_Qê_R`@`ïa‰ï_R`` RÄÇ_ UÉ_R`` RÅ_ `ˇÅTêUÅQêÅR_` ÇR¢aæààa®V[ïîa:V[PâÇarV[Üêa,Ça#Wa'Åa‡WP`UÄQê```@ÇamWh        ÇamW` ê`TÉ`UÄÑaW[P`_R` _ _[ÉÅaÍWPPÇQíëPP```@ÇamWh        ÇamW` ê`TÉ`UÄÑaŒW[P`_R` _ _[ÉÅa∫WÑQÜêÜ```@ÇamWh        ÇamW` ê`TÉ`UÄÑaûW[P`_R` _ _[ÉÅaÅWÑQÖ```@ÇamWh        ÇamW` ê`TÉ`UÄÑaQW[Pê`_R` _ ë_[ÇÅa=W`@Qa	ïêÅaÁÇ9Û[`ê` ÉQìíÅÜUa'V[agê`_RÑÑ_ ëÇëa–V[ÉaV[cNH{q`‡_R`A`R`$_˝[ÇQ```†ÅÉU` êíë`aﬂV[a¥ê`_RÑÑ_ ëÇëa–V[Ña”V[`ê` ÑQîìÅÑUaóV[a‰ê`_RÑÑ_ ëÇëa–V[ÖaãV[ÇQ```†ÅÉU` êíë`aLV[aê`_RÑÑ_ ëÇëa–V[Üa@V[Pc}Ênﬂ`·_R`R`$_˝[cU1¥ï`‡_R`_˝[c;*œS`·_R`_˝[cÏgG`„_R`_˝[b9Sô`È_R`_˝[c≠ëı`‡_R`_˝[_Ä˝[`@Qëê``Ç```@ÅÉÇamW`@RV[Qê```†ÇÇaÄWV[```@ÅamW`` êV[êÄ`ÉaÄWÅQaÛaÓÇaΩV[aÑV[í` ÄÖÑÅRí`ÇíÉaÄW` ê[ÇÇaWPPPêV[` Äëa)Ña©V[ÅRëêaV[êÄ`ÉaÄWÅQaNaÓÇaΩV[í` ÄÖÑÅRí`ÇíÉaÄW` ê[ÇÇawWPPPêV[ÅQÅR` ëÇëajV[ëêÇÄíaîWV[cNH{q`‡_R``R`$_˝[ÄQÇaºW` ë`êV[cNH{q`‡_R`2`R`$_˝[ÅÅa€WPPV[_ÅU`a–V˛`ÄÄ`@R`6a W_Ä˝[_5`‡êÅc
+d:aËWPÄc!Â‚ƒa¨WÄc(v6daWÄc8`8_aËWÄcQœ¯ŸaWÄcn“$a”WÄcn~;+aWÄc¶ò‚a˛WÄcÃ˝˝a·WÄc”ÕRºa≈WÄcﬂ‡GaâWÄc‰¸kmawWÄcÁ˙ü}aZWÄcÎr»ÿa8WÄc˚˛:≤a ˜Wc¸Tja ÃW_Ä˝[4a ÛW_6`a ÛW_T`@Q```†êëÅR` êÛ[_Ä˝[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW_R`` R` `ˇ`@_ T`@QêÅRÛ[4a ÛW_6`a ÛW` aRaÿV[`@QêÅRÛ[4a ÛW_6`a ÛW` `	T`@QêÅRÛ[4a ÛW_6`a ÛW`ˇ_\azW``ˇ_\_]a£aÿV[ÄalW_`T_[ÅÅaÛWPP_ê`T_[ÅÅa"Wóy:¡4>ÄZ/ê_®$ú,•å˘˛ÙU‘˙~¡<ÂÉ!`@Üaa˜ààaÀV[ÄíaÇ`	TaÀV[`	UaæV[ÇQëÇR` ÇR°`ˇ_\_] [a-Å`a	lV[êTê`ÄÜêÜÇaﬂWa'êìÑa’Wê`ëúû€pËÉ@é[î∆6ˆ:2ì Fîªhëœ=ìÛ` a∆àaÇÜ`a	lV[àÄ`†ëTê`îÖ_R`ÑR`@_ aßÉÇTaÀV[êUÖ_R`
+ÑR`@_ aøÉÇTaÀV[êUaÀV[ó`@QêÅR¢[aøV[ìP`êaœV[cNH{q`‡_R``R`$_˝[a˛Å`a	lV[êTê`ÄÖêÖÇaﬂWa'êíÉabWê`ëúû€pËÉ@é[î∆6ˆ:2ì Fîªhëœ=ìÛ` aSáaÇÜ`a	lV[ñ`@QêÅR¢[aØV[íP`êa\V[bYè…`‚_R`_˝[cUä`·_R`_˝[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW_R`` R` `@_ T`@QêÅRÛ[4a ÛW_6`a ÛW` `@Qa'ÅRÛ[4a ÛW_6`a ÛW` `T`@QêÅRÛ[4a ÛW_6`a ÛW` `@QÅÅRÛ[4a ÛW_6`a ÛW`@Q`TÄÇRÅ` Å`_R` _ í_[ÅÅa±WPPaVíPÇaúV[`@Qê`TÄÉRÇ` Å`_R` _ í_[ÅÅaòWPPaÖíPÉaúV[aî`@QíÉíÉa!V[êÛ[ÑTÉR`îÖîáîP` êìíapV[ÑT```†ÉR`îÖîÜîP` êìíaAV[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW_R`
+` R` `@_ T`@QêÅRÛ[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW`ˇ_\azW``ˇ_\_]Ä_R`` R`@_ TêÅa÷WÄ_R`` R_`@Å UawÇ`	TaæV[`	UÄ_R`` R`@_ aëÉÇTaÀV[êUÄpÑıGfÿÊÔ}?ëFU≠∏y>(ˇçLv’’` `@QÖÅR¢_ÄT`@Qc©úª`‡` ÇêÅR`$ÇÖêR`DÄÉáêRÇRÉí```†ëÉêa˝`dÇaúV[QíZÒ=aŒW=êgˇˇˇˇˇˇˇˇÇa∫W`@Qëa0`Ç`` ÑaúV[ÇR=_` Ñ>[êÅagW[PaRW`ˇ_\_] [c!‹ª`·_R`R`$R`D_˝[ÄëPQÄëÇa}W[PPÉaCV[êëP` ÇëÇíañW[PPÉÄauV[ÅíPê` ëÅa ÛW` QÄêÅa ÛWÉÄaçV[cNH{q`‡_R`A`R`$_˝[``êa:V[c:çáÌ`·_R`R`$_˝[4a ÛW_6`a ÛW` `@Qa,ÅRÛ[4a ÛW_6`a ÛW`@Q`TÄÇRÅ` Å`_R` _ í_[ÅÅaäWPPaBíPÇaúV[`@Qê`TÄÉRÇ` Å`_R` _ í_[ÅÅaqWPPaÖíPÉaúV[ÑTÉR`îÖîáîP` êìía\V[ÑT```†ÉR`îÖîÜîP` êìía-V[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW_R`` R` `@_ T`@QêÅRÛ[4a ÛW` 6`a ÛW`5```†ÅëêÇêa ÛW` ë_R`ÇR`@_ TÅRÛ[`@Å`@ÇRÇQÄëR` ``Éìê_[ÅÅa}WPPP` ÅÉëR` ÄÉQíÉÅRíê_[ÅÅagWPPPêV[ÇQÑR` ìÑìêíë`aZV[ÇQ```†ÖR` îÖîêíë`a9V[ê`ÄëÅêÅgˇˇˇˇˇˇˇˇÇa∫W`@RV[ëêÇëÇaﬂWV[ëêÇÄíaﬂWV[_T`@Qcp†Ç1`‡ÅR0`ÇRê` êÇê`$êÇê```†Z˙êÅa	aW_ëa	/W[P`	TÄÇa	)Wa	&ëaæV[êV[PP_êV[êP` Å=` a	YW[Åa	J` ìÉaúV[Åa ÛWQ_a	V[=ëPa	=V[`@Q=_Ç>=ê˝[ÄTÇa	ÅW_R` _ ê_êV[cNH{q`‡_R`2`R`$_˝jÑíx∏+
+»èŒÙ A%s¸MΩÔnQ0(‡
+files/sulam-split-0.1.0.runtime.bin
+2453
+`ÄÄ`@R`6a W_Ä˝[_5`‡êÅc
+d:aËWPÄc!Â‚ƒa¨WÄc(v6daWÄc8`8_aËWÄcQœ¯ŸaWÄcn“$a”WÄcn~;+aWÄc¶ò‚a˛WÄcÃ˝˝a·WÄc”ÕRºa≈WÄcﬂ‡GaâWÄc‰¸kmawWÄcÁ˙ü}aZWÄcÎr»ÿa8WÄc˚˛:≤a ˜Wc¸Tja ÃW_Ä˝[4a ÛW_6`a ÛW_T`@Q```†êëÅR` êÛ[_Ä˝[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW_R`` R` `ˇ`@_ T`@QêÅRÛ[4a ÛW_6`a ÛW` aRaÿV[`@QêÅRÛ[4a ÛW_6`a ÛW` `	T`@QêÅRÛ[4a ÛW_6`a ÛW`ˇ_\azW``ˇ_\_]a£aÿV[ÄalW_`T_[ÅÅaÛWPP_ê`T_[ÅÅa"Wóy:¡4>ÄZ/ê_®$ú,•å˘˛ÙU‘˙~¡<ÂÉ!`@Üaa˜ààaÀV[ÄíaÇ`	TaÀV[`	UaæV[ÇQëÇR` ÇR°`ˇ_\_] [a-Å`a	lV[êTê`ÄÜêÜÇaﬂWa'êìÑa’Wê`ëúû€pËÉ@é[î∆6ˆ:2ì Fîªhëœ=ìÛ` a∆àaÇÜ`a	lV[àÄ`†ëTê`îÖ_R`ÑR`@_ aßÉÇTaÀV[êUÖ_R`
+ÑR`@_ aøÉÇTaÀV[êUaÀV[ó`@QêÅR¢[aøV[ìP`êaœV[cNH{q`‡_R``R`$_˝[a˛Å`a	lV[êTê`ÄÖêÖÇaﬂWa'êíÉabWê`ëúû€pËÉ@é[î∆6ˆ:2ì Fîªhëœ=ìÛ` aSáaÇÜ`a	lV[ñ`@QêÅR¢[aØV[íP`êa\V[bYè…`‚_R`_˝[cUä`·_R`_˝[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW_R`` R` `@_ T`@QêÅRÛ[4a ÛW_6`a ÛW` `@Qa'ÅRÛ[4a ÛW_6`a ÛW` `T`@QêÅRÛ[4a ÛW_6`a ÛW` `@QÅÅRÛ[4a ÛW_6`a ÛW`@Q`TÄÇRÅ` Å`_R` _ í_[ÅÅa±WPPaVíPÇaúV[`@Qê`TÄÉRÇ` Å`_R` _ í_[ÅÅaòWPPaÖíPÉaúV[aî`@QíÉíÉa!V[êÛ[ÑTÉR`îÖîáîP` êìíapV[ÑT```†ÉR`îÖîÜîP` êìíaAV[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW_R`
+` R` `@_ T`@QêÅRÛ[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW`ˇ_\azW``ˇ_\_]Ä_R`` R`@_ TêÅa÷WÄ_R`` R_`@Å UawÇ`	TaæV[`	UÄ_R`` R`@_ aëÉÇTaÀV[êUÄpÑıGfÿÊÔ}?ëFU≠∏y>(ˇçLv’’` `@QÖÅR¢_ÄT`@Qc©úª`‡` ÇêÅR`$ÇÖêR`DÄÉáêRÇRÉí```†ëÉêa˝`dÇaúV[QíZÒ=aŒW=êgˇˇˇˇˇˇˇˇÇa∫W`@Qëa0`Ç`` ÑaúV[ÇR=_` Ñ>[êÅagW[PaRW`ˇ_\_] [c!‹ª`·_R`R`$R`D_˝[ÄëPQÄëÇa}W[PPÉaCV[êëP` ÇëÇíañW[PPÉÄauV[ÅíPê` ëÅa ÛW` QÄêÅa ÛWÉÄaçV[cNH{q`‡_R`A`R`$_˝[``êa:V[c:çáÌ`·_R`R`$_˝[4a ÛW_6`a ÛW` `@Qa,ÅRÛ[4a ÛW_6`a ÛW`@Q`TÄÇRÅ` Å`_R` _ í_[ÅÅaäWPPaBíPÇaúV[`@Qê`TÄÉRÇ` Å`_R` _ í_[ÅÅaqWPPaÖíPÉaúV[ÑTÉR`îÖîáîP` êìía\V[ÑT```†ÉR`îÖîÜîP` êìía-V[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW_R`` R` `@_ T`@QêÅRÛ[4a ÛW` 6`a ÛW`5```†ÅëêÇêa ÛW` ë_R`ÇR`@_ TÅRÛ[`@Å`@ÇRÇQÄëR` ``Éìê_[ÅÅa}WPPP` ÅÉëR` ÄÉQíÉÅRíê_[ÅÅagWPPPêV[ÇQÑR` ìÑìêíë`aZV[ÇQ```†ÖR` îÖîêíë`a9V[ê`ÄëÅêÅgˇˇˇˇˇˇˇˇÇa∫W`@RV[ëêÇëÇaﬂWV[ëêÇÄíaﬂWV[_T`@Qcp†Ç1`‡ÅR0`ÇRê` êÇê`$êÇê```†Z˙êÅa	aW_ëa	/W[P`	TÄÇa	)Wa	&ëaæV[êV[PP_êV[êP` Å=` a	YW[Åa	J` ìÉaúV[Åa ÛWQ_a	V[=ëPa	=V[`@Q=_Ç>=ê˝[ÄTÇa	ÅW_R` _ ê_êV[cNH{q`‡_R`2`R`$_˝
+files/sulam-split-factory-0.1.0.initcode.bin
+5336
+`ÄÄ`@R4`WaæêÅa Ç9Û[_Ä˝˛`ÄÄ`@R`6a W_Ä˝[_5`‡êÅcb)tPaSWPcÕ™c∞a 2W_Ä˝[4aOWa @6aﬂV[ë`@óñìóïîïQóáâãÜÜÜÜççç` âôa eòãa V[`ÅãRa wêãa^V[âQê òa ÜêäaÄV[Ä;a/WP`@QñaúñáâñâàgˇˇˇˇˇˇˇˇâaWãöça øôåõa"ç9a V[ê_ıêÅaW`@QêÅR` í```†íÉíêÇêbÛê„‚—Ä†œhÛ7¡yúí\÷–C÷∆ ¥]ßylîc)êÖê£`@QêÅRÛ[`@Q=_Ç>=ê˝[cNH{q`‡_R`A`R`$_˝[c£Â`„_êÅR```†ëêë`R`$ê˝[_Ä˝[4aOWaúÅaÖaì` îan6aﬂV[ñéäúôúóíóñìñïîïõåa V[`ÅÑRÉa^V[ÅQê aÄV[`@Q```†êëÅRÛ[ëÅ`ÑaOWÇ5ëgˇˇˇˇˇˇˇˇÉaOW` ÄÖîÑ`aOWV[ê`†`ÉaOW`5```†ÅÅaOWë`$5gˇˇˇˇˇˇˇˇÅaOWÅaë`aÆV[íêíë`D5gˇˇˇˇˇˇˇˇÅaOWÅaBë`aÆV[íêíë`d5gˇˇˇˇˇˇˇˇÅaOWÅaeë`aÆV[íêíë`Ñ5êgˇˇˇˇˇˇˇˇÇaOWaàë`aÆV[êëV[ë` êÇÅRëê_ê[ÄÇa¶WPPPêV[ëíêëêÉ5ê```†ÇÇaOW```†êëÅR` êÅìë`êaôV[ÅÉRêë```˚ÉaOW` í`ÄíÑÉ7êV[óïìêîa1a?ìa[õôïaMò`Ä`†åR`†` çR`†åëaåV[ëâÉ`@ãRa‹V[ëÜÉ``àRaåV[í`ÄÅÖëRa‹V[êV[ê`ÄëÅêÅgˇˇˇˇˇˇˇˇÇaW`@RV[`@Qêëa€aúaò` ÇÖa^V[ÄÑR` Ñêa"Ç9` Ä`@QîÖìÇÖóQÄëâ^ÑêÇÇ_ÅRÅQìÑíê^_ÅR`ÅÉRÇa^V[Qê ê`@Që` Éë`ˇ`¯ÉR0```!ÖR`5ÑR`UÉR`UÇRa`uÉa^V[êQê ```†êV˛`Ä`@R4aÄWaúÄ8Äa ÅaÑV[íÉ9Å`†ÇÇaÄWa 1Ça©V[` ÉQêíê```@ÅaÄWÇa SëÉa‘V[`@ÇQêëê```@ÅaÄWÉa uëÉa4V[``ÇQêëê```@ÅaÄWÑa óëÉa‘V[`ÄÇQêîê```@ÅaÄWa ∑ía4V[```†ÖîêíêÖaqW;acWÄQÇQaTWÉQÉQaTWÄQaEW` a ˘ÇQÜQêaáV[a6W_ÄT```†ÜÅUíÉ[ÇQÖa0W```†a-ÜÖa®V[Qa9ÜÜa®V[QÅa!W0ÇÄaW[aWÄaÚWa'Åa‡WÅ_R`` R`@_ TaÕWëÅ_Q` a|_9_Qê_R`@`ïa≈ï_R`` RÄÇ_ UÉ_R`` RÅ_ á`ˇÇTêUÅQêÅRÜ` ÇR¢aæááa®V[QêaáV[îìaV[Pc>ëÖy`‡_R`R`$_˝[c“ºE{`‡_R`R`$_˝[Pc
+Jﬂ`‡_R`R`$_˝[Pcbñﬂ/`·_R`R`$_˝[PàÇaJV[c“{DC`‡_R`_˝[îëìPëÑì_î[ÉQÜaıW```†aUáÜa®V[Qaaááa®V[QÅa!W0ÇÄaÏW[aWÄaÚWa'Åa‡WÅ_R`` R`@_ TaÕWëÅ_Q` a|_9_Qê_R`@`ïa‰ï_R`` RÄÇ_ UÉ_R`` RÅ_ `ˇÅTêUÅQêÅR_` ÇR¢aæààa®V[ïîa:V[PâÇarV[Üêa,Ça#Wa'Åa‡WP`UÄQê```@ÇamWh        ÇamW` ê`TÉ`UÄÑaW[P`_R` _ _[ÉÅaÍWPPÇQíëPP```@ÇamWh        ÇamW` ê`TÉ`UÄÑaŒW[P`_R` _ _[ÉÅa∫WÑQÜêÜ```@ÇamWh        ÇamW` ê`TÉ`UÄÑaûW[P`_R` _ _[ÉÅaÅWÑQÖ```@ÇamWh        ÇamW` ê`TÉ`UÄÑaQW[Pê`_R` _ ë_[ÇÅa=W`@Qa	ïêÅaÁÇ9Û[`ê` ÉQìíÅÜUa'V[agê`_RÑÑ_ ëÇëa–V[ÉaV[cNH{q`‡_R`A`R`$_˝[ÇQ```†ÅÉU` êíë`aﬂV[a¥ê`_RÑÑ_ ëÇëa–V[Ña”V[`ê` ÑQîìÅÑUaóV[a‰ê`_RÑÑ_ ëÇëa–V[ÖaãV[ÇQ```†ÅÉU` êíë`aLV[aê`_RÑÑ_ ëÇëa–V[Üa@V[Pc}Ênﬂ`·_R`R`$_˝[cU1¥ï`‡_R`_˝[c;*œS`·_R`_˝[cÏgG`„_R`_˝[b9Sô`È_R`_˝[c≠ëı`‡_R`_˝[_Ä˝[`@Qëê``Ç```@ÅÉÇamW`@RV[Qê```†ÇÇaÄWV[```@ÅamW`` êV[êÄ`ÉaÄWÅQaÛaÓÇaΩV[aÑV[í` ÄÖÑÅRí`ÇíÉaÄW` ê[ÇÇaWPPPêV[` Äëa)Ña©V[ÅRëêaV[êÄ`ÉaÄWÅQaNaÓÇaΩV[í` ÄÖÑÅRí`ÇíÉaÄW` ê[ÇÇawWPPPêV[ÅQÅR` ëÇëajV[ëêÇÄíaîWV[cNH{q`‡_R``R`$_˝[ÄQÇaºW` ë`êV[cNH{q`‡_R`2`R`$_˝[ÅÅa€WPPV[_ÅU`a–V˛`ÄÄ`@R`6a W_Ä˝[_5`‡êÅc
+d:aËWPÄc!Â‚ƒa¨WÄc(v6daWÄc8`8_aËWÄcQœ¯ŸaWÄcn“$a”WÄcn~;+aWÄc¶ò‚a˛WÄcÃ˝˝a·WÄc”ÕRºa≈WÄcﬂ‡GaâWÄc‰¸kmawWÄcÁ˙ü}aZWÄcÎr»ÿa8WÄc˚˛:≤a ˜Wc¸Tja ÃW_Ä˝[4a ÛW_6`a ÛW_T`@Q```†êëÅR` êÛ[_Ä˝[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW_R`` R` `ˇ`@_ T`@QêÅRÛ[4a ÛW_6`a ÛW` aRaÿV[`@QêÅRÛ[4a ÛW_6`a ÛW` `	T`@QêÅRÛ[4a ÛW_6`a ÛW`ˇ_\azW``ˇ_\_]a£aÿV[ÄalW_`T_[ÅÅaÛWPP_ê`T_[ÅÅa"Wóy:¡4>ÄZ/ê_®$ú,•å˘˛ÙU‘˙~¡<ÂÉ!`@Üaa˜ààaÀV[ÄíaÇ`	TaÀV[`	UaæV[ÇQëÇR` ÇR°`ˇ_\_] [a-Å`a	lV[êTê`ÄÜêÜÇaﬂWa'êìÑa’Wê`ëúû€pËÉ@é[î∆6ˆ:2ì Fîªhëœ=ìÛ` a∆àaÇÜ`a	lV[àÄ`†ëTê`îÖ_R`ÑR`@_ aßÉÇTaÀV[êUÖ_R`
+ÑR`@_ aøÉÇTaÀV[êUaÀV[ó`@QêÅR¢[aøV[ìP`êaœV[cNH{q`‡_R``R`$_˝[a˛Å`a	lV[êTê`ÄÖêÖÇaﬂWa'êíÉabWê`ëúû€pËÉ@é[î∆6ˆ:2ì Fîªhëœ=ìÛ` aSáaÇÜ`a	lV[ñ`@QêÅR¢[aØV[íP`êa\V[bYè…`‚_R`_˝[cUä`·_R`_˝[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW_R`` R` `@_ T`@QêÅRÛ[4a ÛW_6`a ÛW` `@Qa'ÅRÛ[4a ÛW_6`a ÛW` `T`@QêÅRÛ[4a ÛW_6`a ÛW` `@QÅÅRÛ[4a ÛW_6`a ÛW`@Q`TÄÇRÅ` Å`_R` _ í_[ÅÅa±WPPaVíPÇaúV[`@Qê`TÄÉRÇ` Å`_R` _ í_[ÅÅaòWPPaÖíPÉaúV[aî`@QíÉíÉa!V[êÛ[ÑTÉR`îÖîáîP` êìíapV[ÑT```†ÉR`îÖîÜîP` êìíaAV[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW_R`
+` R` `@_ T`@QêÅRÛ[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW`ˇ_\azW``ˇ_\_]Ä_R`` R`@_ TêÅa÷WÄ_R`` R_`@Å UawÇ`	TaæV[`	UÄ_R`` R`@_ aëÉÇTaÀV[êUÄpÑıGfÿÊÔ}?ëFU≠∏y>(ˇçLv’’` `@QÖÅR¢_ÄT`@Qc©úª`‡` ÇêÅR`$ÇÖêR`DÄÉáêRÇRÉí```†ëÉêa˝`dÇaúV[QíZÒ=aŒW=êgˇˇˇˇˇˇˇˇÇa∫W`@Qëa0`Ç`` ÑaúV[ÇR=_` Ñ>[êÅagW[PaRW`ˇ_\_] [c!‹ª`·_R`R`$R`D_˝[ÄëPQÄëÇa}W[PPÉaCV[êëP` ÇëÇíañW[PPÉÄauV[ÅíPê` ëÅa ÛW` QÄêÅa ÛWÉÄaçV[cNH{q`‡_R`A`R`$_˝[``êa:V[c:çáÌ`·_R`R`$_˝[4a ÛW_6`a ÛW` `@Qa,ÅRÛ[4a ÛW_6`a ÛW`@Q`TÄÇRÅ` Å`_R` _ í_[ÅÅaäWPPaBíPÇaúV[`@Qê`TÄÉRÇ` Å`_R` _ í_[ÅÅaqWPPaÖíPÉaúV[ÑTÉR`îÖîáîP` êìía\V[ÑT```†ÉR`îÖîÜîP` êìía-V[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW_R`` R` `@_ T`@QêÅRÛ[4a ÛW` 6`a ÛW`5```†ÅëêÇêa ÛW` ë_R`ÇR`@_ TÅRÛ[`@Å`@ÇRÇQÄëR` ``Éìê_[ÅÅa}WPPP` ÅÉëR` ÄÉQíÉÅRíê_[ÅÅagWPPPêV[ÇQÑR` ìÑìêíë`aZV[ÇQ```†ÖR` îÖîêíë`a9V[ê`ÄëÅêÅgˇˇˇˇˇˇˇˇÇa∫W`@RV[ëêÇëÇaﬂWV[ëêÇÄíaﬂWV[_T`@Qcp†Ç1`‡ÅR0`ÇRê` êÇê`$êÇê```†Z˙êÅa	aW_ëa	/W[P`	TÄÇa	)Wa	&ëaæV[êV[PP_êV[êP` Å=` a	YW[Åa	J` ìÉaúV[Åa ÛWQ_a	V[=ëPa	=V[`@Q=_Ç>=ê˝[ÄTÇa	ÅW_R` _ ê_êV[cNH{q`‡_R`2`R`$_˝jÑíx∏+
+»èŒÙ A%s¸MΩÔnQ0(‡
+files/sulam-split-factory-0.1.0.runtime.bin
+5310
+`ÄÄ`@R`6a W_Ä˝[_5`‡êÅcb)tPaSWPcÕ™c∞a 2W_Ä˝[4aOWa @6aﬂV[ë`@óñìóïîïQóáâãÜÜÜÜççç` âôa eòãa V[`ÅãRa wêãa^V[âQê òa ÜêäaÄV[Ä;a/WP`@QñaúñáâñâàgˇˇˇˇˇˇˇˇâaWãöça øôåõa"ç9a V[ê_ıêÅaW`@QêÅR` í```†íÉíêÇêbÛê„‚—Ä†œhÛ7¡yúí\÷–C÷∆ ¥]ßylîc)êÖê£`@QêÅRÛ[`@Q=_Ç>=ê˝[cNH{q`‡_R`A`R`$_˝[c£Â`„_êÅR```†ëêë`R`$ê˝[_Ä˝[4aOWaúÅaÖaì` îan6aﬂV[ñéäúôúóíóñìñïîïõåa V[`ÅÑRÉa^V[ÅQê aÄV[`@Q```†êëÅRÛ[ëÅ`ÑaOWÇ5ëgˇˇˇˇˇˇˇˇÉaOW` ÄÖîÑ`aOWV[ê`†`ÉaOW`5```†ÅÅaOWë`$5gˇˇˇˇˇˇˇˇÅaOWÅaë`aÆV[íêíë`D5gˇˇˇˇˇˇˇˇÅaOWÅaBë`aÆV[íêíë`d5gˇˇˇˇˇˇˇˇÅaOWÅaeë`aÆV[íêíë`Ñ5êgˇˇˇˇˇˇˇˇÇaOWaàë`aÆV[êëV[ë` êÇÅRëê_ê[ÄÇa¶WPPPêV[ëíêëêÉ5ê```†ÇÇaOW```†êëÅR` êÅìë`êaôV[ÅÉRêë```˚ÉaOW` í`ÄíÑÉ7êV[óïìêîa1a?ìa[õôïaMò`Ä`†åR`†` çR`†åëaåV[ëâÉ`@ãRa‹V[ëÜÉ``àRaåV[í`ÄÅÖëRa‹V[êV[ê`ÄëÅêÅgˇˇˇˇˇˇˇˇÇaW`@RV[`@Qêëa€aúaò` ÇÖa^V[ÄÑR` Ñêa"Ç9` Ä`@QîÖìÇÖóQÄëâ^ÑêÇÇ_ÅRÅQìÑíê^_ÅR`ÅÉRÇa^V[Qê ê`@Që` Éë`ˇ`¯ÉR0```!ÖR`5ÑR`UÉR`UÇRa`uÉa^V[êQê ```†êV˛`Ä`@R4aÄWaúÄ8Äa ÅaÑV[íÉ9Å`†ÇÇaÄWa 1Ça©V[` ÉQêíê```@ÅaÄWÇa SëÉa‘V[`@ÇQêëê```@ÅaÄWÉa uëÉa4V[``ÇQêëê```@ÅaÄWÑa óëÉa‘V[`ÄÇQêîê```@ÅaÄWa ∑ía4V[```†ÖîêíêÖaqW;acWÄQÇQaTWÉQÉQaTWÄQaEW` a ˘ÇQÜQêaáV[a6W_ÄT```†ÜÅUíÉ[ÇQÖa0W```†a-ÜÖa®V[Qa9ÜÜa®V[QÅa!W0ÇÄaW[aWÄaÚWa'Åa‡WÅ_R`` R`@_ TaÕWëÅ_Q` a|_9_Qê_R`@`ïa≈ï_R`` RÄÇ_ UÉ_R`` RÅ_ á`ˇÇTêUÅQêÅRÜ` ÇR¢aæááa®V[QêaáV[îìaV[Pc>ëÖy`‡_R`R`$_˝[c“ºE{`‡_R`R`$_˝[Pc
+Jﬂ`‡_R`R`$_˝[Pcbñﬂ/`·_R`R`$_˝[PàÇaJV[c“{DC`‡_R`_˝[îëìPëÑì_î[ÉQÜaıW```†aUáÜa®V[Qaaááa®V[QÅa!W0ÇÄaÏW[aWÄaÚWa'Åa‡WÅ_R`` R`@_ TaÕWëÅ_Q` a|_9_Qê_R`@`ïa‰ï_R`` RÄÇ_ UÉ_R`` RÅ_ `ˇÅTêUÅQêÅR_` ÇR¢aæààa®V[ïîa:V[PâÇarV[Üêa,Ça#Wa'Åa‡WP`UÄQê```@ÇamWh        ÇamW` ê`TÉ`UÄÑaW[P`_R` _ _[ÉÅaÍWPPÇQíëPP```@ÇamWh        ÇamW` ê`TÉ`UÄÑaŒW[P`_R` _ _[ÉÅa∫WÑQÜêÜ```@ÇamWh        ÇamW` ê`TÉ`UÄÑaûW[P`_R` _ _[ÉÅaÅWÑQÖ```@ÇamWh        ÇamW` ê`TÉ`UÄÑaQW[Pê`_R` _ ë_[ÇÅa=W`@Qa	ïêÅaÁÇ9Û[`ê` ÉQìíÅÜUa'V[agê`_RÑÑ_ ëÇëa–V[ÉaV[cNH{q`‡_R`A`R`$_˝[ÇQ```†ÅÉU` êíë`aﬂV[a¥ê`_RÑÑ_ ëÇëa–V[Ña”V[`ê` ÑQîìÅÑUaóV[a‰ê`_RÑÑ_ ëÇëa–V[ÖaãV[ÇQ```†ÅÉU` êíë`aLV[aê`_RÑÑ_ ëÇëa–V[Üa@V[Pc}Ênﬂ`·_R`R`$_˝[cU1¥ï`‡_R`_˝[c;*œS`·_R`_˝[cÏgG`„_R`_˝[b9Sô`È_R`_˝[c≠ëı`‡_R`_˝[_Ä˝[`@Qëê``Ç```@ÅÉÇamW`@RV[Qê```†ÇÇaÄWV[```@ÅamW`` êV[êÄ`ÉaÄWÅQaÛaÓÇaΩV[aÑV[í` ÄÖÑÅRí`ÇíÉaÄW` ê[ÇÇaWPPPêV[` Äëa)Ña©V[ÅRëêaV[êÄ`ÉaÄWÅQaNaÓÇaΩV[í` ÄÖÑÅRí`ÇíÉaÄW` ê[ÇÇawWPPPêV[ÅQÅR` ëÇëajV[ëêÇÄíaîWV[cNH{q`‡_R``R`$_˝[ÄQÇaºW` ë`êV[cNH{q`‡_R`2`R`$_˝[ÅÅa€WPPV[_ÅU`a–V˛`ÄÄ`@R`6a W_Ä˝[_5`‡êÅc
+d:aËWPÄc!Â‚ƒa¨WÄc(v6daWÄc8`8_aËWÄcQœ¯ŸaWÄcn“$a”WÄcn~;+aWÄc¶ò‚a˛WÄcÃ˝˝a·WÄc”ÕRºa≈WÄcﬂ‡GaâWÄc‰¸kmawWÄcÁ˙ü}aZWÄcÎr»ÿa8WÄc˚˛:≤a ˜Wc¸Tja ÃW_Ä˝[4a ÛW_6`a ÛW_T`@Q```†êëÅR` êÛ[_Ä˝[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW_R`` R` `ˇ`@_ T`@QêÅRÛ[4a ÛW_6`a ÛW` aRaÿV[`@QêÅRÛ[4a ÛW_6`a ÛW` `	T`@QêÅRÛ[4a ÛW_6`a ÛW`ˇ_\azW``ˇ_\_]a£aÿV[ÄalW_`T_[ÅÅaÛWPP_ê`T_[ÅÅa"Wóy:¡4>ÄZ/ê_®$ú,•å˘˛ÙU‘˙~¡<ÂÉ!`@Üaa˜ààaÀV[ÄíaÇ`	TaÀV[`	UaæV[ÇQëÇR` ÇR°`ˇ_\_] [a-Å`a	lV[êTê`ÄÜêÜÇaﬂWa'êìÑa’Wê`ëúû€pËÉ@é[î∆6ˆ:2ì Fîªhëœ=ìÛ` a∆àaÇÜ`a	lV[àÄ`†ëTê`îÖ_R`ÑR`@_ aßÉÇTaÀV[êUÖ_R`
+ÑR`@_ aøÉÇTaÀV[êUaÀV[ó`@QêÅR¢[aøV[ìP`êaœV[cNH{q`‡_R``R`$_˝[a˛Å`a	lV[êTê`ÄÖêÖÇaﬂWa'êíÉabWê`ëúû€pËÉ@é[î∆6ˆ:2ì Fîªhëœ=ìÛ` aSáaÇÜ`a	lV[ñ`@QêÅR¢[aØV[íP`êa\V[bYè…`‚_R`_˝[cUä`·_R`_˝[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW_R`` R` `@_ T`@QêÅRÛ[4a ÛW_6`a ÛW` `@Qa'ÅRÛ[4a ÛW_6`a ÛW` `T`@QêÅRÛ[4a ÛW_6`a ÛW` `@QÅÅRÛ[4a ÛW_6`a ÛW`@Q`TÄÇRÅ` Å`_R` _ í_[ÅÅa±WPPaVíPÇaúV[`@Qê`TÄÉRÇ` Å`_R` _ í_[ÅÅaòWPPaÖíPÉaúV[aî`@QíÉíÉa!V[êÛ[ÑTÉR`îÖîáîP` êìíapV[ÑT```†ÉR`îÖîÜîP` êìíaAV[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW_R`
+` R` `@_ T`@QêÅRÛ[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW`ˇ_\azW``ˇ_\_]Ä_R`` R`@_ TêÅa÷WÄ_R`` R_`@Å UawÇ`	TaæV[`	UÄ_R`` R`@_ aëÉÇTaÀV[êUÄpÑıGfÿÊÔ}?ëFU≠∏y>(ˇçLv’’` `@QÖÅR¢_ÄT`@Qc©úª`‡` ÇêÅR`$ÇÖêR`DÄÉáêRÇRÉí```†ëÉêa˝`dÇaúV[QíZÒ=aŒW=êgˇˇˇˇˇˇˇˇÇa∫W`@Qëa0`Ç`` ÑaúV[ÇR=_` Ñ>[êÅagW[PaRW`ˇ_\_] [c!‹ª`·_R`R`$R`D_˝[ÄëPQÄëÇa}W[PPÉaCV[êëP` ÇëÇíañW[PPÉÄauV[ÅíPê` ëÅa ÛW` QÄêÅa ÛWÉÄaçV[cNH{q`‡_R`A`R`$_˝[``êa:V[c:çáÌ`·_R`R`$_˝[4a ÛW_6`a ÛW` `@Qa,ÅRÛ[4a ÛW_6`a ÛW`@Q`TÄÇRÅ` Å`_R` _ í_[ÅÅaäWPPaBíPÇaúV[`@Qê`TÄÉRÇ` Å`_R` _ í_[ÅÅaqWPPaÖíPÉaúV[ÑTÉR`îÖîáîP` êìía\V[ÑT```†ÉR`îÖîÜîP` êìía-V[4a ÛW` 6`a ÛW`5```†ÅêÅêa ÛW_R`` R` `@_ T`@QêÅRÛ[4a ÛW` 6`a ÛW`5```†ÅëêÇêa ÛW` ë_R`ÇR`@_ TÅRÛ[`@Å`@ÇRÇQÄëR` ``Éìê_[ÅÅa}WPPP` ÅÉëR` ÄÉQíÉÅRíê_[ÅÅagWPPPêV[ÇQÑR` ìÑìêíë`aZV[ÇQ```†ÖR` îÖîêíë`a9V[ê`ÄëÅêÅgˇˇˇˇˇˇˇˇÇa∫W`@RV[ëêÇëÇaﬂWV[ëêÇÄíaﬂWV[_T`@Qcp†Ç1`‡ÅR0`ÇRê` êÇê`$êÇê```†Z˙êÅa	aW_ëa	/W[P`	TÄÇa	)Wa	&ëaæV[êV[PP_êV[êP` Å=` a	YW[Åa	J` ìÉaúV[Åa ÛWQ_a	V[=ëPa	=V[`@Q=_Ç>=ê˝[ÄTÇa	ÅW_R` _ ê_êV[cNH{q`‡_R`2`R`$_˝jÑíx∏+
+»èŒÙ A%s¸MΩÔnQ0(‡
+files/verify.md
+984
+# Â¶Ç‰ΩïÊ†∏È™åÊ≠§ËÆ∞ÂΩïÂåÖ
+
+1. ÈÄê‰∏™Êñá‰ª∂ËÆ°ÁÆó sha256,‰∏é `manifest.json` ‰∏≠ `files` ÂêÑË°åÁöÑ `sha256` ÊØîÂØπ;
+2. `entries/` ‰∏ãÊØè‰∏™Êñá‰ª∂ÁöÑ sha256 Âç≥ÂÖ∂Êñá‰ª∂Âêç(ÂéªÊéâ `.zk1`),‰πüÂç≥ `entries` Ë°®‰∏≠ÂØπÂ∫îÁöÑ‰∏ÄË°å;
+3. ÊØè‰∏™Êù°ÁõÆÊåâÂÖ∂ `spec` ÊâÄÊåáÁöÑËßÑÂàô(zikaron/1 Êàñ zikaron/2)Ê†∏È™å;
+4. Ê∏ÖÂçï‰πãÂ§ñ‰∏çÂ∫îÊúâ‰ªª‰ΩïÊñá‰ª∂„ÄÇ
+
+Êú¨ËÆ∞ÂΩïÂåÖ:Êù°ÁõÆ 19 ‰∏™ ¬∑ Êñá‰ª∂ 9 ‰∏™„ÄÇ
+
+ÂØºÂá∫Êó∂Â∑≤Êåâ zikaron.kit/2 ¬ß4.4 Ëá™È™å,KIT_OK ÂêéÊâçÂÜôÂÖ•Á£ÅÁõò„ÄÇ
+
+# How to verify this kit
+
+1. Compute each file's sha256 and compare it with the `sha256` of its row under `files` in `manifest.json`;
+2. Each file under `entries/` is named by its own sha256 (less `.zk1`), which is also its row in the `entries` table;
+3. Judge each entry by the law its `spec` names (zikaron/1 or zikaron/2);
+4. There should be no file outside the manifest.
+
+This kit: 19 entries ¬∑ 9 files.
+
+Before it was written, the kit verified itself under zikaron.kit/2 ¬ß4.4, and it was written only on KIT_OK.
+
