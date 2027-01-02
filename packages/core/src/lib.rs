@@ -35,9 +35,9 @@ pub const CONTROL_CONFIG: &str = "/etc/sulam/control/control.json";
 /// Networks a Sulam service can run on (PROPOSAL G4, docs/design/installer.md, "Setup flow").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Network {
-    /// Test network; the default until the operator switches.
+    /// Test network.
     Sepolia,
-    /// Base: the default live network (docs/design/chains.md).
+    /// Base: the default network (docs/design/chains.md).
     Base,
     OpMainnet,
     EthereumMainnet,
