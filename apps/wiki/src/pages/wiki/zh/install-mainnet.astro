@@ -7,7 +7,7 @@ import { RELEASE } from '../../../lib/release';
 <WikiLayout
   lang="zh"
   slug="install-mainnet"
-  description="哪些已就绪、哪些还缺，以及第一个主网版本发布前可以准备什么"
+  description="哪些已就绪、哪些还缺，以及在主网上销售前可以准备什么"
   toc={[
     { id: 'missing', label: '还缺什么' },
     { id: 'chain', label: '选择链和代币' },
@@ -17,7 +17,7 @@ import { RELEASE } from '../../../lib/release';
 >
   <h1>在主网上安装</h1>
   <div class="call">
-    <p><strong>目前还不能用。</strong> Sulam 还没有用于 Base、OP Mainnet 或以太坊主网的版本。第一个将是 {RELEASE.mainnetFrom}。在那之前，请不要用 Sulam 正式销售：在这些网络上，安装程序会停在第 1 步，因为还没有可供核对的主网发布记录。不要绕过这项检查。想现在试用，<a href={pageHref('zh', 'install')}>请看 Sepolia 指南</a>。</p>
+    <p><strong>还没有开放。</strong> Sulam {RELEASE.mainnetFrom} 是第一个用于主网的版本，已经发布，但还没有在 Base 上试用过。请先不要用它开店。想现在试用 Sulam，<a href={pageHref('zh', 'install')}>请看 Sepolia 指南</a>。</p>
   </div>
 
   <h2 id="missing">还缺什么</h2>
@@ -32,7 +32,7 @@ import { RELEASE } from '../../../lib/release';
       <tbody>
         <tr>
           <td>主网版本，并记录在以太坊主网的 <b class="zk">Zikaron</b> 中</td>
-          <td data-label="状态">尚未制作</td>
+          <td data-label="状态">已发布：{RELEASE.mainnetFrom}</td>
         </tr>
         <tr>
           <td>Base、OP Mainnet 和以太坊主网上的分账工厂</td>
