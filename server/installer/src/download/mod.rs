@@ -186,13 +186,15 @@ fn check_record(
         Lookup::Refused(why) => Err(format!(
             "the release record does not hold: {why}. {nothing}"
         )),
-        Lookup::NotRecorded(why) if network == sulam_core::Network::Sepolia => {
+        Lookup::NotRecorded(why) | Lookup::ChainUnread(why)
+            if network == sulam_core::Network::Sepolia =>
+        {
             sulam_core::outln!(
                 "  Note: {why}; hashes were checked against the pins built into this installer only."
             );
             Ok(Checked::PinsOnly)
         }
-        Lookup::NotRecorded(why) if ctx.record.skip => {
+        Lookup::NotRecorded(why) | Lookup::ChainUnread(why) if ctx.record.skip => {
             sulam_core::outln!(
                 "  Note: the release record was not checked (--no-record-check): {why}. Only the \
                  pins built into this installer were checked."
@@ -206,7 +208,31 @@ fn check_record(
              (docs/design/release.md). {nothing} To install with only the pins built into \
              this installer checked, run again with --no-record-check."
         )),
+        Lookup::ChainUnread(why) => Err(format!(
+            "{why}. {nothing}\n{}",
+            nodes_help(!ctx.config.release.rpc_urls.is_empty())
+        )),
     }
+}
+
+/// What to do when the nodes did not give the release record. `own`: the
+/// operator's `[release] rpc_urls` were read, not the built-in nodes.
+fn nodes_help(own: bool) -> String {
+    let first = if own {
+        "The nodes under [release] rpc_urls did not give the release record. Wait a few \
+         minutes and run again, or put other nodes there:"
+    } else {
+        "The installer reads the release record from two free public Ethereum mainnet nodes, \
+         which can refuse or time out. Wait a few minutes and run again. If it still fails, \
+         put your own nodes in the settings file and run again:"
+    };
+    format!(
+        "{first}\n\n  [release]\n  rpc_urls = [\"https://…\", \"https://…\"]\n\n\
+         Give two or more Ethereum mainnet nodes from different providers. They must allow \
+         eth_getLogs over thousands of blocks; free plans often do not.\n\
+         --no-record-check installs without this check: a withdrawn or changed release is then \
+         not noticed."
+    )
 }
 
 /// Step 1 with the given pins: Sulam's own programs from `--binaries`
@@ -910,6 +936,47 @@ mod tests {
             let saved = State::load(&root.path(paths::STATE)).unwrap().unwrap();
             assert_eq!(saved.record_unchecked, None);
         }
+    }
+
+    #[test]
+    fn nodes_that_do_not_give_the_record_stop_step_1_and_say_what_to_set() {
+        let t = TestDir::new("dl-unread");
+        let root = t.root();
+        let mut ctx = ctx_on(&root, Network::Base);
+        let p = file_pin(&t, "hysteria", b"h");
+        let unread = Says(Lookup::ChainUnread("the chain could not be read".into()));
+        let run =
+            |ctx: &mut Ctx| install_all(ctx, std::slice::from_ref(&p), &fetch::agent(), &unread);
+        let e = run(&mut ctx).unwrap_err();
+        assert!(
+            e.starts_with("the chain could not be read. Nothing was installed.\n"),
+            "{e}"
+        );
+        assert!(e.contains("two free public Ethereum mainnet nodes"), "{e}");
+        assert!(e.contains("[release]\n  rpc_urls = ["), "{e}");
+        assert!(e.contains("--no-record-check"), "{e}");
+        assert!(!root.path("/opt/sulam/bin/hysteria").exists());
+
+        // With the operator's own nodes: it says so and repeats no address.
+        ctx.config.release.rpc_urls = vec![
+            "https://a.example/secret".into(),
+            "https://b.example/secret".into(),
+        ];
+        let e = run(&mut ctx).unwrap_err();
+        assert!(
+            e.contains("The nodes under [release] rpc_urls did not"),
+            "{e}"
+        );
+        assert!(!e.contains("secret"), "{e}");
+
+        // --no-record-check goes on with the pins only, and keeps why.
+        ctx.record.skip = true;
+        run(&mut ctx).unwrap();
+        assert!(root.path("/opt/sulam/bin/hysteria").exists());
+        assert_eq!(
+            ctx.state.record_unchecked.as_deref(),
+            Some("the chain could not be read")
+        );
     }
 
     #[test]

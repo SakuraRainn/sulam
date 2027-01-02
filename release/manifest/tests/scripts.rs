@@ -250,7 +250,7 @@ const KEY2: &str = "0x00000000000000000000000000000000000000cc";
 /// lower head at 30 000 000: record.rs `basis_json`, as the installer's
 /// test `a_recorded_release_is_read_from_the_wiki_and_two_nodes` spells it
 /// (toBlock 30 000 000 less HEAD_MARGIN 64).
-const INSTALLER_BASIS: &str = "{\"chains\":[{\"chainId\":1,\"fromBlock\":26087229,\"registries\":[\"0x36ea8a857a5fe813429d4d9947000c644a88809a\"],\"senders\":[\"0x00000000000000000000000000000000000000aa\"],\"toBlock\":29999936}]}";
+const INSTALLER_BASIS: &str = "{\"chains\":[{\"chainId\":1,\"fromBlock\":26688841,\"registries\":[\"0x36ea8a857a5fe813429d4d9947000c644a88809a\"],\"senders\":[\"0x00000000000000000000000000000000000000aa\"],\"toBlock\":29999936}]}";
 
 const SCAN_OK: &str = r#"{"ok":true,"singleSource":false,"fragment":{"anchors":[]}}"#;
 
