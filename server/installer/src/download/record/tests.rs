@@ -296,7 +296,6 @@ impl RecordEnv for Panics {
 #[test]
 fn with_no_root_pinned_nothing_is_read() {
     let w = world("rec-noroot");
-    let z = ZikaronRecord { env: Panics };
     assert_eq!(
         read_with(
             &Panics,
@@ -306,7 +305,8 @@ fn with_no_root_pinned_nothing_is_read() {
         Lookup::NotRecorded("Sulam's releases are not recorded in Zikaron yet".into())
     );
     for n in [Network::Base, Network::OpMainnet, Network::EthereumMainnet] {
-        let Lookup::NotRecorded(why) = z.read(&query(&w, n, None, &[])) else {
+        let q = query(&w, n, None, &[]);
+        let Lookup::NotRecorded(why) = read_with(&Panics, &q, trusting("", &[], MAINNET)) else {
             panic!("{n:?}")
         };
         assert!(why.starts_with("no release record yet"), "{why}");
@@ -331,7 +331,7 @@ fn the_roots_and_chains_are_the_designs() {
     }
     assert_eq!(
         (MAINNET.id, MAINNET.registry, MAINNET.from_block),
-        (1, "0x36ea8a857a5fe813429d4d9947000c644a88809a", 26_087_229)
+        (1, "0x36ea8a857a5fe813429d4d9947000c644a88809a", 26_688_841)
     );
     assert_eq!(
         (SEPOLIA.id, SEPOLIA.registry, SEPOLIA.from_block),
@@ -341,9 +341,11 @@ fn the_roots_and_chains_are_the_designs() {
             11_715_660
         )
     );
-    // No mainnet release identity exists yet: its root is empty, so no
-    // network but Sepolia installs without --no-record-check.
-    assert!(RELEASE_ROOT.is_empty() && RELEASE_KEYS.is_empty());
+    // The mainnet release root is pinned, lower case, its key history the
+    // root key alone, and it is not the test root.
+    assert_eq!(RELEASE_ROOT, "0x56e432add0c5dd38816c095ce4ef9e07ae5680d7");
+    assert_eq!(RELEASE_KEYS, &[RELEASE_ROOT]);
+    assert_ne!(RELEASE_ROOT, SEPOLIA_TEST_ROOT);
     // The Sepolia test root is pinned, lower case, its key history the root
     // key alone.
     assert_eq!(
@@ -373,13 +375,14 @@ fn a_recorded_release_is_read_from_the_wiki_and_two_nodes() {
     assert!(!r.lists("sulam-node", &"c".repeat(64)));
     assert_eq!(r.newer, None);
     assert_eq!(fake.verbs(), ["scan", "audit", "kit-verify", "kit-verify"]);
-    // The basis: mainnet's registry from its start block, the root, and the
+    // The basis: mainnet's registry from the release root's first
+    // transaction, the root, and the
     // lower head less the margin.
     assert_eq!(
         fake.basis.borrow().as_deref(),
         Some(
             format!(
-                "{{\"chains\":[{{\"chainId\":1,\"fromBlock\":26087229,\"registries\":[\"0x36ea8a857a5fe813429d4d9947000c644a88809a\"],\"senders\":[\"{ROOT}\"],\"toBlock\":{}}}]}}",
+                "{{\"chains\":[{{\"chainId\":1,\"fromBlock\":26688841,\"registries\":[\"0x36ea8a857a5fe813429d4d9947000c644a88809a\"],\"senders\":[\"{ROOT}\"],\"toBlock\":{}}}]}}",
                 30_000_000 - HEAD_MARGIN
             )
             .as_str()
@@ -520,7 +523,7 @@ fn broken_unproven_and_foreign_ledgers() {
     assert!(matches!(read(&fake, &q), Lookup::Refused(w) if w.contains("BROKEN_CHAIN")));
     let fake = Fake::new(recs.clone());
     *fake.labels.borrow_mut() = vec!["UNPROVEN"];
-    assert!(matches!(read(&fake, &q), Lookup::NotRecorded(w) if w.contains("UNPROVEN")));
+    assert!(matches!(read(&fake, &q), Lookup::ChainUnread(w) if w.contains("UNPROVEN")));
     // Another root's ledger, or none of the root's entries (zikaron answers
     // COMPLETE with 0 entries for a root the copy does not hold).
     let mut fake = Fake::new(recs.clone());
@@ -538,7 +541,7 @@ fn broken_unproven_and_foreign_ledgers() {
 }
 
 #[test]
-fn the_chain_not_read_is_not_recorded_and_names_no_node() {
+fn the_chain_not_read_is_said_apart_and_names_no_node() {
     let w = world("rec-chain");
     let (recs, _) = release_recs();
     let rpc = vec![
@@ -548,7 +551,7 @@ fn the_chain_not_read_is_not_recorded_and_names_no_node() {
     let q = query(&w, Network::Base, None, &rpc);
     let mut fake = Fake::new(recs.clone());
     fake.heads = vec![Err("could not connect".into())];
-    let Lookup::NotRecorded(why) = read(&fake, &q) else {
+    let Lookup::ChainUnread(why) = read(&fake, &q) else {
         panic!()
     };
     assert!(why.contains("node 1 of 2"), "{why}");
@@ -559,7 +562,7 @@ fn the_chain_not_read_is_not_recorded_and_names_no_node() {
         4,
         r#"{"ok":false,"reason":"E_ENDPOINTS_DISAGREE","token":"DISAGREE","detail":"https://a.example/secret"}"#.into(),
     );
-    let Lookup::NotRecorded(why) = read(&fake, &q) else {
+    let Lookup::ChainUnread(why) = read(&fake, &q) else {
         panic!()
     };
     assert!(
@@ -569,11 +572,11 @@ fn the_chain_not_read_is_not_recorded_and_names_no_node() {
     assert!(!why.contains("secret"), "{why}");
     let mut fake = Fake::new(recs.clone());
     fake.scan = (0, r#"{"ok":true,"singleSource":true}"#.into());
-    assert!(matches!(read(&fake, &q), Lookup::NotRecorded(w) if w.contains("only one node")));
-    // A head before the registry existed.
+    assert!(matches!(read(&fake, &q), Lookup::ChainUnread(w) if w.contains("only one node")));
+    // A head before the first block to read.
     let mut fake = Fake::new(recs);
     fake.heads = vec![Ok(100)];
-    assert!(matches!(read(&fake, &q), Lookup::NotRecorded(_)));
+    assert!(matches!(read(&fake, &q), Lookup::ChainUnread(_)));
     assert_eq!(fs::read_dir(&w.downloads).unwrap().count(), 0);
 }
 

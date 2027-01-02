@@ -129,7 +129,7 @@ The pins already check each download. The record adds: the files are the ones th
 - **Tool.** The `zikaron` command line is pinned in `release-pins.toml` like Eravon (static musl tarballs, checked against their pin before use), and runs with `ZIKARON_DATA` set to an empty folder that is removed afterwards. It is a new download on every role; the reason is AGENTS.md's rule to call a sibling's command line instead of reimplementing its checks.
 - **Constants** compiled in: the release root, chain id 1, the registry and its start block; a separate test root and the Sepolia registry, used only with `--network sepolia`.
 - **Ledger copy:** from the [site](site.md) path, or `--record <file>`. It has no pin: signatures and the chain prove it. On Sepolia only `--record <file>` is read, a kit of the test root: the site's copy is the mainnet root's ledger.
-- **Chain:** two Ethereum mainnet RPC nodes, Zikaron's built-in ones or `[release] rpc_urls`. They learn this server's IP and the root it looks up. Nothing reaches the authors.
+- **Chain:** two Ethereum mainnet RPC nodes, Zikaron's built-in ones or `[release] rpc_urls`. They learn this server's IP and the root it looks up. Nothing reaches the authors. The reading starts at the release root's first transaction (block 26688841), not at the registry's first block, because free nodes refuse long ranges. It must never start later: the audit would still say `COMPLETE` with an older entry left out. If the nodes do not answer, step 1 stops and says how to set others.
 
 Once per run, before any program is replaced: `zikaron scan` (a chain reading from both nodes, up to 64 blocks before the lower of their latest blocks), then `zikaron audit` of the copy against it, which must be `COMPLETE`; only the entries it lists as `anchored` count. Then `zikaron kit-verify` gives each record's content and `deleted`, and takes out the small files. The installer takes the manifest for its own version from the copy. An anchor sent less than 64 blocks (about 13 minutes) ago is not read yet: the answer names the last block read. The exact flags are confirmed in the Sepolia rehearsal.
 
@@ -162,7 +162,7 @@ One anchoring transaction on mainnet for all entries (about 13). Rough estimate,
 
 - Sepolia previews stay unpinned and unrecorded; `--binaries` stays Sepolia-only.
 - The whole flow is rehearsed first on Sepolia: a test-mode Zikaron identity, a release candidate tag, the same workflow, and an installer that accepts that test root only with `--network sepolia`.
-- A mainnet record is the authors' decision and costs real ETH. Until the first one, the default network stays `sepolia`; after it, `base`.
+- A mainnet record is the authors' decision and costs real ETH. From 0.1.0, the first release with one, the default network is `base`.
 
 ### Guarantees
 
