@@ -7,7 +7,7 @@ import { RELEASE } from '../../lib/release';
 <WikiLayout
   lang="en"
   slug="install-mainnet"
-  description="What is ready, what is missing, and what to prepare before the first mainnet release"
+  description="What is ready, what is missing, and what to prepare before you sell on mainnet"
   toc={[
     { id: 'missing', label: 'What is still missing' },
     { id: 'chain', label: 'Choose a chain and a token' },
@@ -17,7 +17,7 @@ import { RELEASE } from '../../lib/release';
 >
   <h1>Install on mainnet</h1>
   <div class="call">
-    <p><strong>Not available yet.</strong> There is no Sulam release for Base, OP Mainnet or Ethereum mainnet. The first will be {RELEASE.mainnetFrom}. Until then, do not sell with Sulam: the installer stops at step 1 on these networks, because there is no mainnet release record to check against. Do not bypass that check. To try Sulam now, use <a href={pageHref('en', 'install')}>the Sepolia guide</a>.</p>
+    <p><strong>Not open yet.</strong> Sulam {RELEASE.mainnetFrom}, the first version for mainnet, is published, but has not been tried on Base yet. Do not run a shop on it yet. To try Sulam now, use <a href={pageHref('en', 'install')}>the Sepolia guide</a>.</p>
   </div>
 
   <h2 id="missing">What is still missing</h2>
@@ -32,7 +32,7 @@ import { RELEASE } from '../../lib/release';
       <tbody>
         <tr>
           <td>A mainnet release, recorded in <b class="zk">Zikaron</b> on Ethereum mainnet</td>
-          <td data-label="Status">Not made yet</td>
+          <td data-label="Status">Published: {RELEASE.mainnetFrom}</td>
         </tr>
         <tr>
           <td>The split factory on Base, OP Mainnet and Ethereum mainnet</td>
