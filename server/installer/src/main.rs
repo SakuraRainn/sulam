@@ -57,7 +57,8 @@ install    Runs preflight, then sets up Sulam (docs/design/installer.md).
            --role node needs --join <token> from a control server
              (`sulam-control node add`); --join - reads it from the
              first line of stdin, out of the process list.
-           --network defaults to sepolia.
+           --network defaults to base, where money is real; use
+             sepolia for a test.
            --token is what the service is paid in: usdc (the default) or
              usdt. One install takes one token; it cannot change later.
            --config answers the installer's questions from a file.
@@ -341,7 +342,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                 }
                 _ => {}
             }
-            let network = network.unwrap_or(Network::Sepolia);
+            let network = network.unwrap_or(Network::Base);
             // Before anything runs, not even preflight.
             if binaries.is_some() && network != Network::Sepolia {
                 return Err(download::SEPOLIA_ONLY.into());
@@ -747,7 +748,7 @@ mod tests {
             Ok(Cmd::Install {
                 start: Start::Fresh {
                     role: Role::Node,
-                    network: Network::Sepolia,
+                    network: Network::Base,
                     token: Token::Usdc,
                     config: None
                 },
@@ -808,7 +809,7 @@ mod tests {
             Ok(Cmd::Install {
                 start: Start::Fresh {
                     role: Role::Control,
-                    network: Network::Sepolia,
+                    network: Network::Base,
                     token: Token::Usdc,
                     config: None
                 },
@@ -873,7 +874,7 @@ mod tests {
     #[test]
     fn binaries() {
         assert_eq!(
-            p("install --role all --binaries /root/builds"),
+            p("install --role all --network sepolia --binaries /root/builds"),
             Ok(Cmd::Install {
                 start: Start::Fresh {
                     role: Role::All,
@@ -900,6 +901,11 @@ mod tests {
             })
         );
         // Refused before anything runs, preflight included.
+        // Without --network it is Base, so a build from source is refused too.
+        assert_eq!(
+            p("install --role all --binaries b"),
+            Err(download::SEPOLIA_ONLY.into())
+        );
         for net in ["base", "op-mainnet", "mainnet"] {
             assert_eq!(
                 p(&format!("install --role all --network {net} --binaries b")),
@@ -1060,7 +1066,7 @@ mod tests {
             Ok(Cmd::Install {
                 start: Start::Fresh {
                     role: Role::All,
-                    network: Network::Sepolia,
+                    network: Network::Base,
                     token: Token::Usdc,
                     config: Some("s.toml".into())
                 },

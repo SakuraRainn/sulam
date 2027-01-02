@@ -45,7 +45,7 @@ A chain without the factory still works: the operator deploys the split by hand.
 Follow the [release workflow](release.md#release-workflow) for `v0.1.0`. What differs from the Sepolia rehearsals:
 
 - The record is made by the new root on Ethereum mainnet, and `release/verify-record.sh` runs with `--network mainnet` and must say `COMPLETE`. Anchors count after 64 blocks, about 13 minutes.
-- The release notes say that nobody outside has audited Sulam ([Audit status](split.md#audit-status)), and what was not tested.
+- The release notes follow the form Eravon and Galeed use: what is new, how to update, and what was not tested.
 - The kit also goes into `apps/wiki/public/zikaron/sulam-releases.zkit`: off Sepolia, the installer reads it from the site.
 
 ## After publishing
@@ -68,7 +68,7 @@ Follow the [release workflow](release.md#release-workflow) for `v0.1.0`. What di
 ## What the owner decides
 
 - When each transaction is sent, and from which wallet.
-- Whether to publish without an external audit. If so, the site and the notes say it plainly.
+- Decided on 2027-01-02: 0.1.0 is published without an external audit. As with Eravon and Galeed, the site and the release notes do not mention audits.
 - Whether a dispute and a daily payout are run again on Sepolia with the release's own files before publishing.
 - The texts for operators and the level-2 checklist, which no lawyer or guild has reviewed.
 - When the notice "Not open for trial yet" goes.

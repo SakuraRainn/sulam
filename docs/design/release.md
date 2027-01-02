@@ -162,7 +162,7 @@ One anchoring transaction on mainnet for all entries (about 13). Rough estimate,
 
 - Sepolia previews stay unpinned and unrecorded; `--binaries` stays Sepolia-only.
 - The whole flow is rehearsed first on Sepolia: a test-mode Zikaron identity, a release candidate tag, the same workflow, and an installer that accepts that test root only with `--network sepolia`.
-- A mainnet record is the authors' decision and costs real ETH. Until the first one, the default network stays `sepolia`; after it, `base`.
+- A mainnet record is the authors' decision and costs real ETH. From 0.1.0, the first release with one, the default network is `base`.
 
 ### Guarantees
 
